@@ -31,7 +31,7 @@
     - `command` 条目（每个事件一个 group，matcher 规则不变）：
       `{"type":"command","command":"curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:<port>/hooks/<token>' >/dev/null 2>&1 || true","async":true,"timeout":5}`
       ——异步不阻塞、输出丢弃（无法注入决策/上下文）、永远 exit 0（办公室没开时完全静默）。纯 POSIX sh 语法，不用 bashism。
-    - 构造命令前校验：token 必须匹配 `^[A-Za-z0-9_-]{16,128}$`、port 为 1024–65535 整数，否则拒绝安装（防 shell 注入）。
+    - 构造命令前校验：token 必须匹配 `^[A-Za-z0-9_-]{16,64}$`（与 settings 校验一致）、port 为 1024–65535 整数，否则拒绝安装（防 shell 注入）。
     - 识别“我们的条目”：http 条目按 URL 路径 `/hooks/<当前 token>`（任意端口）；command 条目按上面这个确切形状 + 当前 token（任意端口）。切换传输方式 = 先移除我们的旧条目再写新条目（同一次原子写入、同样走预览/确认）。
     - `HooksStatus` 增加 `transport?: 'http' | 'command'`（已安装条目的实际方式）；设置页显示当前方式并允许切换（切换时若已安装 → 弹预览重新安装）。
     - 测试：applyInstall/applyUninstall 的 command 形态、幂等、http→command 迁移、不碰用户自己的条目；**POSIX 实测**：用 `/bin/sh -c '<命令>'` 把一段 hook JSON 从 stdin 喂进去 → 测试 HookServer 收到事件；服务器关闭时 → 退出码 0、stdout/stderr 均为空。
