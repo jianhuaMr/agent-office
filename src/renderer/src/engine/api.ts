@@ -54,6 +54,9 @@ export interface OfficeEngine {
   on<E extends keyof EngineEvents>(event: E, cb: EngineEvents[E]): () => void;
   /** reset camera to fit the scene */
   resetView(): void;
+  /** current integer pixel scale, in the same unit `setOptions({ scale })` accepts
+   *  (also after 'auto' fit), so the UI can zoom relative to the current zoom */
+  getScale(): number;
   /** for tests: advance simulation by ms synchronously (no rAF) and render one frame */
   step(ms: number): void;
   /** screen-space bounding box of an agent in CSS px (for UI anchoring), or null */
