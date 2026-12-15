@@ -668,14 +668,15 @@ export class SceneRenderer {
     // the widget floats over the user's desktop: keep it readable (lighter night ambient)
     if (this.widget && this.ambientSrc !== L.ambient) {
       this.ambientSrc = L.ambient;
-      this.ambient = mixHex(L.ambient, '#ffffff', 0.4);
+      this.ambient = mixHex(L.ambient, '#ffffff', 0.58);
     }
     lg.fillStyle = this.widget ? this.ambient : L.ambient;
     lg.fillRect(0, 0, W, H);
     lg.globalCompositeOperation = 'lighter';
+    const la = this.widget ? 0.6 : 1;
     for (let i = 0; i < pool.n; i++) {
       const r = Math.max(2, Math.round(pool.r[i]!));
-      lg.globalAlpha = Math.min(1, pool.a[i]!);
+      lg.globalAlpha = Math.min(1, pool.a[i]! * la);
       lg.drawImage(lightBlob(pool.c[i]!, r), Math.round(pool.x[i]! - r + ox), Math.round(pool.y[i]! - r + oy));
     }
     lg.globalAlpha = 1;
