@@ -598,6 +598,9 @@ async function safeReaddir(dir: string): Promise<Dirent[]> {
 
 function dedupe(dirs: string[]): string[] {
   const out: string[] = [];
-  for (const d of dirs) if (d && !out.includes(d)) out.push(d);
+  for (const raw of dirs) {
+    const d = raw.length > 1 ? raw.replace(/(?<=[^:\\/])[\\/]+$/, '') : raw;
+    if (d && !out.includes(d)) out.push(d);
+  }
   return out;
 }
