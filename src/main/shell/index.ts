@@ -6,7 +6,7 @@
  * IPC owned here: shell:*  (+ broadcasting core's update/feed streams to every window)
  */
 import { existsSync } from 'node:fs';
-import { BrowserWindow, Notification, clipboard, dialog, shell as electronShell } from 'electron';
+import { BrowserWindow, Notification, clipboard, dialog, session, shell as electronShell } from 'electron';
 import type { IpcEvents } from '@shared/ipc';
 import type { AgentId } from '@shared/types';
 import type { ShellDeps, ShellHandle } from '../contracts';
@@ -44,6 +44,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   let mainWindow: BrowserWindow | null = null;
   let disposed = false;
 
+  // Spellcheck makes Chromium download Hunspell dictionaries from Google's CDN: no surprise traffic.
+  session.defaultSession.setSpellCheckerEnabled(false);
+
   function createMainWindow(): BrowserWindow {
     const icon = resourcePath('icon.png');
     const win = new BrowserWindow({
@@ -61,7 +64,6 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        // spellcheck would download Hunspell dictionaries from Google's CDN: no surprise network traffic
         spellcheck: false,
         additionalArguments: ['--office-window=main']
       }
