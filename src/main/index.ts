@@ -21,7 +21,7 @@ import { startShell } from './shell';
 import { startLinkage } from './linkage';
 import { errorMessage } from './ipc';
 import { probeAgentSdk } from './sdk';
-import { installE2EHooks } from './e2e';
+import { e2eClock, installE2EHooks } from './e2e';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const DEV = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
@@ -85,7 +85,8 @@ async function boot(): Promise<void> {
     filePath: join(app.getPath('userData'), 'settings.json'),
     systemLocale: () => app.getLocale()
   });
-  handles.core = await startCore({ settings: handles.settings });
+  const clock = e2eClock(); // E2E screenshots only: a shifted clock (fixed time of day)
+  handles.core = await startCore({ settings: handles.settings, ...(clock ? { now: clock } : {}) });
   handles.shell = await startShell({ settings: handles.settings, core: handles.core });
   handles.linkage = await startLinkage({ settings: handles.settings, core: handles.core, shell: handles.shell });
 

@@ -1,0 +1,214 @@
+/**
+ * The real engine inside the real app (demo agents): the office canvas is not blank and fills
+ * the window (auto-fit), selection works both ways (list ↔ canvas), hover, double-click →
+ * follow, zoom in/out/fit by device pixels, reduced motion, the render loop idles while the
+ * window is hidden; the widget draws an island over transparent corners and toggles
+ * click-through as the pointer crosses it. Engine state is read through `debugState()`, which
+ * the renderer exposes only in E2E runs (`?e2e=1`, src/renderer/src/ui/lib/e2e.ts).
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { agentsOf, collectPageErrors, launchApp, setWindowSize, shot, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+
+let app: LaunchedApp | undefined;
+
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+});
+
+interface EngineDebug {
+  scene: string;
+  selected: string | null;
+  hovered: string | null;
+  followId: string | null;
+  scale: number;
+  K: number;
+  dpr: number;
+  auto: boolean;
+  paused: boolean;
+  reducedMotion: boolean;
+  frames: number;
+  actors: number;
+  hour: number;
+  darkness: number;
+}
+type EngineHandle = {
+  debugState(): EngineDebug;
+  agentScreenRect(id: string): { x: number; y: number; width: number; height: number } | null;
+};
+type E2EWindow = { __aoEngine?: EngineHandle; __aoWidgetEngine?: EngineHandle };
+
+const W = 704;
+const H = 416;
+
+function engineState(page: Page, widget = false): Promise<EngineDebug | null> {
+  return page.evaluate((w) => {
+    const g = globalThis as unknown as E2EWindow;
+    return (w ? g.__aoWidgetEngine : g.__aoEngine)?.debugState() ?? null;
+  }, widget);
+}
+
+/** Pixel statistics of a canvas (computed in the page): luminance variance + alpha at the corners / centre. */
+function canvasStats(page: Page, selector: string): Promise<{ variance: number; corners: number[]; centerAlpha: number; opaqueShare: number }> {
+  return page.evaluate((sel) => {
+    type Canvas2D = { width: number; height: number; getContext(k: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } } };
+    const doc = (globalThis as unknown as { document: { querySelector(s: string): Canvas2D } }).document;
+    const c = doc.querySelector(sel);
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let sum = 0;
+    let sq = 0;
+    let n = 0;
+    let opaque = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      const l = 0.299 * d[i]! + 0.587 * d[i + 1]! + 0.114 * d[i + 2]!;
+      sum += l;
+      sq += l * l;
+      n++;
+      if (d[i + 3]! > 0) opaque++;
+    }
+    const mean = sum / n;
+    const alphaAt = (x: number, y: number): number => d[(y * c.width + x) * 4 + 3]!;
+    return {
+      variance: sq / n - mean * mean,
+      corners: [alphaAt(0, 0), alphaAt(c.width - 1, 0), alphaAt(0, c.height - 1), alphaAt(c.width - 1, c.height - 1)],
+      centerAlpha: alphaAt(Math.floor(c.width / 2), Math.floor(c.height / 2)),
+      opaqueShare: opaque / n
+    };
+  }, selector);
+}
+
+/** Page coordinates of an agent's centre on the office canvas (from the engine's agentScreenRect). */
+async function agentPoint(page: Page, id: string): Promise<{ x: number; y: number } | null> {
+  const box = await page.getByTestId('office-canvas').boundingBox();
+  const r = await page.evaluate((agentId) => (globalThis as unknown as E2EWindow).__aoEngine?.agentScreenRect(agentId) ?? null, id);
+  return box && r ? { x: box.x + r.x + r.width / 2, y: box.y + r.y + r.height * 0.6 } : null;
+}
+
+test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced motion, idle while hidden', async () => {
+  app = await launchApp({ settings: { demoMode: 'on' } });
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await setWindowSize(app, page, 1440, 900);
+
+  await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
+  // let the demo agents settle at their desks / sofa
+  await expect
+    .poll(async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.status, { timeout: 15_000 })
+    .toBe('resting');
+  await page.waitForTimeout(2500);
+
+  // not blank, and it fills the canvas (FOLLOWUPS 23: no 1x office in a sea of margins)
+  const stats = await canvasStats(page, '[data-testid="office-canvas"]');
+  expect(stats.variance).toBeGreaterThan(300);
+  const st = (await engineState(page))!;
+  expect(st).toMatchObject({ scene: 'office', auto: true, paused: false });
+  const canvas = (await page.getByTestId('office-canvas').boundingBox())!;
+  const fill = Math.max((W * st.scale) / canvas.width, (H * st.scale) / canvas.height);
+  expect(fill).toBeGreaterThan(0.85);
+  expect(fill).toBeLessThanOrEqual(1.002);
+  expect(st.scale).toBeGreaterThan(1.3);
+  await shot(page, 'engine-1440x900.png');
+
+  // list → engine
+  const row = (id: string) => page.getByTestId('agent-list').locator(`[data-agent-id="${id}"]`);
+  await row('demo-coder').click();
+  await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-coder');
+
+  // canvas → list (the resting agent does not walk around)
+  const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
+  expect(sleepy).not.toBeNull();
+  await page.mouse.move(sleepy.x, sleepy.y);
+  await expect.poll(async () => (await engineState(page))?.hovered).toBe('demo-sleepy');
+  await page.mouse.click(sleepy.x, sleepy.y);
+  await expect(row('demo-sleepy')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
+
+  // double-click → activate → the camera follows the agent
+  await page.mouse.dblclick(sleepy.x, sleepy.y);
+  await expect.poll(async () => (await engineState(page))?.followId).toBe('demo-sleepy');
+  await expect(page.locator('.ao-follow-chip')).toBeVisible();
+  await page.locator('.ao-follow-chip button').click();
+  await expect.poll(async () => (await engineState(page))?.followId).toBeNull();
+
+  // empty space → deselect
+  await page.mouse.click(canvas.x + 4, canvas.y + canvas.height - 4);
+  await expect.poll(async () => (await engineState(page))?.selected).toBeNull();
+
+  // zoom by whole device pixels, then fit
+  const k0 = st.K;
+  await page.getByRole('button', { name: '放大' }).click();
+  await expect.poll(async () => (await engineState(page))?.K).toBe(Math.floor(k0 + 1e-6) + 1);
+  expect((await engineState(page))!.auto).toBe(false);
+  await page.getByRole('button', { name: '放大' }).click();
+  await expect.poll(async () => (await engineState(page))?.K).toBe(Math.floor(k0 + 1e-6) + 2);
+  await page.getByRole('button', { name: '缩小' }).click();
+  await expect.poll(async () => (await engineState(page))?.K).toBe(Math.floor(k0 + 1e-6) + 1);
+  await page.getByRole('button', { name: '适应窗口' }).click();
+  await expect.poll(async () => (await engineState(page))?.auto).toBe(true);
+  expect((await engineState(page))!.K).toBeCloseTo(k0, 6);
+
+  // settings reach the engine
+  await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ reducedMotion: true }));
+  await expect.poll(async () => (await engineState(page))?.reducedMotion).toBe(true);
+
+  // the clock drives day / night (no fixed time in this run)
+  const hour = await page.evaluate(() => new Date().getHours() + new Date().getMinutes() / 60);
+  expect(Math.abs((await engineState(page))!.hour - hour)).toBeLessThan(0.1);
+
+  // hidden window: the render loop stops; shown again: it resumes. A page Playwright is attached
+  // to always reports 'visible' (plain Electron does report 'hidden' after win.hide()), so the
+  // visibility change the app reacts to is simulated here.
+  const setHidden = (hidden: boolean): Promise<void> =>
+    page.evaluate((h) => {
+      const doc = (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document;
+      Object.defineProperty(doc, 'hidden', { configurable: true, get: () => h });
+      Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+      doc.dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('visibilitychange'));
+    }, hidden);
+  await setHidden(true);
+  await expect.poll(async () => (await engineState(page))?.paused).toBe(true);
+  const f0 = (await engineState(page))!.frames;
+  await page.waitForTimeout(1500);
+  expect((await engineState(page))!.frames).toBe(f0);
+  await setHidden(false);
+  await expect.poll(async () => (await engineState(page))?.paused).toBe(false);
+  await expect.poll(async () => (await engineState(page))!.frames).toBeGreaterThan(f0 + 5);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('widget engine: island over transparent corners, click-through follows the pointer', async () => {
+  app = await launchApp({ settings: { demoMode: 'on' } });
+  const page = await app.mainWindow();
+  await waitForUi(page);
+  const opened = app.electronApp.waitForEvent('window');
+  await page.getByTestId('toggle-widget').click();
+  const widget = await opened;
+  await widget.waitForLoadState('domcontentloaded');
+  const widgetErrors = collectPageErrors(widget);
+  await expect.poll(async () => (await engineState(widget, true))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  await widget.waitForTimeout(1500);
+
+  const st = (await engineState(widget, true))!;
+  expect(st).toMatchObject({ scene: 'widget', auto: false, paused: false });
+  const stats = await canvasStats(widget, 'canvas');
+  expect(stats.corners).toEqual([0, 0, 0, 0]);
+  expect(stats.centerAlpha).toBe(255);
+  expect(stats.opaqueShare).toBeGreaterThan(0.4);
+  expect(stats.opaqueShare).toBeLessThan(0.95);
+  expect(stats.variance).toBeGreaterThan(200);
+
+  // pointer over the island → interactive; over a transparent corner → click-through again
+  const box = (await widget.locator('canvas').boundingBox())!;
+  await widget.mouse.move(box.x + box.width / 2, box.y + box.height * 0.55);
+  await waitForLog(app, /widget interactive: true/);
+  await widget.mouse.move(box.x + 2, box.y + 2);
+  await waitForLog(app, /widget interactive: false/);
+
+  // right click on the island → the widget's context menu
+  await widget.mouse.click(box.x + box.width / 2, box.y + box.height * 0.55, { button: 'right' });
+  await waitForLog(app, /widget menu/);
+
+  expect(widgetErrors).toEqual([]);
+});

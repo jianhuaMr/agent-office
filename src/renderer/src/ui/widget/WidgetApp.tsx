@@ -12,6 +12,7 @@ import { connectOffice } from '../../store/bridge';
 import { officeStore, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { watchDevicePixelRatio } from '../lib/dpr';
+import { exposeForE2E } from '../lib/e2e';
 import './widget.css';
 
 interface Tip {
@@ -61,6 +62,7 @@ export function WidgetApp(): React.JSX.Element {
       return;
     }
     engineRef.current = engine;
+    const offE2E = exposeForE2E('__aoWidgetEngine', engine);
     const s = officeStore.getState();
     engine.setAgents(s.order.map((id) => s.agents[id]).filter((a): a is AgentSnapshot => !!a));
     engine.setStats(s.stats);
@@ -159,6 +161,7 @@ export function WidgetApp(): React.JSX.Element {
       canvas.removeEventListener('pointercancel', onUp);
       ro.disconnect();
       offDpr();
+      offE2E();
       document.removeEventListener('visibilitychange', onVisibility);
       engine.destroy();
       engineRef.current = null;

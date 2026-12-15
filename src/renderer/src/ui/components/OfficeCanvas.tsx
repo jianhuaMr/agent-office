@@ -11,6 +11,7 @@ import { presentCount } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { watchDevicePixelRatio } from '../lib/dpr';
+import { exposeForE2E } from '../lib/e2e';
 import { Icon } from './Icon';
 import { Toasts } from './Toasts';
 
@@ -68,6 +69,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       return;
     }
     engineRef.current = engine;
+    const offE2E = exposeForE2E('__aoEngine', engine);
     const offs = [
       engine.on('select', (id) => {
         const s = officeActions();
@@ -95,6 +97,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
 
     return () => {
       for (const off of offs) off();
+      offE2E();
       ro.disconnect();
       offDpr();
       document.removeEventListener('visibilitychange', onVisibility);

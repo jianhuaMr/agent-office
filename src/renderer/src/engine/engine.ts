@@ -262,6 +262,44 @@ export class Engine implements OfficeEngine {
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
+  /**
+   * Not part of the OfficeEngine contract: internal state for E2E tests and debugging (the app
+   * exposes it only when its page was loaded with `?e2e=1`, see ui/lib/e2e.ts).
+   */
+  debugState(): {
+    scene: SceneKind;
+    selected: AgentId | null;
+    hovered: AgentId | null;
+    followId: AgentId | null;
+    scale: number;
+    K: number;
+    dpr: number;
+    auto: boolean;
+    paused: boolean;
+    reducedMotion: boolean;
+    frames: number;
+    actors: number;
+    hour: number;
+    darkness: number;
+  } {
+    return {
+      scene: this.scene,
+      selected: this.selected,
+      hovered: this.hovered,
+      followId: this.followId,
+      scale: this.zoom,
+      K: this.K,
+      dpr: this.dpr,
+      auto: this.scaleOpt === 'auto',
+      paused: this.paused || this.docHidden,
+      reducedMotion: this.reduced,
+      frames: this.perf.frames,
+      actors: this.sim.list.filter((a) => !a.hidden).length,
+      hour: this.frame.hour,
+      darkness: this.frame.light.darkness
+    };
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;

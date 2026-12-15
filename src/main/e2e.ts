@@ -9,6 +9,15 @@
  */
 import { format } from 'node:util';
 
+/**
+ * `AGENT_OFFICE_E2E_CLOCK_OFFSET_MS=<ms>` shifts the data core's clock (reproducible screenshots
+ * at a fixed time of day: the test shifts the renderer's Date by the same offset).
+ */
+export function e2eClock(env: NodeJS.ProcessEnv = process.env): (() => number) | undefined {
+  const offset = Number(env.AGENT_OFFICE_E2E_CLOCK_OFFSET_MS);
+  return env.AGENT_OFFICE_E2E === '1' && Number.isFinite(offset) && offset !== 0 ? () => Date.now() + offset : undefined;
+}
+
 export const E2E_LOG_KEY = '__agentOfficeLogs';
 const MAX_LINES = 2000;
 

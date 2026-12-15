@@ -33,6 +33,9 @@ import {
 } from './windowState';
 
 const BG = '#1b1820';
+/** E2E runs load the pages with `?e2e=1`: the renderer then exposes its engines for tests (ui/lib/e2e.ts). */
+const E2E = process.env.AGENT_OFFICE_E2E === '1';
+const E2E_QUERY = E2E ? { e2e: '1' } : undefined;
 
 function isHttpUrl(url: string): boolean {
   try {
@@ -170,7 +173,7 @@ export class WindowManager {
     win.on('closed', () => {
       if (this.main === win) this.main = null;
     });
-    void loadRendererPage(win, 'index').catch((err: unknown) => {
+    void loadRendererPage(win, 'index', E2E_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load main window', err);
     });
     return win;
@@ -259,7 +262,7 @@ export class WindowManager {
     win.on('closed', () => {
       if (this.widget === win) this.widget = null;
     });
-    void loadRendererPage(win, 'widget').catch((err: unknown) => {
+    void loadRendererPage(win, 'widget', E2E_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load widget window', err);
     });
     this.log(`widget opened at ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height}`);
@@ -304,6 +307,7 @@ export class WindowManager {
     if (!this.deps.settings.get().widget.clickThrough) return;
     if (interactive) win.setIgnoreMouseEvents(false);
     else win.setIgnoreMouseEvents(true, { forward: true });
+    if (E2E) console.log(`[shell] widget interactive: ${interactive}`);
   }
 
   dragWidget(sender: WebContents, dx: number, dy: number): void {
@@ -320,6 +324,7 @@ export class WindowManager {
   popupWidgetMenu(sender: WebContents): void {
     const win = this.widgetWindow;
     if (!win || win.webContents !== sender) return;
+    if (E2E) console.log('[shell] widget menu');
     Menu.buildFromTemplate(this.deps.widgetMenu()).popup({ window: win });
   }
 
