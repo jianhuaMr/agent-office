@@ -1,0 +1,578 @@
+/**
+ * Character sprite composition: appearance + posture + facing + pose → animated frames.
+ * Frames are composed from the string maps in ./art/characterArt.ts and baked once per
+ * appearance (cached); drawing then is a single drawImage.
+ */
+import {
+  ACCESSORY_COLORS,
+  HAIR_COLORS,
+  PANTS_COLORS,
+  SHIRT_COLORS,
+  SHOE_COLORS,
+  SKIN_TONES,
+  appearanceKey,
+  type Appearance
+} from '../core/appearance';
+import { ACCENTS, PAL, mixHex } from '../core/palette';
+import type { Pose } from '../sim/director';
+import type { Facing, SeatKind } from '../world/types';
+import {
+  ACC_FRONT,
+  ACC_SIDE,
+  BEARD_FRONT,
+  BEARD_SIDE,
+  FACE_FRONT,
+  FACE_SIDE,
+  HAIR_BACK,
+  HAIR_FRONT,
+  HAIR_SIDE,
+  HEAD_BACK,
+  HEAD_FRONT,
+  HEAD_SIDE,
+  INTERN_BACK,
+  INTERN_FRONT,
+  INTERN_SIDE,
+  LEGS_FRONT,
+  LEGS_SIDE,
+  PROP_BOOK_FRONT,
+  PROP_LAPTOP_LAP,
+  PROP_MUG_SIDE,
+  PROP_PAPER_FRONT,
+  PROP_PAPER_SIDE,
+  PROP_PHONE_HOLD,
+  TORSO_BACK,
+  TORSO_FRONT,
+  TORSO_SIDE,
+  type FaceId,
+  type PixMap
+} from './art/characterArt';
+import { PixBuf, packColor } from './pixbuf';
+
+export const CHAR_W = 16;
+export const CHAR_H = 26;
+/** anchor (feet / seat contact) inside the frame */
+export const CHAR_AX = 8;
+export const CHAR_AY = 25;
+
+export type View = 'front' | 'back' | 'side';
+export type Posture = 'stand' | 'deskBehind' | 'deskFront' | 'lap' | 'sofa';
+
+interface FrameDef {
+  view: View;
+  torso: PixMap;
+  legs: PixMap | null;
+  face: FaceId;
+  /** head offset */
+  hx: number;
+  hy: number;
+  /** torso + legs offset */
+  by: number;
+  /** torso-only offset (seated: torso sinks, legs stay) */
+  ty: number;
+  props: readonly (readonly [PixMap, number, number])[];
+  /** clear every row >= clip (seated behind a desk) */
+  clip: number;
+}
+
+export interface AnimDef {
+  frames: readonly FrameDef[];
+  durations: readonly number[];
+  total: number;
+}
+
+type FD = Partial<FrameDef> & Pick<FrameDef, 'torso'>;
+
+function anim(view: View, defaults: Partial<FrameDef>, frames: readonly (readonly [FD, number])[]): AnimDef {
+  const fs: FrameDef[] = [];
+  const ds: number[] = [];
+  for (const [f, d] of frames) {
+    fs.push({ view, legs: null, face: 'open', hx: 0, hy: 0, by: 0, ty: 0, props: [], clip: 99, ...defaults, ...f });
+    ds.push(d);
+  }
+  return { frames: fs, durations: ds, total: ds.reduce((a, b) => a + b, 0) };
+}
+
+const TF = TORSO_FRONT;
+const TB = TORSO_BACK;
+const TS = TORSO_SIDE;
+const LF = LEGS_FRONT;
+const LS = LEGS_SIDE;
+
+// ------------------------------------------------------------------ animation table
+
+type PoseTable = Partial<Record<Pose, AnimDef>>;
+
+const STAND_FRONT: PoseTable = {
+  idle: anim('front', { legs: LF.stand }, [
+    [{ torso: TF.down }, 900],
+    [{ torso: TF.down, hy: 1 }, 900],
+    [{ torso: TF.down }, 1100],
+    [{ torso: TF.down, face: 'blink' }, 130],
+    [{ torso: TF.down, hy: 1 }, 700]
+  ]),
+  walk: anim('front', {}, [
+    [{ torso: TF.down, legs: LF.walkA }, 125],
+    [{ torso: TF.down, legs: LF.stand, by: -1, hy: -1 }, 125],
+    [{ torso: TF.down, legs: LF.walkC }, 125],
+    [{ torso: TF.down, legs: LF.stand, by: -1, hy: -1 }, 125]
+  ]),
+  celebrate: anim('front', { legs: LF.stand, face: 'happy' }, [
+    [{ torso: TF.cheer0 }, 320],
+    [{ torso: TF.cheer1, by: -1, hy: -1 }, 320]
+  ]),
+  raiseHand: anim('front', { legs: LF.stand }, [
+    [{ torso: TF.raise0 }, 360],
+    [{ torso: TF.raise1, face: 'talk' }, 360]
+  ]),
+  drink: anim('front', { legs: LF.stand }, [
+    [{ torso: TF.mug }, 1500],
+    [{ torso: TF.sip, face: 'blink' }, 900]
+  ]),
+  phone: anim('front', { legs: LF.stand, face: 'lookDown' }, [
+    [{ torso: TF.hold, props: [[PROP_PHONE_HOLD, 0, 0]] }, 1300],
+    [{ torso: TF.hold, props: [[PROP_PHONE_HOLD, 0, 0]], hy: 1 }, 1300]
+  ]),
+  look: anim('front', { legs: LF.stand }, [
+    [{ torso: TF.down, face: 'lookL' }, 1500],
+    [{ torso: TF.down, face: 'open' }, 600],
+    [{ torso: TF.down, face: 'lookR' }, 1500]
+  ]),
+  chat: anim('front', { legs: LF.stand }, [
+    [{ torso: TF.gesture0, face: 'talk' }, 380],
+    [{ torso: TF.gesture1, face: 'open' }, 380]
+  ]),
+  handOver: anim('front', { legs: LF.stand, face: 'happy' }, [[{ torso: TF.hold, props: [[PROP_PAPER_FRONT, 0, 0]] }, 600]]),
+  error: anim('front', { legs: LF.stand, face: 'worried' }, [
+    [{ torso: TF.headHands }, 380],
+    [{ torso: TF.headHands, hy: 1 }, 380]
+  ]),
+  read: anim('front', { legs: LF.stand, face: 'lookDown' }, [[{ torso: TF.hold, props: [[PROP_BOOK_FRONT, 0, 0]] }, 1000]])
+};
+
+const STAND_BACK: PoseTable = {
+  idle: anim('back', { legs: LF.stand }, [
+    [{ torso: TB.down }, 1200],
+    [{ torso: TB.down, hy: 1 }, 1200]
+  ]),
+  walk: anim('back', {}, [
+    [{ torso: TB.down, legs: LF.walkA }, 125],
+    [{ torso: TB.down, legs: LF.stand, by: -1, hy: -1 }, 125],
+    [{ torso: TB.down, legs: LF.walkC }, 125],
+    [{ torso: TB.down, legs: LF.stand, by: -1, hy: -1 }, 125]
+  ]),
+  celebrate: anim('back', { legs: LF.stand }, [
+    [{ torso: TB.cheer0 }, 320],
+    [{ torso: TB.cheer1, by: -1, hy: -1 }, 320]
+  ]),
+  raiseHand: anim('back', { legs: LF.stand }, [
+    [{ torso: TB.raise0 }, 360],
+    [{ torso: TB.raise1 }, 360]
+  ]),
+  drink: anim('back', { legs: LF.stand }, [
+    [{ torso: TB.down }, 1500],
+    [{ torso: TB.sip }, 900]
+  ]),
+  look: anim('back', { legs: LF.stand }, [
+    [{ torso: TB.down }, 1700],
+    [{ torso: TB.down, hx: -1 }, 900],
+    [{ torso: TB.down }, 1300],
+    [{ torso: TB.down, hx: 1 }, 900]
+  ]),
+  phone: anim('back', { legs: LF.stand }, [[{ torso: TB.hold, hy: 1 }, 1000]]),
+  error: anim('back', { legs: LF.stand }, [
+    [{ torso: TB.headHands }, 380],
+    [{ torso: TB.headHands, hy: 1 }, 380]
+  ])
+};
+
+const STAND_SIDE: PoseTable = {
+  idle: anim('side', { legs: LS.stand }, [
+    [{ torso: TS.down }, 1000],
+    [{ torso: TS.down, hy: 1 }, 1000],
+    [{ torso: TS.down, face: 'blink' }, 130]
+  ]),
+  walk: anim('side', {}, [
+    [{ torso: TS.swingA, legs: LS.walkA }, 125],
+    [{ torso: TS.down, legs: LS.walkB, by: -1, hy: -1 }, 125],
+    [{ torso: TS.swingB, legs: LS.walkC }, 125],
+    [{ torso: TS.down, legs: LS.walkB, by: -1, hy: -1 }, 125]
+  ]),
+  drink: anim('side', { legs: LS.stand }, [
+    [{ torso: TS.hold, props: [[PROP_MUG_SIDE, 0, 0]] }, 1500],
+    [{ torso: TS.sip, face: 'blink' }, 900]
+  ]),
+  phone: anim('side', { legs: LS.stand, face: 'lookDown' }, [[{ torso: TS.hold }, 1000]]),
+  chat: anim('side', { legs: LS.stand }, [
+    [{ torso: TS.gesture, face: 'talk' }, 400],
+    [{ torso: TS.down, face: 'open' }, 400],
+    [{ torso: TS.down, face: 'talk' }, 300],
+    [{ torso: TS.down, face: 'happy' }, 700]
+  ]),
+  handOver: anim('side', { legs: LS.stand }, [
+    [{ torso: TS.reach, props: [[PROP_PAPER_SIDE, 0, 0]] }, 500],
+    [{ torso: TS.reach, props: [[PROP_PAPER_SIDE, 0, -1]], face: 'happy' }, 500]
+  ])
+};
+
+const BEHIND: PoseTable = (() => {
+  const d: Partial<FrameDef> = { clip: 21, face: 'lookDown' };
+  const typeFrames = (ms: number): readonly (readonly [FD, number])[] => [
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type1 }, ms],
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type2 }, ms],
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type1, face: 'open' }, ms]
+  ];
+  return {
+    type: anim('front', d, typeFrames(150)),
+    typeFast: anim('front', d, typeFrames(85)),
+    read: anim('front', d, [
+      [{ torso: TF.rest }, 1100],
+      [{ torso: TF.rest, hy: 1 }, 500],
+      [{ torso: TF.rest }, 900],
+      [{ torso: TF.rest, face: 'blink' }, 130]
+    ]),
+    think: anim('front', { ...d, face: 'up' }, [
+      [{ torso: TF.chin }, 1400],
+      [{ torso: TF.chin, hx: 0, hy: 1 }, 1200],
+      [{ torso: TF.chin, face: 'blink' }, 140]
+    ]),
+    raiseHand: anim('front', { ...d, face: 'open' }, [
+      [{ torso: TF.raiseSit0 }, 340],
+      [{ torso: TF.raiseSit1, face: 'talk' }, 340]
+    ]),
+    phoneCall: anim('front', { ...d, face: 'talk' }, [
+      [{ torso: TF.phoneEarSit }, 300],
+      [{ torso: TF.phoneEarSit, face: 'open' }, 300],
+      [{ torso: TF.phoneEarSit }, 300],
+      [{ torso: TF.phoneEarSit, face: 'happy' }, 600]
+    ]),
+    idle: anim('front', { ...d, face: 'open' }, [
+      [{ torso: TF.rest }, 1500],
+      [{ torso: TF.rest, hy: 1 }, 1500],
+      [{ torso: TF.rest, face: 'blink' }, 140]
+    ]),
+    sleep: anim('front', { ...d, face: 'sleep' }, [
+      [{ torso: TF.sleepDesk, hy: 5 }, 1400],
+      [{ torso: TF.sleepDesk, hy: 6 }, 1400]
+    ]),
+    error: anim('front', { ...d, face: 'worried' }, [
+      [{ torso: TF.headHands }, 380],
+      [{ torso: TF.headHands, hx: 1 }, 380]
+    ]),
+    celebrate: anim('front', { clip: 19, face: 'happy', legs: LF.stand }, [
+      [{ torso: TF.cheer0, by: -3, hy: -3 }, 320],
+      [{ torso: TF.cheer1, by: -4, hy: -4 }, 320]
+    ])
+  };
+})();
+
+const FRONT_DESK: PoseTable = (() => {
+  const d: Partial<FrameDef> = { clip: 24 };
+  const typeFrames = (ms: number): readonly (readonly [FD, number])[] => [
+    [{ torso: TB.type0 }, ms],
+    [{ torso: TB.type1 }, ms],
+    [{ torso: TB.type0 }, ms],
+    [{ torso: TB.type2 }, ms]
+  ];
+  return {
+    type: anim('back', d, typeFrames(150)),
+    typeFast: anim('back', d, typeFrames(85)),
+    read: anim('back', d, [
+      [{ torso: TB.rest }, 1100],
+      [{ torso: TB.rest, hy: 1 }, 500]
+    ]),
+    think: anim('back', d, [
+      [{ torso: TB.chin }, 1400],
+      [{ torso: TB.chin, hx: 1 }, 1200]
+    ]),
+    raiseHand: anim('back', d, [
+      [{ torso: TB.raise0 }, 340],
+      [{ torso: TB.raise1 }, 340]
+    ]),
+    phoneCall: anim('back', d, [
+      [{ torso: TB.phoneEar }, 400],
+      [{ torso: TB.phoneEar, hy: 1 }, 400]
+    ]),
+    idle: anim('back', d, [
+      [{ torso: TB.rest }, 1500],
+      [{ torso: TB.rest, hy: 1 }, 1500]
+    ]),
+    sleep: anim('back', d, [
+      [{ torso: TB.sleepDesk, hy: 3 }, 1400],
+      [{ torso: TB.sleepDesk, hy: 4 }, 1400]
+    ]),
+    error: anim('back', d, [
+      [{ torso: TB.headHands }, 380],
+      [{ torso: TB.headHands, hx: 1 }, 380]
+    ]),
+    celebrate: anim('back', { legs: LF.stand }, [
+      [{ torso: TB.cheer0, by: -3, hy: -3 }, 320],
+      [{ torso: TB.cheer1, by: -4, hy: -4 }, 320]
+    ])
+  };
+})();
+
+const LAP: PoseTable = (() => {
+  const lap: readonly [PixMap, number, number] = [PROP_LAPTOP_LAP, 0, 0];
+  const d: Partial<FrameDef> = { legs: LF.sit, ty: 4, hy: 4, props: [lap], face: 'lookDown' };
+  const typeFrames = (ms: number): readonly (readonly [FD, number])[] => [
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type1 }, ms],
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type2 }, ms]
+  ];
+  return {
+    type: anim('front', d, typeFrames(160)),
+    typeFast: anim('front', d, typeFrames(95)),
+    read: anim('front', d, [
+      [{ torso: TF.rest }, 1100],
+      [{ torso: TF.rest, hy: 5 }, 500]
+    ]),
+    think: anim('front', { ...d, face: 'up' }, [
+      [{ torso: TF.chin }, 1400],
+      [{ torso: TF.chin, hy: 5 }, 1200]
+    ]),
+    raiseHand: anim('front', { ...d, face: 'open' }, [
+      [{ torso: TF.raiseSit0 }, 340],
+      [{ torso: TF.raiseSit1, face: 'talk' }, 340]
+    ]),
+    phoneCall: anim('front', { ...d, face: 'talk' }, [
+      [{ torso: TF.phoneEarSit }, 300],
+      [{ torso: TF.phoneEarSit, face: 'open' }, 300]
+    ]),
+    idle: anim('front', { ...d, face: 'open' }, [
+      [{ torso: TF.rest }, 1500],
+      [{ torso: TF.rest, hy: 5 }, 1500]
+    ]),
+    sleep: anim('front', { ...d, face: 'sleep' }, [
+      [{ torso: TF.rest, hy: 5, hx: 1 }, 1400],
+      [{ torso: TF.rest, hy: 6, hx: 1 }, 1400]
+    ]),
+    error: anim('front', { ...d, face: 'worried' }, [
+      [{ torso: TF.headHands }, 380],
+      [{ torso: TF.headHands, hx: 1 }, 380]
+    ])
+  };
+})();
+
+const SOFA: PoseTable = {
+  idle: anim('front', { legs: LF.sit, ty: 4, hy: 4 }, [
+    [{ torso: TF.down }, 1500],
+    [{ torso: TF.down, hy: 5 }, 1500],
+    [{ torso: TF.down, face: 'blink' }, 140]
+  ]),
+  sleep: anim('front', { legs: LF.sit, ty: 4, face: 'sleep' }, [
+    [{ torso: TF.down, hy: 5, hx: 1 }, 1500],
+    [{ torso: TF.down, hy: 6, hx: 1 }, 1500]
+  ])
+};
+
+const TABLE: Record<Posture, Partial<Record<'down' | 'up' | 'side', PoseTable>>> = {
+  stand: { down: STAND_FRONT, up: STAND_BACK, side: STAND_SIDE },
+  deskBehind: { down: BEHIND },
+  deskFront: { up: FRONT_DESK },
+  lap: { down: LAP },
+  sofa: { down: SOFA }
+};
+
+export function postureOf(seat: SeatKind, seated: boolean): Posture {
+  if (!seated) return 'stand';
+  switch (seat) {
+    case 'deskBehind':
+      return 'deskBehind';
+    case 'deskFront':
+      return 'deskFront';
+    case 'stool':
+    case 'beanbag':
+      return 'lap';
+    case 'sofa':
+      return 'sofa';
+    default:
+      return 'stand';
+  }
+}
+
+/** Resolve the animation for posture/facing/pose with sensible fallbacks. Allocation free. */
+export function animFor(posture: Posture, facing: Facing, pose: Pose): AnimDef {
+  const dir = facing === 'left' || facing === 'right' ? 'side' : facing;
+  const byPosture = TABLE[posture];
+  const table = byPosture[dir] ?? byPosture.down ?? byPosture.up;
+  if (table) {
+    const a = table[pose];
+    if (a) return a;
+    // standing-only poses performed while seated
+    if (posture !== 'stand' && pose === 'celebrate') return (dir === 'up' ? STAND_BACK : STAND_FRONT).celebrate!;
+    const fallback = table.idle;
+    if (fallback) return fallback;
+  }
+  const st = TABLE.stand[dir] ?? STAND_FRONT;
+  return st[pose] ?? st.idle ?? STAND_FRONT.idle!;
+}
+
+export function frameIndex(a: AnimDef, t: number): number {
+  if (a.frames.length === 1) return 0;
+  let m = t % a.total;
+  for (let i = 0; i < a.durations.length; i++) {
+    m -= a.durations[i]!;
+    if (m < 0) return i;
+  }
+  return 0;
+}
+
+// ------------------------------------------------------------------ colours + baking
+
+export function characterColors(app: Appearance, accent: number): Record<string, number> {
+  const skin = SKIN_TONES[app.skin] ?? SKIN_TONES[0]!;
+  const hair = HAIR_COLORS[app.hair] ?? HAIR_COLORS[0]!;
+  const shirt = SHIRT_COLORS[app.shirt] ?? SHIRT_COLORS[0]!;
+  const pants = PANTS_COLORS[app.pants] ?? PANTS_COLORS[0]!;
+  const shoes = SHOE_COLORS[app.shoes] ?? SHOE_COLORS[0]!;
+  const acc = ACCESSORY_COLORS[app.accColor] ?? ACCESSORY_COLORS[0]!;
+  const ac = ACCENTS[accent % ACCENTS.length] ?? ACCENTS[0]!;
+  let a: string = acc[0];
+  let A: string = acc[1];
+  let g = '#e8f6ff';
+  if (app.accessory === 'glasses') {
+    a = '#4a2f43';
+    A = '#4a2f43';
+    g = '#d8f0ff';
+  } else if (app.accessory === 'shades') {
+    a = '#2a2232';
+    A = '#2a2232';
+    g = '#8296bb';
+  }
+  const hex: Record<string, string> = {
+    o: PAL.ink,
+    s: skin[0],
+    S: skin[1],
+    L: mixHex(skin[0], '#ffffff', 0.45),
+    h: hair[0],
+    H: hair[1],
+    t: shirt[0],
+    T: shirt[1],
+    p: pants[0],
+    P: pants[1],
+    k: shoes[0],
+    K: shoes[1],
+    e: '#22161f',
+    w: PAL.white,
+    X: PAL.grey2,
+    m: '#a2465a',
+    b: mixHex(skin[0], PAL.pink, 0.5),
+    a,
+    A,
+    g,
+    l: ac[0],
+    n: PAL.white,
+    y: acc[0],
+    Y: acc[1],
+    c: PAL.cream2,
+    C: PAL.wood2,
+    d: PAL.grey0,
+    D: PAL.teal3,
+    v: PAL.grey3,
+    V: PAL.grey2
+  };
+  const out: Record<string, number> = {};
+  for (const k of Object.keys(hex)) out[k] = packColor(hex[k]!);
+  return out;
+}
+
+function stampHead(buf: PixBuf, app: Appearance, view: View, face: FaceId, dx: number, dy: number, flip: boolean, col: Record<string, number>): void {
+  if (view === 'front') {
+    buf.stamp(HEAD_FRONT, col, dx, dy, flip);
+    buf.stamp(FACE_FRONT[face], col, dx, dy, flip);
+    buf.stamp(HAIR_FRONT[app.hairStyle], col, dx, dy, flip);
+    if (app.beard) buf.stamp(BEARD_FRONT, col, dx, dy, flip);
+    buf.stamp(ACC_FRONT[app.accessory], col, dx, dy, flip);
+  } else if (view === 'back') {
+    buf.stamp(HEAD_BACK, col, dx, dy, flip);
+    buf.stamp(HAIR_BACK[app.hairStyle], col, dx, dy, flip);
+    if (app.accessory === 'cap' || app.accessory === 'beanie') buf.stamp(ACC_FRONT[app.accessory], col, dx, dy, flip);
+    else if (app.accessory === 'headphones') buf.stamp(ACC_FRONT.headphones, col, dx, dy, flip);
+    else if (app.accessory === 'bow') buf.stamp(ACC_FRONT.bow, col, dx, dy, !flip);
+  } else {
+    buf.stamp(HEAD_SIDE, col, dx, dy, flip);
+    buf.stamp(FACE_SIDE[face], col, dx, dy, flip);
+    buf.stamp(HAIR_SIDE[app.hairStyle], col, dx, dy, flip);
+    if (app.beard) buf.stamp(BEARD_SIDE, col, dx, dy, flip);
+    buf.stamp(ACC_SIDE[app.accessory], col, dx, dy, flip);
+  }
+}
+
+const aboveShoulders = (row: number): boolean => row < 14;
+
+/** compose one frame into a fresh pixel buffer (pure) */
+export function composeFrame(app: Appearance, f: FrameDef, flip: boolean, col: Record<string, number>): PixBuf {
+  const buf = new PixBuf(CHAR_W, CHAR_H);
+  if (f.legs) buf.stamp(f.legs, col, 0, f.by, flip);
+  if (app.intern && f.view === 'front') buf.stamp(INTERN_BACK_STRAPS, col, 0, f.by + f.ty, flip);
+  buf.stamp(f.torso, col, 0, f.by + f.ty, flip);
+  if (app.intern) {
+    if (f.view === 'front') buf.stamp(INTERN_FRONT, col, 0, f.by + f.ty, flip);
+    else if (f.view === 'back') buf.stamp(INTERN_BACK, col, 0, f.by + f.ty, flip);
+    else buf.stamp(INTERN_SIDE, col, 0, f.by + f.ty, flip);
+  }
+  stampHead(buf, app, f.view, f.face, f.hx * (flip ? -1 : 1), f.hy, flip, col);
+  // arms raised above the shoulders go in front of the head
+  buf.stamp(f.torso, col, 0, f.by + f.ty, flip, CHAR_W, aboveShoulders);
+  for (const [m, dx, dy] of f.props) buf.stamp(m, col, dx, dy, flip);
+  if (f.clip < CHAR_H) buf.clearRows(f.clip);
+  return buf;
+}
+
+/** nothing extra behind the body for now (straps are part of INTERN_FRONT) */
+const INTERN_BACK_STRAPS: PixMap = [0, []];
+
+export class CharacterSprites {
+  private readonly col: Record<string, number>;
+  private readonly cache = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
+  private readonly cacheFlip = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
+
+  constructor(
+    readonly app: Appearance,
+    accent: number
+  ) {
+    this.col = characterColors(app, accent);
+  }
+
+  frame(a: AnimDef, i: number, flip: boolean): HTMLCanvasElement {
+    const map = flip ? this.cacheFlip : this.cache;
+    let arr = map.get(a);
+    if (!arr) {
+      arr = new Array<HTMLCanvasElement | undefined>(a.frames.length);
+      map.set(a, arr);
+    }
+    let c = arr[i];
+    if (!c) {
+      c = composeFrame(this.app, a.frames[i]!, flip, this.col).toCanvas();
+      arr[i] = c;
+    }
+    return c;
+  }
+}
+
+const spriteCache = new Map<string, CharacterSprites>();
+
+export function spritesFor(app: Appearance, accent: number): CharacterSprites {
+  const key = `${appearanceKey(app)}|${accent}`;
+  let s = spriteCache.get(key);
+  if (!s) {
+    s = new CharacterSprites(app, accent);
+    spriteCache.set(key, s);
+    if (spriteCache.size > 400) {
+      const first = spriteCache.keys().next().value;
+      if (first !== undefined) spriteCache.delete(first);
+    }
+  }
+  return s;
+}
+
+/** head-and-shoulders portrait (front, idle) into a pixel buffer — used by avatars */
+export function composePortrait(app: Appearance, accent: number): PixBuf {
+  const col = characterColors(app, accent);
+  const f: FrameDef = { view: 'front', torso: TF.down, legs: null, face: 'open', hx: 0, hy: 0, by: 0, ty: 0, props: [], clip: 20 };
+  return composeFrame(app, f, false, col);
+}
