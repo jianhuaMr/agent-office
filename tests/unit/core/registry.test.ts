@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind } from '@shared/events';
 import type { AgentsUpdate, FeedItem } from '@shared/types';
 import { AgentRegistry, REGISTRY_TIMING, localMidnight, projectFromCwd } from '../../../src/main/core/model/registry';
-import { EN_NAMES, ZH_NAMES, displayNameFor, hash32 } from '../../../src/main/core/model/names';
+import { EN_NAMES, ZH_NAMES, displayNameFor, hash32, uniqueDisplayName } from '../../../src/main/core/model/names';
 import { FakeClock, parseFixture } from './helpers';
 
 const T0 = Date.parse('2026-12-14T10:00:00.000Z');
@@ -592,5 +592,28 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
     expect(a.model).toBe('claude-opus-5-5');
     expect(a.entrypoint).toBe('remote_mobile');
     expect(a.project.cwd.startsWith('/home/dev/demo-project')).toBe(true);
+  });
+});
+
+describe('AgentRegistry: unique generated names', () => {
+  it('uniqueDisplayName probes the pool, then numbers', () => {
+    const base = displayNameFor('x', 'en');
+    expect(uniqueDisplayName('x', 'en', new Set())).toBe(base);
+    const next = uniqueDisplayName('x', 'en', new Set([base]));
+    expect(next).not.toBe(base);
+    expect(EN_NAMES).toContain(next);
+    expect(uniqueDisplayName('x', 'en', new Set(EN_NAMES))).toBe(`${base} 2`);
+    expect(uniqueDisplayName('x', 'zh-CN', new Set(ZH_NAMES))).toBe(`${displayNameFor('x', 'zh-CN')}2`);
+  });
+
+  it('gives present agents distinct names, also after a locale change; nicknames are respected', () => {
+    const s = setup();
+    for (let i = 0; i < 60; i++) s.send({ type: 'user.prompt', text: 'x' }, { session: `sess-${i}` });
+    const names = () => s.reg.list().map((a) => a.displayName);
+    expect(new Set(names()).size).toBe(60);
+    s.reg.setNicknames({ 'sess-0': displayNameFor('sess-1', 'zh-CN') });
+    s.reg.setLocale('zh-CN');
+    expect(new Set(names()).size).toBe(60);
+    expect(names().every((n) => /[\u4e00-\u9fff]/.test(n))).toBe(true);
   });
 });

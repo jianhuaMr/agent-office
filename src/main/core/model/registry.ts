@@ -32,7 +32,7 @@ import type {
   WaitingInfo,
   WaitingReason
 } from '@shared/types';
-import { displayNameFor, hash32 } from './names';
+import { hash32, uniqueDisplayName } from './names';
 
 /* ------------------------------------------------------------------------------------ */
 /* options / constants                                                                  */
@@ -438,8 +438,15 @@ export class AgentRegistry {
   setLocale(locale: Locale): void {
     if (locale === this.locale) return;
     this.locale = locale;
+    // re-generate in arrival order, keeping names unique (nicknames / meta names are fixed)
+    const taken = new Set<string>();
     for (const a of this.agents.values()) {
-      a.generatedName = displayNameFor(a.id, locale);
+      const fixed = this.nicknames[a.id] ?? a.metaName;
+      if (fixed) taken.add(fixed);
+    }
+    for (const a of this.agents.values()) {
+      a.generatedName = uniqueDisplayName(a.id, locale, taken);
+      taken.add(a.generatedName);
       this.markDirty(a);
     }
   }
@@ -586,7 +593,7 @@ export class AgentRegistry {
       kind: isSub ? 'subagent' : 'main',
       origin,
       ...(parentId ? { parentId } : {}),
-      generatedName: displayNameFor(id, this.locale),
+      generatedName: uniqueDisplayName(id, this.locale, this.takenNames()),
       avatarSeed: hash32(id),
       project: parent ? { ...parent.project } : { key: '', cwd: '', name: '' },
       status: e.type === 'subagent.meta' ? 'working' : 'idle',
@@ -1298,6 +1305,16 @@ export class AgentRegistry {
 
   private nameOf(a: AgentState): string {
     return this.nicknames[a.id] ?? a.metaName ?? a.generatedName;
+  }
+
+  /** Names in use by the agents present (generated + effective), for unique generated names. */
+  private takenNames(): Set<string> {
+    const taken = new Set<string>();
+    for (const a of this.agents.values()) {
+      taken.add(a.generatedName);
+      taken.add(this.nameOf(a));
+    }
+    return taken;
   }
 
   private markDirty(a: AgentState): void {

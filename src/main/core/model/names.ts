@@ -51,3 +51,23 @@ export function displayNameFor(seed: string, locale: Locale): string {
   const h = hash32((locale === 'zh-CN' ? 'zh:' : 'en:') + seed);
   return pool[h % pool.length] ?? pool[0] ?? 'Agent';
 }
+
+/**
+ * Like `displayNameFor`, but avoids names in `taken`: probes the pool from the hashed slot,
+ * then (pool exhausted) appends a number. Deterministic for a given seed + taken set.
+ */
+export function uniqueDisplayName(seed: string, locale: Locale, taken: ReadonlySet<string>): string {
+  const base = displayNameFor(seed, locale);
+  if (!taken.has(base)) return base;
+  const pool = locale === 'zh-CN' ? ZH_NAMES : EN_NAMES;
+  const start = Math.max(0, pool.indexOf(base));
+  for (let i = 1; i < pool.length; i++) {
+    const n = pool[(start + i) % pool.length];
+    if (n !== undefined && !taken.has(n)) return n;
+  }
+  const sep = locale === 'zh-CN' ? '' : ' ';
+  for (let k = 2; ; k++) {
+    const n = `${base}${sep}${k}`;
+    if (!taken.has(n)) return n;
+  }
+}
