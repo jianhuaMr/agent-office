@@ -106,6 +106,9 @@ export function DispatchDialog(): React.JSX.Element {
       const { agentId } = await window.office.dispatch(spec);
       const s = officeActions();
       s.selectWhenAvailable(agentId);
+      // Show the new agent's detail (approvals land there), also in the narrow / collapsed layout.
+      s.setDrawerOpen(true);
+      if (s.ui.panelCollapsed) s.setPanelCollapsed(false);
       s.closeDialog();
       s.pushToast({ level: 'success', text: t('dispatch.started'), agentId });
     } catch (err) {

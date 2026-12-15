@@ -193,7 +193,7 @@ const AgentRow = memo(function AgentRow({
             <span className={`ao-pill sm st-${a.status}`}>
               <StatusDot status={a.status} pulse={a.status === 'waiting'} />
               {statusLabel(a.status, locale)}
-              {a.status === 'waiting' && a.waiting && !a.waiting.certain ? '?' : ''}
+              {a.status === 'waiting' && a.waiting ? (a.waiting.certain ? '!' : '?') : ''}
             </span>
             <span className="ao-row-phrase">{phrase}</span>
           </div>
