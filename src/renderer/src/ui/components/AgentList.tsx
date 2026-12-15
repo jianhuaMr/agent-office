@@ -1,5 +1,5 @@
 /** Agent list: search, project groups (collapsible, counts), subagents nested, offline group. */
-import { memo, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import type { AgentSnapshot, Locale } from '@shared/types';
 import { statusLabel } from '@shared/tools';
 import { agentPhrase } from '../../i18n/agentText';
@@ -19,9 +19,26 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
   const collapsed = useOffice((s) => s.ui.collapsedGroups);
   const selectedId = useOffice((s) => s.selectedId);
   const inputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo(() => buildGroups(agents, order, search, locale), [agents, order, search, locale]);
   const total = order.length;
+
+  // keep the selected row visible (selection may come from the office, a toast or the tray)
+  useEffect(() => {
+    if (!selectedId) return;
+    const raf = requestAnimationFrame(() => {
+      const box = scrollRef.current;
+      const row = box?.querySelector<HTMLElement>(`[data-agent-id="${CSS.escape(selectedId)}"]`);
+      if (!box || !row) return;
+      const b = box.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      const stickyHead = 32; // group headers stick to the top
+      if (r.top < b.top + stickyHead) box.scrollTop += r.top - b.top - stickyHead;
+      else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 4;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [selectedId, compact]);
 
   return (
     <div className={`ao-list${compact ? ' is-compact' : ''}`} data-testid="agent-list">
@@ -54,7 +71,7 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
         </div>
       </div>
 
-      <div className="ao-list-scroll">
+      <div className="ao-list-scroll" ref={scrollRef}>
         {groups.length === 0 ? (
           <div className="ao-list-empty">{search ? t('list.noMatch', { query: search }) : t('list.empty')}</div>
         ) : (

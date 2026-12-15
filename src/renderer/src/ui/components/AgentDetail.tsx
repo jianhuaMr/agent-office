@@ -875,7 +875,12 @@ function Composer({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): 
       />
       <div className="ao-composer-bar">
         <span className="ao-kbd-hint">{t('composer.hint', { shortcut })}</span>
-        <button type="submit" className="ao-btn primary sm" disabled={sending || !text.trim()}>
+        <button
+          type="submit"
+          className="ao-btn primary sm"
+          disabled={sending || !text.trim()}
+          title={t('composer.hint', { shortcut })}
+        >
           <Icon name="send" size={14} />
           {sending ? t('composer.sending') : t('composer.send')}
         </button>

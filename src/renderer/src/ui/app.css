@@ -605,11 +605,12 @@ body.is-resizing * {
   flex-direction: column;
 }
 .ao-panel.has-selection .ao-panel-list {
-  flex: 0 1 auto;
-  max-height: 36%;
+  /* content-sized up to the cap, so the detail below never squeezes it */
+  flex: 0 0 auto;
+  max-height: min(32%, 280px);
 }
 .ao-panel-detail {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   border-top: 2px solid #2f2839;
   background: #1f1a25;
@@ -1632,6 +1633,40 @@ body.is-resizing * {
   min-height: 56px;
   max-height: 180px;
 }
+@media (max-height: 760px) {
+  .ao-panel.has-selection .ao-panel-list {
+    max-height: 168px;
+  }
+  .ao-panel-head {
+    height: 38px;
+  }
+  .ao-detail-scroll {
+    padding-top: var(--sp-3);
+  }
+  /* one row: textarea + send button, the shortcut lives in the placeholder's tooltip */
+  .ao-composer {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--sp-2);
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .ao-composer textarea {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    height: 36px;
+  }
+  .ao-composer textarea:focus {
+    height: 72px;
+  }
+  .ao-composer-bar {
+    margin-top: 0;
+  }
+  .ao-composer-bar .ao-kbd-hint {
+    display: none;
+  }
+}
 .ao-composer-bar {
   display: flex;
   align-items: center;
@@ -2237,6 +2272,11 @@ body.is-resizing * {
 .ao-tab:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--focus);
+}
+.ao-tab.is-active:focus-visible {
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    inset 0 0 0 2px var(--focus);
 }
 .ao-tab-panel {
   min-width: 0;
