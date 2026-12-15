@@ -11,17 +11,17 @@
  * process, no credentials) unless AGENT_OFFICE_E2E_REAL_SDK=1.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { constants as fsConstants, existsSync, promises as fsp } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { app } from 'electron';
-import type { ClaudeEnvInfo, HooksStatus } from '@shared/types';
+import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
-import { HooksInstaller, buildHookUrl } from './hooks/installer';
+import { HooksInstaller, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
 import { listRoles } from './roles';
 import { createScriptedSdk } from './scriptedSdk';
@@ -54,6 +54,20 @@ function sdkBundledCli(): string | undefined {
   return undefined;
 }
 
+/** Is an executable `name` in one of the `delimiter`-separated directories? */
+async function onPath(name: string, pathList: string, delimiter: string): Promise<boolean> {
+  for (const dir of pathList.split(delimiter).filter(Boolean)) {
+    const candidate = join(dir, name);
+    try {
+      await fsp.access(candidate, fsConstants.X_OK);
+      if ((await fsp.stat(candidate)).isFile()) return true;
+    } catch {
+      /* not here */
+    }
+  }
+  return false;
+}
+
 function ensureToken(deps: LinkageDeps): void {
   if (deps.settings.get().hooks.token) return;
   deps.settings.update({ hooks: { token: randomBytes(18).toString('base64url') } });
@@ -68,6 +82,8 @@ function envSignature(e: ClaudeEnvInfo): string {
     e.sdkAvailable,
     h.installed,
     h.partial,
+    h.transport,
+    h.targetTransport,
     h.serverRunning,
     h.port,
     h.error,
@@ -110,11 +126,36 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     }
   });
   const currentPort = (): number => server.port ?? settings.get().hooks.port;
+
+  // 'auto' transport: the async curl command on macOS/Linux when curl is on the PATH Claude
+  // Code sees (login-shell PATH; the process PATH in scripted E2E runs), otherwise http.
+  let curlProbe: Promise<boolean> | undefined;
+  const curlOnPath = (): Promise<boolean> => {
+    curlProbe ??= (async () => {
+      if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+      const pathList = scripted ? (process.env.PATH ?? '') : await locator.searchPath();
+      return onPath('curl', pathList, ':');
+    })();
+    return curlProbe;
+  };
+  const targetTransport = async (): Promise<HookTransport> => {
+    const setting = settings.get().hooks.transport;
+    return resolveHookTransport(setting, process.platform, setting === 'auto' ? await curlOnPath() : false);
+  };
+
   const installer = new HooksInstaller({
     configDir: () => primaryConfigDir(),
-    url: () => buildHookUrl(currentPort(), settings.get().hooks.token),
-    token: () => settings.get().hooks.token
+    port: currentPort,
+    token: () => settings.get().hooks.token,
+    transport: targetTransport
   });
+
+  /** Precise mode needs Claude Code >= 2.1.75; an unknown version (no CLI, scripted E2E SDK) is allowed. */
+  async function checkCliVersion(): Promise<void> {
+    const cli = await locateCli(false);
+    const tooOld = hooksVersionError(cli.found && !scripted ? cli.version : undefined);
+    if (tooOld) throw new Error(tooOld);
+  }
 
   let serverChain: Promise<unknown> = Promise.resolve();
   const serverOp = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -155,7 +196,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   }
 
   async function hooksStatus(): Promise<HooksStatus> {
-    const st = await installer.status();
+    const [st, target] = await Promise.all([installer.status(), targetTransport()]);
     const port = currentPort();
     let error = st.error ?? serverError;
     if (!error && st.ports.length > 0 && server.running && !st.ports.includes(port)) {
@@ -168,7 +209,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       serverRunning: server.running,
       port,
       ...(server.lastEventAt !== undefined ? { lastEventAt: server.lastEventAt } : {}),
-      ...(error ? { error } : {})
+      ...(error ? { error } : {}),
+      ...(st.transport && (st.installed || st.partial) ? { transport: st.transport } : {}),
+      targetTransport: target
     };
   }
 
@@ -215,6 +258,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   /* ------------------------------ env info ------------------------------ */
 
   async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
+    if (refresh) curlProbe = undefined;
     const [cli, sdk, hooks] = await Promise.all([
       locateCli(refresh),
       probeAgentSdk(),
@@ -255,6 +299,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       locator.invalidate();
       void notifyEnvChanged();
     }
+    if (next.hooks.transport !== prev.hooks.transport) void notifyEnvChanged();
     if (next.hooks.enabled !== prev.hooks.enabled || next.hooks.token !== prev.hooks.token) {
       void syncServer();
     } else if (next.hooks.port !== prev.hooks.port && server.running && server.port !== next.hooks.port) {
@@ -288,8 +333,12 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     handle('dispatch:interrupt', (_e, agentId) => runner.interrupt(agentId)),
     handle('dispatch:stop', (_e, agentId) => runner.stop(agentId)),
     handle('dispatch:approve', (_e, agentId, requestId, decision) => runner.respond(agentId, requestId, decision)),
-    handle('hooks:preview', () => installer.preview()),
+    handle('hooks:preview', async () => {
+      await checkCliVersion();
+      return installer.preview();
+    }),
     handle('hooks:install', async () => {
+      await checkCliVersion();
       await serverOp(async () => {
         await startServer();
         if (!server.running) throw new Error(`HOOK_SERVER_FAILED: ${serverError ?? 'the hook server could not start'}`);

@@ -2,34 +2,47 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { HookTransport } from '../../../src/shared/types';
 import {
   HooksInstaller,
+  type HookTarget,
   OFFICE_HOOK_EVENTS,
   allowedUrlPattern,
   applyInstall,
   applyUninstall,
+  buildHookCommand,
   buildHookUrl,
+  detectJsonStyle,
+  hooksVersionError,
   inspectHooks,
-  isOurHookUrl
+  isOurHookUrl,
+  ourCommandPort,
+  resolveHookTransport,
+  stringifySettings
 } from '../../../src/main/linkage/hooks/installer';
 
 const TOKEN = 'tok_ABCdef123-xyz';
 
 let dir: string;
 let port: number;
+let transport: HookTransport;
 let installer: HooksInstaller;
+const http = (p: number = port): HookTarget => ({ transport: 'http', port: p, token: TOKEN });
+const cmd = (p: number = port): HookTarget => ({ transport: 'command', port: p, token: TOKEN });
 const settingsFile = (): string => join(dir, 'settings.json');
-const read = (): Record<string, any> => JSON.parse(readFileSync(settingsFile(), 'utf8')) as Record<string, any>;
+const read = (): Record<string, any> => JSON.parse(readFileSync(settingsFile(), 'utf8').replace(/^\uFEFF/, '')) as Record<string, any>;
 const backups = (): string[] => readdirSync(dir).filter((n) => n.startsWith('settings.json.agent-office.bak.'));
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ao-installer-'));
   port = 47821;
+  transport = 'http';
   let tick = 0;
   installer = new HooksInstaller({
     configDir: () => dir,
-    url: () => buildHookUrl(port, TOKEN),
+    port: () => port,
     token: () => TOKEN,
+    transport: () => transport,
     now: () => new Date(Date.UTC(2026, 11, 15, 1, 2, 3, tick++)),
     log: () => {}
   });
@@ -63,7 +76,7 @@ describe('pure helpers', () => {
   });
 
   it('writes the matcher only for tool events', () => {
-    const out = applyInstall({}, buildHookUrl(port, TOKEN), TOKEN) as { hooks: Record<string, any[]> };
+    const out = applyInstall({}, http()) as { hooks: Record<string, any[]> };
     for (const ev of OFFICE_HOOK_EVENTS) {
       expect(out.hooks[ev]).toHaveLength(1);
       const group = out.hooks[ev]![0];
@@ -75,17 +88,18 @@ describe('pure helpers', () => {
 
   it('install is a pure function (input untouched) and uninstall reverts it exactly', () => {
     const input = structuredClone(USER_SETTINGS);
-    const installed = applyInstall(input, buildHookUrl(port, TOKEN), TOKEN);
+    const installed = applyInstall(input, http());
     expect(input).toEqual(USER_SETTINGS);
     expect(applyUninstall(installed, TOKEN)).toEqual(USER_SETTINGS);
   });
 
   it('inspect reports exact/present events and ports', () => {
-    const s = applyInstall({}, buildHookUrl(5000, TOKEN), TOKEN);
-    const info = inspectHooks(s, buildHookUrl(port, TOKEN), TOKEN);
+    const s = applyInstall({}, http(5000));
+    const info = inspectHooks(s, port, TOKEN);
     expect(info.exact).toEqual([]);
     expect(info.present).toHaveLength(OFFICE_HOOK_EVENTS.length);
     expect(info.ports).toEqual([5000]);
+    expect(info.transports).toEqual(['http']);
   });
 });
 
@@ -254,6 +268,7 @@ describe('HooksInstaller on a temp config dir', () => {
     writeFileSync(settingsFile(), '﻿{"a":1}');
     await installer.install();
     expect(read().a).toBe(1);
+    expect(readFileSync(settingsFile(), 'utf8').startsWith('\uFEFF')).toBe(true); // BOM kept
   });
 
   it('adds our pattern to an existing allowedHttpHookUrls list and removes it on uninstall', async () => {
@@ -279,7 +294,7 @@ describe('HooksInstaller on a temp config dir', () => {
   });
 
   it('only reports partial when some events are missing', async () => {
-    const s = applyInstall({}, buildHookUrl(port, TOKEN), TOKEN) as { hooks: Record<string, unknown> };
+    const s = applyInstall({}, http()) as { hooks: Record<string, unknown> };
     delete s.hooks.PreCompact;
     writeFileSync(settingsFile(), JSON.stringify(s));
     expect(await installer.status()).toMatchObject({ installed: false, partial: true });
@@ -307,5 +322,179 @@ describe('HooksInstaller on a temp config dir', () => {
     await installer.install();
     await installer.uninstall();
     expect(readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  });
+});
+
+/* ------------------------------- WP5b: command transport ------------------------------- */
+
+const COMMAND = (p: number): string =>
+  `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${TOKEN}' >/dev/null 2>&1 || true`;
+const ourHandlers = (s: Record<string, any>, ev: string): any[] =>
+  ((s.hooks?.[ev] ?? []) as any[]).flatMap((g) => g.hooks).filter((h: any) => isOurHookUrl(h.url, TOKEN) || ourCommandPort(h.command, TOKEN) !== null);
+
+describe('command transport (pure)', () => {
+  it('builds the exact async command entry for every event', () => {
+    expect(buildHookCommand(47821, TOKEN)).toBe(COMMAND(47821));
+    const out = applyInstall({}, cmd()) as { hooks: Record<string, any[]> };
+    for (const ev of OFFICE_HOOK_EVENTS) {
+      expect(out.hooks[ev]).toHaveLength(1);
+      const group = out.hooks[ev]![0];
+      expect(group.hooks).toEqual([{ type: 'command', command: COMMAND(47821), async: true, timeout: 5 }]);
+      if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(ev)) expect(group.matcher).toBe('*');
+      else expect('matcher' in group).toBe(false);
+    }
+  });
+
+  it('recognizes only the exact shape with our token, on any port', () => {
+    expect(ourCommandPort(COMMAND(1234), TOKEN)).toBe(1234);
+    expect(ourCommandPort(COMMAND(1234), 'another_token_123456')).toBeNull();
+    expect(ourCommandPort(COMMAND(1234).replace(' || true', ''), TOKEN)).toBeNull();
+    expect(ourCommandPort(COMMAND(1234).replace('-m 2', '-m 9'), TOKEN)).toBeNull();
+    expect(ourCommandPort(COMMAND(1234).replace(':1234/', ':12x4/'), TOKEN)).toBeNull();
+    expect(ourCommandPort(`curl -d @- http://127.0.0.1:1234/hooks/${TOKEN}`, TOKEN)).toBeNull();
+    expect(ourCommandPort(42, TOKEN)).toBeNull();
+  });
+
+  it('refuses unsafe tokens and ports before building anything (shell injection guard)', () => {
+    const bad: Array<[number, string]> = [
+      [47821, 'short_token'], // < 16
+      [47821, "x'; rm -rf ~; echo '1234567890"],
+      [47821, '$(touch /tmp/pwned)abcdefgh'],
+      [47821, 'a'.repeat(65)],
+      [80, TOKEN],
+      [70000, TOKEN],
+      [47821.5, TOKEN],
+      [Number.NaN, TOKEN]
+    ];
+    for (const [p, tok] of bad) {
+      expect(() => buildHookCommand(p, tok)).toThrow(/^HOOKS_TARGET_INVALID/);
+      expect(() => applyInstall({}, { transport: 'command', port: p, token: tok })).toThrow(/^HOOKS_TARGET_INVALID/);
+      expect(() => applyInstall({}, { transport: 'http', port: p, token: tok })).toThrow(/^HOOKS_TARGET_INVALID/);
+    }
+  });
+
+  it('install is pure, idempotent, and uninstall reverts it exactly', () => {
+    const input = structuredClone(USER_SETTINGS);
+    const installed = applyInstall(input, cmd());
+    expect(input).toEqual(USER_SETTINGS);
+    expect(applyInstall(installed, cmd())).toEqual(installed);
+    expect(applyUninstall(installed, TOKEN)).toEqual(USER_SETTINGS);
+    // the user's own command hooks are never taken for ours
+    expect(installed.hooks).toMatchObject({ PreToolUse: [USER_SETTINGS.hooks.PreToolUse[0], { matcher: '*' }] });
+  });
+
+  it('migrates http → command → http in place, leaving the user entries alone', () => {
+    const viaHttp = applyInstall({ ...structuredClone(USER_SETTINGS), allowedHttpHookUrls: ['https://x.example/*'] }, http());
+    expect((viaHttp.allowedHttpHookUrls as string[]).includes(allowedUrlPattern(TOKEN))).toBe(true);
+    const viaCmd = applyInstall(viaHttp, cmd(47830)) as Record<string, any>;
+    for (const ev of OFFICE_HOOK_EVENTS) {
+      expect(ourHandlers(viaCmd, ev)).toEqual([{ type: 'command', command: COMMAND(47830), async: true, timeout: 5 }]);
+    }
+    expect(JSON.stringify(viaCmd)).not.toContain('"type":"http"');
+    expect(viaCmd.allowedHttpHookUrls).toEqual(['https://x.example/*']);
+    expect(viaCmd.hooks.PreToolUse[0]).toEqual(USER_SETTINGS.hooks.PreToolUse[0]);
+    expect(viaCmd.hooks.Stop[0]).toEqual(USER_SETTINGS.hooks.Stop[0]);
+    // same position as the http entries had
+    expect(viaCmd.hooks.PreToolUse).toHaveLength(2);
+    expect(inspectHooks(viaCmd, 47830, TOKEN)).toMatchObject({ transports: ['command'], ports: [47830] });
+
+    const back = applyInstall(viaCmd, http()) as Record<string, any>;
+    expect(back).toEqual(viaHttp);
+    expect(applyUninstall(back, TOKEN)).toEqual({ ...USER_SETTINGS, allowedHttpHookUrls: ['https://x.example/*'] });
+  });
+
+  it('resolves auto: command on macOS/Linux with curl, otherwise http; explicit choices win', () => {
+    expect(resolveHookTransport('auto', 'linux', true)).toBe('command');
+    expect(resolveHookTransport('auto', 'darwin', true)).toBe('command');
+    expect(resolveHookTransport('auto', 'linux', false)).toBe('http');
+    expect(resolveHookTransport('auto', 'win32', true)).toBe('http');
+    expect(resolveHookTransport('auto', 'freebsd', true)).toBe('http');
+    expect(resolveHookTransport('http', 'linux', true)).toBe('http');
+    expect(resolveHookTransport('command', 'win32', false)).toBe('command');
+  });
+
+  it('gates on Claude Code >= 2.1.75; unknown versions pass', () => {
+    expect(hooksVersionError('2.1.74 (Claude Code)')).toBe('CLI_TOO_OLD:2.1.75');
+    expect(hooksVersionError('2.1.63')).toBe('CLI_TOO_OLD:2.1.75');
+    expect(hooksVersionError('v1.9.999')).toBe('CLI_TOO_OLD:2.1.75');
+    expect(hooksVersionError('2.0.100')).toBe('CLI_TOO_OLD:2.1.75');
+    expect(hooksVersionError('2.1.75')).toBeUndefined();
+    expect(hooksVersionError('2.1.347 (Claude Code)')).toBeUndefined();
+    expect(hooksVersionError('3.0.0')).toBeUndefined();
+    expect(hooksVersionError(undefined)).toBeUndefined();
+    expect(hooksVersionError('scripted E2E SDK (no Claude Code process)')).toBeUndefined();
+    expect(hooksVersionError('2.1')).toBeUndefined();
+  });
+});
+
+describe('HooksInstaller: command transport and file style', () => {
+  it('installs command hooks, reports the transport, migrates from http in one write', async () => {
+    const original = JSON.stringify(USER_SETTINGS, null, 2) + '\n';
+    writeFileSync(settingsFile(), original);
+    await installer.install();
+    expect(await installer.status()).toMatchObject({ installed: true, partial: false, transport: 'http', ports: [47821] });
+
+    transport = 'command';
+    const preview = await installer.preview();
+    expect(preview.transport).toBe('command');
+    expect(preview.after).toContain('"async": true');
+    expect(preview.after).not.toContain('"type": "http"');
+    const res = await installer.install();
+    expect(res.changed).toBe(true);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(preview.after);
+    expect(backups()).toHaveLength(2);
+    expect(await installer.status()).toMatchObject({ installed: true, transport: 'command', ports: [47821] });
+    expect((await installer.install()).changed).toBe(false); // idempotent
+
+    await installer.uninstall();
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(original);
+  });
+
+  it('reports mixed transports as partial', async () => {
+    const s = applyInstall({}, http()) as { hooks: Record<string, any[]> };
+    s.hooks.Stop = (applyInstall({}, cmd()) as { hooks: Record<string, any[]> }).hooks.Stop!;
+    writeFileSync(settingsFile(), JSON.stringify(s));
+    const st = await installer.status();
+    expect(st).toMatchObject({ installed: false, partial: true });
+    expect(st.transport).toBeUndefined();
+  });
+
+  it('never writes when the target is unsafe', async () => {
+    writeFileSync(settingsFile(), '{}');
+    port = 80;
+    await expect(installer.preview()).rejects.toThrow(/HOOKS_TARGET_INVALID/);
+    await expect(installer.install()).rejects.toThrow(/HOOKS_TARGET_INVALID/);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe('{}');
+    expect(backups()).toEqual([]);
+  });
+
+  it.each([
+    ['4 spaces', JSON.stringify(USER_SETTINGS, null, 4) + '\n', '\n    "hooks": {'],
+    ['tabs', JSON.stringify(USER_SETTINGS, null, '\t') + '\n', '\n\t"hooks": {'],
+    ['no final newline', JSON.stringify(USER_SETTINGS, null, 2), '\n  "hooks": {'],
+    ['CRLF', (JSON.stringify(USER_SETTINGS, null, 2) + '\n').replace(/\n/g, '\r\n'), '\r\n  "hooks": {'],
+    ['BOM', '﻿' + JSON.stringify(USER_SETTINGS, null, 2) + '\n', '\n  "hooks": {']
+  ])('keeps the file style (%s) and restores it byte for byte', async (_name, original, marker) => {
+    writeFileSync(settingsFile(), original);
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      await installer.install();
+      const text = readFileSync(settingsFile(), 'utf8');
+      expect(text).toContain(marker);
+      expect(text.endsWith('\n')).toBe(original.endsWith('\n'));
+      expect(text.startsWith('﻿')).toBe(original.startsWith('﻿'));
+      expect(text.includes('\r\n')).toBe(original.includes('\r\n'));
+      expect(text.replace(/\r\n/g, '').includes('\n')).toBe(!original.includes('\r\n'));
+    }
+    await installer.uninstall();
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(original);
+  });
+
+  it('detects the style of the first indented line; defaults for new or flat files', () => {
+    expect(detectJsonStyle('')).toEqual({ indent: '  ', eol: '\n', finalNewline: true, bom: false });
+    expect(detectJsonStyle('{"a":1}')).toMatchObject({ indent: '  ', finalNewline: false });
+    expect(detectJsonStyle('{\n   "a": {\n\t"b": 1}}\n')).toMatchObject({ indent: '   ', finalNewline: true });
+    expect(detectJsonStyle('{\n\t"a": 1\n}')).toMatchObject({ indent: '\t', finalNewline: false });
+    expect(stringifySettings({ a: [1] }, detectJsonStyle('{\r\n    "x": 0\r\n}'))).toBe('{\r\n    "a": [\r\n        1\r\n    ]\r\n}');
   });
 });

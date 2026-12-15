@@ -127,12 +127,26 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     expect((await send(port, { method: 'PUT', body: '{}' })).status).toBe(405);
   });
 
-  it('413s bodies over 1 MB', async () => {
+  it('drops authenticated bodies over 1 MB but still answers 200 {} (no hook error in Claude Code)', async () => {
+    const logs: string[] = [];
+    server = new HookServer({ sink: { emit: (e) => events.push(e), emitMany: (es) => events.push(...es) }, token: () => TOKEN, log: (l) => logs.push(l) });
     const port = await server.start(0);
     const big = JSON.stringify({ ...BASE, hook_event_name: 'UserPromptSubmit', prompt: 'x'.repeat(1024 * 1024 + 10) });
     const res = await send(port, { body: big });
-    expect(res.status).toBe(413);
+    expect(res.status).toBe(200);
+    expect(res.body).toBe('{}');
     await new Promise((r) => setTimeout(r, 20));
+    expect(events).toEqual([]);
+    expect(logs.filter((l) => l.includes('oversized'))).toHaveLength(1);
+    // a wrong token still gets 404 whatever the size
+    expect((await send(port, { body: big, path: '/hooks/wrong' })).status).toBe(404);
+  });
+
+  it('cuts the connection for bodies over the 8 MB hard limit', async () => {
+    const port = await server.start(0);
+    const res = await send(port, { body: '{}', headers: { 'content-length': String(9 * 1024 * 1024) } }).catch((e: Error) => e);
+    if (res instanceof Error) expect(res.message).toMatch(/socket|ECONNRESET|hang up/i);
+    else expect(res.status).toBe(413);
     expect(events).toEqual([]);
   });
 

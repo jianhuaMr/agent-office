@@ -1,27 +1,36 @@
 /**
- * Installs / removes Agent Office's HTTP hooks in `<primary config dir>/settings.json`
+ * Installs / removes Agent Office's hooks in `<primary config dir>/settings.json`
  * (primary = `$CLAUDE_CONFIG_DIR` or `~/.claude`).
  *
- * For each event in `OFFICE_HOOK_EVENTS` we add one matcher group
- *   { "matcher": "*", "hooks": [{ "type": "http", "url": "http://127.0.0.1:<port>/hooks/<token>", "timeout": 2 }] }
- * (`matcher` only for the tool events, where it filters by tool name).
+ * For each event in `OFFICE_HOOK_EVENTS` we add one matcher group holding one handler, shaped
+ * by the transport (`HookTransport`, shared/types.ts):
+ *   http    { "type": "http", "url": "http://127.0.0.1:<port>/hooks/<token>", "timeout": 2 }
+ *   command { "type": "command", "command": "<HOOK_COMMAND>", "async": true, "timeout": 5 }
+ * (`matcher: "*"` only for the tool events, where it filters by tool name). `buildHookCommand`
+ * is plain POSIX sh: curl reads the hook JSON from stdin, its output is discarded and the
+ * command always exits 0, so Claude Code never shows an error when the office is closed.
  *
  * Rules:
- * - our entries are recognized by an http(s) URL on 127.0.0.1/localhost (any port) whose
- *   path is `/hooks/<token>`; everything else is preserved, including key order
- * - written as 2-space JSON + trailing newline, atomically (temp file + rename), after a
- *   backup `settings.json.agent-office.bak.<timestamp>`; nothing is written when nothing
- *   changes (idempotent)
+ * - our entries are recognized by the current token (any port): http entries by an http(s)
+ *   URL on 127.0.0.1/localhost whose path is `/hooks/<token>`, command entries by the exact
+ *   command shape; everything else is preserved, including key order
+ * - installing with the other transport replaces our entries in the same (atomic) write
+ * - token (`^[A-Za-z0-9_-]{16,64}$`) and port (1024-65535) are validated before anything is
+ *   built (the command goes through a shell)
+ * - rewritten in the file's own style (indentation of the first indented line, EOL, final
+ *   newline or not, BOM; 2 spaces + newline for a new file), atomically (temp file + rename),
+ *   after a backup `settings.json.agent-office.bak.<timestamp>`; nothing is written when
+ *   nothing changes (idempotent)
  * - invalid JSON (or a non-object root / malformed `hooks`) → error, no write
- * - an existing `allowedHttpHookUrls` list gets our URL pattern on install (removed on
- *   uninstall); the list is never created or deleted by us
+ * - an existing `allowedHttpHookUrls` list gets our URL pattern on an http install (removed on
+ *   uninstall and on a command install); the list is never created or deleted by us
  * - the file is only touched by explicit install()/uninstall() calls
  * No Electron imports.
  */
 import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { HooksPreview } from '@shared/types';
+import type { HookTransport, HooksPreview } from '@shared/types';
 
 export const OFFICE_HOOK_EVENTS = [
   'SessionStart',
@@ -44,6 +53,11 @@ const TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToo
 
 /** Seconds Claude Code waits for our endpoint (we answer immediately). */
 export const HOOK_TIMEOUT_SECONDS = 2;
+/** Seconds Claude Code lets the async curl command run (curl itself gives up after 2 s). */
+export const COMMAND_HOOK_TIMEOUT_SECONDS = 5;
+/** Oldest Claude Code that gets precise mode (async command hooks run silently from 2.1.75). */
+export const MIN_HOOKS_CLI_VERSION = '2.1.75';
+export const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const BACKUP_PREFIX = '.agent-office.bak.';
 const MAX_BACKUPS = 10;
 
@@ -62,6 +76,72 @@ export class SettingsFileError extends Error {
 
 export function buildHookUrl(port: number, token: string): string {
   return `http://127.0.0.1:${port}/hooks/${token}`;
+}
+
+/** Where and how hook events are delivered. */
+export interface HookTarget {
+  transport: HookTransport;
+  port: number;
+  token: string;
+}
+
+/** Throws `HOOKS_TARGET_INVALID` unless token and port are safe to put into a URL / shell command. */
+export function validateHookTarget(port: number, token: string): void {
+  if (!TOKEN_RE.test(token)) throw new Error('HOOKS_TARGET_INVALID: the hook token must be 16-64 characters of A-Z a-z 0-9 _ -.');
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new Error(`HOOKS_TARGET_INVALID: the hook port must be an integer in 1024-65535 (got ${String(port)}).`);
+  }
+}
+
+// `--noproxy '*'`: an `http_proxy` in the user's environment must never receive the hook
+// payload (prompts, tool input) or the token; curl does not bypass proxies for 127.0.0.1.
+const CMD_HEAD = "curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:";
+const CMD_TAIL = "' >/dev/null 2>&1 || true";
+
+/** The POSIX sh command of a `command` hook (validates port and token). */
+export function buildHookCommand(port: number, token: string): string {
+  validateHookTarget(port, token);
+  return `${CMD_HEAD}${port}/hooks/${token}${CMD_TAIL}`;
+}
+
+/** Port of a command of ours (exact shape, any port, this token), or null. */
+export function ourCommandPort(command: unknown, token: string): number | null {
+  if (typeof command !== 'string' || !token) return null;
+  const tail = `/hooks/${token}${CMD_TAIL}`;
+  if (!command.startsWith(CMD_HEAD) || !command.endsWith(tail)) return null;
+  const port = command.slice(CMD_HEAD.length, command.length - tail.length);
+  return /^\d{1,5}$/.test(port) ? Number(port) : null;
+}
+
+/** The handler object we write for every event. */
+export function buildHookHandler(target: HookTarget): JsonObject {
+  validateHookTarget(target.port, target.token);
+  return target.transport === 'command'
+    ? { type: 'command', command: buildHookCommand(target.port, target.token), async: true, timeout: COMMAND_HOOK_TIMEOUT_SECONDS }
+    : { type: 'http', url: buildHookUrl(target.port, target.token), timeout: HOOK_TIMEOUT_SECONDS };
+}
+
+/** 'auto' → 'command' on macOS/Linux when curl is on PATH, otherwise 'http'. */
+export function resolveHookTransport(setting: 'auto' | HookTransport, platform: string, curlOnPath: boolean): HookTransport {
+  if (setting !== 'auto') return setting;
+  return (platform === 'darwin' || platform === 'linux') && curlOnPath ? 'command' : 'http';
+}
+
+/**
+ * Version gate: `CLI_TOO_OLD:2.1.75` when the first `x.y.z` of `cliVersion` is older than
+ * MIN_HOOKS_CLI_VERSION; an unknown version (no CLI found, scripted E2E SDK) passes.
+ */
+export function hooksVersionError(cliVersion: string | undefined): string | undefined {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(cliVersion ?? '');
+  if (!m) return undefined;
+  const have = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const need = MIN_HOOKS_CLI_VERSION.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const a = have[i] ?? 0;
+    const b = need[i] ?? 0;
+    if (a !== b) return a < b ? `CLI_TOO_OLD:${MIN_HOOKS_CLI_VERSION}` : undefined;
+  }
+  return undefined;
 }
 
 /** Pattern added to an existing `allowedHttpHookUrls` list (any port). */
@@ -89,13 +169,27 @@ function isOurAllowEntry(entry: unknown, token: string): boolean {
 }
 
 function isOurHook(h: unknown, token: string): boolean {
-  return isObj(h) && h.type === 'http' && isOurHookUrl(h.url, token);
+  return ourHookInfo(h, token) !== null;
 }
 
-function desiredGroup(event: string, url: string): JsonObject {
+/** Transport and port of a handler of ours, or null for anything else. */
+function ourHookInfo(h: unknown, token: string): { transport: HookTransport; port: number } | null {
+  if (!isObj(h)) return null;
+  if (h.type === 'http' && isOurHookUrl(h.url, token)) {
+    const u = new URL(h.url as string);
+    return { transport: 'http', port: Number(u.port || (u.protocol === 'https:' ? 443 : 80)) };
+  }
+  if (h.type === 'command') {
+    const port = ourCommandPort(h.command, token);
+    if (port !== null) return { transport: 'command', port };
+  }
+  return null;
+}
+
+function desiredGroup(event: string, handler: JsonObject): JsonObject {
   return {
     ...(TOOL_MATCHER_EVENTS.has(event) ? { matcher: '*' } : {}),
-    hooks: [{ type: 'http', url, timeout: HOOK_TIMEOUT_SECONDS }]
+    hooks: [clone(handler)]
   };
 }
 
@@ -122,8 +216,31 @@ export function parseSettingsText(text: string): JsonObject {
   return parsed;
 }
 
-export function stringifySettings(settings: JsonObject): string {
-  return JSON.stringify(settings, null, 2) + '\n';
+/** How a settings file is formatted (kept when we rewrite it). */
+export interface JsonStyle {
+  indent: string;
+  eol: '\n' | '\r\n';
+  finalNewline: boolean;
+  bom: boolean;
+}
+
+export const DEFAULT_JSON_STYLE: JsonStyle = { indent: '  ', eol: '\n', finalNewline: true, bom: false };
+
+/** Indentation of the first indented line (tab or N spaces), line ending, final newline, BOM. */
+export function detectJsonStyle(text: string): JsonStyle {
+  const bom = text.startsWith('\uFEFF');
+  const body = bom ? text.slice(1) : text;
+  if (!body.trim()) return { ...DEFAULT_JSON_STYLE, bom };
+  const ws = /\n([ \t]+)\S/.exec(body)?.[1];
+  const indent = !ws ? DEFAULT_JSON_STYLE.indent : ws.startsWith('\t') ? '\t' : ' '.repeat(Math.min(ws.length, 10));
+  return { indent, eol: body.includes('\r\n') ? '\r\n' : '\n', finalNewline: /\n$/.test(body), bom };
+}
+
+export function stringifySettings(settings: JsonObject, style: JsonStyle = DEFAULT_JSON_STYLE): string {
+  // JSON.stringify escapes newlines inside strings: every raw \n is structural whitespace
+  let out = JSON.stringify(settings, null, style.indent);
+  if (style.eol === '\r\n') out = out.replace(/\n/g, '\r\n');
+  return (style.bom ? '\uFEFF' : '') + out + (style.finalNewline ? style.eol : '');
 }
 
 function groupsOf(hooks: JsonObject, event: string): unknown[] {
@@ -133,14 +250,18 @@ function groupsOf(hooks: JsonObject, event: string): unknown[] {
   return v;
 }
 
-/** Returns a new settings object with our hooks installed for `url`. Pure. */
-export function applyInstall(settings: JsonObject, url: string, token: string): JsonObject {
+/**
+ * Returns a new settings object with our hooks installed for `target` (any entries of ours
+ * with another port or transport are replaced). Pure; throws HOOKS_TARGET_INVALID.
+ */
+export function applyInstall(settings: JsonObject, target: HookTarget): JsonObject {
+  const { token } = target;
+  const handler = buildHookHandler(target);
   const next = clone(settings);
   const hooks: JsonObject = isObj(next.hooks) ? next.hooks : {};
   for (const event of OFFICE_HOOK_EVENTS) {
     const groups = groupsOf(hooks, event);
-    const want = desiredGroup(event, url);
-    // Already exactly right (one group holding only our entry, right matcher/url/timeout)?
+    // Already one group holding only our entry, with the right matcher? Fix it in place.
     const ours = groups.filter((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isOurHook(h, token)));
     if (ours.length === 1) {
       const g = ours[0] as JsonObject;
@@ -148,9 +269,11 @@ export function applyInstall(settings: JsonObject, url: string, token: string): 
       const matcherOk = TOOL_MATCHER_EVENTS.has(event) ? g.matcher === '*' : g.matcher === undefined || g.matcher === '' || g.matcher === '*';
       if (hs.length === 1 && matcherOk) {
         const h = hs[0] as JsonObject;
-        if (h.url !== url || h.timeout !== HOOK_TIMEOUT_SECONDS) {
-          h.url = url; // port change: update in place, keep position
-          h.timeout = HOOK_TIMEOUT_SECONDS;
+        if (h.type === handler.type) {
+          // port change / repair: update in place, keep position (and any extra keys)
+          for (const [k, v] of Object.entries(handler)) if (h[k] !== v) h[k] = v;
+        } else {
+          hs[0] = clone(handler); // transport switch: our old entry is replaced by the new one
         }
         continue;
       }
@@ -165,14 +288,18 @@ export function applyInstall(settings: JsonObject, url: string, token: string): 
         kept.push(g);
       }
     }
-    kept.push(want);
+    kept.push(desiredGroup(event, handler));
     hooks[event] = kept;
   }
   next.hooks = hooks;
   if (Array.isArray(next.allowedHttpHookUrls)) {
     const list = next.allowedHttpHookUrls as unknown[];
-    if (!list.some((e) => e === allowedUrlPattern(token))) {
-      next.allowedHttpHookUrls = [...list.filter((e) => !isOurAllowEntry(e, token)), allowedUrlPattern(token)];
+    if (target.transport === 'http') {
+      if (!list.some((e) => e === allowedUrlPattern(token))) {
+        next.allowedHttpHookUrls = [...list.filter((e) => !isOurAllowEntry(e, token)), allowedUrlPattern(token)];
+      }
+    } else if (list.some((e) => isOurAllowEntry(e, token))) {
+      next.allowedHttpHookUrls = list.filter((e) => !isOurAllowEntry(e, token));
     }
   }
   return next;
@@ -215,16 +342,18 @@ export function applyUninstall(settings: JsonObject, token: string): JsonObject 
 }
 
 export interface HooksInspection {
-  /** events having one of our entries with exactly `url` */
+  /** events having one of our entries pointing at `port` (any transport) */
   exact: string[];
   /** events having one of our entries (any port) */
   present: string[];
   /** ports found in our entries */
   ports: number[];
+  /** transports found in our entries */
+  transports: HookTransport[];
 }
 
-export function inspectHooks(settings: JsonObject, url: string, token: string): HooksInspection {
-  const out: HooksInspection = { exact: [], present: [], ports: [] };
+export function inspectHooks(settings: JsonObject, port: number, token: string): HooksInspection {
+  const out: HooksInspection = { exact: [], present: [], ports: [], transports: [] };
   const hooks = isObj(settings.hooks) ? settings.hooks : {};
   for (const event of OFFICE_HOOK_EVENTS) {
     const groups = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
@@ -233,12 +362,12 @@ export function inspectHooks(settings: JsonObject, url: string, token: string): 
     for (const g of groups) {
       if (!isObj(g) || !Array.isArray(g.hooks)) continue;
       for (const h of g.hooks) {
-        if (!isOurHook(h, token)) continue;
+        const info = ourHookInfo(h, token);
+        if (!info) continue;
         present = true;
-        const hu = (h as JsonObject).url as string;
-        if (hu === url) exact = true;
-        const port = Number(new URL(hu).port || 80);
-        if (!out.ports.includes(port)) out.ports.push(port);
+        if (info.port === port) exact = true;
+        if (!out.ports.includes(info.port)) out.ports.push(info.port);
+        if (!out.transports.includes(info.transport)) out.transports.push(info.transport);
       }
     }
     if (present) out.present.push(event);
@@ -252,19 +381,24 @@ export function inspectHooks(settings: JsonObject, url: string, token: string): 
 export interface InstallerDeps {
   /** primary Claude config dir (absolute) */
   configDir: () => string;
-  /** URL hooks must POST to (current port) */
-  url: () => string;
+  /** port the hook server listens on (hooks must deliver to it) */
+  port: () => number;
   token: () => string;
+  /** transport an install writes ('auto' already resolved) */
+  transport: () => HookTransport | Promise<HookTransport>;
   now?: () => Date;
   log?: (line: string) => void;
 }
 
 export interface InstallerStatus {
+  /** every event has an entry of ours for the current port, all with the same transport */
   installed: boolean;
   partial: boolean;
   settingsPath: string;
   /** ports referenced by our installed entries */
   ports: number[];
+  /** transport of our entries when they all use the same one */
+  transport?: HookTransport;
   error?: string;
 }
 
@@ -294,15 +428,16 @@ export class HooksInstaller {
   /** Before/after text of an install (never writes). */
   async preview(): Promise<HooksPreview> {
     const { text, exists } = await this.read();
-    const token = this.requireToken();
-    const after = stringifySettings(applyInstall(parseSettingsText(text), this.deps.url(), token));
-    return { settingsPath: this.settingsPath, before: exists ? text : '', after, creates: !exists };
+    const target = await this.target();
+    const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
+    const after = stringifySettings(applyInstall(parseSettingsText(text), target), style);
+    return { settingsPath: this.settingsPath, before: exists ? text : '', after, creates: !exists, transport: target.transport };
   }
 
   install(): Promise<WriteOutcome> {
     return this.serialize(async () => {
-      const token = this.requireToken();
-      return this.rewrite((s) => applyInstall(s, this.deps.url(), token), true);
+      const target = await this.target();
+      return this.rewrite((s) => applyInstall(s, target), true);
     });
   }
 
@@ -320,9 +455,16 @@ export class HooksInstaller {
       if (!exists) return { installed: false, partial: false, settingsPath, ports: [] };
       const token = this.deps.token();
       if (!token) return { installed: false, partial: false, settingsPath, ports: [] };
-      const info = inspectHooks(parseSettingsText(text), this.deps.url(), token);
-      const installed = info.exact.length === OFFICE_HOOK_EVENTS.length;
-      return { installed, partial: !installed && info.present.length > 0, settingsPath, ports: info.ports };
+      const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
+      const transport = info.transports.length === 1 ? info.transports[0] : undefined;
+      const installed = info.exact.length === OFFICE_HOOK_EVENTS.length && transport !== undefined;
+      return {
+        installed,
+        partial: !installed && info.present.length > 0,
+        settingsPath,
+        ports: info.ports,
+        ...(transport ? { transport } : {})
+      };
     } catch (err) {
       return {
         installed: false,
@@ -338,6 +480,13 @@ export class HooksInstaller {
     const token = this.deps.token();
     if (!token) throw new Error('HOOKS_TOKEN_MISSING: the hook token is not configured yet.');
     return token;
+  }
+
+  private async target(): Promise<HookTarget> {
+    const token = this.requireToken();
+    const target: HookTarget = { transport: await this.deps.transport(), port: this.deps.port(), token };
+    validateHookTarget(target.port, target.token);
+    return target;
   }
 
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -360,9 +509,10 @@ export class HooksInstaller {
     const { text, exists } = await this.read();
     if (!exists && !createIfMissing) return { changed: false, settingsPath };
     const before = parseSettingsText(text); // throws → no write
-    const afterText = stringifySettings(transform(before));
+    const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
+    const afterText = stringifySettings(transform(before), style);
     if (exists && afterText === text) return { changed: false, settingsPath };
-    if (exists && afterText === stringifySettings(before) && text.trim() !== '') {
+    if (exists && afterText === stringifySettings(before, style) && text.trim() !== '') {
       // semantically unchanged (only formatting would differ): leave the user's file alone
       return { changed: false, settingsPath };
     }

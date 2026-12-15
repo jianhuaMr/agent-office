@@ -1,11 +1,14 @@
 /**
- * Local HTTP endpoint for Claude Code `type: "http"` hooks.
+ * Local HTTP endpoint for Claude Code hooks (`type: "http"` hooks, or the curl of our async
+ * `type: "command"` hooks).
  *
  *   POST http://127.0.0.1:<port>/hooks/<token>   (JSON hook input, <= 1 MB)  → 200 {}
  *
  * - binds 127.0.0.1 only; if the preferred port is busy, tries the next ports
  * - any other path (or a wrong token, compared in constant time) → 404
- * - wrong method → 405, non-JSON content type → 415, body > 1 MB → 413, bad JSON → 400
+ * - wrong method → 405, non-JSON content type → 415, bad JSON → 400
+ * - an authenticated body over 1 MB is dropped (one log line) but still answered 200 {}, so
+ *   Claude Code never reports a hook error for it; over 8 MB the connection is cut
  * - browser requests (an `Origin` header) → 403: Claude Code never sends one
  * - answers before processing so Claude Code is never blocked; events go to the sink
  *   on the next tick
@@ -175,8 +178,9 @@ export class HookServer {
       reply(res, 415, '{"error":"expected application/json"}');
       return;
     }
-    // Oversized bodies are drained (not stored) and answered with 413 once complete, so the
-    // client reliably reads the status; absurd sizes get the connection closed instead.
+    // Oversized bodies are drained (not stored), dropped and answered 200 {} once complete (an
+    // error status would surface as a hook error in Claude Code); absurd sizes get the
+    // connection closed instead.
     const hardLimit = this.maxBody * 8;
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > hardLimit) {
@@ -204,7 +208,8 @@ export class HookServer {
     req.on('end', () => {
       if (failed) return;
       if (size > this.maxBody) {
-        reply(res, 413, '{"error":"payload too large"}');
+        this.log(`dropped an oversized hook body (${size} bytes > ${this.maxBody})`);
+        reply(res, 200, '{}');
         return;
       }
       let body: unknown;

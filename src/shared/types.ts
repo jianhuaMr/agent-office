@@ -266,6 +266,8 @@ export interface HooksStatus {
   error?: string;
   /** how the installed office entries deliver events (absent when not installed) */
   transport?: HookTransport;
+  /** (WP5b) the transport an install would write now: settings.hooks.transport, 'auto' resolved */
+  targetTransport?: HookTransport;
 }
 
 /**
@@ -284,6 +286,8 @@ export interface HooksPreview {
   after: string;
   /** settings.json did not exist yet */
   creates: boolean;
+  /** (WP5b) transport of the entries `after` contains */
+  transport?: HookTransport;
 }
 
 export interface ConfigDirInfo {
