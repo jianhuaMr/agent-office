@@ -6,8 +6,21 @@
  * click-through as the pointer crosses it. Engine state is read through `debugState()`, which
  * the renderer exposes only in E2E runs (`?e2e=1`, src/renderer/src/ui/lib/e2e.ts).
  */
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, setWindowSize, shot, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import {
+  FIXTURES,
+  agentsOf,
+  collectPageErrors,
+  launchApp,
+  replay,
+  setWindowSize,
+  shot,
+  waitForLog,
+  waitForUi,
+  type LaunchedApp,
+  type OfficeWindow
+} from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -174,6 +187,17 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await setHidden(false);
   await expect.poll(async () => (await engineState(page))?.paused).toBe(false);
   await expect.poll(async () => (await engineState(page))!.frames).toBeGreaterThan(f0 + 5);
+
+  // a replayed transcript (lead + subagent intern) joins the demo agents in the scene
+  const LEAD = '22222222-2222-4222-8222-222222222222';
+  const SUB = `${LEAD}/a1b2c3d4e5f6a7b8c`;
+  const replayed = replay(app, join(FIXTURES, 'todo-and-subagent', `${LEAD}.jsonl`), ['--speed', '4', '--max-gap', '1.5']);
+  const onScreen = (id: string) => page.evaluate((x) => (globalThis as unknown as E2EWindow).__aoEngine?.agentScreenRect(x) !== null, id);
+  await expect.poll(() => onScreen(LEAD), { timeout: 20_000 }).toBe(true);
+  await expect.poll(() => onScreen(SUB), { timeout: 20_000 }).toBe(true);
+  await row(LEAD).click();
+  await expect.poll(async () => (await engineState(page))?.selected).toBe(LEAD);
+  await replayed;
 
   expect(pageErrors).toEqual([]);
 });
