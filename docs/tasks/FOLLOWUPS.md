@@ -38,3 +38,8 @@
 15. **版本门槛**：`cliVersion` 可解析（取第一个 `\d+\.\d+\.\d+`）且 < **2.1.75** → 拒绝安装，错误码 `CLI_TOO_OLD:2.1.75`，界面提示“精确模式需要 Claude Code ≥ 2.1.75，请先运行 `claude update`”；版本未知（没找到 CLI）→ 允许，但预览弹窗里给出警告。
 16. HookServer：**已通过 token 校验**的请求即使超大（>1 MB）也回 `200 {}`（丢弃事件、记一次日志），不要回 413——否则 Claude Code 会在对话里报钩子错误。硬上限照旧：>8 MB 直接断开。
 17. README「精确模式」小节写清楚：两种传输方式的差异；办公室没开时会怎样（command：静默；http：Claude Code 里会出现钩子报错，可在设置里一键卸载）；多用户/共享机器上不建议开启精确模式（端口可被本机其他用户占用）；手动卸载方法（删除 `settings.json` 里含 `/hooks/` 的我们的条目，或用自动备份 `settings.json.agent-office.bak.*` 还原）。
+
+## 来自架构师的安全复查（小加固，WP5b 处理）
+18. `shell:openPath`：只直接打开**目录**；若是文件则改用 `shell.showItemInFolder(p)`（避免渲染进程一旦被攻破就能“打开”可执行文件）。补单测。
+19. Windows Terminal 启动参数：`wt.exe` 会把 `;` 当作子命令分隔符 → `-d` 目录和命令参数里的 `;` 需转义为 `\;`。补单测（`terminalLaunchCandidates('win32', 'C:\\a;b', id)`）。
+20. 主进程给默认 session 加 `setPermissionRequestHandler((_wc, _perm, cb) => cb(false))` 与 `setPermissionCheckHandler(() => false)`（渲染进程只加载本地页面，不需要任何权限；Notification 由主进程发）。确认 UI 里的系统通知/剪贴板功能不受影响（剪贴板走 IPC）。
