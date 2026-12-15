@@ -860,6 +860,7 @@ function Composer({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): 
   return (
     <form
       className="ao-composer"
+      data-testid="composer"
       onSubmit={(e) => {
         e.preventDefault();
         void send();
@@ -888,6 +889,7 @@ function Composer({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): 
           className="ao-btn primary sm"
           disabled={sending || !text.trim()}
           title={t('composer.hint', { shortcut })}
+          data-testid="composer-send"
         >
           <Icon name="send" size={14} />
           {sending ? t('composer.sending') : t('composer.send')}

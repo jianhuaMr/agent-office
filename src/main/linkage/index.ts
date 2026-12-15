@@ -20,7 +20,7 @@ import type { ClaudeEnvInfo, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
-import { ClaudeLocator, sdkLaunchOptions } from './claudeLocator';
+import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, buildHookUrl } from './hooks/installer';
 import { HookServer } from './hooks/server';
 import { listRoles } from './roles';
@@ -87,7 +87,13 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     sdkBundledCli,
     electronExecPath: process.execPath
   });
-  void locator.locate(); // warm the cache (login-shell PATH probe + `claude --version`)
+  // Scripted E2E dispatch never starts Claude Code: skip the probes (login shell, `claude
+  // --version`) and report the scripted SDK as the CLI, so E2E runs are the same on every machine.
+  const scripted = E2E && process.env.AGENT_OFFICE_E2E_REAL_SDK !== '1';
+  const SCRIPTED_CLI: ClaudeCliInfo = { found: true, path: 'scripted E2E SDK (no Claude Code process)' };
+  const locateCli = (refresh?: boolean): Promise<ClaudeCliInfo> =>
+    scripted ? Promise.resolve(SCRIPTED_CLI) : refresh ? locator.refresh() : locator.locate();
+  if (!scripted) void locator.locate(); // warm the cache (login-shell PATH probe + `claude --version`)
 
   /* ------------------------------ hook server ------------------------------ */
 
@@ -168,7 +174,6 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   /* ------------------------------ dispatch runner ------------------------------ */
 
-  const scripted = E2E && process.env.AGENT_OFFICE_E2E_REAL_SDK !== '1';
   if (scripted) log('E2E mode: dispatch uses the scripted SDK (no Claude Code process is started)');
 
   const loadSdk = async (): Promise<SdkModule> => {
@@ -211,7 +216,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
     const [cli, sdk, hooks] = await Promise.all([
-      refresh ? locator.refresh() : locator.locate(),
+      locateCli(refresh),
       probeAgentSdk(),
       hooksStatus()
     ]);

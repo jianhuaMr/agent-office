@@ -107,6 +107,7 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
           className={`ao-btn${widgetEnabled ? ' is-toggled' : ''}`}
           aria-pressed={widgetEnabled}
           disabled={widgetBusy}
+          data-testid="toggle-widget"
           onClick={() => void toggleWidget()}
           title={widgetEnabled ? t('top.widgetOnHint') : t('top.widgetOffHint')}
         >

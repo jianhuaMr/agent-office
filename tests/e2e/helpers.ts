@@ -7,14 +7,24 @@
  *   ...
  *   await app.close();
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import type { OfficeAPI } from '../../src/shared/ipc';
+import type { AgentSnapshot, Settings } from '../../src/shared/types';
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, '../..');
 export const SCREENSHOT_DIR = join(PROJECT_ROOT, 'artifacts', 'screenshots');
+export const FIXTURES = join(PROJECT_ROOT, 'fixtures', 'transcripts');
+
+/**
+ * Settings written to `<userData>/settings.json` before a fresh launch (merged with
+ * `LaunchOptions.settings`): no onboarding overlay, no demo agents, Chinese UI.
+ */
+export const BASE_SETTINGS: Partial<Settings> = { onboardingDone: true, demoMode: 'off', locale: 'zh-CN' };
 
 export interface LaunchedApp {
   electronApp: ElectronApplication;
@@ -31,18 +41,28 @@ export interface LaunchedApp {
 
 export interface LaunchOptions {
   env?: Record<string, string>;
-  /** keep the temp dir after close (debugging) */
+  /** keep the temp dir after close (debugging, or to relaunch with `tmpDir`) */
   keepTmp?: boolean;
+  /** reuse the temp root of an earlier launch (same userData + config dir); nothing is seeded */
+  tmpDir?: string;
+  /** seed `<userData>/settings.json` with BASE_SETTINGS + these (fresh temp root only); null: no file */
+  settings?: Partial<Settings> | null;
+  /** extra command-line switches for Electron/Chromium */
+  args?: string[];
 }
 
 /** Access `window.office` inside `page.evaluate` callbacks (node-side typing). */
 export type OfficeWindow = { office: OfficeAPI };
 
 export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> {
-  const tmpDir = mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
+  const tmpDir = opts.tmpDir ?? mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
   const userDataDir = join(tmpDir, 'userData');
   const claudeConfigDir = join(tmpDir, 'claude');
   mkdirSync(join(claudeConfigDir, 'projects'), { recursive: true });
+  if (!opts.tmpDir && opts.settings !== null) {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(join(userDataDir, 'settings.json'), JSON.stringify({ ...BASE_SETTINGS, ...opts.settings }, null, 2));
+  }
 
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
@@ -59,7 +79,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
 
   const electronApp = await electron.launch({
     // the project root: Electron reads package.json "main" (out/main/index.js), name and version
-    args: [PROJECT_ROOT, '--no-sandbox'],
+    args: [PROJECT_ROOT, '--no-sandbox', ...(opts.args ?? [])],
     cwd: PROJECT_ROOT,
     env
   });
@@ -119,4 +139,140 @@ export async function waitForLog(app: LaunchedApp, pattern: RegExp, timeoutMs = 
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`log line ${pattern} not seen within ${timeoutMs}ms. Logs:\n${lines.join('\n')}`);
+}
+
+/* ----------------------------------- WP5 helpers ----------------------------------- */
+
+/** Current agents as the main process reports them (getInitialState). */
+export async function agentsOf(page: Page): Promise<AgentSnapshot[]> {
+  return page.evaluate(async () => (await (globalThis as unknown as OfficeWindow).office.getInitialState()).agents.full ?? []);
+}
+
+/** Wait until the React UI is mounted and has its initial state. */
+export async function waitForUi(page: Page): Promise<void> {
+  await page.locator('[data-testid="app"][data-ready="true"]').waitFor({ timeout: 20_000 });
+}
+
+/** Renderer console errors + uncaught page errors from now on. */
+export function collectPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+  return errors;
+}
+
+export interface AgentLogEntry {
+  at: number;
+  id: string;
+  status: string;
+  parentId?: string;
+  kind: string;
+  todos: number;
+  turns: number;
+  waitingCertain?: boolean;
+  lastText?: string;
+}
+
+/**
+ * Record every agent snapshot the renderer receives (initial state + `onAgents` pushes), so a
+ * test can assert transitions that are over by the time it polls (e.g. working → done).
+ */
+export async function recordAgents(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const w = globalThis as unknown as OfficeWindow & { __agentLog?: AgentLogEntry[] };
+    if (w.__agentLog) return;
+    const log: AgentLogEntry[] = (w.__agentLog = []);
+    const push = (list: AgentSnapshot[] | undefined): void => {
+      for (const a of list ?? []) {
+        log.push({
+          at: Date.now(),
+          id: a.id,
+          status: a.status,
+          kind: a.kind,
+          todos: a.todos?.length ?? 0,
+          turns: a.counters.turns,
+          ...(a.parentId ? { parentId: a.parentId } : {}),
+          ...(a.waiting ? { waitingCertain: !!a.waiting.certain } : {}),
+          ...(a.lastText ? { lastText: a.lastText } : {})
+        });
+      }
+    };
+    w.office.onAgents((u) => {
+      push(u.full);
+      push(u.upserts);
+    });
+    push((await w.office.getInitialState()).agents.full);
+  });
+}
+
+export async function agentLog(page: Page): Promise<AgentLogEntry[]> {
+  return page.evaluate(() => (globalThis as unknown as { __agentLog?: AgentLogEntry[] }).__agentLog ?? []);
+}
+
+/** Distinct consecutive statuses an agent went through (from `recordAgents`). */
+export function statusHistory(log: AgentLogEntry[], id: string): string[] {
+  const out: string[] = [];
+  for (const e of log) if (e.id === id && out[out.length - 1] !== e.status) out.push(e.status);
+  return out;
+}
+
+/**
+ * Replay a fixture transcript into the app's config dir with fresh timestamps
+ * (scripts/replay.mjs). Resolves when the whole transcript has been written.
+ */
+export function replay(app: LaunchedApp, src: string, extraArgs: string[] = []): Promise<void> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(
+      process.execPath,
+      [join(PROJECT_ROOT, 'scripts', 'replay.mjs'), '--src', src, '--config', app.claudeConfigDir, '--quiet', ...extraArgs],
+      { cwd: PROJECT_ROOT, stdio: ['ignore', 'ignore', 'pipe'] }
+    );
+    let stderr = '';
+    child.stderr?.on('data', (c: Buffer) => (stderr += c.toString()));
+    child.on('error', reject);
+    child.on('exit', (code) => (code === 0 ? resolvePromise() : reject(new Error(`replay exited with ${code}: ${stderr}`))));
+  });
+}
+
+/** POST a JSON body to the hook server (plain node:http: never goes through a proxy). */
+export function postJson(url: string, body: unknown): Promise<{ status: number; text: string }> {
+  const data = Buffer.from(JSON.stringify(body));
+  return new Promise((resolvePromise, reject) => {
+    const req = request(url, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length } }, (res) => {
+      let text = '';
+      res.on('data', (c: Buffer) => (text += c.toString()));
+      res.on('end', () => resolvePromise({ status: res.statusCode ?? 0, text }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+/** Screenshot into artifacts/screenshots/wp5/<name>. */
+export async function shot(page: Page, name: string): Promise<string> {
+  const dir = join(SCREENSHOT_DIR, 'wp5');
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const path = join(dir, name);
+  await page.screenshot({ path });
+  return path;
+}
+
+/** Resize the main window's content area (BrowserWindow.setContentSize) and wait for the page to follow. */
+export async function setWindowSize(app: LaunchedApp, page: Page, width: number, height: number): Promise<void> {
+  await app.electronApp.evaluate(
+    ({ BrowserWindow }, size) => {
+      const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'));
+      win?.setContentSize(size.width, size.height);
+    },
+    { width, height }
+  );
+  await page.waitForFunction(
+    (size) => {
+      const w = globalThis as unknown as { innerWidth: number; innerHeight: number };
+      return w.innerWidth === size.width && w.innerHeight === size.height;
+    },
+    { width, height }
+  );
 }
