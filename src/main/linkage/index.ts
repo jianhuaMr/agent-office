@@ -127,20 +127,26 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   });
   const currentPort = (): number => server.port ?? settings.get().hooks.port;
 
-  // 'auto' transport: the async curl command on macOS/Linux when curl is on the PATH Claude
-  // Code sees (login-shell PATH; the process PATH in scripted E2E runs), otherwise http.
-  let curlProbe: Promise<boolean> | undefined;
-  const curlOnPath = (): Promise<boolean> => {
-    curlProbe ??= (async () => {
+  // 'auto' transport: the async curl command when Claude Code can run it, otherwise http.
+  // macOS/Linux: curl on the PATH Claude Code sees (login-shell PATH; the process PATH in scripted
+  // E2E runs). Windows: Git Bash, found the way Claude Code finds it (Git for Windows ships curl).
+  let commandProbe: Promise<boolean> | undefined;
+  const commandRunnable = (): Promise<boolean> => {
+    commandProbe ??= (async () => {
+      if (process.platform === 'win32') {
+        const bash = await locator.findGitBash();
+        log(bash ? `precise mode: Git Bash at ${bash}` : 'precise mode: Git Bash not found, auto uses http');
+        return bash !== undefined;
+      }
       if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
       const pathList = scripted ? (process.env.PATH ?? '') : await locator.searchPath();
       return onPath('curl', pathList, ':');
     })();
-    return curlProbe;
+    return commandProbe;
   };
   const targetTransport = async (): Promise<HookTransport> => {
     const setting = settings.get().hooks.transport;
-    return resolveHookTransport(setting, process.platform, setting === 'auto' ? await curlOnPath() : false);
+    return resolveHookTransport(setting, process.platform, setting === 'auto' ? await commandRunnable() : false);
   };
 
   const installer = new HooksInstaller({
@@ -258,7 +264,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   /* ------------------------------ env info ------------------------------ */
 
   async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
-    if (refresh) curlProbe = undefined;
+    if (refresh) commandProbe = undefined;
     const [cli, sdk, hooks] = await Promise.all([
       locateCli(refresh),
       probeAgentSdk(),

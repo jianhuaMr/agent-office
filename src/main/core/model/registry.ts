@@ -234,6 +234,11 @@ interface AgentState {
   tools: Map<string, ToolCall>;
   open: Map<string, ToolCall>;
   knownToolIds: BoundedSet;
+  /**
+   * Recently ended tool ids, including ends of tools we never saw start: async command hooks can
+   * deliver PostToolUse before PreToolUse for a fast tool, and that late start must not reopen it.
+   */
+  endedToolIds: BoundedSet;
   usageIds: BoundedSet;
   lastPromptText?: string;
   lastPromptAt?: number;
@@ -615,6 +620,7 @@ export class AgentRegistry {
       tools: new Map(),
       open: new Map(),
       knownToolIds: new BoundedSet(5000),
+      endedToolIds: new BoundedSet(64),
       usageIds: new BoundedSet(5000),
       timeline: [],
       timelineSeq: 0,
@@ -754,6 +760,8 @@ export class AgentRegistry {
     const name = typeof e.name === 'string' && e.name ? e.name : 'unknown';
     if (!id || a.knownToolIds.has(id)) return; // idempotent across sources
     a.knownToolIds.add(id);
+    // already ended (async hooks: PostToolUse can overtake PreToolUse) → never open it
+    if (a.endedToolIds.has(id)) return;
     // a lagging source reporting a tool of an already closed turn: remember the id only
     if (this.isStale(a, e.at)) return;
     this.bumpActivity(a, e.at, 'tool.start');
@@ -812,8 +820,9 @@ export class AgentRegistry {
   }
 
   private onToolEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'tool.end' }>): void {
+    if (typeof e.toolUseId === 'string' && e.toolUseId) a.endedToolIds.add(e.toolUseId);
     const t = a.tools.get(e.toolUseId);
-    if (!t || t.endedAt !== undefined) return; // unknown / already ended
+    if (!t || t.endedAt !== undefined) return; // unknown (its start may still come) / already ended
     t.endedAt = e.at;
     t.isError = !!e.isError;
     a.open.delete(t.id);

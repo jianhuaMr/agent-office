@@ -335,7 +335,7 @@ export const zhCN = {
   'hooks.portChanged.body': 'settings.json 里的 Hooks 还指向旧端口，本地服务现在用的是 {port}，Claude Code 的事件到不了办公室。重新安装一次即可修复。',
   'hooks.reinstall': '重新安装…',
   'hooks.transport': '传输方式',
-  'hooks.transport.desc': '自动：macOS / Linux 上找得到 curl 时用“命令”，否则用 HTTP。',
+  'hooks.transport.desc': '自动：macOS / Linux 上找得到 curl、Windows 上找得到 Git Bash 时用“命令”，否则用 HTTP。',
   'hooks.transport.auto': '自动',
   'hooks.transport.command': '命令（curl）',
   'hooks.transport.http': 'HTTP',

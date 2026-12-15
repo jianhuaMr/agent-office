@@ -330,6 +330,32 @@ describe('AgentRegistry: idempotency across sources', () => {
     expect(feed.map((f) => f.kind)).toEqual(['arrived', 'prompt', 'prompt']);
   });
 
+  it('ignores a tool.start whose tool already ended (async hooks: PostToolUse before PreToolUse)', () => {
+    const { send, get, clock, reg } = setup();
+    send({ type: 'user.prompt', text: 'go' }, { source: 'hook' });
+    send({ type: 'tool.start', toolUseId: 'slow', name: 'Bash', input: { command: 'npm test' } }, { source: 'hook' });
+    clock.advance(200);
+    // a fast Read: its PostToolUse hook overtakes the PreToolUse hook
+    send({ type: 'tool.end', toolUseId: 'fast', isError: false }, { source: 'hook' });
+    send({ type: 'tool.start', toolUseId: 'fast', name: 'Read', input: { file_path: '/p/a.ts' } }, { source: 'hook' });
+    expect(get().currentTool?.id).toBe('slow');
+    expect(get().activity).toBe('running');
+    // the transcript reports the same tool later: still ignored
+    send({ type: 'tool.start', toolUseId: 'fast', name: 'Read', input: { file_path: '/p/a.ts' } });
+    send({ type: 'tool.end', toolUseId: 'fast', isError: false });
+    send({ type: 'tool.end', toolUseId: 'slow', isError: false }, { source: 'hook' });
+    expect(get().currentTool).toBeUndefined();
+    expect(get().activity).toBe('thinking'); // nothing left open
+    expect(reg.timeline('s1').filter((t) => t.tool?.id === 'fast')).toHaveLength(0);
+    expect(get().counters.toolCalls).toBe(1);
+    // a small per-agent memory: only the last 64 ended ids are kept
+    for (let i = 0; i <= 64; i++) send({ type: 'tool.end', toolUseId: `gone-${i}`, isError: false }, { source: 'hook' });
+    send({ type: 'tool.start', toolUseId: 'gone-64', name: 'Glob', input: {} }, { source: 'hook' });
+    expect(get().currentTool).toBeUndefined();
+    send({ type: 'tool.start', toolUseId: 'gone-0', name: 'Grep', input: {} }, { source: 'hook' });
+    expect(get().currentTool?.id).toBe('gone-0'); // forgotten (evicted), so it opens
+  });
+
   it('a second turn.end (hook Stop + transcript end_turn) produces one finished item', () => {
     const s = setup();
     s.reg.finishInitialLoad();

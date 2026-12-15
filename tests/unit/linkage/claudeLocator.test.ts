@@ -412,6 +412,67 @@ describe('ClaudeLocator (win32)', () => {
   });
 });
 
+describe('ClaudeLocator.findGitBash (win32, mirrors Claude Code)', () => {
+  const PF = 'C:\\Program Files';
+  const PF86 = 'C:\\Program Files (x86)';
+  const LOCAL = 'C:\\Users\\u\\AppData\\Local';
+  const env = (extra: Record<string, string> = {}) => ({
+    Path: 'C:\\Windows\\System32',
+    ProgramFiles: PF,
+    'ProgramFiles(x86)': PF86,
+    LOCALAPPDATA: LOCAL,
+    ...extra
+  });
+  const find = (files: Record<string, string>, e: Record<string, string> = env()) =>
+    new ClaudeLocator({ platform: 'win32', env: e, homeDir: 'C:\\Users\\u', fs: fakeFs(files), run: fakeRun(() => ({ code: 1 })) }).findGitBash();
+
+  it('1. CLAUDE_CODE_GIT_BASH_PATH wins when that file exists (env names are case-insensitive)', async () => {
+    const custom = 'D:\\tools\\git\\bin\\bash.exe';
+    const files = { [custom]: 'MZ', [`${PF}\\Git\\bin\\bash.exe`]: 'MZ' };
+    expect(await find(files, env({ CLAUDE_CODE_GIT_BASH_PATH: custom }))).toBe(custom);
+    expect(await find(files, env({ claude_code_git_bash_path: custom }))).toBe(custom);
+    // set but missing → falls through to the next steps
+    expect(await find(files, env({ CLAUDE_CODE_GIT_BASH_PATH: 'D:\\nope\\bash.exe' }))).toBe(`${PF}\\Git\\bin\\bash.exe`);
+  });
+
+  it('2. git.exe on PATH: Git\\cmd\\git.exe → Git\\bin\\bash.exe, Git\\bin\\git.exe → its sibling bash.exe', async () => {
+    const viaCmd = {
+      'E:\\PortableGit\\cmd\\git.exe': 'MZ',
+      'E:\\PortableGit\\bin\\bash.exe': 'MZ',
+      [`${PF}\\Git\\bin\\bash.exe`]: 'MZ'
+    };
+    expect(await find(viaCmd, env({ Path: 'C:\\Windows\\System32;E:\\PortableGit\\cmd' }))).toBe('E:\\PortableGit\\bin\\bash.exe');
+    const viaBin = { 'E:\\G\\bin\\git.exe': 'MZ', 'E:\\G\\bin\\bash.exe': 'MZ' };
+    expect(await find(viaBin, env({ Path: 'E:\\G\\bin' }))).toBe('E:\\G\\bin\\bash.exe');
+    // git.exe without a bash.exe where Claude Code looks → default locations
+    const noBash = { 'E:\\mingit\\cmd\\git.exe': 'MZ', [`${LOCAL}\\Programs\\Git\\bin\\bash.exe`]: 'MZ' };
+    expect(await find(noBash, env({ Path: 'E:\\mingit\\cmd' }))).toBe(`${LOCAL}\\Programs\\Git\\bin\\bash.exe`);
+  });
+
+  it('3. default locations in order: %ProgramFiles%, %ProgramFiles(x86)%, %LOCALAPPDATA%\\Programs', async () => {
+    const all = {
+      [`${PF}\\Git\\bin\\bash.exe`]: 'MZ',
+      [`${PF86}\\Git\\bin\\bash.exe`]: 'MZ',
+      [`${LOCAL}\\Programs\\Git\\bin\\bash.exe`]: 'MZ'
+    };
+    expect(await find(all)).toBe(`${PF}\\Git\\bin\\bash.exe`);
+    const { [`${PF}\\Git\\bin\\bash.exe`]: _pf, ...rest } = all;
+    expect(await find(rest)).toBe(`${PF86}\\Git\\bin\\bash.exe`);
+    expect(await find({ [`${LOCAL}\\Programs\\Git\\bin\\bash.exe`]: 'MZ' })).toBe(`${LOCAL}\\Programs\\Git\\bin\\bash.exe`);
+    // usr\\bin\\bash.exe alone is not where Claude Code looks
+    expect(await find({ [`${PF}\\Git\\usr\\bin\\bash.exe`]: 'MZ' })).toBeUndefined();
+  });
+
+  it('none found → undefined (auto then uses http); other platforms never look', async () => {
+    expect(await find({})).toBeUndefined();
+    expect(await find({}, { Path: '' })).toBeUndefined(); // no ProgramFiles / LOCALAPPDATA at all
+    const fs = fakeFs({ '/usr/bin/bash': '' });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/usr/bin', CLAUDE_CODE_GIT_BASH_PATH: '/usr/bin/bash' }, homeDir: HOME, fs, run: fakeRun(() => ({ code: 1 })) });
+    expect(await loc.findGitBash()).toBeUndefined();
+    expect(fs.probes).toEqual([]);
+  });
+});
+
 class FakeChild extends EventEmitter {
   stdin = new PassThrough();
   stdout = new PassThrough();

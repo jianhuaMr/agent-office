@@ -8,7 +8,8 @@
  *   command { "type": "command", "command": "<HOOK_COMMAND>", "async": true, "timeout": 5 }
  * (`matcher: "*"` only for the tool events, where it filters by tool name). `buildHookCommand`
  * is plain POSIX sh: curl reads the hook JSON from stdin, its output is discarded and the
- * command always exits 0, so Claude Code never shows an error when the office is closed.
+ * command always exits 0, so Claude Code never shows an error when the office is closed. On
+ * Windows Claude Code runs command hooks through Git Bash, so the same string works there.
  *
  * Rules:
  * - our entries are recognized by the current token (any port): http entries by an http(s)
@@ -121,10 +122,20 @@ export function buildHookHandler(target: HookTarget): JsonObject {
     : { type: 'http', url: buildHookUrl(target.port, target.token), timeout: HOOK_TIMEOUT_SECONDS };
 }
 
-/** 'auto' → 'command' on macOS/Linux when curl is on PATH, otherwise 'http'. */
-export function resolveHookTransport(setting: 'auto' | HookTransport, platform: string, curlOnPath: boolean): HookTransport {
+/**
+ * 'auto' → 'command' when Claude Code can run the command here, otherwise 'http'.
+ * `commandRunnable`: macOS/Linux — curl is on the PATH Claude Code sees; Windows — Git Bash was
+ * found the way Claude Code finds it (it runs command hooks through Git Bash, and Git for Windows
+ * ships curl; the command string is the same and the entry gets no `shell` key).
+ */
+export function resolveHookTransport(
+  setting: 'auto' | HookTransport,
+  platform: string,
+  commandRunnable: boolean
+): HookTransport {
   if (setting !== 'auto') return setting;
-  return (platform === 'darwin' || platform === 'linux') && curlOnPath ? 'command' : 'http';
+  const supported = platform === 'darwin' || platform === 'linux' || platform === 'win32';
+  return supported && commandRunnable ? 'command' : 'http';
 }
 
 /**

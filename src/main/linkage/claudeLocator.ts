@@ -275,6 +275,41 @@ export class ClaudeLocator {
     return [...new Set(exts)].map((e) => `claude${e}`);
   }
 
+  /**
+   * Git Bash, found the way Claude Code finds it on Windows (Claude Code runs command hooks through
+   * it, and Git for Windows ships curl). In order:
+   *   1. CLAUDE_CODE_GIT_BASH_PATH, if that file exists;
+   *   2. `git.exe` on PATH → `<git>\..\..\bin\bash.exe`: `…\Git\cmd\git.exe` gives
+   *      `…\Git\bin\bash.exe`, `…\Git\bin\git.exe` its sibling `bash.exe` (it must exist);
+   *   3. `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%\Programs` + `\Git\bin\bash.exe`.
+   * Undefined when none exists, and on every other platform. Never rejects.
+   */
+  async findGitBash(): Promise<string | undefined> {
+    if (this.platform !== 'win32') return undefined;
+    try {
+      const fromEnv = envGet(this.env, 'CLAUDE_CODE_GIT_BASH_PATH', this.platform)?.trim();
+      if (fromEnv && (await this.fs.isFile(fromEnv))) return fromEnv;
+      const git = await this.findOnPath(['git.exe']);
+      if (git) {
+        const bash = this.p.join(this.p.dirname(this.p.dirname(git)), 'bin', 'bash.exe');
+        if (await this.fs.isFile(bash)) return bash;
+      }
+      const roots = [
+        envGet(this.env, 'ProgramFiles', this.platform),
+        envGet(this.env, 'ProgramFiles(x86)', this.platform),
+        ((local) => (local ? this.p.join(local, 'Programs') : undefined))(envGet(this.env, 'LOCALAPPDATA', this.platform))
+      ];
+      for (const root of roots) {
+        if (!root) continue;
+        const bash = this.p.join(root, 'Git', 'bin', 'bash.exe');
+        if (await this.fs.isFile(bash)) return bash;
+      }
+    } catch {
+      /* unreadable: treat as not found */
+    }
+    return undefined;
+  }
+
   private async findOnPath(names: string[]): Promise<string | undefined> {
     const dirs = (await this.searchPath()).split(this.delimiter).filter(Boolean);
     for (const dir of dirs) {

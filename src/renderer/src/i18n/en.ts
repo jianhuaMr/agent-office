@@ -333,7 +333,7 @@ export const en: Record<MessageKey, string> = {
   'hooks.portChanged.body': 'The hooks in settings.json still point to the old port while the local server now uses {port}, so Claude Code events can’t reach the office. Reinstall once to fix it.',
   'hooks.reinstall': 'Reinstall…',
   'hooks.transport': 'Transport',
-  'hooks.transport.desc': 'Auto: “Command” on macOS / Linux when curl is available, otherwise HTTP.',
+  'hooks.transport.desc': 'Auto: “Command” when curl is available (macOS / Linux) or Git Bash is found (Windows), otherwise HTTP.',
   'hooks.transport.auto': 'Auto',
   'hooks.transport.command': 'Command (curl)',
   'hooks.transport.http': 'HTTP',

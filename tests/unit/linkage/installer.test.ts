@@ -403,11 +403,12 @@ describe('command transport (pure)', () => {
     expect(applyUninstall(back, TOKEN)).toEqual({ ...USER_SETTINGS, allowedHttpHookUrls: ['https://x.example/*'] });
   });
 
-  it('resolves auto: command on macOS/Linux with curl, otherwise http; explicit choices win', () => {
+  it('resolves auto: command where Claude Code can run it (curl / Git Bash), otherwise http; explicit choices win', () => {
     expect(resolveHookTransport('auto', 'linux', true)).toBe('command');
     expect(resolveHookTransport('auto', 'darwin', true)).toBe('command');
     expect(resolveHookTransport('auto', 'linux', false)).toBe('http');
-    expect(resolveHookTransport('auto', 'win32', true)).toBe('http');
+    expect(resolveHookTransport('auto', 'win32', true)).toBe('command'); // Git Bash found
+    expect(resolveHookTransport('auto', 'win32', false)).toBe('http');
     expect(resolveHookTransport('auto', 'freebsd', true)).toBe('http');
     expect(resolveHookTransport('http', 'linux', true)).toBe('http');
     expect(resolveHookTransport('command', 'win32', false)).toBe('command');
