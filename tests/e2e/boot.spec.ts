@@ -101,6 +101,17 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
   );
   expect(switches).toEqual([true, true]);
 
+  // web permissions are denied (local pages need none); copying still works through IPC;
+  // scripted E2E reports no CLI version (the precise-mode version gate treats it as unknown)
+  expect(env.cliVersion).toBeUndefined();
+  const perms = await page.evaluate(async () => {
+    const g = globalThis as unknown as { Notification: { permission: string; requestPermission(): Promise<string> } };
+    return { current: g.Notification.permission, requested: await g.Notification.requestPermission() };
+  });
+  expect(perms).toEqual({ current: 'denied', requested: 'denied' });
+  await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.copyText('agent-office clipboard check'));
+  expect(await app.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('agent-office clipboard check');
+
   // UI rendered
   await waitForUi(page);
   await expect(page.getByTestId('topbar')).toBeVisible();

@@ -4,7 +4,7 @@
  *
  * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag (send)
  */
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, session, shell as electronShell } from 'electron';
 import type { IpcEvents, ResumeResult } from '@shared/ipc';
@@ -13,6 +13,7 @@ import type { ShellDeps, ShellHandle } from '../contracts';
 import { combineDisposers, handle, onSend, sendTo } from '../ipc';
 import { resourcePath } from '../paths';
 import { t } from './i18n';
+import { openPathAction } from './openPath';
 import { FeedNotifier } from './notifications';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
 import { buildResumeCommand, isSafeSessionId, launchInTerminal, terminalLaunchCandidates } from './terminal';
@@ -233,7 +234,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     handle('shell:openPath', async (_e, path) => {
       const p = requireString(path, 'path', 4096);
       if (!existsSync(p)) throw new Error(`NOT_FOUND: ${p} does not exist`);
-      if (E2E_NO_EXTERNAL) return log(`E2E mode: would open ${p}`);
+      // directories are opened; files (possibly executables) are only shown in their folder
+      const action = openPathAction(p, (x) => statSync(x).isDirectory());
+      if (E2E_NO_EXTERNAL) return log(`E2E mode: would ${action} ${p}`);
+      if (action === 'reveal') return electronShell.showItemInFolder(p);
       const err = await electronShell.openPath(p);
       if (err) throw new Error(err);
     }),

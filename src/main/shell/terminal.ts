@@ -69,8 +69,10 @@ export function terminalLaunchCandidates(
   }
   if (platform === 'win32') {
     const dir = cwd.replace(/"/g, '');
+    // wt.exe splits its command line into sub-commands at every ';': escape them as '\;'
+    const wt = (s: string): string => s.replace(/;/g, '\\;');
     return [
-      { name: 'Windows Terminal', command: 'wt.exe', args: ['-d', dir, 'cmd', '/k', resume], cwd: dir },
+      { name: 'Windows Terminal', command: 'wt.exe', args: ['-d', wt(dir), 'cmd', '/k', wt(resume)], cwd: dir },
       {
         name: 'cmd',
         command: 'cmd.exe',

@@ -62,6 +62,10 @@ for (const sw of ['disable-component-update', 'disable-background-networking', '
 app.on('session-created', (ses) => {
   ses.setSpellCheckerEnabled(false);
   ses.setSpellCheckerLanguages([]);
+  // The renderers only load local pages and need no web permission: notifications are shown by
+  // the main process and the clipboard goes through IPC (shell:copyText).
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
 });
 
 if (process.platform === 'win32') app.setAppUserModelId('com.agentoffice.app');

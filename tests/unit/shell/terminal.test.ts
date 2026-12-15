@@ -71,6 +71,13 @@ describe('terminal launch candidates', () => {
     expect(cmd?.args).toEqual(['/d', '/s', '/c', `"start "" /D "C:\\work\\app" cmd /k "claude --resume ${SID}""`]);
   });
 
+  it("Windows Terminal: ';' (wt's sub-command separator) is escaped as '\\;'", () => {
+    const [wt, cmd] = terminalLaunchCandidates('win32', 'C:\\a;b', SID);
+    expect(wt?.args).toEqual(['-d', 'C:\\a\\;b', 'cmd', '/k', `claude --resume ${SID}`]);
+    expect(wt?.cwd).toBe('C:\\a;b');
+    expect(cmd?.args).toEqual(['/d', '/s', '/c', `"start "" /D "C:\\a;b" cmd /k "claude --resume ${SID}""`]);
+  });
+
   it('Linux honours a sane $TERMINAL, then common emulators, keeping the shell open', () => {
     const list = terminalLaunchCandidates('linux', '/srv/app', SID, { TERMINAL: 'alacritty' });
     expect(list.map((c) => c.command)).toEqual(['alacritty', 'x-terminal-emulator', 'gnome-terminal', 'konsole', 'xterm']);
