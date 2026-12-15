@@ -19,10 +19,20 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron as electron } from '@playwright/test';
 
+/** @typedef {import('@playwright/test').ElectronApplication} ElectronApplication */
+/** @typedef {import('@playwright/test').Page} Page */
+/** @typedef {{ pushes: number, snapshots: number, feed: number }} PerfCounters */
+/** @typedef {{ office: import('../src/shared/ipc').OfficeAPI, __perf: PerfCounters }} PerfWindow */
+/** @typedef {{ cpuAvgPct: number, memPeakMB: number }} ProcessRow */
+/** @typedef {{ metrics: Record<string, ProcessRow>, agentPushesPerSec?: number, snapshotsPerSec?: number, feedPerSec?: number }} Phase */
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: v } = parseArgs({ options: { seconds: { type: 'string', default: '15' }, json: { type: 'boolean', default: false } } });
 const SECONDS = Math.max(3, Number(v.seconds) || 15);
+/** @param {number} ms */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** `globalThis` inside page.evaluate callbacks @returns {PerfWindow} */
+const win = () => /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis));
 
 const tmp = mkdtempSync(join(tmpdir(), 'agent-office-perf-'));
 const userData = join(tmp, 'userData');
@@ -31,12 +41,18 @@ mkdirSync(join(configDir, 'projects'), { recursive: true });
 mkdirSync(userData, { recursive: true });
 writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, demoMode: 'on', locale: 'zh-CN' }));
 
-const env = { ...process.env, AGENT_OFFICE_E2E: '1', AGENT_OFFICE_USER_DATA: userData, CLAUDE_CONFIG_DIR: configDir };
+/** @type {Record<string, string>} */
+const env = {};
+for (const [k, val] of Object.entries(process.env)) if (val !== undefined) env[k] = val;
+// never pick up a dev server or node-mode leftovers (same as tests/e2e/helpers.ts)
 delete env.ELECTRON_RENDERER_URL;
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.NODE_OPTIONS;
+Object.assign(env, { AGENT_OFFICE_E2E: '1', AGENT_OFFICE_USER_DATA: userData, CLAUDE_CONFIG_DIR: configDir });
 
+/** @type {import('node:child_process').ChildProcess[]} */
 const replays = [];
+/** @param {string} src */
 function replay(src) {
   const child = spawn(process.execPath, [join(ROOT, 'scripts', 'replay.mjs'), '--src', src, '--config', configDir, '--quiet', '--max-gap', '3'], {
     cwd: ROOT,
@@ -45,9 +61,14 @@ function replay(src) {
   replays.push(child);
 }
 
-/** Average CPU % and peak memory per process type over `seconds` one-second samples. */
+/**
+ * Average CPU % and peak memory per process type over `seconds` one-second samples.
+ * @param {ElectronApplication} app @param {number} seconds @param {number | undefined} rendererPid
+ * @returns {Promise<Record<string, ProcessRow>>}
+ */
 async function sample(app, seconds, rendererPid) {
   await app.evaluate(({ app: a }) => a.getAppMetrics()); // reset the CPU counters
+  /** @type {Map<string, { cpu: number, n: number, memMB: number }>} */
   const rows = new Map();
   for (let i = 0; i < seconds; i++) {
     await sleep(1000);
@@ -66,9 +87,10 @@ async function sample(app, seconds, rendererPid) {
   return Object.fromEntries([...rows].map(([k, r]) => [k, { cpuAvgPct: +(r.cpu / seconds).toFixed(1), memPeakMB: r.memMB }]));
 }
 
+/** @param {Page} page @returns {Promise<PerfCounters>} */
 async function counters(page) {
   return page.evaluate(() => {
-    const c = globalThis.__perf;
+    const c = /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis)).__perf;
     const out = { pushes: c.pushes, snapshots: c.snapshots, feed: c.feed };
     c.pushes = c.snapshots = c.feed = 0;
     return out;
@@ -76,6 +98,7 @@ async function counters(page) {
 }
 
 const app = await electron.launch({ args: [ROOT, '--no-sandbox'], cwd: ROOT, env });
+/** @type {{ agentsInOffice?: number, visible?: Phase, hidden?: Phase }} */
 const result = {};
 try {
   const page = await app.firstWindow();
@@ -86,19 +109,23 @@ try {
   const deadline = Date.now() + 25_000;
   let agents = 0;
   while (Date.now() < deadline) {
-    agents = await page.evaluate(async () => ((await globalThis.office.getInitialState()).agents.full ?? []).filter((a) => a.status !== 'offline').length);
+    agents = await page.evaluate(async () => {
+      const office = /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis)).office;
+      return ((await office.getInitialState()).agents.full ?? []).filter((a) => a.status !== 'offline').length;
+    });
     if (agents >= 8) break;
     await sleep(500);
   }
   result.agentsInOffice = agents;
 
   await page.evaluate(() => {
-    const c = (globalThis.__perf = { pushes: 0, snapshots: 0, feed: 0 });
-    globalThis.office.onAgents((u) => {
+    const w = /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis));
+    const c = (w.__perf = { pushes: 0, snapshots: 0, feed: 0 });
+    w.office.onAgents((u) => {
       c.pushes += 1;
       c.snapshots += (u.full?.length ?? 0) + (u.upserts?.length ?? 0);
     });
-    globalThis.office.onFeed(() => (c.feed += 1));
+    w.office.onFeed(() => (c.feed += 1));
   });
   const rendererPid = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId());
 
@@ -127,8 +154,9 @@ if (v.json) {
   console.log(JSON.stringify(result, null, 2));
 } else {
   console.log(`agents in the office: ${result.agentsInOffice}, ${SECONDS} s per phase`);
-  for (const phase of ['visible', 'hidden']) {
+  for (const phase of /** @type {const} */ (['visible', 'hidden'])) {
     const p = result[phase];
+    if (!p) continue;
     console.log(`\n${phase}: agent updates ${p.agentPushesPerSec}/s (${p.snapshotsPerSec} snapshots/s), feed ${p.feedPerSec}/s`);
     for (const [k, m] of Object.entries(p.metrics)) console.log(`  ${k.padEnd(34)} CPU ${String(m.cpuAvgPct).padStart(5)} %   mem ${m.memPeakMB} MB`);
   }

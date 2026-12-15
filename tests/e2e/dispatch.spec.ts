@@ -67,7 +67,9 @@ test('dispatch from the UI: approval card, approve, done, follow-up turn', async
     .poll(async () => (await agentsOf(page)).find((a) => a.id === id)?.waiting)
     .toMatchObject({ reason: 'permission', certain: true });
   // narrow layout: the detail is an overlay drawer; let its slide-in finish before the screenshot
-  await page.locator('.ao-panel.is-drawer').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  await page
+    .locator('.ao-panel.is-drawer')
+    .evaluate((el) => Promise.all((el as unknown as { getAnimations(): Array<{ finished: Promise<unknown> }> }).getAnimations().map((a) => a.finished)));
   await shot(page, 'e2e-dispatch-approval.png');
 
   // approve → the turn finishes

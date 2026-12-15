@@ -23,5 +23,5 @@
       "@shared/*": ["./src/shared/*"]
     }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*", "tests/unit/renderer/**/*"]
+  "include": ["src/renderer/**/*", "src/shared/**/*", "tests/unit/renderer/**/*", "package.json"]
 }

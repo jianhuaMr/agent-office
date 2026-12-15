@@ -1,8 +1,10 @@
 /** Platform-dependent strings: shortcut labels, install commands, resume commands. */
 import type { AgentSnapshot } from '@shared/types';
+import { homepage } from '../../../../../package.json';
 
 export const CLAUDE_DOCS_URL = 'https://docs.claude.com/en/docs/claude-code/setup';
-export const HOMEPAGE_URL = 'https://github.com/agent-office/agent-office';
+/** package.json `homepage` (the release workflow sets it to the GitHub repository it builds from) */
+export const HOMEPAGE_URL: string = homepage;
 
 export function isMac(platform: string): boolean {
   return platform === 'darwin';
