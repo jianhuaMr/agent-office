@@ -172,6 +172,17 @@ export type FeedKind =
   | 'tool'
   | 'prompt';
 
+/**
+ * Standard `params` per FeedKind (all optional unless noted; strings unless noted):
+ *   arrived  : project
+ *   left     : project
+ *   finished : durationSec (number), title
+ *   waiting  : reason (WaitingReason), message, tool
+ *   error    : message
+ *   subagent : child (child display name), description
+ *   tool     : tool (raw tool name), summary, activity (AgentActivity)
+ *   prompt   : text (<= 120 chars)
+ */
 export interface FeedItem {
   id: string;
   at: number;

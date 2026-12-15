@@ -62,3 +62,19 @@ export interface OfficeEngine {
 }
 
 export type CreateOfficeEngine = (opts: EngineOptions) => OfficeEngine;
+
+/**
+ * Render an agent's pixel avatar (head + shoulders, facing the viewer) as a PNG data URL,
+ * for use in UI lists/panels. Same deterministic appearance as in the office.
+ * `scale` = integer upscale of the native pixel art (default 3).
+ */
+export type RenderAvatar = (
+  seed: number,
+  opts?: { kind?: import('../../../shared/types').AgentKind; scale?: number; colorHint?: number }
+) => string;
+
+/*
+ * `./index.ts` must export:
+ *   export const createOfficeEngine: CreateOfficeEngine
+ *   export const renderAvatarDataUrl: RenderAvatar
+ */

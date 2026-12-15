@@ -157,7 +157,7 @@ src/
 
 ### 5.3 Transcript 解析要点（已用 Claude Code 2.1.347 真实文件核对）
 
-- 位置：`<configDir>/projects/<编码后的cwd>/<sessionId>.jsonl`；子代理：`<configDir>/projects/<dir>/<sessionId>/subagents/agent-<agentId>.jsonl`。configDir 默认 `~/.claude`，并支持 `$CLAUDE_CONFIG_DIR` 与设置里追加多个。
+- 位置：`<configDir>/projects/<编码后的cwd>/<sessionId>.jsonl`；子代理：`<configDir>/projects/<dir>/<sessionId>/subagents/agent-<agentId>.jsonl`，旁边有 **`agent-<agentId>.meta.json`**（实测字段：`agentType`、`description`、`toolUseId`＝父会话里 `Agent` 工具调用的 tool_use id、`model`）→ 子代理命名与父子关联**以 meta.json 为准**，读不到再退化为按时间配对。子代理 jsonl 每行带 `isSidechain: true`、`agentId`、`sessionId`（=父会话）。configDir 默认 `~/.claude`，并支持 `$CLAUDE_CONFIG_DIR` 与设置里追加多个。
 - 每行一个 JSON；`type` 常见：`user`、`assistant`、`attachment`、`ai-title`（`aiTitle`）、`custom-title`、`summary`、`last-prompt`、`system`、`queue-operation`、`tools-used` 等——**未知类型一律忽略，绝不抛错**。
 - `assistant`：**每个 content block 单独一行**，同一 `message.id` 的多行共享同一个 `usage` → token 统计必须按 `message.id` 去重。block 类型：`thinking`、`text`、`tool_use`（`id/name/input`）。`message.stop_reason`：`tool_use` / `end_turn` / `max_tokens` / null。
 - `user`：`message.content` 为字符串（用户 prompt）或数组（`tool_result` 块带 `tool_use_id`、`is_error`；或 `text` 块）。需过滤：`isMeta: true`、`<command-name>` / `<local-command-stdout>` / `<system-reminder>` 开头的文本、`isCompactSummary`；`[Request interrupted by user` 视为本轮中断。
