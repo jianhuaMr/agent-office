@@ -95,15 +95,19 @@ export function toolBadgeCanvas(tool: Exclude<ToolIcon, null>): HTMLCanvasElemen
 const Z_BIG: Map2 = [0, ['xxxx', '..x.', '.x..', 'xxxx']];
 const Z_SMALL: Map2 = [0, ['xxx', '.x.', 'xxx']];
 let zs: [HTMLCanvasElement, HTMLCanvasElement] | null = null;
+
+/** glyph with a 1px ink outline (canvas is 2px larger than the map) */
+function outlined(map: Map2, w: number, fill: string): HTMLCanvasElement {
+  const h = map[1].length;
+  const b = new PixBuf(w + 2, h + 2);
+  const ink = packKeys({ x: PAL.ink });
+  for (const [dx, dy] of [[0, 1], [2, 1], [1, 0], [1, 2], [0, 0], [2, 2], [0, 2], [2, 0]] as const) b.stamp(map, ink, dx, dy, false, w + 2);
+  b.stamp(map, packKeys({ x: fill }), 1, 1, false, w + 2);
+  return b.toCanvas();
+}
+
 export function zCanvases(): [HTMLCanvasElement, HTMLCanvasElement] {
-  if (!zs) {
-    const k = packKeys({ x: PAL.sky1 });
-    const a = new PixBuf(4, 4);
-    a.stamp(Z_BIG, k, 0, 0, false, 4);
-    const b = new PixBuf(3, 3);
-    b.stamp(Z_SMALL, k, 0, 0, false, 3);
-    zs = [a.toCanvas(), b.toCanvas()];
-  }
+  if (!zs) zs = [outlined(Z_BIG, 4, PAL.sky1), outlined(Z_SMALL, 3, PAL.sky1)];
   return zs;
 }
 

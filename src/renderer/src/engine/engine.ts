@@ -753,7 +753,8 @@ export class Engine implements OfficeEngine {
 
   private drawOverlay(ctx: CanvasRenderingContext2D, offX: number, offY: number): void {
     const K = this.K;
-    const d = this.dpr;
+    /** text scale: CSS px × dpr, growing a little when zoomed in */
+    const d = this.dpr * (this.scene === 'office' ? Math.min(1.5, Math.max(1, this.zoom * 0.375)) : 1);
     this.ox0 = this.renderer.layout.ox * K + offX;
     this.oy0 = this.renderer.layout.oy * K + offY;
     const f = this.frame;
@@ -820,7 +821,7 @@ export class Engine implements OfficeEngine {
         this.chipN = this.sim.hiddenCount;
         this.chipText = `+${this.chipN}`;
       }
-      drawChip(ctx, this.chipText, right, bottom, d, this.chip);
+      drawChip(ctx, this.chipText, right, bottom, this.dpr, this.chip);
       this.chipVisible = true;
     }
     if (this.lastPointer && !this.down) {

@@ -398,9 +398,9 @@ function lightBlob(color: string, r: number): HTMLCanvasElement {
       const dx = (x + 0.5 - r) / r;
       const dy = (y + 0.5 - r) / r;
       const q = Math.sqrt(dx * dx + dy * dy);
-      const dither = (x + y) % 2 === 0 ? 0.03 : -0.03;
+      const dither = (x + y) % 2 === 0 ? 0.025 : -0.025;
       const k = q + dither;
-      const a = k < 0.35 ? 1 : k < 0.6 ? 0.68 : k < 0.82 ? 0.4 : k < 1 ? 0.16 : 0;
+      const a = k < 0.3 ? 1 : k < 0.5 ? 0.8 : k < 0.68 ? 0.58 : k < 0.84 ? 0.36 : k < 1 ? 0.14 : 0;
       const i = (y * d + x) * 4;
       img.data[i] = R;
       img.data[i + 1] = G;
@@ -591,12 +591,12 @@ export class SceneRenderer {
     if (b.headIcon === 'zz') {
       if (a.atSpot) {
         const [big, small] = zCanvases();
-        if (f.reduced) g.drawImage(big, cx + 4, top - 6);
+        if (f.reduced) g.drawImage(big, cx + 3, top - 8);
         else {
           for (let k = 0; k < 2; k++) {
             const ph = ((t + k * 1000) % 2000) / 2000;
             g.globalAlpha = 1 - ph * 0.85;
-            g.drawImage(k ? small : big, cx + 3 + Math.round(ph * 5), top - 2 - Math.round(ph * 10));
+            g.drawImage(k ? small : big, cx + 2 + Math.round(ph * 5), top - 4 - Math.round(ph * 10));
           }
           g.globalAlpha = 1;
         }
@@ -631,7 +631,18 @@ export class SceneRenderer {
     const { W, H, ox, oy } = this.layout;
     pool.clear();
     if (L.lamps > 0.01) {
-      for (const [x, y, r] of this.built.ceiling) pool.add(x, y, r, '#ffd9a0', 0.75 * L.lamps);
+      for (const c of this.built.ceiling) {
+        let on = c.spots === null;
+        if (!on && c.spots) {
+          for (let k = 0; k < c.spots.length; k++) {
+            if (f.occ.has(c.spots[k]!)) {
+              on = true;
+              break;
+            }
+          }
+        }
+        if (on) pool.add(c.x, c.y, c.r, '#ffd9a0', c.a * L.lamps);
+      }
     }
     const D = this.built.drawables;
     for (let i = 0; i < D.length; i++) D[i]!.lights?.(pool, f);
@@ -654,7 +665,7 @@ export class SceneRenderer {
     g.drawImage(this.light, 0, 0);
     // additive bloom for small, coloured sources (screens, lamps, LEDs)
     g.globalCompositeOperation = 'lighter';
-    const k = 0.3 * L.darkness;
+    const k = 0.22 * L.darkness;
     for (let i = 0; i < pool.n; i++) {
       if (pool.r[i]! > 40) continue;
       const r = Math.max(2, Math.round(pool.r[i]! * 0.6));

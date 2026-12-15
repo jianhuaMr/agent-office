@@ -13,7 +13,7 @@ function buildWidget(): WorldDef {
   const furniture: FurnitureDef[] = [];
   const deskCols = [3, 6, 9];
   let i = 0;
-  for (const row of [1, 3]) {
+  for (const row of [1, 4]) {
     for (const tx of deskCols) {
       const x = tx * TILE + 16;
       const y = row * TILE - 2;
@@ -26,7 +26,7 @@ function buildWidget(): WorldDef {
   furniture.push(
     { kind: 'miniDoor', tx: 11, ty: 0, w: 1, h: 1, block: false },
     { kind: 'plantSmall', tx: 0, ty: 0, w: 1, h: 1 },
-    { kind: 'plantBush', tx: 11, ty: 4, w: 1, h: 1 }
+    { kind: 'plantBush', tx: 0, ty: 4, w: 1, h: 1 }
   );
   spots.push({ id: 'door', kind: 'door', tx: 11, ty: 0, x: 11 * TILE + 8, y: 6, facing: 'down', seat: 'stand' });
   return {

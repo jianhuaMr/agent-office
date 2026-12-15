@@ -38,18 +38,14 @@ interface Sprites {
 let S: Sprites | null = null;
 
 function lampSprite(state: 'off' | 'on' | 'blink'): HTMLCanvasElement {
-  return bake(8, 11, (p) => {
-    // base
-    p.r(1, 9, 5, 2, O).r(2, 9, 3, 1, PAL.grey1);
-    // arm
-    p.vl(3, 4, 5, O).vl(4, 5, 4, PAL.grey2);
-    p.px(4, 4, O);
-    // shade (tilted towards the desk)
-    const shade = state === 'blink' ? PAL.yellow : PAL.teal2;
-    const shadeD = state === 'blink' ? PAL.orange0 : PAL.teal1;
-    p.r(2, 0, 6, 1, O).r(1, 1, 7, 3, O).r(2, 1, 5, 2, shade).hl(2, 3, 5, shadeD);
-    if (state !== 'off') p.hl(2, 4, 5, state === 'blink' ? PAL.yellow1 : PAL.yellow1).hl(3, 5, 3, state === 'blink' ? PAL.yellow : PAL.yellow);
-    else p.hl(2, 4, 5, O);
+  return bake(7, 9, (p) => {
+    const shade = state === 'blink' ? PAL.yellow1 : PAL.cream2;
+    const shadeD = state === 'blink' ? PAL.yellow : PAL.cream0;
+    p.r(2, 0, 3, 1, O).r(1, 1, 5, 1, O).r(0, 2, 7, 2, O);
+    p.r(2, 1, 3, 1, shade).r(1, 2, 5, 1, shade).hl(1, 3, 5, shadeD);
+    if (state !== 'off') p.hl(1, 4, 5, state === 'blink' ? PAL.yellow : PAL.yellow1);
+    p.vl(3, state !== 'off' ? 5 : 4, state !== 'off' ? 3 : 4, O);
+    p.r(1, 8, 5, 1, O).r(2, 7, 3, 1, PAL.grey1);
   });
 }
 
@@ -184,21 +180,21 @@ function drawDeskItems(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo, p
   if (top && phase === 'back') {
     // keyboard near the sitter, monitor back towards the seam
     g.drawImage(s.keyboard, x + 11, y + 1);
-    g.drawImage(s.monBack, x + 9, y + 4);
+    g.drawImage(s.monBack, x + 9, y + 6);
     const lamp = lampState(f, d.spot.id);
     const lampImg = lamp === 'on' ? s.lampOn : lamp === 'blink' ? s.lampBlink : s.lampOff;
-    drawMaybeFlipped(g, lampImg, outerLeft ? x + 1 : x + 23, y - 3, !outerLeft);
+    g.drawImage(lampImg, outerLeft ? x + 2 : x + 23, y + 1);
     g.drawImage(s.mugs[accent % s.mugs.length]!, outerLeft ? x + 25 : x + 3, y + 2);
     const deco = seed % 4;
     if (deco === 1) g.drawImage(s.papers, outerLeft ? x + 22 : x + 2, y + 9);
     else if (deco === 2) g.drawImage(s.cactus, outerLeft ? x + 25 : x + 3, y + 7);
   } else if (!top && phase === 'front') {
-    g.drawImage(s.monFront, x + 9, y - 4);
-    drawScreen(g, screenFor(f, d.spot.id), x + 11, y - 3, 10, 7, f.t, seed);
+    g.drawImage(s.monFront, x + 9, y - 6);
+    drawScreen(g, screenFor(f, d.spot.id), x + 11, y - 5, 10, 7, f.t, seed);
     g.drawImage(s.keyboard, x + 11, y + 11);
     const lamp = lampState(f, d.spot.id);
     const lampImg = lamp === 'on' ? s.lampOn : lamp === 'blink' ? s.lampBlink : s.lampOff;
-    drawMaybeFlipped(g, lampImg, outerLeft ? x + 1 : x + 23, y + 3, !outerLeft);
+    g.drawImage(lampImg, outerLeft ? x + 2 : x + 23, y + 5);
     g.drawImage(s.mugs[accent % s.mugs.length]!, outerLeft ? x + 25 : x + 3, y + 9);
     const deco = seed % 4;
     if (deco === 0) g.drawImage(s.books, outerLeft ? x + 21 : x + 2, y + 2);
@@ -206,30 +202,18 @@ function drawDeskItems(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo, p
   }
 }
 
-function drawMaybeFlipped(g: CanvasRenderingContext2D, img: HTMLCanvasElement, x: number, y: number, flip: boolean): void {
-  if (!flip) {
-    g.drawImage(img, x, y);
-    return;
-  }
-  g.save();
-  g.translate(x + img.width, y);
-  g.scale(-1, 1);
-  g.drawImage(img, 0, 0);
-  g.restore();
-}
-
 function deskLights(l: LightPool, d: DeskGeom, f: FrameInfo): void {
   const mode = screenFor(f, d.spot.id);
   const glow = SCREEN_GLOW[mode];
   if (glow && mode !== 'off') {
     const mx = d.x + 16;
-    const my = d.top ? d.y + 9 : d.y + 1;
+    const my = d.top ? d.y + 11 : d.y - 1;
     l.add(mx, my + (d.top ? -6 : 6), mode === 'idle' ? 16 : 26, glow, mode === 'idle' ? 0.45 : 0.9);
   }
   const lamp = lampState(f, d.spot.id);
   if (lamp !== 'off') {
-    const lx = d.outerLeft ? d.x + 5 : d.x + 27;
-    l.add(lx, d.top ? d.y + 3 : d.y + 9, lamp === 'blink' ? 34 : 24, lamp === 'blink' ? LIGHT_COLORS.yellow : LIGHT_COLORS.lamp, 1);
+    const lx = d.outerLeft ? d.x + 5 : d.x + 26;
+    l.add(lx, d.top ? d.y + 6 : d.y + 10, lamp === 'blink' ? 34 : 24, lamp === 'blink' ? LIGHT_COLORS.yellow : LIGHT_COLORS.lamp, 1);
   }
 }
 
@@ -1116,11 +1100,20 @@ function miniDoorItem(): WallItem {
 
 // ------------------------------------------------------------------ public: build everything
 
+export interface CeilingLight {
+  x: number;
+  y: number;
+  r: number;
+  a: number;
+  /** lit only while one of these spots is occupied (null = always) */
+  spots: readonly string[] | null;
+}
+
 export interface BuiltFurniture {
   drawables: Drawable[];
   wall: WallItem[];
   /** ceiling light pools (night) */
-  ceiling: [number, number, number][];
+  ceiling: CeilingLight[];
 }
 
 export function buildFurniture(world: WorldDef): BuiltFurniture {
@@ -1211,12 +1204,18 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
     drawables.push(...glassWallH(world), ...halfWall(world));
   }
   void miniDoorItem;
-  const ceiling: [number, number, number][] = [];
-  for (const pod of world.pods) ceiling.push([pod.tx * TILE + 32, pod.ty * TILE + 10, 78]);
+  const ceiling: CeilingLight[] = [];
+  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 64, a: 0.62, spots: [...pod.desks, ...pod.stools] });
   if (world.name === 'office') {
-    ceiling.push([4 * TILE, 7 * TILE, 60], [4 * TILE, 21 * TILE, 56], [17 * TILE, 12 * TILE, 58], [35.5 * TILE, 7 * TILE, 72], [35 * TILE, 18 * TILE, 70], [40 * TILE, 15 * TILE, 50], [17 * TILE, 22 * TILE, 56]);
+    const laptops = world.spots.filter((sp) => sp.kind === 'laptop' && sp.ty < 12).map((sp) => sp.id);
+    ceiling.push(
+      { x: 3.5 * TILE, y: 6 * TILE, r: 44, a: 0.45, spots: null },
+      { x: 35.5 * TILE, y: 7 * TILE, r: 70, a: 0.6, spots: laptops },
+      { x: 35 * TILE, y: 18.5 * TILE, r: 64, a: 0.5, spots: null },
+      { x: 39.5 * TILE, y: 15 * TILE, r: 44, a: 0.5, spots: null }
+    );
   } else {
-    ceiling.push([6 * TILE, 2.5 * TILE, 90]);
+    ceiling.push({ x: 6 * TILE, y: 2.5 * TILE, r: 90, a: 0.5, spots: null });
   }
   drawables.sort((a, b) => a.y - b.y);
   return { drawables, wall, ceiling };
@@ -1244,9 +1243,9 @@ function miniDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
       draw(g, f) {
         const a = f.occ.get(spot.id) ?? f.homes.get(spot.id);
         g.drawImage(s.keyboard, X0 + 11, Y0 - 7);
-        g.drawImage(s.monBack, X0 + 9, Y0 - 4);
+        g.drawImage(s.monBack, X0 + 9, Y0 - 3);
         const lamp = lampState(f, spot.id);
-        g.drawImage(lamp === 'on' ? s.lampOn : lamp === 'blink' ? s.lampBlink : s.lampOff, X0 + 1, Y0 - 11);
+        g.drawImage(lamp === 'on' ? s.lampOn : lamp === 'blink' ? s.lampBlink : s.lampOff, X0 + 2, Y0 - 7);
         g.drawImage(s.mugs[(a?.accent ?? 0) % s.mugs.length]!, X0 + 25, Y0 - 6);
       },
       lights(l, f) {
