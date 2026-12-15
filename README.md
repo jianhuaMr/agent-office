@@ -1,57 +1,258 @@
 # Agent Office
 
-把你电脑上正在运行的 Claude Code 智能体变成一间**活的像素办公室**的桌面应用（Electron + React + Canvas）。
-设计文档见 [`docs/DESIGN.md`](docs/DESIGN.md)，实现者守则见 [`docs/AGENTS.md`](docs/AGENTS.md)。
+**把你电脑上所有正在运行的 Claude Code 智能体，变成一间活的像素办公室。**
 
-> 当前为 WP0 脚手架阶段：主进程各模块为桩实现，界面与引擎为占位版本。
+每个 Claude Code 会话是一名员工：在工位上敲代码、翻文档、跑命令，举手等你授权，干完活去茶水间摸鱼，空闲久了在沙发上打盹。你可以在办公室里直接给员工**派活**、**审批**工具调用、**追加指示**；办公室也能缩成一个透明的**桌面挂件**常驻屏幕角落。
+
+<!-- screenshots -->
+
+## 功能一览
+
+- **零配置看全局**：自动发现本机所有 Claude Code 会话（终端、IDE 插件、SDK 程序），按项目分组；谁在忙、谁在等你、谁干完了，一眼可见。
+- **像素办公室**：程序化生成的原创像素美术——开放工位、玻璃会议室（白板显示 Todo）、茶水间、机房、会随本地时间变化的窗外天色；快速的工具切换只改变工位上的动画，较慢的状态变化才让员工走动。
+- **子代理**：主会话调用的子代理（Agent / Task）以“实习生”的形象从电梯走进来，坐在主管旁边，干完活递交报告后离开。
+- **员工详情**：当前动作、Todo 列表、时间线、Token 统计、模型与权限模式；可打开项目目录、复制 `claude --resume` 命令或直接在终端继续该会话。
+- **派活**：选择目录、角色、模型和权限模式，让 Claude 在办公室里开工；工具调用在办公室里批准 / 本会话总是允许 / 拒绝，完成后可以继续对话、中断或结束。
+- **精准模式（可选）**：一键安装 Claude Code Hooks，状态实时、“等你授权”不再靠猜。安装前预览改动、自动备份，可一键卸载。
+- **桌面挂件**：透明、无边框、置顶的迷你办公室小岛，空白处点击穿透到桌面。
+- **托盘、系统通知、全局快捷键**、中英文界面（默认简体中文）、可选音效、减少动画模式、演示模式。
+- **完全本地**：不上传任何数据，没有遥测，应用自身不发起任何外网请求。
+
+## 三种联动方式
+
+| 模式 | 需要做什么 | 数据从哪来 | 能做到什么 |
+|---|---|---|---|
+| **自动感知**（默认） | 什么都不用做 | 只读监听 `~/.claude/projects/**/*.jsonl` 会话记录（含子代理记录） | 会话、工具调用、子代理、Todo、Token、标题；“等你授权”靠推断（显示为 **?**） |
+| **精准模式**（可选） | 设置 → 精准模式 → 预览改动 → 安装 | Claude Code 的 HTTP Hooks 发到本机 `127.0.0.1:<端口>/hooks/<随机令牌>` | 精确的会话开始/结束、工具前后、等待授权/等待输入（显示为 **!**）、子代理开始/结束 |
+| **派活** | 本机已安装并登录 Claude Code | 应用通过 Claude Agent SDK 启动你本机的 `claude` | 新建任务、多轮对话、中断/结束、在办公室里审批工具调用 |
+
+三路数据按会话合并成同一名员工：派活的会话同样会写会话记录，精准模式的事件优先于推断。
+
+### 自动感知
+
+- **做什么**：定时扫描 Claude Code 的会话目录（默认 `~/.claude`，同时支持 `$CLAUDE_CONFIG_DIR` 和设置里追加的目录），增量读取新写入的内容。启动时只载入“历史范围”（默认 24 小时）内的会话。
+- **不做什么**：只读，不修改任何文件；不能区分“工具在等授权”和“工具运行得慢”——Bash、Edit 等可能需要授权的工具 8 秒没有结果时，员工会举手并显示 **?**（`auto` 权限模式下放宽到 45 秒），这只是推断，不会弹系统通知。
+
+### 精准模式（Hooks）
+
+- **做什么**：在 Claude Code 的用户设置 `~/.claude/settings.json`（设置了 `$CLAUDE_CONFIG_DIR` 时为该目录下的 `settings.json`）里加入本应用的 `type: "http"` hook 条目（SessionStart、SessionEnd、UserPromptSubmit、PreToolUse、PostToolUse、PostToolUseFailure、Notification、Stop、SubagentStart、SubagentStop、PreCompact）。Claude Code 把这些事件 POST 到应用内只监听 `127.0.0.1` 的本地服务，地址里带随机令牌。等待授权 / 等待输入变成确定状态（**!**），并会弹系统通知。
+- **安全措施**：只有你在设置里点“安装”才会改文件；安装前先展示 diff 预览；写入前自动备份为 `settings.json.agent-office.bak.<时间戳>`（最多保留 10 份）；原子写入；只增删本应用自己的条目（URL 路径为 `/hooks/<本应用的令牌>`），你自己的 hooks 和其他配置一律不动。卸载时移除这些条目，文件恢复原样（文件会以 2 空格缩进的 JSON 重新写出）。
+- **不做什么**：hook 只用来“看”，应用总是立即回 `200 {}`，**不会**替你批准、拒绝或拦截任何东西，也不会向对话里注入内容；不安装会阻塞终端的 PermissionRequest hook。
+- **需要知道的**：
+  - 需要支持 HTTP hooks 的 Claude Code（建议 2.1.75 及以上，旧版本请先 `claude update`）。
+  - **办公室没开时**，Claude Code 连不上本地服务，可能会在对话里提示 hook 出错（不影响 Claude Code 正常工作）。长期不用办公室时，请在设置里一键卸载。
+  - 默认端口 47821；端口被占用时会自动换一个，设置页会提示“端口已变化”，点“重新安装…”即可。
+  - **多用户 / 共享机器上不建议开启**：本机其他用户可能占用这个端口。
+  - **手动卸载**：删除 `settings.json` 中 URL 含 `/hooks/` 且指向 `127.0.0.1` 的本应用条目，或用自动备份 `settings.json.agent-office.bak.*` 覆盖还原。
+- 只有精准模式会修改 `~/.claude` 下的文件；其余功能都只读。
+
+### 派活
+
+- **做什么**：用你本机的 `claude`（自动探测，也可以在设置里指定路径）在指定目录启动一个会话，使用你已有的 Claude Code 登录状态和配置。权限模式默认“每次询问”：需要授权的工具调用会在办公室里弹出审批卡片（批准 / 本会话总是允许 / 拒绝并说明原因）。
+- **不做什么**：应用不需要、也不保存任何 API Key；不会替终端里的会话审批（终端会话的授权仍在终端里完成）；“跳过权限”模式会有醒目警告，请谨慎使用。
+
+### 隐私
+
+所有处理都在本机完成：会话记录只在本地读取，hook 服务只监听 `127.0.0.1`，没有遥测、没有自动更新检查，Chromium 的组件更新、拼写检查词典下载等后台联网也全部关闭。只有你主动派活时，你本机的 Claude Code 才会像平时一样联网工作。
+
+## 安装与首次运行
+
+从项目的 GitHub Releases 页面下载对应系统的安装包（由 `release` 工作流构建）：
+
+| 系统 | 文件 |
+|---|---|
+| macOS（Apple 芯片 / Intel） | `agent-office-<版本>-arm64.dmg` / `agent-office-<版本>-x64.dmg`（另有 zip） |
+| Windows | `agent-office-<版本>-setup-x64.exe`（安装版）或 `agent-office-<版本>-portable-x64.exe`（免安装） |
+| Linux | `agent-office-<版本>-x86_64.AppImage` 或 `agent-office-<版本>-amd64.deb` |
+
+安装包**没有代码签名**，第一次打开时系统会拦一下：
+
+- **macOS**：在“应用程序”里**右键（或按住 Control 点按）→ 打开 → 打开**。如果提示“已损坏，无法打开”，在终端执行
+  `xattr -cr "/Applications/Agent Office.app"` 后再打开。
+- **Windows**：SmartScreen 提示“Windows 已保护你的电脑”时，点**更多信息 → 仍要运行**。
+- **Linux**：
+  - AppImage：`chmod +x agent-office-*.AppImage && ./agent-office-*.AppImage`。若提示缺少 `libfuse.so.2`，安装 `libfuse2`（Ubuntu 24.04 上是 `libfuse2t64`）。
+  - deb：`sudo apt install ./agent-office-*.deb`。
+  - 若启动时报 Chromium 沙箱错误（部分发行版限制了非特权用户命名空间），可以加 `--no-sandbox` 参数启动。
+
+**首次运行**：会先出现一段引导，检测 Claude Code 并介绍三种模式。如果本机暂时没有活跃会话，“演示模式”默认为“自动”——会请几位演示员工来撑场面，有真实会话后自动退场（可在设置 → 办公室里关闭）。
 
 ## 环境要求
 
-- Node.js ≥ 22.12（npm 10）
-- `npm install` 后，Electron 二进制会在**第一次运行**时自动下载（也可手动：`node node_modules/electron/install.js`）
-- 派活功能使用本机已安装的 `claude` CLI（应用不打包 SDK 的平台原生 CLI）
+- 查看会话（自动感知、精准模式）：**什么都不需要**，有 Claude Code 写下的会话记录即可。
+- 派活：本机已安装 [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) 并完成登录（终端里能正常运行 `claude`）。
+- 支持 macOS、Windows、Linux（x64；macOS 另有 arm64）。
 
-## 常用命令
+## 使用指南
+
+### 主窗口
+
+- **顶栏**：忙碌 / 等你 / 空闲计数、今日 Token、**派活**、**挂件**开关、**设置**，以及右侧面板的折叠按钮。
+- **办公室**：可拖拽平移、滚轮或右下角按钮缩放；点击员工选中，双击镜头跟随。
+- **右侧面板**：员工列表（按项目分组，子代理缩进显示在主管下方，下班的员工在“今日下班”分组里）和选中员工的详情。窗口较窄时面板变成抽屉。
+- **底部动态条**：谁开始了什么任务、改了哪个文件、需要你处理什么。
+
+### 办公室图例
+
+| 状态 | 位置 | 表现 |
+|---|---|---|
+| 工作中 · 思考 | 工位 | 托腮，头顶“…”气泡 |
+| 工作中 · 写代码（Edit/Write） | 工位 | 快速敲键盘，屏幕滚动彩色代码行 |
+| 工作中 · 阅读（Read） | 工位 | 屏幕显示文档，慢速滚动 |
+| 工作中 · 搜索（Grep/Glob） | 工位 | 屏幕上放大镜闪动 |
+| 工作中 · 跑命令（Bash） | 工位 | 黑底绿字终端，机房 LED 加速闪烁 |
+| 工作中 · 上网（WebFetch/WebSearch） | 工位 | 屏幕上的地球 / 网页 |
+| 工作中 · 派子任务（Agent/Task） | 工位 | 打电话，实习生从电梯进场 |
+| 工作中 · 规划（TodoWrite） | 工位 | 冒出便利贴 |
+| 工作中 · 其他工具（MCP 等） | 工位 | 齿轮图标 |
+| 等你处理（授权 / 提问 / 等输入） | 工位 | 举手，头顶跳动的 **!**；只是推断时显示 **?**；台灯黄色闪烁 |
+| 刚完成（约 20 秒） | 工位 | 伸懒腰，头顶 ✓ |
+| 空闲 | 茶水间 / 饮水机附近 | 喝咖啡、看手机 |
+| 休息（空闲超过 5 分钟） | 沙发 | 打盹 zZ |
+| 出错 | 工位 | 冒汗 / 红色 ✗，直到下一次活动；详情里显示错误信息 |
+| 下班（超过活跃窗口没有动静 / 会话结束） | 走向电梯 | 淡出；列表里保留在“今日下班” |
+| 子代理 | 主管旁边 | 体型略小、戴工牌，结束时递交报告后离开 |
+
+每位员工的名字和相貌由会话 ID 决定，同一会话永远同名同貌；可以在详情里改名。
+
+### 员工详情、审批与对话
+
+- 详情面板显示项目与分支、模型、权限模式、当前动作、Todo、任务、Token 统计和时间线。
+- 命令行会话：**打开目录**、**复制恢复命令**（`claude --resume <会话 ID>`）、**在终端继续**。
+- 派活的员工：底部输入框可以继续追加指示（`Ctrl/⌘ + Enter` 发送），可以**中断**当前这一轮或**结束**会话。
+- 需要授权时，审批卡片固定在详情顶部：**批准**、**本会话总是允许**、**拒绝**（可填写原因告诉 Claude）。
+
+### 派活
+
+点顶栏的 **派活**（或按 `N`）：填写任务描述，选择工作目录（会记住最近 5 个），选择角色（全栈工程师、代码审查员、测试工程师、文档写手等预设）、模型（默认 / opus / sonnet / haiku）和权限模式（每次询问[推荐] / 自动接受编辑 / 计划模式 / 跳过权限），可选给员工起个名字。提交后新员工从电梯走进来坐下开工，详情面板自动打开。
+
+### 桌面挂件
+
+点顶栏的 **挂件** 或在托盘菜单里打开：一座漂浮在桌面角落的迷你办公室，角上显示忙碌 / 等你计数。可拖动；空白处点击穿透到桌面；单击员工打开主窗口并选中他；右键菜单：打开办公室 / 派活 / 隐藏挂件 / 退出。大小、是否置顶、是否点击穿透可在设置里调整。
+
+### 托盘与通知
+
+- 托盘图标的提示文字显示计数；菜单列出员工及状态（点击定位），以及显示办公室、桌面挂件开关、派活、退出。关闭主窗口后应用继续在托盘（macOS 菜单栏）里运行；桌面环境不支持托盘时，关闭主窗口即退出。
+- 系统通知（可分别关闭）：员工**确定**需要你处理时（精准模式或办公室审批；推断出的 **?** 不通知）；员工完成一轮持续 30 秒以上的工作时。点击通知打开主窗口并定位到该员工。
+
+### 快捷键
+
+| 按键 | 作用 |
+|---|---|
+| `N` | 派活 |
+| `/` | 搜索员工 |
+| `F` | 镜头跟随选中的员工 |
+| `0` | 重置视角 |
+| `[` / `]` | 上一位 / 下一位员工 |
+| `Esc` | 关闭对话框 / 取消选中 |
+| `Ctrl + Shift + O`（macOS：`⌘ + Shift + O`） | 显示 / 隐藏主窗口（全局） |
+
+## 设置说明
+
+| 分页 | 设置项 |
+|---|---|
+| 通用 | 界面语言（跟随系统 / 简体中文 / English）、音效（默认关）、减少动画、开机启动、系统通知（需要我处理时 / 完成一轮工作时） |
+| 办公室 | 活跃窗口（默认 30 分钟，超过算下班）、休息时间（默认 5 分钟）、历史范围（启动时载入多久内的会话，默认 24 小时）、演示模式（关闭 / 自动 / 开启） |
+| Claude | Claude Code 命令行的检测结果与自定义路径、Agent SDK 状态、会话目录（可追加其他 Claude 配置目录） |
+| 精准模式 | 安装状态、本地服务端口、最近一次事件；预览改动 / 安装 / 卸载 |
+| 桌面挂件 | 显示挂件、总在最前、空白处点击穿透、大小（像素放大倍数） |
+| 关于 | 版本、隐私说明、快捷键、文档与项目主页链接 |
+
+设置保存在应用自己的用户数据目录（`settings.json`），修改立即生效。
+
+## 常见问题与已知限制
+
+- **为什么有的员工头顶是 ? 而不是 !？** 没装精准模式时，“等你授权”只能根据“工具调用迟迟没有结果”推断，可能是命令本身跑得慢。安装精准模式后就是确定的 **!**。
+- **在办公室里无法回答 `AskUserQuestion`**：派活的员工用 `AskUserQuestion` 向你提问时，审批卡片会列出问题和选项，但办公室只能“放行”这次调用，不能填写答案。可以选择“拒绝”并把你的回答写在拒绝原因里（Claude 会收到这段文字），或在终端里继续该会话。
+- **托盘菜单只列主会话**，子代理只在主窗口和挂件里显示。
+- **开机启动只在打包后的 macOS / Windows 版本生效**，Linux 和开发模式下这个开关不起作用。
+- **Linux 托盘**：部分桌面环境（例如未装 AppIndicator 扩展的 GNOME）不显示托盘图标，可以用全局快捷键或挂件代替。
+- **终端里的授权请求不能在办公室里批准**：精准模式只“看”不“管”，办公室只能审批自己派出去的员工。
+- **会话没有出现？** 检查设置 → Claude 里的会话目录是否正确（例如使用了 `CLAUDE_CONFIG_DIR`、或 Claude Code 跑在另一个用户 / WSL 里），可以手动追加目录；超过“历史范围”的旧会话不会载入。
+- **精准模式提示“端口已变化”**：默认端口被占用时应用换了端口，点“重新安装…”让 hooks 指向新端口。
+- **卸载精准模式后 `settings.json` 的格式变了？** 内容会完全还原，但如果原文件不是 2 空格缩进，缩进 / 空白可能被规范化；需要原样文件时可用自动备份还原。
+- **退出应用**：从托盘菜单或挂件右键菜单选择“退出”（Windows / Linux 上关闭主窗口只是隐藏到托盘）。
+
+## 开发
+
+### 环境与常用命令
+
+- Node.js ≥ 22.12（npm 10）。`npm install` 后 Electron 二进制会在第一次运行时下载，也可手动执行 `node node_modules/electron/install.js`。
+- 开发不需要真实的 Claude Code 会话：可以用演示模式，或用回放脚本把 fixture 写进一个临时配置目录。
 
 | 命令 | 作用 |
 |---|---|
-| `npm run dev` | 开发模式（electron-vite：渲染进程 HMR，主进程/预加载改动自动重启） |
+| `npm run dev` | 开发模式（electron-vite：渲染进程 HMR，主进程 / 预加载改动自动重启） |
 | `npm run build` | 生产构建到 `out/`（main ESM / preload CJS / renderer 多页面） |
 | `npm start` | 预览已构建的应用（先 `npm run build`） |
-| `npm run typecheck` | 类型检查（`tsconfig.node.json` + `tsconfig.web.json`） |
-| `npm test` | 单元测试（vitest，`tests/unit/**/*.test.ts`） |
-| `npm run test:e2e` | 端到端测试：先构建，再用 Playwright 启动**构建产物**；无显示器时自动套 `xvfb-run` |
-| `npm run playground` | 只启动渲染进程的 Vite 服务器，在普通浏览器打开 `/playground.html`、`/index.html`（自动使用浏览器 mock） |
+| `npm run typecheck` | 类型检查（`tsconfig.node.json` + `tsconfig.web.json`，含 `scripts/*.mjs`） |
+| `npm test` | 单元测试（vitest，`tests/unit/**`） |
+| `npm run test:e2e` | 端到端测试：先构建，再用 Playwright 启动**构建产物**；无显示器时自动套 `xvfb-run`（`-- --no-build` 跳过构建） |
+| `npm run playground` | 只启动渲染进程的 Vite 服务器，在普通浏览器里打开 `/playground.html`、`/index.html`（自动使用浏览器 mock） |
 | `npm run shot -- --url-path /playground.html --out wp2/office` | 无需 Electron 的页面截图（见 `scripts/shot-playground.mjs` 顶部说明） |
 | `npm run icons` | 重新生成图标（`resources/icon.png`、`resources/tray/*`） |
 | `npm run package:linux` / `package:win` / `package:mac` | electron-builder 打包到 `release/` |
+| `node scripts/replay.mjs --src fixtures/transcripts/basic-cli.jsonl --config /tmp/claude-x --speed 4` | 把会话记录按真实节奏“重放”进配置目录（配合 `CLAUDE_CONFIG_DIR=/tmp/claude-x npm run dev`） |
+| `node scripts/perf-check.mjs` | 性能检查：构建产物 + 演示模式 + 回放（8 名以上员工），分别统计窗口可见 / 隐藏时各进程的 CPU 与内存、每秒状态推送次数 |
 
-## 目录结构
+### 架构概览
+
+详细设计见 [`docs/DESIGN.md`](docs/DESIGN.md)，实现约定见 [`docs/AGENTS.md`](docs/AGENTS.md)。
 
 ```
 src/
-  shared/            契约：types / events / ipc / tools / settings（架构师维护）
-  main/
-    index.ts         启动编排：settings → core → shell → linkage，退出时逆序释放
-    contracts.ts     主进程模块契约
-    ipc.ts           类型安全的 IPC 帮助函数：handle / onSend / sendTo
-    paths.ts         out/、preload、resources 路径（开发/打包通用）
-    sdk.ts           懒加载 ESM 的 @anthropic-ai/claude-agent-sdk
-    core/ (WP1)  shell/ (WP3)  linkage/ (WP3)
-  preload/           window.office（OfficeAPI）完整实现
+  shared/            契约：types / events / ipc / tools / settings
+  main/              主进程：启动编排 settings → core → shell → linkage，退出时逆序释放
+    core/            设置存储、会话记录扫描与解析、AgentRegistry 状态机、演示源
+    linkage/         Claude 联动：CLI 探测、SDK 派活运行器、角色预设、Hooks 服务器与安装器
+    shell/           主窗口 / 挂件窗口、托盘、通知、快捷键、开机启动
+  preload/           把 OfficeAPI 暴露为 window.office（contextIsolation + sandbox）
   renderer/
-    index.html / widget.html / playground.html
-    src/engine/ (WP2)  src/ui/ (WP4)  src/mock/（浏览器 mock 与假数据）
+    src/engine/      像素办公室引擎（纯 TS + Canvas 2D，可在浏览器 playground 独立运行）
+    src/ui/ store/ i18n/   React 界面、zustand 状态、中英文文案
 tests/
-  unit/              vitest（node 环境）；需要 DOM 类型的渲染进程测试放 tests/unit/renderer/
-  e2e/               Playwright + Electron（helpers.ts 提供 launchApp / waitForLog）
-scripts/             图标生成、截图、E2E 运行器、playground 服务器
-resources/           应用图标与托盘图标（打包时作为 extraResources）
+  unit/              vitest
+  e2e/               Playwright + Electron（helpers.ts：launchApp、回放、hook 请求、截图）
+scripts/             E2E 运行器、回放、性能检查、截图、playground、图标生成
+fixtures/            会话记录样本（含子代理）
 ```
 
-路径别名：`@shared/*` → `src/shared/*`（main / preload / renderer / vitest 通用）。
+三路数据（会话记录、HTTP hooks、Agent SDK，加上演示源）统一归一成 `NormalizedEvent`，进入同一个 `AgentRegistry` 状态机，按会话合并后以 ≤10Hz 的增量更新推给所有窗口。
 
-## 在容器 / root 环境下运行
+### 测试
+
+- **单元测试**（`npm test`）：解析器、状态机、hooks 安装器 / 服务器、派活运行器、引擎、UI 组件等。
+- **端到端测试**（`npm run test:e2e`，`tests/e2e/*.spec.ts`）：每个用例都用独立的临时 userData 和临时 `CLAUDE_CONFIG_DIR` 启动构建产物，**绝不读写真实的 `~/.claude`，也不会启动真实的 Claude Code**：
+  - `boot`：窗口与 `window.office`、无控制台错误、只监听临时配置目录、网络日志里没有任何外网请求、正常退出；
+  - `transcript-live`：回放 fixture → 员工出现、工作 → 完成、Todo、子代理出现在主管下方并在结束后离场；
+  - `hooks`：预览 / 安装写入临时 `settings.json`，向 hook 服务发送事件 → 员工“等你处理 !”，卸载后文件逐字节还原；
+  - `dispatch`：通过界面派活（脚本化的假 SDK）→ 审批卡片 → 批准 → 完成 → 追加指示开始第二轮（960×600 最小窗口）；
+  - `widget`：顶栏开关挂件窗口；`persistence`：设置在重启后保留；`demo`：演示模式 10 秒内至少 5 名员工。
+  - 截图输出到 `artifacts/screenshots/wp5/`。
+- E2E 模式的环境变量（也可用于手动调试）：
+
+| 变量 | 作用 |
+|---|---|
+| `AGENT_OFFICE_E2E=1` | E2E 模式：不加单实例锁、不弹阻塞对话框、日志镜像到 `globalThis.__agentOfficeLogs`；只监听 `$CLAUDE_CONFIG_DIR`（和设置里追加的目录），不监听 `~/.claude`；派活使用脚本化的假 SDK；不启动任何外部程序 |
+| `AGENT_OFFICE_USER_DATA=<目录>` | 用该目录作为 userData（设置、缓存） |
+| `CLAUDE_CONFIG_DIR=<目录>` | Claude 配置目录（会话记录、精准模式写入的 `settings.json`） |
+| `AGENT_OFFICE_E2E_PICK_DIR=<目录>` | E2E 模式下“选择目录”对话框直接返回该目录 |
+| `AGENT_OFFICE_E2E_REAL_HOME=1` | E2E 模式下仍然监听 `~/.claude` |
+| `AGENT_OFFICE_E2E_REAL_SDK=1` | E2E 模式下派活使用真实的 Agent SDK 和本机 `claude`（会真实调用 Claude） |
+| `AGENT_OFFICE_E2E_REAL_SHELL=1` | E2E 模式下真的打开终端 / 文件夹 / 链接 |
+
+### 打包与发布
+
+- `npm run package:linux|win|mac` 在 `release/` 下生成安装包（目标见 `electron-builder.yml`：mac dmg+zip arm64/x64、win nsis+portable x64、linux AppImage+deb x64）。安装包不签名、不公证。
+- `package.json` 里的 `homepage` 是占位地址：deb 包元数据和“关于”页的项目主页链接都读取它。发布工作流会自动把它设置为构建所在的 GitHub 仓库地址；本地打包前请改成真实地址。
+- 不打包 Claude Agent SDK 自带的平台原生 CLI（约 300 MB），派活使用用户本机的 `claude`。
+
+### CI
+
+- `.github/workflows/ci.yml`：每次 push / PR 在 Ubuntu 上执行 `npm ci` → 安装 Electron 二进制 → 类型检查 → 单元测试 → 构建 → 在 `xvfb-run` 下跑 E2E，并上传截图（失败时额外上传 Playwright trace）。
+- `.github/workflows/release.yml`：推送 `v*` 标签（或手动运行并填写标签）时，在 macOS / Windows / Linux 上分别打包并上传产物，最后创建一个包含全部安装包的 **草稿** GitHub Release，检查后手动发布。发布新版本：修改 `package.json` 的 `version` → `git tag v<版本> && git push origin v<版本>`。
+
+### 在容器 / root 环境下运行
 
 Linux 下以 root 运行时 Chromium 要求关闭沙箱，且必须在**命令行**上指定：
 
@@ -61,4 +262,4 @@ ELECTRON_DISABLE_SANDBOX=1 npm start
 xvfb-run -a npm run dev -- --noSandbox   # 无显示器
 ```
 
-E2E 已自动传入 `--no-sandbox`。测试用环境变量：`AGENT_OFFICE_E2E=1`、`AGENT_OFFICE_USER_DATA=<dir>`、`CLAUDE_CONFIG_DIR=<dir>`。
+E2E 已自动传入 `--no-sandbox`。
