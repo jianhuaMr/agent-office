@@ -135,6 +135,8 @@ export interface AgentSnapshot {
   statusSince: number;
   currentTool?: ToolCall;
   waiting?: WaitingInfo;
+  /** last error message (API error / failed turn), cleared on the next activity; <= 300 chars */
+  lastError?: string;
   todos?: TodoItem[];
   usage: TokenUsage;
   counters: AgentCounters;
