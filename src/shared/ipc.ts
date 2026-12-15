@@ -1,0 +1,182 @@
+/**
+ * IPC contract. Owned by the architect.
+ *
+ * - `IpcInvoke` : renderer -> main request/response (ipcRenderer.invoke / ipcMain.handle)
+ * - `IpcSend`   : renderer -> main fire-and-forget (ipcRenderer.send / ipcMain.on)
+ * - `IpcEvents` : main -> renderer push (webContents.send / ipcRenderer.on)
+ *
+ * The preload maps `OfficeAPI` 1:1 onto these channels and exposes it as `window.office`.
+ * Main-side modules register handlers with the typed helpers in `src/main/ipc.ts`.
+ */
+import type {
+  AgentId,
+  AgentsUpdate,
+  ApprovalDecision,
+  ClaudeEnvInfo,
+  DispatchSpec,
+  FeedItem,
+  HooksPreview,
+  HooksStatus,
+  Locale,
+  RolePreset,
+  Settings,
+  TimelineEntry
+} from './types';
+
+export type WindowKind = 'main' | 'widget' | 'playground';
+
+export type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends Array<any> ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K];
+};
+
+export interface InitialState {
+  agents: AgentsUpdate; // `full` is always set
+  settings: Settings;
+  /** resolved UI locale */
+  locale: Locale;
+  appVersion: string;
+}
+
+export interface ResumeResult {
+  ok: boolean;
+  /** the shell command that resumes the session (also useful for copy-to-clipboard) */
+  command: string;
+  error?: string;
+}
+
+/** renderer -> main, request/response. Tuple = arguments, R = resolved value */
+export interface IpcInvoke {
+  'office:getInitialState': { args: []; ret: InitialState };
+  'agents:timeline': { args: [agentId: AgentId]; ret: TimelineEntry[] };
+  'agents:rename': { args: [agentId: AgentId, name: string | null]; ret: void };
+  'settings:get': { args: []; ret: Settings };
+  'settings:update': { args: [patch: DeepPartial<Settings>]; ret: Settings };
+  'env:get': { args: [refresh?: boolean]; ret: ClaudeEnvInfo };
+  'dispatch:roles': { args: []; ret: RolePreset[] };
+  'dispatch:start': { args: [spec: DispatchSpec]; ret: { agentId: AgentId } };
+  'dispatch:send': { args: [agentId: AgentId, text: string]; ret: void };
+  'dispatch:interrupt': { args: [agentId: AgentId]; ret: void };
+  'dispatch:stop': { args: [agentId: AgentId]; ret: void };
+  'dispatch:approve': { args: [agentId: AgentId, requestId: string, decision: ApprovalDecision]; ret: void };
+  'hooks:preview': { args: []; ret: HooksPreview };
+  'hooks:install': { args: []; ret: HooksStatus };
+  'hooks:uninstall': { args: []; ret: HooksStatus };
+  'shell:pickDirectory': { args: [defaultPath?: string]; ret: string | null };
+  'shell:openPath': { args: [path: string]; ret: void };
+  'shell:openExternal': { args: [url: string]; ret: void };
+  'shell:copyText': { args: [text: string]; ret: void };
+  'shell:resumeInTerminal': { args: [agentId: AgentId]; ret: ResumeResult };
+  'shell:showMain': { args: [focusAgentId?: AgentId]; ret: void };
+  'shell:setWidgetEnabled': { args: [enabled: boolean]; ret: boolean };
+}
+
+/** renderer -> main, fire-and-forget */
+export interface IpcSend {
+  /** widget: toggle click-through (true = mouse is over opaque content) */
+  'shell:widgetInteractive': [interactive: boolean];
+  /** widget: show native context menu at cursor */
+  'shell:widgetMenu': [];
+  /** widget: user dragged the widget by delta (px) */
+  'shell:widgetDrag': [dx: number, dy: number];
+}
+
+/** main -> renderer push */
+export interface IpcEvents {
+  'agents:update': AgentsUpdate;
+  'feed:item': FeedItem;
+  'settings:changed': Settings;
+  'env:changed': ClaudeEnvInfo;
+  /** tray / notification / widget asked the main window to focus an agent */
+  'ui:focusAgent': AgentId;
+  /** tray asked to open the dispatch dialog */
+  'ui:openDispatch': null;
+}
+
+export type InvokeChannel = keyof IpcInvoke;
+export type SendChannel = keyof IpcSend;
+export type EventChannel = keyof IpcEvents;
+
+export const INVOKE_CHANNELS: InvokeChannel[] = [
+  'office:getInitialState',
+  'agents:timeline',
+  'agents:rename',
+  'settings:get',
+  'settings:update',
+  'env:get',
+  'dispatch:roles',
+  'dispatch:start',
+  'dispatch:send',
+  'dispatch:interrupt',
+  'dispatch:stop',
+  'dispatch:approve',
+  'hooks:preview',
+  'hooks:install',
+  'hooks:uninstall',
+  'shell:pickDirectory',
+  'shell:openPath',
+  'shell:openExternal',
+  'shell:copyText',
+  'shell:resumeInTerminal',
+  'shell:showMain',
+  'shell:setWidgetEnabled'
+];
+export const SEND_CHANNELS: SendChannel[] = ['shell:widgetInteractive', 'shell:widgetMenu', 'shell:widgetDrag'];
+export const EVENT_CHANNELS: EventChannel[] = [
+  'agents:update',
+  'feed:item',
+  'settings:changed',
+  'env:changed',
+  'ui:focusAgent',
+  'ui:openDispatch'
+];
+
+export type Unsubscribe = () => void;
+
+/** Exposed by the preload as `window.office`. */
+export interface OfficeAPI {
+  readonly windowKind: WindowKind;
+  readonly platform: string;
+
+  getInitialState(): Promise<InitialState>;
+  getTimeline(agentId: AgentId): Promise<TimelineEntry[]>;
+  renameAgent(agentId: AgentId, name: string | null): Promise<void>;
+
+  getSettings(): Promise<Settings>;
+  updateSettings(patch: DeepPartial<Settings>): Promise<Settings>;
+  getEnv(refresh?: boolean): Promise<ClaudeEnvInfo>;
+
+  listRoles(): Promise<RolePreset[]>;
+  dispatch(spec: DispatchSpec): Promise<{ agentId: AgentId }>;
+  sendMessage(agentId: AgentId, text: string): Promise<void>;
+  interrupt(agentId: AgentId): Promise<void>;
+  stopAgent(agentId: AgentId): Promise<void>;
+  respondApproval(agentId: AgentId, requestId: string, decision: ApprovalDecision): Promise<void>;
+
+  hooksPreview(): Promise<HooksPreview>;
+  hooksInstall(): Promise<HooksStatus>;
+  hooksUninstall(): Promise<HooksStatus>;
+
+  pickDirectory(defaultPath?: string): Promise<string | null>;
+  openPath(path: string): Promise<void>;
+  openExternal(url: string): Promise<void>;
+  copyText(text: string): Promise<void>;
+  resumeInTerminal(agentId: AgentId): Promise<ResumeResult>;
+  showMainWindow(focusAgentId?: AgentId): Promise<void>;
+  setWidgetEnabled(enabled: boolean): Promise<boolean>;
+  setWidgetInteractive(interactive: boolean): void;
+  showWidgetMenu(): void;
+  dragWidget(dx: number, dy: number): void;
+
+  onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
+  onFeed(cb: (f: FeedItem) => void): Unsubscribe;
+  onSettings(cb: (s: Settings) => void): Unsubscribe;
+  onEnv(cb: (e: ClaudeEnvInfo) => void): Unsubscribe;
+  onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
+  onOpenDispatch(cb: () => void): Unsubscribe;
+}
+
+declare global {
+  interface Window {
+    office: OfficeAPI;
+  }
+}

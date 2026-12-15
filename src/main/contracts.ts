@@ -1,0 +1,110 @@
+/**
+ * Main-process module contracts. Owned by the architect.
+ *
+ * Boot order (src/main/index.ts):
+ *   const settings = await createSettingsStore(...)          // core/settingsStore.ts (WP1)
+ *   const core     = await startCore({ settings })            // core/index.ts        (WP1)
+ *   const shell    = await startShell({ settings, core })     // shell/index.ts       (WP3)
+ *   const linkage  = await startLinkage({ settings, core, shell }) // linkage/index.ts (WP3)
+ *
+ * Each module registers its own IPC handlers (see ../shared/ipc.ts for the channel list):
+ *   core    : office:getInitialState, agents:*, settings:*
+ *   linkage : env:get, dispatch:*, hooks:*
+ *   shell   : shell:*
+ * and core's update/feed streams are broadcast to every window by shell.
+ */
+import type { NormalizedEvent } from '../shared/events';
+import type { DeepPartial } from '../shared/ipc';
+import type {
+  AgentId,
+  AgentsUpdate,
+  AgentSnapshot,
+  ClaudeEnvInfo,
+  FeedItem,
+  Locale,
+  OfficeStats,
+  Settings,
+  TimelineEntry
+} from '../shared/types';
+
+export type Disposer = () => void;
+
+export interface SettingsStore {
+  get(): Settings;
+  /** deep-merges + sanitizes, persists (debounced, atomic write), notifies listeners */
+  update(patch: DeepPartial<Settings>): Settings;
+  onChange(cb: (s: Settings, prev: Settings) => void): Disposer;
+  /** resolved UI locale ('auto' -> system locale) */
+  locale(): Locale;
+  /** absolute path of settings.json (userData) */
+  readonly filePath: string;
+  flush(): Promise<void>;
+}
+
+export interface EventSink {
+  emit(e: NormalizedEvent): void;
+  emitMany(es: NormalizedEvent[]): void;
+}
+
+export interface RegistryView {
+  list(): AgentSnapshot[];
+  get(id: AgentId): AgentSnapshot | undefined;
+  timeline(id: AgentId): TimelineEntry[];
+  stats(): OfficeStats;
+  /** full snapshot update for a newly opened window */
+  fullUpdate(): AgentsUpdate;
+  /** throttled (<=10Hz) incremental updates */
+  onUpdate(cb: (u: AgentsUpdate) => void): Disposer;
+  /** live (non-historical) feed items */
+  onFeed(cb: (f: FeedItem) => void): Disposer;
+}
+
+export interface CoreHandle {
+  settings: SettingsStore;
+  /** inject events from other sources (hooks, sdk). Marks nothing by itself. */
+  sink: EventSink;
+  registry: RegistryView;
+  /** config dirs currently being watched (resolved, absolute) */
+  configDirs(): string[];
+  /** number of session files seen per config dir (for env info) */
+  configDirStats(): { path: string; exists: boolean; sessionCount: number }[];
+  dispose(): Promise<void>;
+}
+
+export interface ShellHandle {
+  /** send an event to every open window */
+  broadcast<C extends keyof import('../shared/ipc').IpcEvents>(
+    channel: C,
+    payload: import('../shared/ipc').IpcEvents[C]
+  ): void;
+  showMain(focusAgentId?: AgentId): void;
+  openDispatch(): void;
+  setWidgetEnabled(enabled: boolean): boolean;
+  /** OS notification; click focuses the agent */
+  notify(opts: { title: string; body: string; agentId?: AgentId; silent?: boolean }): void;
+  dispose(): Promise<void>;
+}
+
+export interface LinkageHandle {
+  env(refresh?: boolean): Promise<ClaudeEnvInfo>;
+  dispose(): Promise<void>;
+}
+
+export interface CoreDeps {
+  settings: SettingsStore;
+  /** for tests: override home / config dir resolution and clock */
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+  now?: () => number;
+}
+
+export interface ShellDeps {
+  settings: SettingsStore;
+  core: CoreHandle;
+}
+
+export interface LinkageDeps {
+  settings: SettingsStore;
+  core: CoreHandle;
+  shell: ShellHandle;
+}

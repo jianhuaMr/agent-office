@@ -1,0 +1,102 @@
+/**
+ * Settings defaults + sanitizer. Owned by the architect.
+ */
+import type { Settings } from './types';
+
+export const DEFAULT_HOOK_PORT = 47821;
+
+export function defaultSettings(): Settings {
+  return {
+    locale: 'auto',
+    extraConfigDirs: [],
+    claudeExecutablePath: undefined,
+    activeWindowMinutes: 30,
+    historyHours: 24,
+    doneHoldSeconds: 20,
+    restingAfterMinutes: 5,
+    demoMode: 'auto',
+    notifications: { waiting: true, finished: true },
+    sound: false,
+    reducedMotion: false,
+    widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2 },
+    hooks: { enabled: false, port: DEFAULT_HOOK_PORT, token: '' },
+    launchAtLogin: false,
+    dispatch: { model: 'default', permissionMode: 'default', recentCwds: [], roleId: 'fullstack' },
+    nicknames: {},
+    onboardingDone: false
+  };
+}
+
+function num(v: unknown, def: number, min: number, max: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+}
+function bool(v: unknown, def: boolean): boolean {
+  return typeof v === 'boolean' ? v : def;
+}
+function strArr(v: unknown, max = 20): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, max) : [];
+}
+
+/** Merge an untrusted partial object into `base`, validating every field. Never throws. */
+export function sanitizeSettings(input: unknown, base: Settings = defaultSettings()): Settings {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, any>;
+  const d = base;
+  const locale = i.locale === 'zh-CN' || i.locale === 'en' || i.locale === 'auto' ? i.locale : d.locale;
+  const demoMode = i.demoMode === 'off' || i.demoMode === 'on' || i.demoMode === 'auto' ? i.demoMode : d.demoMode;
+  const w = (i.widget ?? {}) as Record<string, any>;
+  const h = (i.hooks ?? {}) as Record<string, any>;
+  const n = (i.notifications ?? {}) as Record<string, any>;
+  const dp = (i.dispatch ?? {}) as Record<string, any>;
+  const pm = dp.permissionMode;
+  const bounds =
+    w.bounds && typeof w.bounds === 'object' && ['x', 'y', 'width', 'height'].every((k) => typeof w.bounds[k] === 'number')
+      ? { x: w.bounds.x, y: w.bounds.y, width: w.bounds.width, height: w.bounds.height }
+      : d.widget.bounds;
+  const nick: Record<string, string> = { ...d.nicknames };
+  if (i.nicknames && typeof i.nicknames === 'object') {
+    for (const [k, v] of Object.entries(i.nicknames)) {
+      if (typeof v === 'string' && v.trim()) nick[k] = v.trim().slice(0, 24);
+      else if (v === null || v === '') delete nick[k];
+    }
+  }
+  return {
+    locale,
+    extraConfigDirs: 'extraConfigDirs' in i ? strArr(i.extraConfigDirs) : d.extraConfigDirs,
+    claudeExecutablePath:
+      'claudeExecutablePath' in i
+        ? typeof i.claudeExecutablePath === 'string' && i.claudeExecutablePath.trim()
+          ? i.claudeExecutablePath.trim()
+          : undefined
+        : d.claudeExecutablePath,
+    activeWindowMinutes: num(i.activeWindowMinutes, d.activeWindowMinutes, 1, 24 * 60),
+    historyHours: num(i.historyHours, d.historyHours, 1, 24 * 14),
+    doneHoldSeconds: num(i.doneHoldSeconds, d.doneHoldSeconds, 1, 600),
+    restingAfterMinutes: num(i.restingAfterMinutes, d.restingAfterMinutes, 1, 24 * 60),
+    demoMode,
+    notifications: { waiting: bool(n.waiting, d.notifications.waiting), finished: bool(n.finished, d.notifications.finished) },
+    sound: bool(i.sound, d.sound),
+    reducedMotion: bool(i.reducedMotion, d.reducedMotion),
+    widget: {
+      enabled: bool(w.enabled, d.widget.enabled),
+      alwaysOnTop: bool(w.alwaysOnTop, d.widget.alwaysOnTop),
+      clickThrough: bool(w.clickThrough, d.widget.clickThrough),
+      scale: Math.round(num(w.scale, d.widget.scale, 1, 3)),
+      bounds
+    },
+    hooks: {
+      enabled: bool(h.enabled, d.hooks.enabled),
+      port: Math.round(num(h.port, d.hooks.port, 1024, 65535)),
+      token: typeof h.token === 'string' && /^[A-Za-z0-9_-]{0,64}$/.test(h.token) ? h.token : d.hooks.token
+    },
+    launchAtLogin: bool(i.launchAtLogin, d.launchAtLogin),
+    dispatch: {
+      model: typeof dp.model === 'string' && dp.model.length < 80 ? dp.model : d.dispatch.model,
+      permissionMode:
+        pm === 'default' || pm === 'acceptEdits' || pm === 'plan' || pm === 'bypassPermissions' ? pm : d.dispatch.permissionMode,
+      recentCwds: 'recentCwds' in dp ? strArr(dp.recentCwds, 5) : d.dispatch.recentCwds,
+      roleId: typeof dp.roleId === 'string' && dp.roleId.length < 64 ? dp.roleId : d.dispatch.roleId
+    },
+    nicknames: nick,
+    onboardingDone: bool(i.onboardingDone, d.onboardingDone)
+  };
+}

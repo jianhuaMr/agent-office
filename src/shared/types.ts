@@ -1,0 +1,323 @@
+/**
+ * Shared domain contract between main, preload and renderer.
+ * Owned by the architect. Implementers: do NOT change shapes here without
+ * reporting it; add optional fields only if unavoidable and mention them.
+ */
+
+/** Unique id of an agent in the office.
+ *  main session:  `${sessionId}`
+ *  subagent:      `${sessionId}/${subagentId}` */
+export type AgentId = string;
+
+export type AgentOrigin = 'cli' | 'office' | 'demo';
+export type AgentKind = 'main' | 'subagent';
+
+/** Coarse status: drives position in the office, badges, notifications. */
+export type AgentStatus =
+  | 'working' // thinking or running a tool
+  | 'waiting' // needs the user (permission / question / input)
+  | 'done' // just finished a turn (transient, ~doneHoldSeconds)
+  | 'idle' // finished, waiting for the next prompt
+  | 'resting' // idle for a long time (sofa / sleeping)
+  | 'error' // last turn ended with an error (until next activity)
+  | 'offline'; // inactive beyond the active window, or session ended -> leaves the office
+
+/** Fine-grained activity, meaningful while working/waiting. */
+export type AgentActivity =
+  | 'thinking'
+  | 'writing' // Edit / Write / MultiEdit / NotebookEdit
+  | 'reading' // Read
+  | 'searching' // Grep / Glob / LS / ToolSearch
+  | 'running' // Bash / PowerShell / BashOutput / KillShell / Monitor
+  | 'browsing' // WebFetch / WebSearch
+  | 'delegating' // Agent / Task / SendMessage
+  | 'planning' // TodoWrite / TaskCreate / TaskUpdate / EnterPlanMode / ExitPlanMode
+  | 'asking' // AskUserQuestion
+  | 'tooling' // MCP and any other tool
+  | 'none';
+
+export interface ToolCall {
+  /** tool_use id */
+  id: string;
+  /** raw tool name, e.g. "Edit", "mcp__github__create_issue" */
+  name: string;
+  activity: AgentActivity;
+  /** short human summary of the input, e.g. "src/App.tsx" or "npm test" (<= 120 chars) */
+  summary: string;
+  startedAt: number;
+  endedAt?: number;
+  isError?: boolean;
+}
+
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  activeForm?: string;
+}
+
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface ProjectInfo {
+  /** normalized cwd used for grouping (lower-cased on win32, no trailing slash) */
+  key: string;
+  cwd: string;
+  /** basename of cwd */
+  name: string;
+  gitBranch?: string;
+}
+
+export interface ApprovalRequest {
+  requestId: string;
+  toolName: string;
+  /** short summary of what the tool wants to do */
+  summary: string;
+  /** tool input (may be truncated for transport) */
+  input: unknown;
+  createdAt: number;
+}
+
+export type WaitingReason = 'permission' | 'question' | 'input' | 'unknown';
+
+export interface WaitingInfo {
+  reason: WaitingReason;
+  message?: string;
+  /** false when inferred heuristically (render "?" instead of "!") */
+  certain: boolean;
+  /** present only for office agents whose tool call awaits approval in the app */
+  approval?: ApprovalRequest;
+}
+
+export interface AgentCounters {
+  toolCalls: number;
+  edits: number;
+  commands: number;
+  errors: number;
+  turns: number;
+}
+
+export interface AgentCapabilities {
+  /** can receive follow-up messages from the app (office agents) */
+  canMessage: boolean;
+  canInterrupt: boolean;
+  canApprove: boolean;
+}
+
+export interface AgentSnapshot {
+  id: AgentId;
+  sessionId: string;
+  /** subagent id (agent-<id>.jsonl) when kind === 'subagent' */
+  subagentId?: string;
+  parentId?: AgentId;
+  kind: AgentKind;
+  origin: AgentOrigin;
+  displayName: string;
+  /** 32-bit unsigned seed; the engine derives appearance from it deterministically */
+  avatarSeed: number;
+  /** role preset id (office agents) or subagent_type (subagents) */
+  role?: string;
+  project: ProjectInfo;
+  /** ai-title / custom title / subagent description */
+  title?: string;
+  firstPrompt?: string;
+  lastPrompt?: string;
+  /** last assistant text, trimmed to 500 chars */
+  lastText?: string;
+  model?: string;
+  permissionMode?: string;
+  status: AgentStatus;
+  activity: AgentActivity;
+  /** epoch ms when `status` last changed */
+  statusSince: number;
+  currentTool?: ToolCall;
+  waiting?: WaitingInfo;
+  todos?: TodoItem[];
+  usage: TokenUsage;
+  counters: AgentCounters;
+  createdAt: number;
+  lastActivityAt: number;
+  /** epoch ms when the current/last turn started */
+  turnStartedAt?: number;
+  capabilities: AgentCapabilities;
+  claudeVersion?: string;
+  /** 'cli' | 'sdk-ts' | 'claude-vscode' | 'remote_mobile' | ... */
+  entrypoint?: string;
+  /** source config dir this agent was discovered in (for multi-config setups) */
+  configDir?: string;
+}
+
+export type TimelineKind = 'prompt' | 'text' | 'tool' | 'status' | 'subagent' | 'error' | 'approval';
+
+export interface TimelineEntry {
+  id: string;
+  at: number;
+  kind: TimelineKind;
+  /** human readable line (already summarized; renderer may localize status lines via `status`) */
+  text: string;
+  tool?: ToolCall;
+  status?: AgentStatus;
+}
+
+export type FeedKind =
+  | 'arrived'
+  | 'left'
+  | 'finished'
+  | 'waiting'
+  | 'error'
+  | 'subagent'
+  | 'tool'
+  | 'prompt';
+
+export interface FeedItem {
+  id: string;
+  at: number;
+  agentId: AgentId;
+  agentName: string;
+  level: 'info' | 'success' | 'warning' | 'error';
+  kind: FeedKind;
+  /** fallback text (English); renderer localizes using kind + params */
+  text: string;
+  params?: Record<string, string | number>;
+}
+
+export interface OfficeStats {
+  working: number;
+  waiting: number;
+  idle: number; // done + idle + resting
+  offline: number;
+  total: number;
+  today: {
+    usage: TokenUsage;
+    toolCalls: number;
+    sessions: number;
+    edits: number;
+    commands: number;
+  };
+}
+
+export interface AgentsUpdate {
+  seq: number;
+  /** when present, replaces the whole list */
+  full?: AgentSnapshot[];
+  upserts?: AgentSnapshot[];
+  removed?: AgentId[];
+  stats: OfficeStats;
+}
+
+/* ---------------------------- dispatch (office agents) ---------------------------- */
+
+export type DispatchPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+
+export interface DispatchSpec {
+  prompt: string;
+  cwd: string;
+  roleId?: string;
+  /** 'default' | 'opus' | 'sonnet' | 'haiku' | full model id */
+  model?: string;
+  permissionMode: DispatchPermissionMode;
+  /** custom display name */
+  name?: string;
+}
+
+export type ApprovalDecision =
+  | { behavior: 'allow'; /** allow this tool for the rest of the session */ always?: boolean }
+  | { behavior: 'deny'; message?: string };
+
+export interface RolePreset {
+  id: string;
+  name: { 'zh-CN': string; en: string };
+  description: { 'zh-CN': string; en: string };
+  /** appended to the Claude Code system prompt */
+  systemPromptAppend: string;
+  /** optional tool allow-list hint; undefined = all */
+  allowedTools?: string[];
+  /** preferred shirt color index for the avatar (0..15) */
+  colorHint?: number;
+}
+
+/* ---------------------------- environment / hooks ---------------------------- */
+
+export interface HooksStatus {
+  /** all office hook entries are present in settings.json */
+  installed: boolean;
+  /** some but not all present */
+  partial: boolean;
+  settingsPath: string;
+  serverRunning: boolean;
+  port?: number;
+  lastEventAt?: number;
+  error?: string;
+}
+
+export interface HooksPreview {
+  settingsPath: string;
+  before: string;
+  after: string;
+  /** settings.json did not exist yet */
+  creates: boolean;
+}
+
+export interface ConfigDirInfo {
+  path: string;
+  exists: boolean;
+  /** number of session files seen in the history window */
+  sessionCount?: number;
+}
+
+export interface ClaudeEnvInfo {
+  cliFound: boolean;
+  cliPath?: string;
+  cliVersion?: string;
+  sdkAvailable: boolean;
+  sdkError?: string;
+  configDirs: ConfigDirInfo[];
+  hooks: HooksStatus;
+  platform: string;
+  appVersion: string;
+}
+
+/* ---------------------------- settings ---------------------------- */
+
+export type LocaleSetting = 'auto' | 'zh-CN' | 'en';
+export type Locale = 'zh-CN' | 'en';
+
+export interface WidgetSettings {
+  enabled: boolean;
+  alwaysOnTop: boolean;
+  clickThrough: boolean;
+  /** 1..3 integer pixel scale */
+  scale: number;
+  bounds?: { x: number; y: number; width: number; height: number };
+}
+
+export interface Settings {
+  locale: LocaleSetting;
+  /** extra config dirs besides ~/.claude and $CLAUDE_CONFIG_DIR */
+  extraConfigDirs: string[];
+  /** override for the claude executable used by dispatch */
+  claudeExecutablePath?: string;
+  activeWindowMinutes: number; // default 30
+  historyHours: number; // default 24
+  doneHoldSeconds: number; // default 20
+  restingAfterMinutes: number; // default 5
+  demoMode: 'off' | 'on' | 'auto'; // auto = show demo agents only when office is empty
+  notifications: { waiting: boolean; finished: boolean };
+  sound: boolean;
+  reducedMotion: boolean;
+  widget: WidgetSettings;
+  hooks: { enabled: boolean; port: number; token: string };
+  launchAtLogin: boolean;
+  dispatch: {
+    model: string; // 'default'
+    permissionMode: DispatchPermissionMode;
+    recentCwds: string[];
+    roleId: string;
+  };
+  /** custom names given to agents, by AgentId */
+  nicknames: Record<string, string>;
+  onboardingDone: boolean;
+}
