@@ -11,7 +11,8 @@ export const KNOWN_ERROR_CODES = [
   'CWD_INVALID',
   'NOT_FOUND',
   'NOT_OFFICE_AGENT',
-  'BUSY'
+  'BUSY',
+  'CLI_TOO_OLD'
 ] as const;
 
 export type ErrorCode = (typeof KNOWN_ERROR_CODES)[number];
@@ -29,9 +30,12 @@ export function isKnownCode(code: string | null): code is ErrorCode {
   return code !== null && (KNOWN_ERROR_CODES as readonly string[]).includes(code);
 }
 
-/** Friendly localized message for any rejection. */
+/** Oldest Claude Code that gets precise mode (main: hooks/installer.ts MIN_HOOKS_CLI_VERSION). */
+export const MIN_HOOKS_CLI_VERSION = '2.1.75';
+
+/** Friendly localized message for any rejection (`CLI_TOO_OLD:2.1.75` → the version in the text). */
 export function localizeError(err: unknown, locale: Locale): string {
   const { code, detail } = parseError(err);
-  if (isKnownCode(code)) return translate(locale, `error.${code}` as MessageKey);
+  if (isKnownCode(code)) return translate(locale, `error.${code}` as MessageKey, { version: detail || MIN_HOOKS_CLI_VERSION });
   return translate(locale, 'error.generic', { message: detail || translate(locale, 'common.unknown') });
 }

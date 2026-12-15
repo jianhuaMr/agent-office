@@ -2511,6 +2511,16 @@ body.is-resizing * {
 .ao-hook-state.is-notInstalled {
   color: var(--text-dim);
 }
+.ao-setting-row:has(+ .ao-hooks-transport-note) {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+.ao-hooks-transport-note {
+  margin: 0;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border-soft);
+  line-height: 1.5;
+}
 .ao-hooks-actions,
 .ao-about-links {
   display: flex;
@@ -2578,6 +2588,14 @@ body.is-resizing * {
 .ao-diff-stat.del {
   color: var(--st-error);
   background: rgba(255, 93, 115, 0.12);
+}
+.ao-diff-transport {
+  font-size: 12px;
+  padding: 1px 6px;
+  color: var(--text-2);
+  background: var(--surface-3);
+  clip-path: var(--notch-2);
+  white-space: nowrap;
 }
 .ao-diff:focus-visible {
   outline: none;

@@ -1,8 +1,13 @@
 /**
- * Precise mode: preview → install writes our HTTP hooks into the temp CLAUDE_CONFIG_DIR's
- * settings.json (keeping the user's own entries); hook events POSTed to the hook server drive
+ * Precise mode: preview → install writes our hooks into the temp CLAUDE_CONFIG_DIR's
+ * settings.json (keeping the user's own entries); hook events reaching the hook server drive
  * the office (certain "waiting" with "!"); uninstall restores the file byte for byte.
+ * - http transport: events POSTed straight to the server (as Claude Code's http hooks do)
+ * - command transport: the installed command itself is run through `/bin/sh -c` with the hook
+ *   JSON on stdin (as Claude Code runs async command hooks), so the whole chain is exercised;
+ *   switching transports in the settings page previews and reinstalls in one write.
  */
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -21,8 +26,50 @@ const USER_SETTINGS = {
   hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }
 };
 
+const HTTP_HOOKS = { enabled: false, port: 47821, token: '', transport: 'http' as const };
+
+/** Run a hook command the way Claude Code does: `/bin/sh -c <command>`, hook JSON on stdin. */
+function runHookCommand(command: string, body: unknown): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/bin/sh', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
+    child.stderr.on('data', (c: Buffer) => (stderr += c.toString()));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(JSON.stringify(body));
+  });
+}
+
+interface HookHandler {
+  type: string;
+  url?: string;
+  command?: string;
+  async?: boolean;
+  timeout?: number;
+}
+type HooksFile = { model: string; hooks: Record<string, Array<{ matcher?: string; hooks: HookHandler[] }>> };
+
+function hookEvents(sessionId: string, cwd: string, configDir: string): Array<Record<string, unknown>> {
+  const base = { session_id: sessionId, transcript_path: join(configDir, 'projects', 'x', `${sessionId}.jsonl`), cwd };
+  return [
+    { ...base, hook_event_name: 'SessionStart', source: 'startup', model: 'claude-sonnet-4-5' },
+    { ...base, hook_event_name: 'UserPromptSubmit', permission_mode: 'default', prompt: 'Run the test suite' },
+    {
+      ...base,
+      hook_event_name: 'PreToolUse',
+      permission_mode: 'default',
+      tool_name: 'Bash',
+      tool_input: { command: 'npm test' },
+      tool_use_id: 'toolu_hook_1'
+    },
+    { ...base, hook_event_name: 'Notification', message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }
+  ];
+}
+
 test('install hooks, hook events show a certain wait, uninstall restores settings.json', async () => {
-  app = await launchApp();
+  app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const settingsPath = join(app.claudeConfigDir, 'settings.json');
   const original = JSON.stringify(USER_SETTINGS, null, 2) + '\n';
   writeFileSync(settingsPath, original);
@@ -41,7 +88,7 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
 
   // install: our entries added, the user's kept, a backup written, the server listening
   const status = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksInstall());
-  expect(status).toMatchObject({ installed: true, serverRunning: true });
+  expect(status).toMatchObject({ installed: true, serverRunning: true, transport: 'http', targetTransport: 'http' });
   expect(status.error).toBeUndefined();
   const installed = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
     model: string;
@@ -94,6 +141,95 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   const after = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksUninstall());
   expect(after.installed).toBe(false);
   expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('command transport: the installed command delivers events through /bin/sh; switching to http reinstalls; silent when closed', async () => {
+  app = await launchApp(); // transport 'auto' → command (Linux, curl on PATH)
+  const settingsPath = join(app.claudeConfigDir, 'settings.json');
+  const original = JSON.stringify(USER_SETTINGS, null, 4); // 4-space indent, no final newline: kept as is
+  writeFileSync(settingsPath, original);
+
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+
+  // settings → precise mode: auto selected, it resolves to the command transport
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-tab-hooks').click();
+  const transportGroup = page.getByRole('radiogroup', { name: '传输方式' });
+  await expect(transportGroup.getByRole('radio', { name: '自动' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('hooks-transport-note')).toHaveAttribute('data-transport', 'command');
+
+  // preview (version unknown in scripted E2E → warning) → install
+  await page.getByTestId('hooks-preview').click();
+  const modal = page.getByTestId('hooks-preview-modal');
+  await expect(modal.getByTestId('diff-transport')).toHaveAttribute('data-transport', 'command');
+  await expect(modal.getByTestId('hooks-version-unknown')).toBeVisible();
+  await modal.getByTestId('hooks-install').click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByTestId('hooks-state')).toHaveClass(/is-installed/);
+  await expect(page.getByTestId('hooks-state')).toContainText('命令方式');
+
+  const installedText = readFileSync(settingsPath, 'utf8');
+  expect(installedText).toContain('\n    "hooks": {'); // the user's 4-space style
+  expect(installedText.endsWith('\n')).toBe(false);
+  const installed = JSON.parse(installedText) as HooksFile;
+  expect(installed.model).toBe('sonnet');
+  expect(installed.hooks.Stop?.[0]).toEqual(USER_SETTINGS.hooks.Stop[0]);
+  const handler = installed.hooks.PreToolUse?.[0]?.hooks[0];
+  const env = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getEnv());
+  const token = /\/hooks\/([A-Za-z0-9_-]+)'/.exec(handler?.command ?? '')?.[1] ?? '';
+  expect(handler).toEqual({
+    type: 'command',
+    command: `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/hooks/${token}' >/dev/null 2>&1 || true`,
+    async: true,
+    timeout: 5
+  });
+  expect(env.hooks).toMatchObject({ installed: true, transport: 'command', targetTransport: 'command', serverRunning: true });
+  const command = handler?.command ?? '';
+
+  // a Claude Code session reporting through the installed command
+  const sessionId = '44444444-4444-4444-8444-444444444444';
+  const cwd = join(app.tmpDir, 'cmd-project');
+  mkdirSync(cwd);
+  for (const body of hookEvents(sessionId, cwd, app.claudeConfigDir)) {
+    expect(await runHookCommand(command, body)).toEqual({ code: 0, stdout: '', stderr: '' });
+  }
+  await expect
+    .poll(async () => {
+      const a = (await agentsOf(page)).find((x) => x.id === sessionId);
+      return a ? { status: a.status, certain: a.waiting?.certain, prompt: a.lastPrompt } : undefined;
+    })
+    .toEqual({ status: 'waiting', certain: true, prompt: 'Run the test suite' });
+
+  // switch to http while installed → the preview opens → reinstall replaces our entries
+  await transportGroup.getByRole('radio', { name: 'HTTP' }).click();
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId('diff-transport')).toHaveAttribute('data-transport', 'http');
+  await modal.getByTestId('hooks-install').click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByTestId('hooks-state')).toContainText('HTTP');
+  const viaHttp = JSON.parse(readFileSync(settingsPath, 'utf8')) as HooksFile;
+  const handlers = Object.values(viaHttp.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks));
+  expect(handlers.filter((h) => h.type === 'command').map((h) => h.command)).toEqual(['echo done']);
+  expect(handlers.filter((h) => h.type === 'http')).toHaveLength(11);
+  const url = viaHttp.hooks.Stop?.[1]?.hooks[0]?.url ?? '';
+  const stop = { session_id: sessionId, transcript_path: join(app.claudeConfigDir, 'projects', 'x', `${sessionId}.jsonl`), cwd, hook_event_name: 'Stop' };
+  expect((await postJson(url, stop)).status).toBe(200);
+  await expect.poll(async () => (await agentsOf(page)).find((x) => x.id === sessionId)?.status).not.toBe('waiting');
+
+  // uninstall from the settings page: byte-for-byte restore, server stopped
+  await page.getByRole('button', { name: '卸载' }).click();
+  await expect(page.getByTestId('hooks-state')).toHaveClass(/is-notInstalled/);
+  expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+  await expect
+    .poll(async () => (await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getEnv())).hooks.serverRunning)
+    .toBe(false);
+
+  // the command with the office's server gone: silent, exit 0
+  expect(await runHookCommand(command, stop)).toEqual({ code: 0, stdout: '', stderr: '' });
 
   expect(pageErrors).toEqual([]);
 });

@@ -379,10 +379,29 @@ function HooksTab(): React.JSX.Element {
   const locale = useOffice((st) => st.locale);
   const now = useNow(15_000);
   const [busy, setBusy] = useState(false);
+  const transportSetting = useOffice((st) => st.settings.hooks.transport);
   const hooks = env?.hooks;
   const state = hooks ? (hooks.installed ? 'installed' : hooks.partial ? 'partial' : 'notInstalled') : null;
   // the hook server had to move to another port: installed hooks point to the old one
   const portMismatch = !!hooks?.error?.startsWith('PORT_MISMATCH:');
+  const present = !!hooks && (hooks.installed || hooks.partial);
+  // what the note describes: the installed transport, else what an install would write
+  const shownTransport = (present ? hooks?.transport : undefined) ?? hooks?.targetTransport;
+  const switchPending =
+    !!hooks?.installed && !!hooks.transport && !!hooks.targetTransport && hooks.transport !== hooks.targetTransport && !portMismatch;
+
+  // switching while installed → preview the reinstall (our entries replaced in one write)
+  const setTransport = async (v: Settings['hooks']['transport']): Promise<void> => {
+    await patchSettings({ hooks: { transport: v } }, locale);
+    try {
+      const fresh = await window.office.getEnv();
+      officeActions().setEnv(fresh);
+      const h = fresh.hooks;
+      if ((h.installed || h.partial) && h.transport !== h.targetTransport) officeActions().setHooksPreviewOpen(true);
+    } catch {
+      /* env refresh failed: the status row stays as it was */
+    }
+  };
 
   const uninstall = async (): Promise<void> => {
     setBusy(true);
@@ -421,11 +440,29 @@ function HooksTab(): React.JSX.Element {
             <span className={`ao-hook-state is-${state}`} data-testid="hooks-state">
               <span className="ao-dot" />
               {t(`hooks.${state}` as MessageKey)}
+              {present && hooks?.transport ? ` · ${t(`hooks.via.${hooks.transport}`)}` : ''}
             </span>
           ) : (
             '—'
           )}
         </SettingRow>
+        <SettingRow label={t('hooks.transport')} description={t('hooks.transport.desc')}>
+          <Segmented<Settings['hooks']['transport']>
+            label={t('hooks.transport')}
+            value={transportSetting}
+            onChange={(v) => void setTransport(v)}
+            options={[
+              { value: 'auto', label: t('hooks.transport.auto') },
+              { value: 'command', label: t('hooks.transport.command') },
+              { value: 'http', label: t('hooks.transport.http') }
+            ]}
+          />
+        </SettingRow>
+        {shownTransport ? (
+          <p className="ao-hooks-transport-note ao-dim-small" data-testid="hooks-transport-note" data-transport={shownTransport}>
+            {t(`hooks.transport.note.${shownTransport}`)}
+          </p>
+        ) : null}
         <SettingRow label={t('hooks.server')}>
           <span className="ao-dim">
             {hooks?.serverRunning ? t('hooks.serverRunning', { port: hooks.port ?? '?' }) : t('hooks.serverStopped')}
@@ -442,6 +479,18 @@ function HooksTab(): React.JSX.Element {
             <b>{t('hooks.portChanged.title')}</b>
             <p>{t('hooks.portChanged.body', { port: hooks?.port ?? '?' })}</p>
             <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-reinstall">
+              <Icon name="refresh" size={14} />
+              {t('hooks.reinstall')}
+            </button>
+          </div>
+        </div>
+      ) : switchPending && hooks?.transport && hooks.targetTransport ? (
+        <div className="ao-callout tone-warning" role="alert" data-testid="hooks-switch-pending">
+          <Icon name="warning" size={14} />
+          <div>
+            <b>{t('hooks.switch.title')}</b>
+            <p>{t('hooks.switch.body', { from: t(`hooks.via.${hooks.transport}`), to: t(`hooks.via.${hooks.targetTransport}`) })}</p>
+            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)}>
               <Icon name="refresh" size={14} />
               {t('hooks.reinstall')}
             </button>

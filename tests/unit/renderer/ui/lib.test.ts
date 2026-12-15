@@ -145,6 +145,12 @@ describe('errors', () => {
     }
     expect(localizeError(new Error('disk full'), 'en')).toContain('disk full');
   });
+
+  it('explains CLI_TOO_OLD with the required version in both languages', () => {
+    expect(parseError(new Error('CLI_TOO_OLD:2.1.75'))).toEqual({ code: 'CLI_TOO_OLD', detail: '2.1.75' });
+    expect(localizeError(new Error('CLI_TOO_OLD:2.1.75'), 'zh-CN')).toBe('精准模式需要 Claude Code ≥ 2.1.75，请先运行 `claude update`。');
+    expect(localizeError(new Error('CLI_TOO_OLD:2.1.75'), 'en')).toBe('Precise mode needs Claude Code ≥ 2.1.75. Run `claude update` first.');
+  });
 });
 
 describe('platform helpers', () => {

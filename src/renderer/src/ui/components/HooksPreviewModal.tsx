@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { HooksPreview } from '@shared/types';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
-import { localizeError } from '../lib/errors';
+import { localizeError, MIN_HOOKS_CLI_VERSION } from '../lib/errors';
 import { diffLines, diffStats, hunkHeader, toHunks, type DiffHunk } from '../lib/lineDiff';
 import { prettyPath } from '../lib/platform';
 import { Icon } from './Icon';
@@ -33,6 +33,8 @@ export function HooksPreviewModal(): React.JSX.Element {
   const stats = useMemo(() => diffStats(ops), [ops]);
   const installed = !!env?.hooks.installed;
   const removable = !!env && (env.hooks.installed || env.hooks.partial);
+  // no CLI found, or no parseable version (scripted E2E SDK): allowed, with a warning
+  const versionUnknown = !!env && !/\d+\.\d+\.\d+/.test(env.cliVersion ?? '');
 
   const run = async (kind: 'install' | 'uninstall'): Promise<void> => {
     setBusy(kind);
@@ -101,6 +103,17 @@ export function HooksPreviewModal(): React.JSX.Element {
           <code title={preview.settingsPath}>{prettyPath(preview.settingsPath)}</code>
           <span className="ao-diff-stat add">{t('diff.added', { n: stats.added })}</span>
           <span className="ao-diff-stat del">{t('diff.removed', { n: stats.removed })}</span>
+          {preview.transport ? (
+            <span className="ao-diff-transport" data-testid="diff-transport" data-transport={preview.transport}>
+              {t('diff.transport', { transport: t(`hooks.via.${preview.transport}`) })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {preview && versionUnknown ? (
+        <div className="ao-callout tone-warning" data-testid="hooks-version-unknown">
+          <Icon name="warning" size={14} />
+          <span>{t('diff.versionUnknown', { version: MIN_HOOKS_CLI_VERSION })}</span>
         </div>
       ) : null}
       {preview?.creates ? (
