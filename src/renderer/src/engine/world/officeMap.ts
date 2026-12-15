@@ -159,6 +159,7 @@ function buildOffice(): WorldDef {
     { kind: 'waterCooler', tx: 35, ty: 13, w: 1, h: 1 },
     { kind: 'counter', tx: 37, ty: 13, w: 6, h: 1 },
     { kind: 'rug', tx: 31, ty: 17, w: 7, h: 6, block: false, variant: 9 },
+    { kind: 'rug', tx: 5, ty: 13, w: 22, h: 2, block: false, variant: 10 },
     { kind: 'sofa', tx: 33, ty: 19, w: 4, h: 1 },
     { kind: 'coffeeTable', tx: 34, ty: 21, w: 2, h: 1 },
     { kind: 'floorLamp', tx: 32, ty: 19, w: 1, h: 1 },

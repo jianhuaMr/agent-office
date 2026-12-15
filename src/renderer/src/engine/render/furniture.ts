@@ -1205,7 +1205,7 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
   }
   void miniDoorItem;
   const ceiling: CeilingLight[] = [];
-  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 64, a: 0.62, spots: [...pod.desks, ...pod.stools] });
+  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 64, a: 0.5, spots: [...pod.desks, ...pod.stools] });
   if (world.name === 'office') {
     const laptops = world.spots.filter((sp) => sp.kind === 'laptop' && sp.ty < 12).map((sp) => sp.id);
     ceiling.push(
@@ -1214,8 +1214,6 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
       { x: 35 * TILE, y: 18.5 * TILE, r: 64, a: 0.5, spots: null },
       { x: 39.5 * TILE, y: 15 * TILE, r: 44, a: 0.5, spots: null }
     );
-  } else {
-    ceiling.push({ x: 6 * TILE, y: 2.5 * TILE, r: 90, a: 0.5, spots: null });
   }
   drawables.sort((a, b) => a.y - b.y);
   return { drawables, wall, ceiling };

@@ -4,7 +4,7 @@
  * native resolution into an offscreen canvas. The engine blits it with an integer scale.
  */
 import type { AgentId } from '../../../../shared/types';
-import { PAL } from '../core/palette';
+import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
 import type { Pose } from '../sim/director';
 import type { Actor } from '../sim/sim';
@@ -122,6 +122,7 @@ const RUGS: Record<number, readonly [string, string, string]> = {
   1: ['#b6d2c4', '#8db4a0', '#cfe5da'],
   2: ['#dcc6a4', '#baa07a', '#ecdcc0'],
   3: ['#b8c7e0', '#93a7c9', '#d0dbee'],
+  10: ['#c98d6e', '#a9694c', '#e2b293'],
   9: ['#e4a57f', '#c4805c', '#f3c6a5']
 };
 
@@ -140,6 +141,18 @@ function drawRug(g: CanvasRenderingContext2D, x: number, y: number, w: number, h
   for (let j = y + 4; j < y + h - 4; j += 2) {
     g.fillRect(x + 4, j, 1, 1);
     g.fillRect(x + w - 5, j, 1, 1);
+  }
+  if (variant === 10) {
+    // runner: chevrons along the length
+    g.fillStyle = light;
+    for (let i = x + 10; i < x + w - 10; i += 10) {
+      const cy = y + Math.floor(h / 2);
+      g.fillRect(i, cy - 2, 1, 1);
+      g.fillRect(i + 1, cy - 1, 1, 1);
+      g.fillRect(i + 2, cy, 1, 1);
+      g.fillRect(i + 1, cy + 1, 1, 1);
+      g.fillRect(i, cy + 2, 1, 1);
+    }
   }
   if (variant === 9) {
     // lounge rug: diamond motif
@@ -434,6 +447,8 @@ export class SceneRenderer {
   private readonly silg: CanvasRenderingContext2D;
   private readonly rings: [HTMLCanvasElement, HTMLCanvasElement];
   private readonly shafts: { x: number; img: HTMLCanvasElement }[] = [];
+  private ambientSrc = '';
+  private ambient = '#ffffff';
 
   constructor(readonly world: WorldDef) {
     this.widget = world.name === 'widget';
@@ -650,7 +665,12 @@ export class SceneRenderer {
     const lg = this.lg;
     lg.globalCompositeOperation = 'source-over';
     lg.globalAlpha = 1;
-    lg.fillStyle = L.ambient;
+    // the widget floats over the user's desktop: keep it readable (lighter night ambient)
+    if (this.widget && this.ambientSrc !== L.ambient) {
+      this.ambientSrc = L.ambient;
+      this.ambient = mixHex(L.ambient, '#ffffff', 0.4);
+    }
+    lg.fillStyle = this.widget ? this.ambient : L.ambient;
     lg.fillRect(0, 0, W, H);
     lg.globalCompositeOperation = 'lighter';
     for (let i = 0; i < pool.n; i++) {
@@ -665,7 +685,7 @@ export class SceneRenderer {
     g.drawImage(this.light, 0, 0);
     // additive bloom for small, coloured sources (screens, lamps, LEDs)
     g.globalCompositeOperation = 'lighter';
-    const k = 0.22 * L.darkness;
+    const k = 0.16 * L.darkness;
     for (let i = 0; i < pool.n; i++) {
       if (pool.r[i]! > 40) continue;
       const r = Math.max(2, Math.round(pool.r[i]! * 0.6));
