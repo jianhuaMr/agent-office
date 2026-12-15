@@ -1,0 +1,50 @@
+/**
+ * Global shortcut (CmdOrCtrl+Shift+O toggles the main window), launch at login (macOS /
+ * Windows, packaged builds only) and the macOS dock badge (waiting count).
+ */
+import { app, globalShortcut } from 'electron';
+import type { Disposer } from '../contracts';
+
+export const TOGGLE_SHORTCUT = 'CommandOrControl+Shift+O';
+
+export function shortcutLabel(): string {
+  return process.platform === 'darwin' ? '⌘⇧O' : 'Ctrl+Shift+O';
+}
+
+export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {
+  let registered = false;
+  try {
+    registered = globalShortcut.register(TOGGLE_SHORTCUT, toggle);
+  } catch (err) {
+    log(`global shortcut failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!registered) log(`global shortcut ${TOGGLE_SHORTCUT} is not available (in use by another app?)`);
+  return () => {
+    if (registered) globalShortcut.unregister(TOGGLE_SHORTCUT);
+    registered = false;
+  };
+}
+
+/** Applies settings.launchAtLogin (no-op on Linux and in unpackaged dev/E2E builds). */
+export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void): void {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return;
+  if (!app.isPackaged) {
+    if (enabled) log('launch at login is only applied in packaged builds');
+    return;
+  }
+  try {
+    if (app.getLoginItemSettings().openAtLogin === enabled) return;
+    app.setLoginItemSettings({ openAtLogin: enabled });
+  } catch (err) {
+    log(`launch at login failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+let lastBadge = '';
+export function setDockBadge(waiting: number): void {
+  if (process.platform !== 'darwin' || !app.dock) return;
+  const text = waiting > 0 ? String(waiting) : '';
+  if (text === lastBadge) return;
+  lastBadge = text;
+  app.dock.setBadge(text);
+}

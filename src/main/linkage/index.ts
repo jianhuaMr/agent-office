@@ -1,63 +1,326 @@
 /**
- * Claude linkage — WP0 STUB. WP3 replaces the internals (CLI detection, SDK dispatch
- * runner, role presets, hook server + installer) keeping the `startLinkage` /
- * `LinkageHandle` contract.
+ * Claude linkage: CLI detection, SDK dispatch runner, role presets, hook server + installer.
  *
  * IPC owned here: env:get, dispatch:*, hooks:*
+ *
+ * The hook server runs while precise mode is enabled (`settings.hooks.enabled`) or our
+ * hooks are found in settings.json (so installed hooks never point at a dead port).
+ * `~/.claude/settings.json` is only written by explicit hooks:install / hooks:uninstall.
+ *
+ * E2E safety: with AGENT_OFFICE_E2E=1 dispatch uses a scripted fake SDK (no Claude Code
+ * process, no credentials) unless AGENT_OFFICE_E2E_REAL_SDK=1.
  */
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { app } from 'electron';
-import type { ClaudeEnvInfo } from '@shared/types';
+import type { ClaudeEnvInfo, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
-import { combineDisposers, handle } from '../ipc';
-import { probeAgentSdk } from '../sdk';
+import { combineDisposers, errorMessage, handle } from '../ipc';
+import { loadAgentSdk, probeAgentSdk } from '../sdk';
+import { ClaudeLocator, sdkLaunchOptions } from './claudeLocator';
+import { HooksInstaller, buildHookUrl } from './hooks/installer';
+import { HookServer } from './hooks/server';
+import { listRoles } from './roles';
+import { createScriptedSdk } from './scriptedSdk';
+import { OfficeAgentRunner, codedError, type LaunchOptions, type SdkModule } from './sdkRunner';
 
-function notImplemented(what: string): () => never {
-  return () => {
-    throw new Error(`${what} is not implemented yet`);
-  };
+const E2E = process.env.AGENT_OFFICE_E2E === '1';
+const log = (line: string): void => console.log(`[linkage] ${line}`);
+
+/** `$CLAUDE_CONFIG_DIR` or `~/.claude` (where the user-level settings.json lives). */
+export function primaryConfigDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
+  if (fromEnv) return resolve(fromEnv.startsWith('~/') ? join(home, fromEnv.slice(2)) : fromEnv);
+  return join(home, '.claude');
+}
+
+/** Dev only: the SDK's own platform CLI package (not shipped in packaged builds). */
+function sdkBundledCli(): string | undefined {
+  if (app.isPackaged) return undefined;
+  try {
+    const sdkEntry = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk');
+    const scope = dirname(dirname(sdkEntry)); // node_modules/@anthropic-ai
+    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    for (const suffix of ['', '-musl']) {
+      const p = join(scope, `claude-agent-sdk-${process.platform}-${process.arch}${suffix}`, exe);
+      if (existsSync(p)) return p;
+    }
+  } catch {
+    /* not resolvable */
+  }
+  return undefined;
+}
+
+function ensureToken(deps: LinkageDeps): void {
+  if (deps.settings.get().hooks.token) return;
+  deps.settings.update({ hooks: { token: randomBytes(18).toString('base64url') } });
+}
+
+function envSignature(e: ClaudeEnvInfo): string {
+  const h = e.hooks;
+  return JSON.stringify([
+    e.cliFound,
+    e.cliPath,
+    e.cliVersion,
+    e.sdkAvailable,
+    h.installed,
+    h.partial,
+    h.serverRunning,
+    h.port,
+    h.error,
+    h.lastEventAt !== undefined,
+    e.configDirs.map((d) => [d.path, d.exists])
+  ]);
 }
 
 export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
-  const { core } = deps;
+  const { settings, core, shell } = deps;
+  ensureToken(deps);
 
-  async function env(_refresh?: boolean): Promise<ClaudeEnvInfo> {
-    const sdk = await probeAgentSdk();
-    const dirs = core.configDirStats();
-    const primary = dirs[0]?.path ?? join(app.getPath('home'), '.claude');
+  /* ------------------------------ CLI locator ------------------------------ */
+
+  const locator = new ClaudeLocator({
+    overridePath: () => settings.get().claudeExecutablePath,
+    sdkBundledCli,
+    electronExecPath: process.execPath
+  });
+  void locator.locate(); // warm the cache (login-shell PATH probe + `claude --version`)
+
+  /* ------------------------------ hook server ------------------------------ */
+
+  let serverError: string | undefined;
+  let firstHookSeen = false;
+  const server = new HookServer({
+    sink: core.sink,
+    token: () => settings.get().hooks.token,
+    onHook: () => {
+      if (!firstHookSeen) {
+        firstHookSeen = true;
+        void notifyEnvChanged();
+      }
+    }
+  });
+  const currentPort = (): number => server.port ?? settings.get().hooks.port;
+  const installer = new HooksInstaller({
+    configDir: () => primaryConfigDir(),
+    url: () => buildHookUrl(currentPort(), settings.get().hooks.token),
+    token: () => settings.get().hooks.token
+  });
+
+  let serverChain: Promise<unknown> = Promise.resolve();
+  const serverOp = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = serverChain.then(fn, fn);
+    serverChain = run.catch(() => undefined);
+    return run;
+  };
+
+  async function startServer(): Promise<void> {
+    if (server.running) return;
+    try {
+      const wanted = settings.get().hooks.port;
+      const port = await server.start(wanted);
+      serverError = undefined;
+      if (port !== wanted) {
+        log(`hook port ${wanted} is busy, using ${port}`);
+        settings.update({ hooks: { port } });
+      }
+    } catch (err) {
+      serverError = errorMessage(err);
+      log(`hook server failed to start: ${serverError}`);
+    }
+  }
+
+  async function stopServer(): Promise<void> {
+    if (server.running) await server.stop();
+  }
+
+  /** Server should run while enabled or while our hooks are present in settings.json. */
+  async function syncServer(): Promise<void> {
+    await serverOp(async () => {
+      const st = await installer.status();
+      const want = settings.get().hooks.enabled || st.installed || st.partial;
+      if (want) await startServer();
+      else await stopServer();
+    });
+    await notifyEnvChanged();
+  }
+
+  async function hooksStatus(): Promise<HooksStatus> {
+    const st = await installer.status();
+    const port = currentPort();
+    let error = st.error ?? serverError;
+    if (!error && st.ports.length > 0 && server.running && !st.ports.includes(port)) {
+      error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Reinstall the hooks.`;
+    }
     return {
-      cliFound: false,
+      installed: st.installed,
+      partial: st.partial,
+      settingsPath: st.settingsPath,
+      serverRunning: server.running,
+      port,
+      ...(server.lastEventAt !== undefined ? { lastEventAt: server.lastEventAt } : {}),
+      ...(error ? { error } : {})
+    };
+  }
+
+  /* ------------------------------ dispatch runner ------------------------------ */
+
+  const scripted = E2E && process.env.AGENT_OFFICE_E2E_REAL_SDK !== '1';
+  if (scripted) log('E2E mode: dispatch uses the scripted SDK (no Claude Code process is started)');
+
+  const loadSdk = async (): Promise<SdkModule> => {
+    if (scripted) return createScriptedSdk();
+    try {
+      const sdk = await loadAgentSdk();
+      return { query: sdk.query };
+    } catch (err) {
+      throw codedError('SDK_LOAD_FAILED', `Could not load the Claude Agent SDK: ${errorMessage(err)}`);
+    }
+  };
+
+  const resolveLaunch = async ({ onStderr }: { onStderr: (chunk: string) => void }): Promise<LaunchOptions> => {
+    if (scripted) return {};
+    let info = await locator.locate();
+    if (!info.found) info = await locator.refresh(); // maybe installed since the last probe
+    if (!info.found || !info.launch) {
+      void notifyEnvChanged();
+      throw codedError(
+        'CLI_NOT_FOUND',
+        info.error ?? 'Claude Code CLI (claude) was not found. Install Claude Code or set its path in Settings.'
+      );
+    }
+    const base: NodeJS.ProcessEnv = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `agent-office/${app.getVersion()}` };
+    delete base.ELECTRON_RUN_AS_NODE;
+    const env = await locator.childEnv(base);
+    return { ...sdkLaunchOptions(info.launch, { onStderr }), env };
+  };
+
+  const runner = new OfficeAgentRunner({
+    sink: core.sink,
+    settings,
+    loadSdk,
+    resolveLaunch,
+    isKnownAgent: (id) => core.registry.get(id) !== undefined,
+    log
+  });
+
+  /* ------------------------------ env info ------------------------------ */
+
+  async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
+    const [cli, sdk, hooks] = await Promise.all([
+      refresh ? locator.refresh() : locator.locate(),
+      probeAgentSdk(),
+      hooksStatus()
+    ]);
+    return {
+      cliFound: cli.found,
+      ...(cli.path ? { cliPath: cli.path } : {}),
+      ...(cli.version ? { cliVersion: cli.version } : {}),
       sdkAvailable: sdk.available,
       ...(sdk.error ? { sdkError: sdk.error } : {}),
-      configDirs: dirs.map((d) => ({ path: d.path, exists: d.exists, sessionCount: d.sessionCount })),
-      hooks: {
-        installed: false,
-        partial: false,
-        settingsPath: join(primary, 'settings.json'),
-        serverRunning: false
-      },
+      configDirs: core.configDirStats().map((d) => ({ path: d.path, exists: d.exists, sessionCount: d.sessionCount })),
+      hooks,
       platform: process.platform,
       appVersion: app.getVersion()
     };
   }
 
-  const dispose = combineDisposers([
-    handle('env:get', (_e, refresh) => env(refresh === true)),
-    handle('dispatch:roles', () => []),
-    handle('dispatch:start', notImplemented('dispatch')),
-    handle('dispatch:send', notImplemented('dispatch:send')),
-    handle('dispatch:interrupt', notImplemented('dispatch:interrupt')),
-    handle('dispatch:stop', notImplemented('dispatch:stop')),
-    handle('dispatch:approve', notImplemented('dispatch:approve')),
-    handle('hooks:preview', notImplemented('hooks:preview')),
-    handle('hooks:install', notImplemented('hooks:install')),
-    handle('hooks:uninstall', notImplemented('hooks:uninstall'))
+  let lastSignature: string | undefined;
+  let disposed = false;
+  async function notifyEnvChanged(force = false): Promise<void> {
+    if (disposed) return;
+    try {
+      const info = await env(false);
+      const sig = envSignature(info);
+      if (!force && sig === lastSignature) return;
+      lastSignature = sig;
+      if (!disposed) shell.broadcast('env:changed', info);
+    } catch (err) {
+      log(`env refresh failed: ${errorMessage(err)}`);
+    }
+  }
+
+  /* ------------------------------ settings reactions ------------------------------ */
+
+  const offSettings = settings.onChange((next, prev) => {
+    if (next.claudeExecutablePath !== prev.claudeExecutablePath) {
+      locator.invalidate();
+      void notifyEnvChanged();
+    }
+    if (next.hooks.enabled !== prev.hooks.enabled || next.hooks.token !== prev.hooks.token) {
+      void syncServer();
+    } else if (next.hooks.port !== prev.hooks.port && server.running && server.port !== next.hooks.port) {
+      void serverOp(async () => {
+        await stopServer();
+        await startServer();
+      }).then(() => notifyEnvChanged());
+    }
+    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
+      setTimeout(() => void notifyEnvChanged(), 500).unref();
+    }
+  });
+
+  /* ------------------------------ IPC ------------------------------ */
+
+  const disposeIpc = combineDisposers([
+    handle('env:get', async (_e, refresh) => {
+      const info = await env(refresh === true);
+      if (refresh === true) {
+        const sig = envSignature(info);
+        if (sig !== lastSignature) {
+          lastSignature = sig;
+          shell.broadcast('env:changed', info);
+        }
+      }
+      return info;
+    }),
+    handle('dispatch:roles', () => listRoles()),
+    handle('dispatch:start', (_e, spec) => runner.dispatch(spec)),
+    handle('dispatch:send', (_e, agentId, text) => runner.send(agentId, text)),
+    handle('dispatch:interrupt', (_e, agentId) => runner.interrupt(agentId)),
+    handle('dispatch:stop', (_e, agentId) => runner.stop(agentId)),
+    handle('dispatch:approve', (_e, agentId, requestId, decision) => runner.respond(agentId, requestId, decision)),
+    handle('hooks:preview', () => installer.preview()),
+    handle('hooks:install', async () => {
+      await serverOp(async () => {
+        await startServer();
+        if (!server.running) throw new Error(`HOOK_SERVER_FAILED: ${serverError ?? 'the hook server could not start'}`);
+        await installer.install();
+      });
+      settings.update({ hooks: { enabled: true } });
+      const status = await hooksStatus();
+      void notifyEnvChanged();
+      return status;
+    }),
+    handle('hooks:uninstall', async () => {
+      await serverOp(async () => {
+        await installer.uninstall();
+      });
+      settings.update({ hooks: { enabled: false } }); // → syncServer stops the server
+      await serverOp(async () => {
+        const st = await installer.status();
+        if (!st.installed && !st.partial) await stopServer();
+      });
+      const status = await hooksStatus();
+      void notifyEnvChanged();
+      return status;
+    })
   ]);
+
+  await syncServer();
 
   return {
     env,
     async dispose() {
-      dispose();
+      if (disposed) return;
+      disposed = true;
+      offSettings();
+      disposeIpc();
+      runner.disposeAll();
+      await server.stop().catch(() => undefined);
     }
   };
 }
