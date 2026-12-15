@@ -205,6 +205,7 @@ export const createOfficeEngine: CreateOfficeEngine = (opts) => {
       return () => void set.delete(cb as AnyHandler);
     },
     resetView: () => ((followed = null), render()),
+    getScale: () => (typeof scale === 'number' ? scale : 2),
     step: (ms) => ((simMs += ms), render()),
     agentScreenRect(id) {
       const s = slots.find((sl) => sl.id === id);
