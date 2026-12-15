@@ -54,13 +54,28 @@ export function SettingsDialog({ tab }: { tab: SettingsTab }): React.JSX.Element
   return (
     <Modal title={t('settings.title')} icon="gear" onClose={() => officeActions().closeDialog()} width={860} className="ao-settings" testId="settings-dialog">
       <div className="ao-settings-layout">
-        <nav className="ao-tabs" role="tablist" aria-orientation="vertical">
+        <nav
+          className="ao-tabs"
+          role="tablist"
+          aria-orientation="vertical"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            const i = SETTINGS_TABS.indexOf(tab);
+            const next = SETTINGS_TABS[(i + (e.key === 'ArrowDown' ? 1 : SETTINGS_TABS.length - 1)) % SETTINGS_TABS.length];
+            if (!next) return;
+            setTab(next);
+            e.currentTarget.querySelector<HTMLElement>(`[data-testid="settings-tab-${next}"]`)?.focus();
+          }}
+        >
           {SETTINGS_TABS.map((k) => (
             <button
               key={k}
               type="button"
               role="tab"
               aria-selected={k === tab}
+              tabIndex={k === tab ? 0 : -1}
+              data-autofocus={k === tab ? true : undefined}
               className={`ao-tab${k === tab ? ' is-active' : ''}`}
               onClick={() => setTab(k)}
               data-testid={`settings-tab-${k}`}

@@ -44,9 +44,9 @@ export function makeT(locale: Locale): TFunction {
   return fn;
 }
 
-/** Placeholder names used by a template, sorted (for parity tests). */
+/** Placeholder names used by a template, unique and sorted (for parity tests). */
 export function placeholdersOf(template: string): string[] {
-  return [...template.matchAll(PLACEHOLDER)].map((m) => m[1] ?? '').sort();
+  return [...new Set([...template.matchAll(PLACEHOLDER)].map((m) => m[1] ?? ''))].sort();
 }
 
 /** Best guess of the OS/browser locale (used when the setting is 'auto'). */

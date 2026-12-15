@@ -1019,8 +1019,13 @@ body.is-resizing * {
 .tone-error .ao-section-title > .ao-icon {
   color: #ff8d9c;
 }
-.ao-error-card .ao-section-title {
+.ao-error-card .ao-section-title:last-child {
   margin-bottom: 0;
+}
+.ao-error-msg {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #ffc1c9;
 }
 .ao-section-aside {
   margin-left: auto;
@@ -2497,6 +2502,10 @@ body.is-resizing * {
   color: var(--st-error);
   background: rgba(255, 93, 115, 0.12);
 }
+.ao-diff:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--border-strong);
+}
 .ao-diff {
   max-height: min(56vh, 520px);
   overflow: auto;
@@ -2748,6 +2757,7 @@ body.is-resizing * {
 .ao-onb-text h2 {
   margin-top: 6px;
   font-size: 15px;
+  font-weight: 700;
 }
 .ao-onb-text p {
   margin-top: 6px;

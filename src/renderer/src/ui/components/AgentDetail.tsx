@@ -16,6 +16,7 @@ import { modEnter, resumeCommand } from '../lib/platform';
 import { Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
 import { Markdown } from './Markdown';
+import { latestError } from '../lib/timeline';
 
 const ACTIVITY_ICON: Record<string, IconName> = {
   thinking: 'dots',
@@ -38,6 +39,7 @@ function toastError(err: unknown, locale: Locale): void {
 export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Element {
   const locale = useOffice((s) => s.locale);
   const canMessage = agent.capabilities.canMessage && agent.status !== 'offline';
+  const timeline = useTimeline(agent);
   return (
     <div className="ao-detail" data-testid="agent-detail">
       <div className="ao-detail-scroll">
@@ -46,13 +48,13 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
         {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
         {agent.status === 'waiting' ? <WaitingCard agent={agent} locale={locale} /> : null}
         {agent.status === 'working' ? <CurrentActionCard agent={agent} locale={locale} /> : null}
-        {agent.status === 'error' ? <ErrorCard /> : null}
+        {agent.status === 'error' ? <ErrorCard entries={timeline.entries} /> : null}
         {agent.todos && agent.todos.length > 0 ? <TodosCard todos={agent.todos} /> : null}
         {agent.lastPrompt || agent.firstPrompt ? <TaskCard text={agent.lastPrompt ?? agent.firstPrompt ?? ''} /> : null}
         {agent.lastText ? <LastTextCard text={agent.lastText} /> : null}
         <StatsCard agent={agent} />
         <InternsCard agent={agent} locale={locale} />
-        <TimelineCard agent={agent} locale={locale} />
+        <TimelineCard timeline={timeline} locale={locale} />
       </div>
       {canMessage ? <Composer agent={agent} locale={locale} /> : null}
     </div>
@@ -382,11 +384,13 @@ function CurrentActionCard({ agent: a, locale }: { agent: AgentSnapshot; locale:
   );
 }
 
-function ErrorCard(): React.JSX.Element {
+function ErrorCard({ entries }: { entries: TimelineEntry[] | null }): React.JSX.Element {
   const t = useT();
+  const message = latestError(entries);
   return (
     <Card tone="error" className="ao-error-card">
       <SectionTitle icon="warning">{t('detail.errorTitle')}</SectionTitle>
+      {message ? <ClippedText text={message} lines={4} className="ao-error-msg" /> : null}
     </Card>
   );
 }
@@ -740,9 +744,14 @@ function useTimeline(agent: AgentSnapshot): { entries: TimelineEntry[] | null; f
   return { entries, failed };
 }
 
-function TimelineCard({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element {
+function TimelineCard({
+  timeline: { entries, failed },
+  locale
+}: {
+  timeline: { entries: TimelineEntry[] | null; failed: boolean };
+  locale: Locale;
+}): React.JSX.Element {
   const t = useT();
-  const { entries, failed } = useTimeline(agent);
   const [showAll, setShowAll] = useState(false);
   const now = useNow(1000);
   const sorted = useMemo(() => (entries ? [...entries].sort((a, b) => b.at - a.at) : []), [entries]);

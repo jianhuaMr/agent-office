@@ -16,7 +16,10 @@ function applyNow(store: StoreApi<OfficeStore>, p: MockParams): void {
   const s = store.getState();
   if (p.select !== undefined) {
     const id = s.order[p.select];
-    if (id) s.select(id, { focus: true });
+    if (id) {
+      s.select(id, { focus: true });
+      s.setDrawerOpen(true); // only visible in the narrow layout
+    }
   }
   const d = p.dialog;
   if (d === 'dispatch') s.openDialog({ kind: 'dispatch' });

@@ -89,6 +89,7 @@ export function HooksPreviewModal(): React.JSX.Element {
       icon="eye"
       level={2}
       width={820}
+      initialFocus="dialog"
       onClose={() => officeActions().setHooksPreviewOpen(false)}
       footer={footer}
       className="ao-diff-modal"
@@ -123,7 +124,7 @@ export function HooksPreviewModal(): React.JSX.Element {
 
 function DiffView({ hunks }: { hunks: DiffHunk[] }): React.JSX.Element {
   return (
-    <div className="ao-diff" role="table" data-testid="diff">
+    <div className="ao-diff" role="table" data-testid="diff" tabIndex={0}>
       {hunks.map((h, i) => (
         <div key={i} className="ao-hunk" role="rowgroup">
           <div className="ao-hunk-head" role="row">

@@ -123,7 +123,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         status: 'working',
         activity: 'searching',
         statusSince: ago(48_000),
-        currentTool: tool('Grep', { pattern: 'useOffice\\(', path: 'src/renderer' }, ago(2_000)),
+        currentTool: tool('Grep', { pattern: 'useOffice', path: 'src/renderer' }, ago(2_000)),
         usage: { input: 6_120, output: 1_830, cacheRead: 88_000, cacheWrite: 7_400 },
         counters: { toolCalls: 11, edits: 0, commands: 0, errors: 0, turns: 1 },
         createdAt: ago(48_000),
@@ -389,7 +389,16 @@ export function buildTimeline(a: AgentSnapshot, now: number): TimelineEntry[] {
     if (a.lastText) push({ at: step(3000), kind: 'text', text: a.lastText.replace(/[`*]/g, '') });
     push({ at: a.statusSince, kind: 'status', text: 'done', status: 'done' });
   }
-  if (a.status === 'error') push({ at: a.statusSince, kind: 'status', text: 'error', status: 'error' });
+  if (a.status === 'error') {
+    const start = step(2500);
+    push({ at: start, kind: 'tool', text: 'Bash', tool: tool('Bash', { command: 'npx vite build' }, start, start + 6400, true) });
+    push({
+      at: Math.max(start + 6400, a.statusSince - 500),
+      kind: 'error',
+      text: '[vite] Error: @vitejs/plugin-legacy@5 requires vite@^5 || ^6 (found 8.0.2)\nvite build exited with code 1'
+    });
+    push({ at: a.statusSince, kind: 'status', text: 'error', status: 'error' });
+  }
   if (a.status === 'offline') push({ at: a.statusSince, kind: 'status', text: 'offline', status: 'offline' });
   if (a.currentTool && !a.currentTool.endedAt) {
     push({ at: a.currentTool.startedAt, kind: 'tool', text: a.currentTool.name, tool: { ...a.currentTool } });

@@ -93,7 +93,8 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     emit,
     living: opts.living ?? true,
     empty: opts.empty,
-    agents: opts.agents
+    agents: opts.agents,
+    english: opts.locale === 'en'
   });
 
   const env = (): ClaudeEnvInfo =>

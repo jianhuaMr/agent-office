@@ -15,6 +15,8 @@ export interface ModalProps {
   /** stacked above another modal */
   level?: 1 | 2;
   testId?: string;
+  /** what gets focus on open: `[data-autofocus]`/first field (default) or the dialog itself */
+  initialFocus?: 'auto' | 'dialog';
 }
 
 const FOCUSABLE = 'textarea, input:not([type=hidden]), select, button:not([data-modal-close]), [tabindex]:not([tabindex="-1"])';
@@ -29,7 +31,8 @@ export function Modal({
   width = 640,
   className,
   level = 1,
-  testId
+  testId,
+  initialFocus = 'auto'
 }: ModalProps): React.JSX.Element {
   const t = useT();
   const titleId = useId();
@@ -38,7 +41,10 @@ export function Modal({
   useEffect(() => {
     const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const el = ref.current;
-    const target = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCUSABLE) ?? el;
+    const target =
+      initialFocus === 'dialog'
+        ? el
+        : (el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCUSABLE) ?? el);
     target?.focus({ preventScroll: true });
     return () => prev?.focus({ preventScroll: true });
   }, []);

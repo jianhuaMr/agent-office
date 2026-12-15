@@ -17,6 +17,7 @@ import type {
 } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 import { buildCast, buildFeedBacklog, buildTimeline, feedItem, NAME_POOL, tool, WORK_STEPS } from './scenario';
+import { enText, toEnglish } from './scenarioEn';
 
 export type MockEmit = <C extends keyof IpcEvents>(channel: C, payload: IpcEvents[C]) => void;
 
@@ -47,6 +48,8 @@ export interface SimulationOptions {
   /** static agents instead of the scenario cast */
   agents?: AgentSnapshot[];
   tickMs?: number;
+  /** English agent content (the scenario is authored in Chinese) */
+  english?: boolean;
 }
 
 const TICK_MS = 2500;
@@ -63,6 +66,9 @@ export class OfficeSimulation {
   private backlog: FeedItem[] = [];
   private requestCounter = 1;
   private dispatched = 0;
+
+  private readonly tx = (s: string): string => (this.opts.english ? enText(s) : s);
+  private readonly txDeep = <T,>(v: T): T => (this.opts.english ? toEnglish(v) : v);
 
   constructor(private readonly opts: SimulationOptions) {
     this.emit = opts.emit;
@@ -132,13 +138,13 @@ export class OfficeSimulation {
 
   populate(origin: 'cli' | 'demo', notify = true): void {
     const now = Date.now();
-    const cast = buildCast({ now, origin });
+    const cast = this.txDeep(buildCast({ now, origin }));
     for (const a of cast) {
-      this.timelines.set(a.id, buildTimeline(a, now));
+      this.timelines.set(a.id, this.txDeep(buildTimeline(a, now)));
       this.sim.set(a.id, { ticks: 0, workTicks: 10 + Math.floor(this.rnd() * 12), step: Math.floor(this.rnd() * WORK_STEPS.length) });
     }
     this.setAll(cast, notify);
-    this.backlog = buildFeedBacklog(cast, now);
+    this.backlog = this.txDeep(buildFeedBacklog(cast, now));
     const blue = cast.find((a) => a.id === 'sess-blue');
     // one fresh live event so the toast stack has something to show
     if (blue) this.backlog.push(feedItem(blue, 'waiting', now, { reason: 'permission', tool: 'Bash', message: 'npm run test -- --coverage' }));
@@ -274,7 +280,7 @@ export class OfficeSimulation {
 
   private newPrompt(a: AgentSnapshot, st: SimState, now: number): void {
     const prompts = ['顺手把 README 里的截图也更新一下', 'Now add a regression test for this', '再检查一遍边界情况', 'Polish the error messages'];
-    const text = prompts[Math.floor(this.rnd() * prompts.length)] ?? prompts[0] ?? '';
+    const text = this.tx(prompts[Math.floor(this.rnd() * prompts.length)] ?? prompts[0] ?? '');
     st.ticks = 0;
     st.workTicks = 10 + Math.floor(this.rnd() * 14);
     const next = this.patch(a.id, {
@@ -305,13 +311,13 @@ export class OfficeSimulation {
         waiting: {
           reason: 'permission',
           certain: true,
-          message: `Claude 想要运行一条命令：${input.command}`,
+          message: this.tx(`Claude 想要运行一条命令：${input.command}`),
           approval: { requestId, toolName: 'Bash', summary: input.command, input, createdAt: now }
         }
       });
       st.ticks = 0;
       if (waiting) {
-        this.addTimeline(a.id, { at: now, kind: 'approval', text: `Bash 请求执行：${input.command}` });
+        this.addTimeline(a.id, { at: now, kind: 'approval', text: this.tx(`Bash 请求执行：${input.command}`) });
         this.feed(waiting, 'waiting', { reason: 'permission', tool: 'Bash', message: input.command });
       }
     }
@@ -328,10 +334,10 @@ export class OfficeSimulation {
     const st = this.sim.get(id);
     if (st) st.ticks = 0;
     if (decision.behavior === 'allow') {
-      this.addTimeline(id, { at: now, kind: 'approval', text: decision.always ? '已批准（本会话总是允许）' : '已批准' });
+      this.addTimeline(id, { at: now, kind: 'approval', text: this.tx(decision.always ? '已批准（本会话总是允许）' : '已批准') });
       this.patch(id, { status: 'working', waiting: undefined, lastActivityAt: now, currentTool: a.currentTool ? { ...a.currentTool, startedAt: now } : undefined });
     } else {
-      this.addTimeline(id, { at: now, kind: 'approval', text: decision.message ? `已拒绝：${decision.message}` : '已拒绝' });
+      this.addTimeline(id, { at: now, kind: 'approval', text: this.tx(decision.message ? `已拒绝：${decision.message}` : '已拒绝') });
       this.patch(id, { status: 'working', activity: 'thinking', waiting: undefined, currentTool: undefined, lastActivityAt: now });
     }
   }
@@ -341,7 +347,7 @@ export class OfficeSimulation {
     if (!spec.cwd || !spec.cwd.startsWith('/')) throw new Error(`CWD_INVALID: ${spec.cwd} is not a directory`);
     const now = Date.now();
     const id = `office-${now.toString(36)}-${++this.dispatched}`;
-    const name = spec.name?.trim() || NAME_POOL[(this.dispatched - 1) % NAME_POOL.length] || 'Nova';
+    const name = spec.name?.trim() || this.tx(NAME_POOL[(this.dispatched - 1) % NAME_POOL.length] ?? 'Nova');
     const cwd = spec.cwd.replace(/\/+$/, '');
     const project: ProjectInfo = { key: cwd, cwd, name: cwd.split('/').pop() || cwd };
     const agent = makeFakeAgent(
