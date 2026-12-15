@@ -19,7 +19,7 @@ export function defaultSettings(): Settings {
     sound: false,
     reducedMotion: false,
     widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2 },
-    hooks: { enabled: false, port: DEFAULT_HOOK_PORT, token: '' },
+    hooks: { enabled: false, port: DEFAULT_HOOK_PORT, token: '', transport: 'auto' },
     launchAtLogin: false,
     dispatch: { model: 'default', permissionMode: 'default', recentCwds: [], roleId: 'fullstack' },
     nicknames: {},
@@ -86,7 +86,8 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     hooks: {
       enabled: bool(h.enabled, d.hooks.enabled),
       port: Math.round(num(h.port, d.hooks.port, 1024, 65535)),
-      token: typeof h.token === 'string' && /^[A-Za-z0-9_-]{0,64}$/.test(h.token) ? h.token : d.hooks.token
+      token: typeof h.token === 'string' && /^[A-Za-z0-9_-]{0,64}$/.test(h.token) ? h.token : d.hooks.token,
+      transport: h.transport === 'auto' || h.transport === 'http' || h.transport === 'command' ? h.transport : d.hooks.transport
     },
     launchAtLogin: bool(i.launchAtLogin, d.launchAtLogin),
     dispatch: {

@@ -264,7 +264,19 @@ export interface HooksStatus {
   port?: number;
   lastEventAt?: number;
   error?: string;
+  /** how the installed office entries deliver events (absent when not installed) */
+  transport?: HookTransport;
 }
+
+/**
+ * How Claude Code delivers hook events to the office:
+ * - 'http'    — native `{"type":"http"}` hooks (Claude Code >= 2.1.63). Synchronous; when the
+ *               office is not running, Claude Code reports a hook error for each event.
+ * - 'command' — `{"type":"command","async":true}` running `curl … || true` (macOS/Linux with
+ *               curl). Never blocks, output discarded, always exits 0: silent when the office is
+ *               not running, and nothing it receives can influence Claude Code.
+ */
+export type HookTransport = 'http' | 'command';
 
 export interface HooksPreview {
   settingsPath: string;
@@ -322,7 +334,8 @@ export interface Settings {
   sound: boolean;
   reducedMotion: boolean;
   widget: WidgetSettings;
-  hooks: { enabled: boolean; port: number; token: string };
+  /** transport: 'auto' = 'command' on macOS/Linux when curl is on PATH, otherwise 'http' */
+  hooks: { enabled: boolean; port: number; token: string; transport: 'auto' | HookTransport };
   launchAtLogin: boolean;
   dispatch: {
     model: string; // 'default'
