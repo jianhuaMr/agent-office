@@ -1,0 +1,37 @@
+/**
+ * Main-process errors arrive as rejected promises whose message starts with a code
+ * (`CLI_NOT_FOUND: …`). Known codes map to friendly localized messages.
+ */
+import type { Locale } from '@shared/types';
+import { translate, type MessageKey } from '../../i18n';
+
+export const KNOWN_ERROR_CODES = [
+  'CLI_NOT_FOUND',
+  'SDK_LOAD_FAILED',
+  'CWD_INVALID',
+  'NOT_FOUND',
+  'NOT_OFFICE_AGENT',
+  'BUSY'
+] as const;
+
+export type ErrorCode = (typeof KNOWN_ERROR_CODES)[number];
+
+const CODE_RE = /^\s*(?:Error:\s*)?([A-Z][A-Z0-9_]{2,}):\s*([\s\S]*)$/;
+
+export function parseError(err: unknown): { code: string | null; detail: string } {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '');
+  const m = CODE_RE.exec(raw);
+  if (m) return { code: m[1] ?? null, detail: (m[2] ?? '').trim() };
+  return { code: null, detail: raw.trim() };
+}
+
+export function isKnownCode(code: string | null): code is ErrorCode {
+  return code !== null && (KNOWN_ERROR_CODES as readonly string[]).includes(code);
+}
+
+/** Friendly localized message for any rejection. */
+export function localizeError(err: unknown, locale: Locale): string {
+  const { code, detail } = parseError(err);
+  if (isKnownCode(code)) return translate(locale, `error.${code}` as MessageKey);
+  return translate(locale, 'error.generic', { message: detail || translate(locale, 'common.unknown') });
+}

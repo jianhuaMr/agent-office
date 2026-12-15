@@ -1,0 +1,187 @@
+/** Agent list: search, project groups (collapsible, counts), subagents nested, offline group. */
+import { memo, useMemo, useRef } from 'react';
+import type { AgentSnapshot, Locale } from '@shared/types';
+import { statusLabel } from '@shared/tools';
+import { agentPhrase } from '../../i18n/agentText';
+import { formatRelativeTime } from '../../i18n/format';
+import { buildGroups, type ListGroup } from '../../store/selectors';
+import { officeActions, useOffice } from '../../store/store';
+import { useNow, useT } from '../hooks';
+import { Avatar, OriginBadge, StatusDot } from './common';
+import { Icon } from './Icon';
+
+export function AgentList({ compact }: { compact: boolean }): React.JSX.Element {
+  const t = useT();
+  const agents = useOffice((s) => s.agents);
+  const order = useOffice((s) => s.order);
+  const locale = useOffice((s) => s.locale);
+  const search = useOffice((s) => s.ui.search);
+  const collapsed = useOffice((s) => s.ui.collapsedGroups);
+  const selectedId = useOffice((s) => s.selectedId);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const groups = useMemo(() => buildGroups(agents, order, search, locale), [agents, order, search, locale]);
+  const total = order.length;
+
+  return (
+    <div className={`ao-list${compact ? ' is-compact' : ''}`} data-testid="agent-list">
+      <div className="ao-list-head">
+        <div className="ao-search">
+          <Icon name="search" size={14} />
+          <input
+            ref={inputRef}
+            id="ao-agent-search"
+            type="search"
+            value={search}
+            placeholder={t('list.search')}
+            aria-label={t('list.search')}
+            onChange={(e) => officeActions().setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                if (search) officeActions().setSearch('');
+                else inputRef.current?.blur();
+              }
+            }}
+          />
+          {search ? (
+            <button type="button" className="ao-search-clear" onClick={() => officeActions().setSearch('')} aria-label={t('list.clearSearch')}>
+              <Icon name="close" size={7} />
+            </button>
+          ) : (
+            <kbd>/</kbd>
+          )}
+        </div>
+      </div>
+
+      <div className="ao-list-scroll">
+        {groups.length === 0 ? (
+          <div className="ao-list-empty">{search ? t('list.noMatch', { query: search }) : t('list.empty')}</div>
+        ) : (
+          groups.map((g) => (
+            <Group
+              key={g.key}
+              group={g}
+              collapsed={!!collapsed[g.key]}
+              selectedId={selectedId}
+              locale={locale}
+              compact={compact}
+              title={g.offline ? t('list.offline') : g.name}
+            />
+          ))
+        )}
+      </div>
+      {total > 0 ? <div className="ao-list-foot" aria-hidden="true" /> : null}
+    </div>
+  );
+}
+
+function Group({
+  group,
+  collapsed,
+  selectedId,
+  locale,
+  compact,
+  title
+}: {
+  group: ListGroup;
+  collapsed: boolean;
+  selectedId: string | null;
+  locale: Locale;
+  compact: boolean;
+  title: string;
+}): React.JSX.Element {
+  const t = useT();
+  return (
+    <section className={`ao-group${group.offline ? ' is-offline' : ''}`}>
+      <button
+        type="button"
+        className="ao-group-head"
+        aria-expanded={!collapsed}
+        onClick={() => officeActions().toggleGroup(group.key)}
+        title={group.cwd || title}
+        aria-label={t('list.toggleGroup', { name: title })}
+      >
+        <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} className="ao-group-chevron" />
+        <Icon name={group.offline ? 'door' : 'folder'} size={14} className="ao-group-icon" />
+        <span className="ao-group-name">{title}</span>
+        {group.waiting > 0 ? <span className="ao-group-badge st-waiting">{group.waiting}</span> : null}
+        {group.working > 0 ? <span className="ao-group-badge st-working">{group.working}</span> : null}
+        <span className="ao-group-count">{group.rows.length}</span>
+      </button>
+      {collapsed ? null : (
+        <ul className="ao-rows" role="listbox" aria-label={title}>
+          {group.rows.map((r) => (
+            <AgentRow
+              key={r.agent.id}
+              agent={r.agent}
+              depth={r.depth}
+              selected={r.agent.id === selectedId}
+              locale={locale}
+              compact={compact}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const AgentRow = memo(function AgentRow({
+  agent: a,
+  depth,
+  selected,
+  locale,
+  compact
+}: {
+  agent: AgentSnapshot;
+  depth: 0 | 1;
+  selected: boolean;
+  locale: Locale;
+  compact: boolean;
+}): React.JSX.Element {
+  const t = useT();
+  const now = useNow(15_000);
+  const phrase = agentPhrase(a, locale);
+  const when = formatRelativeTime(a.lastActivityAt, now, locale);
+  return (
+    <li
+      role="option"
+      aria-selected={selected}
+      className={`ao-row st-${a.status}${selected ? ' is-selected' : ''}${depth ? ' is-child' : ''}`}
+      data-agent-id={a.id}
+      tabIndex={0}
+      onClick={() => officeActions().select(a.id, { focus: true })}
+      onDoubleClick={() => officeActions().setFollow(a.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          officeActions().select(a.id, { focus: true });
+        }
+      }}
+    >
+      {depth ? <span className="ao-row-branch" aria-hidden="true" /> : null}
+      <Avatar seed={a.avatarSeed} kind={a.kind} size={compact ? 24 : 32} status={a.status} />
+      <div className="ao-row-main">
+        <div className="ao-row-top">
+          <span className="ao-row-name">{a.displayName}</span>
+          {a.kind === 'subagent' ? <span className="ao-badge origin-intern">{t('kind.subagent')}</span> : <OriginBadge origin={a.origin} />}
+          {compact ? <span className="ao-row-phrase-inline">{phrase}</span> : null}
+          <span className="ao-row-time" title={new Date(a.lastActivityAt).toLocaleString()}>
+            {when}
+          </span>
+        </div>
+        {compact ? null : (
+          <div className="ao-row-bottom">
+            <span className={`ao-pill sm st-${a.status}`}>
+              <StatusDot status={a.status} pulse={a.status === 'waiting'} />
+              {statusLabel(a.status, locale)}
+              {a.status === 'waiting' && a.waiting && !a.waiting.certain ? '?' : ''}
+            </span>
+            <span className="ao-row-phrase">{phrase}</span>
+          </div>
+        )}
+      </div>
+    </li>
+  );
+});

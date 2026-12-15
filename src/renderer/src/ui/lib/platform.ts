@@ -1,0 +1,50 @@
+/** Platform-dependent strings: shortcut labels, install commands, resume commands. */
+import type { AgentSnapshot } from '@shared/types';
+
+export const CLAUDE_DOCS_URL = 'https://docs.claude.com/en/docs/claude-code/setup';
+export const HOMEPAGE_URL = 'https://github.com/agent-office/agent-office';
+
+export function isMac(platform: string): boolean {
+  return platform === 'darwin';
+}
+
+/** "⌘" on macOS, "Ctrl" elsewhere. */
+export function modKey(platform: string): string {
+  return isMac(platform) ? '⌘' : 'Ctrl';
+}
+
+/** "⌘ Enter" / "Ctrl Enter". */
+export function modEnter(platform: string): string {
+  return `${modKey(platform)} Enter`;
+}
+
+export interface InstallCommands {
+  /** official native installer for this platform */
+  native: string;
+  /** npm alternative (needs Node.js 18+) */
+  npm: string;
+}
+
+export function installCommands(platform: string): InstallCommands {
+  return {
+    native: platform === 'win32' ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash',
+    npm: 'npm install -g @anthropic-ai/claude-code'
+  };
+}
+
+/** Quote a path for the user's shell. */
+export function shellQuote(path: string, platform: string): string {
+  if (platform === 'win32') return `"${path.replace(/"/g, '')}"`;
+  return `'${path.replace(/'/g, `'\\''`)}'`;
+}
+
+/** `cd '<cwd>' && claude --resume <sessionId>` (Windows: `cd /d "<cwd>" && …`). */
+export function resumeCommand(agent: Pick<AgentSnapshot, 'sessionId' | 'project'>, platform: string): string {
+  const cd = platform === 'win32' ? 'cd /d' : 'cd';
+  return `${cd} ${shellQuote(agent.project.cwd, platform)} && claude --resume ${agent.sessionId}`;
+}
+
+/** Shorten a home-relative path for display: /Users/me/code/x → ~/code/x. */
+export function prettyPath(p: string): string {
+  return p.replace(/^\/(?:Users|home)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
+}

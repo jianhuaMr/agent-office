@@ -1,27 +1,41 @@
 /**
- * Browser mock of `OfficeAPI` so the UI can run in a plain browser (vite dev server /
- * screenshots) without Electron or the preload. WP4 extends it (scenarios, demo data).
+ * Browser mock of `OfficeAPI` so the whole UI runs in a plain browser (vite dev server,
+ * screenshots) without Electron or the preload: a living simulation (./simulation.ts) with
+ * ~10 agents, approvals, timelines, a feed, env info, roles, in-memory settings and a
+ * realistic hooks preview. See ./params.ts for the URL params.
  *
  * `installOfficeApiMock()` only installs when `window.office` is undefined, so it is a
  * no-op inside Electron.
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
-import type { AgentSnapshot, AgentsUpdate, ClaudeEnvInfo, Locale, Settings } from '@shared/types';
-import { statsOf } from './fakeAgents';
+import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings } from '@shared/types';
+import { readMockParams } from './params';
+import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
+import { OfficeSimulation } from './simulation';
 
 export interface OfficeApiMockOptions {
   windowKind?: WindowKind;
+  /** static agents (disables the scenario cast) */
   agents?: AgentSnapshot[];
   settings?: Settings;
   locale?: Locale;
   appVersion?: string;
+  /** run the living simulation (default true) */
+  living?: boolean;
+  /** start empty (demo mode can populate) */
+  empty?: boolean;
+  /** never tick the simulation clock after setup */
+  freeze?: boolean;
+  /** pretend the Claude Code CLI is installed (default true) */
+  cliFound?: boolean;
 }
 
 /** OfficeAPI + helpers to push main->renderer events from tests/scenarios. */
 export interface OfficeApiMock extends OfficeAPI {
   emit<C extends EventChannel>(channel: C, payload: IpcEvents[C]): void;
   setAgents(agents: AgentSnapshot[]): void;
+  readonly simulation: OfficeSimulation;
 }
 
 function kindFromLocation(): WindowKind {
@@ -38,11 +52,30 @@ function guessPlatform(): string {
   return 'linux';
 }
 
+const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+function mockSettings(locale: Locale | undefined): Settings {
+  const base = defaultSettings();
+  return sanitizeSettings(
+    {
+      locale: locale ?? 'zh-CN',
+      onboardingDone: true,
+      extraConfigDirs: [`${HOME}/work/.claude-work`],
+      hooks: { token: 'k3VqZ8mN2pRx7TfL0aWc4hYe' },
+      dispatch: { recentCwds: [PROJECTS.office.cwd, PROJECTS.shop.cwd, PROJECTS.docs.cwd], roleId: 'fullstack' }
+    },
+    base
+  );
+}
+
 export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiMock {
-  let agents = opts.agents ?? [];
-  let settings = opts.settings ?? defaultSettings();
-  let seq = 0;
+  const appVersion = opts.appVersion ?? '0.1.0';
+  const platform = guessPlatform();
+  let settings = opts.settings ?? mockSettings(opts.locale);
+  let hooksInstalled = false;
+  const cliFound = opts.cliFound ?? true;
   const listeners = new Map<EventChannel, Set<(payload: never) => void>>();
+  const originalNames = new Map<string, string>();
 
   function emit<C extends EventChannel>(channel: C, payload: IpcEvents[C]): void {
     for (const cb of listeners.get(channel) ?? []) (cb as (p: IpcEvents[C]) => void)(payload);
@@ -55,75 +88,155 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       set.delete(cb);
     };
   }
-  const fullUpdate = (): AgentsUpdate => ({ seq, full: agents, stats: statsOf(agents) });
-  const locale = (): Locale =>
-    opts.locale ??
-    (settings.locale === 'auto'
+
+  const sim = new OfficeSimulation({
+    emit,
+    living: opts.living ?? true,
+    empty: opts.empty,
+    agents: opts.agents
+  });
+
+  const env = (): ClaudeEnvInfo =>
+    buildEnv({ cliFound, hooksInstalled, platform, appVersion, extraDirs: settings.extraConfigDirs });
+  const resolvedLocale = (): Locale =>
+    settings.locale === 'auto'
       ? typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')
         ? 'zh-CN'
         : 'en'
-      : settings.locale);
-  const env = (): ClaudeEnvInfo => ({
-    cliFound: false,
-    sdkAvailable: false,
-    sdkError: 'browser mock',
-    configDirs: [{ path: '~/.claude', exists: false, sessionCount: 0 }],
-    hooks: { installed: false, partial: false, settingsPath: '~/.claude/settings.json', serverRunning: false },
-    platform: guessPlatform(),
-    appVersion: opts.appVersion ?? '0.0.0-mock'
-  });
-  const noop = async (): Promise<void> => {};
+      : settings.locale;
+
+  let connected = false;
+  const onConnected = (): void => {
+    if (connected) return;
+    connected = true;
+    // history + one fresh event, then start the clock
+    setTimeout(() => {
+      for (const f of sim.takeBacklog()) emit('feed:item', f);
+      if (!opts.freeze) sim.start();
+    }, 30);
+  };
+
+  const applySettings = (next: Settings): Settings => {
+    const prev = settings;
+    settings = next;
+    emit('settings:changed', settings);
+    if (prev.demoMode !== next.demoMode) {
+      if (next.demoMode === 'on' && sim.list().length === 0) {
+        sim.populate('demo');
+        for (const f of sim.takeBacklog()) emit('feed:item', f);
+        if (!opts.freeze) sim.start();
+      } else if (next.demoMode === 'off') sim.clearDemo();
+    }
+    return settings;
+  };
 
   return {
     windowKind: opts.windowKind ?? kindFromLocation(),
-    platform: guessPlatform(),
+    platform,
+    simulation: sim,
     emit,
     setAgents(next) {
-      agents = next;
-      seq += 1;
-      emit('agents:update', fullUpdate());
+      sim.setAll(next);
     },
 
-    getInitialState: async () => ({
-      agents: fullUpdate(),
-      settings,
-      locale: locale(),
-      appVersion: opts.appVersion ?? '0.0.0-mock'
-    }),
-    getTimeline: async () => [],
+    getInitialState: async () => {
+      onConnected();
+      return { agents: sim.fullUpdate(), settings, locale: resolvedLocale(), appVersion };
+    },
+    getTimeline: async (agentId) => {
+      await delay(60);
+      return sim.timeline(agentId);
+    },
     renameAgent: async (agentId, name) => {
-      settings = sanitizeSettings({ nicknames: { [agentId]: name ?? '' } }, settings);
-      emit('settings:changed', settings);
+      const a = sim.agents.get(agentId);
+      if (!a) throw new Error(`NOT_FOUND: no agent ${agentId}`);
+      if (!originalNames.has(agentId)) originalNames.set(agentId, a.displayName);
+      applySettings(sanitizeSettings({ nicknames: { [agentId]: name ?? '' } }, settings));
+      sim.rename(agentId, name, originalNames.get(agentId) ?? a.displayName);
     },
     getSettings: async () => settings,
-    updateSettings: async (patch) => {
-      settings = sanitizeSettings(patch, settings);
-      emit('settings:changed', settings);
-      return settings;
+    updateSettings: async (patch) => applySettings(sanitizeSettings(patch, settings)),
+    getEnv: async (refresh) => {
+      if (refresh) await delay(700);
+      return env();
     },
-    getEnv: async () => env(),
-    listRoles: async () => [],
-    dispatch: async () => ({ agentId: `mock-${Date.now().toString(36)}` }),
-    sendMessage: noop,
-    interrupt: noop,
-    stopAgent: noop,
-    respondApproval: noop,
-    hooksPreview: async () => ({ settingsPath: env().hooks.settingsPath, before: '{}', after: '{}', creates: true }),
-    hooksInstall: async () => env().hooks,
-    hooksUninstall: async () => env().hooks,
-    pickDirectory: async () => null,
-    openPath: noop,
+    listRoles: async () => MOCK_ROLES,
+    dispatch: async (spec) => {
+      await delay(400);
+      const agentId = sim.dispatch(spec, cliFound);
+      const recent = [spec.cwd, ...settings.dispatch.recentCwds.filter((c) => c !== spec.cwd)].slice(0, 5);
+      applySettings(
+        sanitizeSettings(
+          { dispatch: { recentCwds: recent, roleId: spec.roleId ?? settings.dispatch.roleId, model: spec.model ?? 'default', permissionMode: spec.permissionMode } },
+          settings
+        )
+      );
+      return { agentId };
+    },
+    sendMessage: async (agentId, text) => {
+      await delay(250);
+      sim.send(agentId, text);
+    },
+    interrupt: async (agentId) => {
+      await delay(150);
+      sim.interrupt(agentId);
+    },
+    stopAgent: async (agentId) => {
+      await delay(150);
+      sim.stopAgent(agentId);
+    },
+    respondApproval: async (agentId, requestId, decision) => {
+      await delay(200);
+      sim.approve(agentId, requestId, decision);
+    },
+    hooksPreview: async () => {
+      await delay(120);
+      const p = buildHooksPreview(settings.hooks.token || 'token', settings.hooks.port);
+      return hooksInstalled ? { ...p, before: p.after } : p;
+    },
+    hooksInstall: async () => {
+      await delay(300);
+      hooksInstalled = true;
+      applySettings(sanitizeSettings({ hooks: { enabled: true } }, settings));
+      emit('env:changed', env());
+      return env().hooks;
+    },
+    hooksUninstall: async () => {
+      await delay(300);
+      hooksInstalled = false;
+      applySettings(sanitizeSettings({ hooks: { enabled: false } }, settings));
+      emit('env:changed', env());
+      return env().hooks;
+    },
+    pickDirectory: async (defaultPath) => {
+      await delay(200);
+      return defaultPath && defaultPath !== PROJECTS.office.cwd ? defaultPath : `${HOME}/code/new-idea`;
+    },
+    openPath: async (path) => {
+      console.info('[mock] openPath', path);
+    },
     openExternal: async (url) => {
-      window.open(url, '_blank', 'noopener');
+      if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noopener');
     },
     copyText: async (text) => {
-      await navigator.clipboard?.writeText(text).catch(() => {});
+      await navigator.clipboard?.writeText(text).catch(() => undefined);
     },
-    resumeInTerminal: async (agentId) => ({ ok: false, command: `claude --resume ${agentId}`, error: 'browser mock' }),
-    showMainWindow: noop,
-    setWidgetEnabled: async (enabled) => enabled,
+    resumeInTerminal: async (agentId) => {
+      const a = sim.agents.get(agentId);
+      const command = a ? `cd '${a.project.cwd}' && claude --resume ${a.sessionId}` : `claude --resume ${agentId}`;
+      return { ok: false, command, error: 'no terminal in the browser mock' };
+    },
+    showMainWindow: async (focusAgentId) => {
+      console.info('[mock] showMainWindow', focusAgentId);
+    },
+    setWidgetEnabled: async (enabled) => {
+      applySettings(sanitizeSettings({ widget: { enabled } }, settings));
+      return enabled;
+    },
     setWidgetInteractive: () => {},
-    showWidgetMenu: () => {},
+    showWidgetMenu: () => {
+      console.info('[mock] showWidgetMenu');
+    },
     dragWidget: () => {},
 
     onAgents: (cb) => on('agents:update', cb),
@@ -135,11 +248,21 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
   };
 }
 
-/** Sets `window.office` to a mock when it is undefined (plain browser). Returns the active API. */
-export function installOfficeApiMock(opts?: OfficeApiMockOptions): OfficeAPI {
+/**
+ * Sets `window.office` to a mock when it is undefined (plain browser). URL params
+ * (see ./params.ts) fill in options the caller didn't set. Returns the active API.
+ */
+export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI {
   const w = window as Window & { office?: OfficeAPI };
   if (typeof w.office === 'undefined') {
-    w.office = createOfficeApiMock(opts);
+    const p = readMockParams();
+    w.office = createOfficeApiMock({
+      locale: p.locale,
+      empty: p.empty,
+      freeze: p.freeze,
+      cliFound: p.cliFound,
+      ...opts
+    });
     console.info('[agent-office] window.office not found — using browser mock');
   }
   return w.office;

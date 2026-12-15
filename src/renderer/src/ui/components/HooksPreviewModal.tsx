@@ -1,0 +1,144 @@
+/** Unified diff preview of the hooks installer's settings.json change, with install/uninstall. */
+import { useEffect, useMemo, useState } from 'react';
+import type { HooksPreview } from '@shared/types';
+import { officeActions, useOffice } from '../../store/store';
+import { useT } from '../hooks';
+import { localizeError } from '../lib/errors';
+import { diffLines, diffStats, hunkHeader, toHunks, type DiffHunk } from '../lib/lineDiff';
+import { prettyPath } from '../lib/platform';
+import { Icon } from './Icon';
+import { Modal } from './Modal';
+
+export function HooksPreviewModal(): React.JSX.Element {
+  const t = useT();
+  const locale = useOffice((s) => s.locale);
+  const env = useOffice((s) => s.env);
+  const [preview, setPreview] = useState<HooksPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'install' | 'uninstall' | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    window.office.hooksPreview().then(
+      (p) => alive && setPreview(p),
+      (err: unknown) => alive && setError(localizeError(err, locale))
+    );
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
+
+  const ops = useMemo(() => (preview ? diffLines(preview.before, preview.after) : []), [preview]);
+  const hunks = useMemo(() => toHunks(ops, 3), [ops]);
+  const stats = useMemo(() => diffStats(ops), [ops]);
+  const installed = !!env?.hooks.installed;
+  const removable = !!env && (env.hooks.installed || env.hooks.partial);
+
+  const run = async (kind: 'install' | 'uninstall'): Promise<void> => {
+    setBusy(kind);
+    setError(null);
+    try {
+      const status = kind === 'install' ? await window.office.hooksInstall() : await window.office.hooksUninstall();
+      const s = officeActions();
+      if (env) s.setEnv({ ...env, hooks: status });
+      if (status.error) {
+        setError(status.error);
+        return;
+      }
+      s.pushToast({ level: 'success', text: kind === 'install' ? t('hooks.installedToast') : t('hooks.uninstalledToast') });
+      s.setHooksPreviewOpen(false);
+    } catch (err) {
+      setError(localizeError(err, locale));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const footer = (
+    <>
+      <span className="ao-kbd-hint">
+        <Icon name="shield" size={14} />
+        {t('diff.backup')}
+      </span>
+      <span className="ao-spacer" />
+      <button type="button" className="ao-btn ghost" onClick={() => officeActions().setHooksPreviewOpen(false)}>
+        {t('common.cancel')}
+      </button>
+      {removable ? (
+        <button type="button" className="ao-btn" onClick={() => void run('uninstall')} disabled={busy !== null}>
+          <Icon name="trash" size={14} />
+          {t('hooks.uninstall')}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="ao-btn primary"
+        onClick={() => void run('install')}
+        disabled={busy !== null || !preview || (installed && hunks.length === 0)}
+        data-testid="hooks-install"
+      >
+        <Icon name="plug" size={14} />
+        {t('hooks.install')}
+      </button>
+    </>
+  );
+
+  return (
+    <Modal
+      title={t('diff.title')}
+      icon="eye"
+      level={2}
+      width={820}
+      onClose={() => officeActions().setHooksPreviewOpen(false)}
+      footer={footer}
+      className="ao-diff-modal"
+      testId="hooks-preview-modal"
+    >
+      {preview ? (
+        <div className="ao-diff-head">
+          <Icon name="folder" size={14} />
+          <code title={preview.settingsPath}>{prettyPath(preview.settingsPath)}</code>
+          <span className="ao-diff-stat add">{t('diff.added', { n: stats.added })}</span>
+          <span className="ao-diff-stat del">{t('diff.removed', { n: stats.removed })}</span>
+        </div>
+      ) : null}
+      {preview?.creates ? (
+        <div className="ao-callout tone-info">
+          <Icon name="info" size={14} />
+          <span>{t('diff.creates')}</span>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="ao-callout tone-danger" role="alert">
+          <Icon name="warning" size={14} />
+          <span>{error}</span>
+        </div>
+      ) : null}
+      {!preview && !error ? <p className="ao-muted">{t('common.loading')}</p> : null}
+      {preview && hunks.length === 0 ? <p className="ao-muted">{t('diff.noChanges')}</p> : null}
+      {hunks.length > 0 ? <DiffView hunks={hunks} /> : null}
+    </Modal>
+  );
+}
+
+function DiffView({ hunks }: { hunks: DiffHunk[] }): React.JSX.Element {
+  return (
+    <div className="ao-diff" role="table" data-testid="diff">
+      {hunks.map((h, i) => (
+        <div key={i} className="ao-hunk" role="rowgroup">
+          <div className="ao-hunk-head" role="row">
+            {hunkHeader(h)}
+          </div>
+          {h.ops.map((op, j) => (
+            <div key={j} className={`ao-diff-line op-${op.type}`} role="row">
+              <span className="ln">{op.oldLine ?? ''}</span>
+              <span className="ln">{op.newLine ?? ''}</span>
+              <span className="sign">{op.type === 'add' ? '+' : op.type === 'del' ? '−' : ' '}</span>
+              <span className="code">{op.text || ' '}</span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

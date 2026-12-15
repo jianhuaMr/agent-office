@@ -1,0 +1,154 @@
+/**
+ * Localized one-liners derived from agent snapshots and feed items (pure; unit-tested).
+ */
+import type { AgentActivity, AgentSnapshot, FeedItem, Locale, WaitingReason } from '@shared/types';
+import { activityLabel } from '@shared/tools';
+import { formatDuration } from './format';
+import { translate, type MessageKey } from './index';
+
+/** Last path segment for file-ish summaries ("…/ui/App.tsx" → "App.tsx"). */
+export function shortTarget(activity: AgentActivity, summary: string): string {
+  if (activity === 'writing' || activity === 'reading') {
+    const parts = summary.split(/[\\/]+/).filter(Boolean);
+    return parts[parts.length - 1] ?? summary;
+  }
+  return summary;
+}
+
+const PHRASE_KEY: Partial<Record<AgentActivity, MessageKey>> = {
+  writing: 'phrase.writing',
+  reading: 'phrase.reading',
+  searching: 'phrase.searching',
+  running: 'phrase.running',
+  browsing: 'phrase.browsing',
+  delegating: 'phrase.delegating',
+  planning: 'phrase.planning',
+  asking: 'phrase.asking',
+  tooling: 'phrase.tooling'
+};
+
+/** "正在编辑 App.tsx" — phrase for an activity + tool summary. */
+export function activityPhrase(activity: AgentActivity, summary: string | undefined, locale: Locale): string {
+  const key = PHRASE_KEY[activity];
+  if (!key) return activity === 'none' ? '' : translate(locale, 'phrase.thinking');
+  const target = summary ? shortTarget(activity, summary) : '';
+  if (!target) return activityLabel(activity, locale);
+  return translate(locale, key, { target });
+}
+
+export function waitingPhrase(reason: WaitingReason, tool: string | undefined, locale: Locale): string {
+  switch (reason) {
+    case 'permission':
+      return tool
+        ? translate(locale, 'phrase.waitingPermission', { tool })
+        : translate(locale, 'phrase.waitingPermissionNoTool');
+    case 'question':
+      return translate(locale, 'phrase.waitingQuestion');
+    case 'input':
+      return translate(locale, 'phrase.waitingInput');
+    default:
+      return translate(locale, 'phrase.waitingUnknown');
+  }
+}
+
+/** The one-line "what is this agent doing" text used in lists, tooltips and the widget. */
+export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
+  switch (a.status) {
+    case 'working':
+      if (a.currentTool && a.activity !== 'thinking') {
+        return activityPhrase(a.currentTool.activity, a.currentTool.summary, locale);
+      }
+      return a.activity === 'thinking' || a.activity === 'none'
+        ? translate(locale, 'phrase.thinking')
+        : activityPhrase(a.activity, undefined, locale);
+    case 'waiting': {
+      const w = a.waiting;
+      const tool = w?.approval?.toolName ?? a.currentTool?.name;
+      return waitingPhrase(w?.reason ?? 'unknown', tool, locale);
+    }
+    case 'done':
+      return a.title ? translate(locale, 'phrase.done', { title: a.title }) : translate(locale, 'phrase.doneNoTitle');
+    case 'idle':
+      return translate(locale, 'phrase.idle');
+    case 'resting':
+      return translate(locale, 'phrase.resting');
+    case 'error':
+      return translate(locale, 'phrase.error');
+    case 'offline':
+      return translate(locale, 'phrase.offline');
+  }
+}
+
+function param(item: FeedItem, key: string): string | undefined {
+  const v = item.params?.[key];
+  if (v === undefined || v === null) return undefined;
+  const s = String(v).trim();
+  return s.length > 0 ? s : undefined;
+}
+
+function numParam(item: FeedItem, key: string): number | undefined {
+  const v = item.params?.[key];
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Localize a feed item from `kind` + `params` (see the param table above `FeedItem` in
+ * shared/types.ts). Falls back to the English `text` for unknown kinds.
+ */
+export function localizeFeed(item: FeedItem, locale: Locale): string {
+  const name = item.agentName;
+  const t = (key: MessageKey, extra: Record<string, string | number> = {}): string =>
+    translate(locale, key, { name, ...extra });
+  switch (item.kind) {
+    case 'arrived': {
+      const project = param(item, 'project');
+      return project ? t('feed.arrived', { project }) : t('feed.arrivedNoProject');
+    }
+    case 'left':
+      return t('feed.left');
+    case 'finished': {
+      const sec = numParam(item, 'durationSec');
+      const title = param(item, 'title');
+      if (sec === undefined) return t('feed.finishedNoDuration');
+      const duration = formatDuration(sec * 1000, locale);
+      return title ? t('feed.finishedTitle', { title, duration }) : t('feed.finished', { duration });
+    }
+    case 'waiting': {
+      const reason = param(item, 'reason');
+      const tool = param(item, 'tool');
+      switch (reason) {
+        case 'permission':
+          return tool ? t('feed.waitingPermission', { tool }) : t('feed.waitingPermissionNoTool');
+        case 'question':
+          return t('feed.waitingQuestion');
+        case 'input':
+          return t('feed.waitingInput');
+        default:
+          return t('feed.waitingUnknown');
+      }
+    }
+    case 'error': {
+      const message = param(item, 'message');
+      return message ? t('feed.error', { message }) : t('feed.errorNoMessage');
+    }
+    case 'subagent': {
+      const child = param(item, 'child') ?? '?';
+      const description = param(item, 'description');
+      return description ? t('feed.subagent', { child, description }) : t('feed.subagentNoDescription', { child });
+    }
+    case 'tool': {
+      const tool = param(item, 'tool') ?? '?';
+      const summary = param(item, 'summary');
+      const activity = (param(item, 'activity') ?? 'tooling') as AgentActivity;
+      if (activity === 'writing' && summary) return t('feed.toolWriting', { target: shortTarget('writing', summary) });
+      return summary ? t('feed.tool', { tool, target: summary }) : t('feed.toolNoTarget', { tool });
+    }
+    case 'prompt': {
+      const text = param(item, 'text');
+      return text ? t('feed.prompt', { text }) : t('feed.promptNoText');
+    }
+    default:
+      return item.text;
+  }
+}

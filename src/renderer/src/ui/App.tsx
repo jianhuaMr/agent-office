@@ -1,77 +1,149 @@
 /**
- * WP0 placeholder UI — WP4 replaces src/ui/** (top bar, office canvas, lists, panels, i18n).
+ * Main window root: wires the OfficeAPI into the store, lays out TopBar / office / side
+ * panel / feed ticker, renders dialogs and handles global keyboard shortcuts.
  */
-import { useEffect, useState } from 'react';
-import type { InitialState } from '@shared/ipc';
-import type { Locale, OfficeStats } from '@shared/types';
+import { useEffect } from 'react';
+import { connectOffice, reloadInitialState } from '../store/bridge';
+import { neighborId } from '../store/reducers';
+import { buildGroups, navigableIds } from '../store/selectors';
+import { officeActions, officeStore, useOffice } from '../store/store';
+import { DispatchDialog } from './components/DispatchDialog';
+import { FeedTicker } from './components/FeedTicker';
+import { HooksPreviewModal } from './components/HooksPreviewModal';
+import { Icon } from './components/Icon';
+import { OfficeCanvas } from './components/OfficeCanvas';
+import { Onboarding } from './components/Onboarding';
+import { SettingsDialog } from './components/SettingsDialog';
+import { SidePanel } from './components/SidePanel';
+import { TopBar } from './components/TopBar';
+import { isTypingTarget, useMediaQuery, useT } from './hooks';
+import './app.css';
 
-const TEXT: Record<Locale, { agents: string; working: string; waiting: string; error: string; loading: string }> = {
-  'zh-CN': { agents: '名员工在办公室', working: '忙碌', waiting: '等你', error: '加载失败', loading: '加载中…' },
-  en: { agents: 'agents in the office', working: 'Working', waiting: 'Waiting', error: 'Failed to load', loading: 'Loading…' }
-};
+/** below this width the side panel becomes an overlay drawer */
+export const NARROW_QUERY = '(max-width: 1099px)';
+
+function focusSearch(narrow: boolean): void {
+  const s = officeActions();
+  if (narrow) s.setDrawerOpen(true);
+  else if (s.ui.panelCollapsed) s.setPanelCollapsed(false);
+  requestAnimationFrame(() => document.getElementById('ao-agent-search')?.focus());
+}
+
+function useKeyboard(narrow: boolean): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const s = officeActions();
+      const onboarding = s.ready && (!s.settings.onboardingDone || s.ui.onboardingOpen);
+      if (e.key === 'Escape') {
+        if (s.ui.hooksPreviewOpen) s.setHooksPreviewOpen(false);
+        else if (s.ui.dialog) s.closeDialog();
+        else if (onboarding) return;
+        else if (s.ui.feedExpanded) s.setFeedExpanded(false);
+        else if (s.selectedId) s.select(null);
+        else if (narrow && s.ui.drawerOpen) s.setDrawerOpen(false);
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      if (s.ui.dialog || s.ui.hooksPreviewOpen || onboarding) return;
+      switch (e.key) {
+        case '/':
+          focusSearch(narrow);
+          break;
+        case 'n':
+        case 'N':
+          s.openDialog({ kind: 'dispatch' });
+          break;
+        case 'f':
+        case 'F':
+          s.toggleFollow();
+          break;
+        case '0':
+          s.requestView('reset');
+          break;
+        case '[':
+        case ']': {
+          const groups = buildGroups(s.agents, s.order, s.ui.search, s.locale);
+          const next = neighborId(navigableIds(groups, s.ui.collapsedGroups), s.selectedId, e.key === ']' ? 1 : -1);
+          if (next) {
+            s.select(next, { focus: true });
+            document.querySelector(`[data-agent-id="${CSS.escape(next)}"]`)?.scrollIntoView({ block: 'nearest' });
+          }
+          break;
+        }
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [narrow]);
+}
 
 export function App(): React.JSX.Element {
-  const [state, setState] = useState<InitialState | null>(null);
-  const [stats, setStats] = useState<OfficeStats | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const t = useT();
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const ready = useOffice((s) => s.ready);
+  const loadError = useOffice((s) => s.loadError);
+  const locale = useOffice((s) => s.locale);
+  const dialog = useOffice((s) => s.ui.dialog);
+  const hooksPreviewOpen = useOffice((s) => s.ui.hooksPreviewOpen);
+  const showOnboarding = useOffice((s) => s.ready && (!s.settings.onboardingDone || s.ui.onboardingOpen));
+  const reducedMotion = useOffice((s) => s.settings.reducedMotion);
+
+  useEffect(() => connectOffice(window.office, officeStore), []);
+  useKeyboard(narrow);
 
   useEffect(() => {
-    let alive = true;
-    window.office.getInitialState().then(
-      (s) => {
-        if (!alive) return;
-        setState(s);
-        setStats(s.agents.stats);
-      },
-      (err: unknown) => alive && setError(err instanceof Error ? err.message : String(err))
-    );
-    const off = window.office.onAgents((u) => setStats(u.stats));
-    return () => {
-      alive = false;
-      off();
-    };
-  }, []);
+    document.documentElement.lang = locale;
+  }, [locale]);
+  useEffect(() => {
+    document.documentElement.classList.toggle('reduce-motion', reducedMotion);
+  }, [reducedMotion]);
+  // leaving the narrow layout closes the drawer
+  useEffect(() => {
+    if (!narrow) officeActions().setDrawerOpen(false);
+  }, [narrow]);
 
-  const t = TEXT[state?.locale ?? 'zh-CN'];
   return (
-    <div className="ao-app">
-      <header className="ao-topbar">
-        <span className="ao-logo">
-          <span className="ao-logo-dot">◉</span>Agent Office
-        </span>
-        <span className="ao-version" data-testid="app-version">
-          {state ? `v${state.appVersion}` : ''}
-        </span>
-      </header>
-      <main className="ao-stage">
-        <div className="ao-card">
-          {error ? (
-            <div className="ao-label" data-testid="load-error">
-              {t.error}: {error}
-            </div>
-          ) : stats ? (
-            <>
-              <div className="ao-count" data-testid="agent-count">
-                {stats.total}
+    <div className={`ao-app${narrow ? ' is-narrow' : ''}`} data-testid="app" data-ready={ready || undefined}>
+      <TopBar narrow={narrow} />
+      <div className="ao-main">
+        <OfficeCanvas narrow={narrow} />
+        <SidePanel narrow={narrow} />
+        {!ready ? (
+          <div className="ao-boot" data-testid={loadError ? 'load-error' : 'loading'}>
+            {loadError ? (
+              <div className="ao-boot-card">
+                <Icon name="warning" size={28} />
+                <h2>{t('app.loadFailed')}</h2>
+                <p className="ao-mono-small">{loadError}</p>
+                <button type="button" className="ao-btn primary" onClick={() => void reloadInitialState(window.office, officeStore)}>
+                  <Icon name="refresh" size={14} />
+                  {t('app.retry')}
+                </button>
               </div>
-              <div className="ao-label">{t.agents}</div>
-              <div className="ao-pills">
-                <span className="ao-pill working">
-                  {t.working} {stats.working}
+            ) : (
+              <div className="ao-boot-card is-loading">
+                <span className="ao-boot-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
                 </span>
-                <span className="ao-pill waiting">
-                  {t.waiting} {stats.waiting}
-                </span>
+                <p>{t('app.loading')}</p>
               </div>
-              <div className="ao-meta">
-                {window.office.windowKind} · {window.office.platform} · {state?.locale}
-              </div>
-            </>
-          ) : (
-            <div className="ao-label">{t.loading}</div>
-          )}
-        </div>
-      </main>
+            )}
+          </div>
+        ) : null}
+      </div>
+      <FeedTicker />
+
+      {dialog?.kind === 'dispatch' ? <DispatchDialog /> : null}
+      {dialog?.kind === 'settings' ? <SettingsDialog tab={dialog.tab} /> : null}
+      {hooksPreviewOpen ? <HooksPreviewModal /> : null}
+      {showOnboarding && !dialog ? <Onboarding /> : null}
     </div>
   );
 }

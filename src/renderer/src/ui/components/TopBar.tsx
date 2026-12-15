@@ -1,0 +1,139 @@
+/** Top bar: logo, live status counters, today's tokens, primary actions. */
+import { useState } from 'react';
+import { formatCount, formatTokens } from '../../i18n/format';
+import { firstWaiting } from '../../store/selectors';
+import { officeActions, useOffice } from '../../store/store';
+import { useT } from '../hooks';
+import { localizeError } from '../lib/errors';
+import { Icon, LogoMark } from './Icon';
+
+export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
+  const t = useT();
+  const stats = useOffice((s) => s.stats);
+  const locale = useOffice((s) => s.locale);
+  const widgetEnabled = useOffice((s) => s.settings.widget.enabled);
+  const panelCollapsed = useOffice((s) => s.ui.panelCollapsed);
+  const drawerOpen = useOffice((s) => s.ui.drawerOpen);
+  const [widgetBusy, setWidgetBusy] = useState(false);
+
+  const u = stats.today.usage;
+  const todayTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
+  const panelVisible = narrow ? drawerOpen : !panelCollapsed;
+
+  const jumpToWaiting = (): void => {
+    const s = officeActions();
+    const id = firstWaiting(s.agents, s.order);
+    if (!id) return;
+    s.select(id, { focus: true });
+    if (narrow) s.setDrawerOpen(true);
+    else if (s.ui.panelCollapsed) s.setPanelCollapsed(false);
+  };
+
+  const toggleWidget = async (): Promise<void> => {
+    setWidgetBusy(true);
+    try {
+      await window.office.setWidgetEnabled(!widgetEnabled);
+    } catch (err) {
+      officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
+    } finally {
+      setWidgetBusy(false);
+    }
+  };
+
+  const togglePanel = (): void => {
+    const s = officeActions();
+    if (narrow) s.setDrawerOpen(!s.ui.drawerOpen);
+    else s.setPanelCollapsed(!s.ui.panelCollapsed);
+  };
+
+  return (
+    <header className="ao-topbar" data-testid="topbar">
+      <div className="ao-brand">
+        <LogoMark size={32} />
+        <span className="ao-brand-name">{t('app.title')}</span>
+      </div>
+
+      <div className="ao-counters" role="group">
+        <span className="ao-counter st-working" title={t('top.working')}>
+          <span className="ao-dot st-working" />
+          <span className="ao-counter-label">{t('top.working')}</span>
+          <b data-testid="count-working">{stats.working}</b>
+        </span>
+        <button
+          type="button"
+          className={`ao-counter st-waiting is-button${stats.waiting > 0 ? ' is-hot' : ''}`}
+          onClick={jumpToWaiting}
+          disabled={stats.waiting === 0}
+          title={t('top.waitingHint')}
+        >
+          <span className={`ao-dot st-waiting${stats.waiting > 0 ? ' is-pulsing' : ''}`} />
+          <span className="ao-counter-label">{t('top.waiting')}</span>
+          <b data-testid="count-waiting">{stats.waiting}</b>
+        </button>
+        <span className="ao-counter st-idle" title={t('top.idle')}>
+          <span className="ao-dot st-idle" />
+          <span className="ao-counter-label">{t('top.idle')}</span>
+          <b>{stats.idle}</b>
+        </span>
+      </div>
+
+      <div
+        className="ao-tokens"
+        title={t('top.tokensTitle', {
+          input: formatCount(u.input),
+          output: formatCount(u.output),
+          cacheRead: formatCount(u.cacheRead),
+          cacheWrite: formatCount(u.cacheWrite)
+        })}
+      >
+        <Icon name="coin" size={14} />
+        <span className="ao-tokens-label">{t('top.today')}</span>
+        <b>{formatTokens(todayTokens)}</b>
+        <span className="ao-tokens-unit">tok</span>
+      </div>
+
+      <div className="ao-top-actions">
+        <button
+          type="button"
+          className="ao-btn primary"
+          onClick={() => officeActions().openDialog({ kind: 'dispatch' })}
+          data-testid="open-dispatch"
+        >
+          <Icon name="plus" size={14} />
+          {t('top.dispatch')}
+        </button>
+        <button
+          type="button"
+          className={`ao-btn${widgetEnabled ? ' is-toggled' : ''}`}
+          aria-pressed={widgetEnabled}
+          disabled={widgetBusy}
+          onClick={() => void toggleWidget()}
+          title={widgetEnabled ? t('top.widgetOnHint') : t('top.widgetOffHint')}
+        >
+          <Icon name="widget" size={14} />
+          {t('top.widget')}
+        </button>
+        <button
+          type="button"
+          className="ao-btn"
+          onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'general' })}
+          title={t('top.settings')}
+          data-testid="open-settings"
+        >
+          <Icon name="gear" size={14} />
+          {t('top.settings')}
+        </button>
+        <button
+          type="button"
+          className={`ao-icon-btn${panelVisible ? ' is-toggled' : ''}`}
+          aria-pressed={panelVisible}
+          onClick={togglePanel}
+          title={panelVisible ? t('top.panelHide') : t('top.panelShow')}
+          aria-label={panelVisible ? t('top.panelHide') : t('top.panelShow')}
+        >
+          <Icon name="sidebar" size={14} />
+        </button>
+      </div>
+    </header>
+  );
+}

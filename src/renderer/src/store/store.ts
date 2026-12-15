@@ -1,0 +1,356 @@
+/**
+ * Renderer store (zustand). State + actions; pure transitions live in ./reducers.ts.
+ * `createOfficeStore()` builds an isolated store (tests); `officeStore` is the app singleton.
+ */
+import { useStore } from 'zustand';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+import type { InitialState } from '@shared/ipc';
+import { defaultSettings } from '@shared/settings';
+import type {
+  AgentId,
+  AgentsUpdate,
+  ClaudeEnvInfo,
+  FeedItem,
+  Locale,
+  RolePreset,
+  Settings
+} from '@shared/types';
+import { navigatorLocale, resolveLocale } from '../i18n';
+import {
+  applyAgentsUpdate,
+  initialAgentsSlice,
+  pushCapped,
+  pushFeed,
+  reconcileSelection,
+  TOAST_LIMIT,
+  type AgentsSlice,
+  type SelectionState
+} from './reducers';
+
+export type SettingsTab = 'general' | 'office' | 'claude' | 'hooks' | 'widget' | 'about';
+export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'office', 'claude', 'hooks', 'widget', 'about'];
+
+export type Dialog = { kind: 'dispatch' } | { kind: 'settings'; tab: SettingsTab } | null;
+
+export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
+
+export interface Toast {
+  id: string;
+  level: ToastLevel;
+  at: number;
+  /** live feed item (localized at render time) */
+  feed?: FeedItem;
+  /** already-localized text for app-generated toasts */
+  text?: string;
+  agentId?: AgentId;
+}
+
+/** Feed kinds that pop an in-app toast while the window is focused. */
+export const TOAST_KINDS: ReadonlySet<FeedItem['kind']> = new Set(['waiting', 'error', 'finished']);
+
+export const PANEL_MIN = 320;
+export const PANEL_MAX = 520;
+export const PANEL_DEFAULT = 380;
+
+export interface UiState {
+  panelCollapsed: boolean;
+  panelWidth: number;
+  /** narrow layouts (< 1100px): the side panel is an overlay drawer */
+  drawerOpen: boolean;
+  dialog: Dialog;
+  hooksPreviewOpen: boolean;
+  /** onboarding forced open (URL param / "show again") regardless of settings.onboardingDone */
+  onboardingOpen: boolean;
+  search: string;
+  collapsedGroups: Record<string, boolean>;
+  feedExpanded: boolean;
+}
+
+/** One-shot camera commands for the office canvas (consumed by nonce). */
+export interface ViewCommand {
+  kind: 'focus' | 'reset';
+  id?: AgentId;
+  nonce: number;
+}
+
+export interface OfficeState extends AgentsSlice, SelectionState {
+  ready: boolean;
+  loadError: string | null;
+  appVersion: string;
+  settings: Settings;
+  /** locale used when settings.locale === 'auto' */
+  systemLocale: Locale;
+  /** resolved UI locale */
+  locale: Locale;
+  env: ClaudeEnvInfo | null;
+  envLoading: boolean;
+  roles: RolePreset[];
+  feed: FeedItem[];
+  toasts: Toast[];
+  ui: UiState;
+  viewCommand: ViewCommand | null;
+  /** select (and focus) this agent as soon as it shows up (e.g. right after dispatch) */
+  pendingSelectId: AgentId | null;
+}
+
+export interface OfficeActions {
+  init(s: InitialState): void;
+  setLoadError(message: string | null): void;
+  applyUpdate(u: AgentsUpdate): void;
+  setSettings(s: Settings): void;
+  setEnv(e: ClaudeEnvInfo): void;
+  setEnvLoading(loading: boolean): void;
+  setRoles(r: RolePreset[]): void;
+  /** add a live feed item; `toast` pops an in-app toast for waiting/error/finished */
+  addFeed(item: FeedItem, toast?: boolean): void;
+  pushToast(t: Omit<Toast, 'id' | 'at'> & { id?: string }): void;
+  dismissToast(id: string): void;
+  select(id: AgentId | null, opts?: { focus?: boolean }): void;
+  /** select + focus now if known, otherwise as soon as an update brings it */
+  selectWhenAvailable(id: AgentId): void;
+  setFollow(id: AgentId | null): void;
+  /** follow the selected agent, or stop following */
+  toggleFollow(): void;
+  requestView(kind: ViewCommand['kind'], id?: AgentId): void;
+  openDialog(d: Exclude<Dialog, null>): void;
+  closeDialog(): void;
+  setHooksPreviewOpen(open: boolean): void;
+  setOnboardingOpen(open: boolean): void;
+  setSearch(q: string): void;
+  toggleGroup(key: string): void;
+  setPanelCollapsed(collapsed: boolean): void;
+  setPanelWidth(width: number): void;
+  setDrawerOpen(open: boolean): void;
+  setFeedExpanded(open: boolean): void;
+}
+
+export type OfficeStore = OfficeState & OfficeActions;
+
+const UI_STORAGE_KEY = 'agent-office.ui.v1';
+
+interface PersistedUi {
+  panelCollapsed?: boolean;
+  panelWidth?: number;
+  collapsedGroups?: Record<string, boolean>;
+}
+
+function readPersistedUi(): PersistedUi {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(UI_STORAGE_KEY) : null;
+    const v: unknown = raw ? JSON.parse(raw) : null;
+    return v && typeof v === 'object' ? (v as PersistedUi) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedUi(ui: UiState): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const data: PersistedUi = {
+      panelCollapsed: ui.panelCollapsed,
+      panelWidth: ui.panelWidth,
+      collapsedGroups: ui.collapsedGroups
+    };
+    localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    /* storage unavailable: ignore */
+  }
+}
+
+export function clampPanelWidth(w: number): number {
+  return Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, Number.isFinite(w) ? w : PANEL_DEFAULT)));
+}
+
+export function initialUi(persist = true): UiState {
+  const p = persist ? readPersistedUi() : {};
+  return {
+    panelCollapsed: p.panelCollapsed === true,
+    panelWidth: clampPanelWidth(typeof p.panelWidth === 'number' ? p.panelWidth : PANEL_DEFAULT),
+    drawerOpen: false,
+    dialog: null,
+    hooksPreviewOpen: false,
+    onboardingOpen: false,
+    search: '',
+    collapsedGroups: p.collapsedGroups && typeof p.collapsedGroups === 'object' ? { ...p.collapsedGroups } : {},
+    feedExpanded: false
+  };
+}
+
+let toastCounter = 0;
+
+export function createOfficeStore(opts: { persistUi?: boolean; now?: () => number } = {}): StoreApi<OfficeStore> {
+  const persist = opts.persistUi ?? true;
+  const now = opts.now ?? Date.now;
+  const systemLocale = navigatorLocale();
+  const settings = defaultSettings();
+
+  return createStore<OfficeStore>()((set, get) => {
+    const setUi = (patch: Partial<UiState>, save = false): void => {
+      const ui = { ...get().ui, ...patch };
+      set({ ui });
+      if (save && persist) writePersistedUi(ui);
+    };
+
+    return {
+      ...initialAgentsSlice(),
+      selectedId: null,
+      followId: null,
+      ready: false,
+      loadError: null,
+      appVersion: '',
+      settings,
+      systemLocale,
+      locale: resolveLocale(settings.locale, systemLocale),
+      env: null,
+      envLoading: false,
+      roles: [],
+      feed: [],
+      toasts: [],
+      ui: initialUi(persist),
+      viewCommand: null,
+      pendingSelectId: null,
+
+      init(s) {
+        const sys = s.settings.locale === 'auto' ? s.locale : get().systemLocale;
+        const slice = applyAgentsUpdate(initialAgentsSlice(), s.agents);
+        const sel = reconcileSelection({ selectedId: get().selectedId, followId: get().followId }, slice.agents);
+        set({
+          ...slice,
+          ...sel,
+          ready: true,
+          loadError: null,
+          appVersion: s.appVersion,
+          settings: s.settings,
+          systemLocale: sys,
+          locale: resolveLocale(s.settings.locale, sys)
+        });
+      },
+      setLoadError(message) {
+        set({ loadError: message });
+      },
+      applyUpdate(u) {
+        const st = get();
+        const prevSlice: AgentsSlice = { agents: st.agents, order: st.order, stats: st.stats, seq: st.seq };
+        const next = applyAgentsUpdate(prevSlice, u);
+        if (next === prevSlice) return; // stale
+        const sel = reconcileSelection({ selectedId: st.selectedId, followId: st.followId }, next.agents);
+        const pending = st.pendingSelectId;
+        if (pending && pending in next.agents) {
+          set({
+            ...next,
+            ...sel,
+            selectedId: pending,
+            pendingSelectId: null,
+            viewCommand: { kind: 'focus', id: pending, nonce: (st.viewCommand?.nonce ?? 0) + 1 }
+          });
+        } else {
+          set({ ...next, ...sel });
+        }
+      },
+      setSettings(s) {
+        set({ settings: s, locale: resolveLocale(s.locale, get().systemLocale) });
+      },
+      setEnv(e) {
+        set({ env: e, envLoading: false });
+      },
+      setEnvLoading(loading) {
+        set({ envLoading: loading });
+      },
+      setRoles(r) {
+        set({ roles: r });
+      },
+      addFeed(item, toast = false) {
+        const feed = pushFeed(get().feed, item);
+        if (toast && TOAST_KINDS.has(item.kind)) {
+          const level = item.kind === 'error' ? 'error' : item.kind === 'waiting' ? 'warning' : 'success';
+          const t: Toast = { id: `feed:${item.id}`, level, at: now(), feed: item, agentId: item.agentId };
+          set({ feed, toasts: pushCapped(get().toasts, t, TOAST_LIMIT) });
+        } else {
+          set({ feed });
+        }
+      },
+      pushToast(t) {
+        const toast: Toast = { ...t, id: t.id ?? `toast:${++toastCounter}`, at: now() };
+        set({ toasts: pushCapped(get().toasts, toast, TOAST_LIMIT) });
+      },
+      dismissToast(id) {
+        set({ toasts: get().toasts.filter((x) => x.id !== id) });
+      },
+      select(id, o) {
+        const st = get();
+        const selectedId = id && id in st.agents ? id : null;
+        // following someone else stops when the selection moves away
+        const followId = st.followId && st.followId !== selectedId ? null : st.followId;
+        set({
+          selectedId,
+          followId,
+          viewCommand: o?.focus && selectedId ? { kind: 'focus', id: selectedId, nonce: (st.viewCommand?.nonce ?? 0) + 1 } : st.viewCommand
+        });
+      },
+      selectWhenAvailable(id) {
+        if (id in get().agents) {
+          get().select(id, { focus: true });
+          set({ pendingSelectId: null });
+        } else set({ pendingSelectId: id });
+      },
+      setFollow(id) {
+        const st = get();
+        if (id && !(id in st.agents)) return;
+        set(id ? { followId: id, selectedId: id } : { followId: null });
+      },
+      toggleFollow() {
+        const st = get();
+        if (st.followId) set({ followId: null });
+        else if (st.selectedId) set({ followId: st.selectedId });
+      },
+      requestView(kind, id) {
+        const nonce = (get().viewCommand?.nonce ?? 0) + 1;
+        set({ viewCommand: { kind, id, nonce }, ...(kind === 'reset' ? { followId: null } : {}) });
+      },
+      openDialog(d) {
+        setUi({ dialog: d });
+      },
+      closeDialog() {
+        setUi({ dialog: null, hooksPreviewOpen: false });
+      },
+      setHooksPreviewOpen(open) {
+        setUi({ hooksPreviewOpen: open });
+      },
+      setOnboardingOpen(open) {
+        setUi({ onboardingOpen: open });
+      },
+      setSearch(q) {
+        setUi({ search: q });
+      },
+      toggleGroup(key) {
+        const cur = get().ui.collapsedGroups;
+        const collapsedGroups = { ...cur };
+        if (collapsedGroups[key]) delete collapsedGroups[key];
+        else collapsedGroups[key] = true;
+        setUi({ collapsedGroups }, true);
+      },
+      setPanelCollapsed(collapsed) {
+        setUi({ panelCollapsed: collapsed }, true);
+      },
+      setPanelWidth(width) {
+        setUi({ panelWidth: clampPanelWidth(width) }, true);
+      },
+      setDrawerOpen(open) {
+        setUi({ drawerOpen: open });
+      },
+      setFeedExpanded(open) {
+        setUi({ feedExpanded: open });
+      }
+    };
+  });
+}
+
+/** App-wide singleton store. */
+export const officeStore = createOfficeStore();
+
+export function useOffice<T>(selector: (s: OfficeStore) => T): T {
+  return useStore(officeStore, selector);
+}
+
+export const officeActions = (): OfficeStore => officeStore.getState();
