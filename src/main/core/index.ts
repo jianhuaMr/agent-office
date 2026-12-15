@@ -10,7 +10,7 @@ import type { DeepPartial } from '@shared/ipc';
 import type { Settings } from '@shared/types';
 import type { CoreDeps, CoreHandle, EventSink, RegistryView } from '../contracts';
 import { combineDisposers, handle } from '../ipc';
-import { resolveConfigDirs, type ConfigDirEntry } from './configDirs';
+import { resolveConfigDirs, watchesHomeDir, type ConfigDirEntry } from './configDirs';
 import { DemoSource } from './demoSource';
 import { AgentRegistry } from './model/registry';
 import { TranscriptSource } from './transcript/source';
@@ -108,7 +108,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     emitMany: (es: NormalizedEvent[]) => registry.ingestMany(es)
   };
 
-  let dirs: ConfigDirEntry[] = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: s0.extraConfigDirs });
+  const includeHome = watchesHomeDir(env);
+  if (!includeHome) console.log('[core] E2E mode: not watching ~/.claude (only $CLAUDE_CONFIG_DIR and extra dirs)');
+  let dirs: ConfigDirEntry[] = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: s0.extraConfigDirs, includeHome });
   const source = new TranscriptSource({
     configDirs: dirs.map((d) => d.path),
     sink,
@@ -161,7 +163,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     if (JSON.stringify(next.nicknames) !== JSON.stringify(prev.nicknames)) registry.setNicknames(next.nicknames);
     if (next.demoMode !== prev.demoMode) demo.setMode(next.demoMode);
     if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
-      dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: next.extraConfigDirs });
+      dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: next.extraConfigDirs, includeHome });
       const paths = dirs.map((d) => d.path);
       dirsChain = dirsChain
         .then(() => source.setConfigDirs(paths))

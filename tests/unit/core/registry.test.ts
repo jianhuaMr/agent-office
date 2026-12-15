@@ -108,6 +108,32 @@ describe('AgentRegistry: lifecycle', () => {
     expect(get().status).toBe('working');
   });
 
+  it('lastError: set by turn.end(error), kept while error/offline, cleared by the next activity', () => {
+    const { send, get, reg, tick } = setup();
+    reg.finishInitialLoad();
+    send({ type: 'user.prompt', text: 'go' });
+    expect(get().lastError).toBeUndefined();
+    send({ type: 'turn.end', reason: 'error', error: 'API Error: 529 {"type":"overloaded_error"}\n   retry later' });
+    expect(get()).toMatchObject({ status: 'error', lastError: 'API Error: 529 {"type":"overloaded_error"} retry later' });
+    tick(5 * MIN);
+    expect(get().lastError).toContain('529');
+    send({ type: 'assistant.thinking' });
+    expect(get().status).toBe('working');
+    expect(get().lastError).toBeUndefined();
+
+    send({ type: 'turn.end', reason: 'error', error: 'x'.repeat(1000) });
+    expect(get().lastError).toHaveLength(300);
+    tick(31 * MIN);
+    expect(get().status).toBe('offline');
+    expect(get().lastError).toHaveLength(300); // going offline is not activity
+    send({ type: 'user.prompt', text: 'again' });
+    expect(get()).toMatchObject({ status: 'working' });
+    expect(get().lastError).toBeUndefined();
+    send({ type: 'turn.end', reason: 'end_turn' });
+    expect(get().status).toBe('done');
+    expect(get().lastError).toBeUndefined();
+  });
+
   it('interrupted turns end as done without a finished feed item; short turns too', () => {
     const { send, clock, get, kinds, reg } = setup();
     reg.finishInitialLoad();
@@ -209,6 +235,43 @@ describe('AgentRegistry: waiting', () => {
     s.send({ type: 'tool.start', toolUseId: 'h2', name: 'Bash', input: {} });
     s.tick(8 * SEC);
     expect(s.get().status).toBe('waiting');
+  });
+
+  it('a certain wait outlives the active window: offline after max(120 min, 4 × activeWindowMinutes)', () => {
+    const s = setup();
+    s.reg.finishInitialLoad();
+    s.send({ type: 'user.prompt', text: 'x' }, { source: 'hook' });
+    s.send({ type: 'tool.start', toolUseId: 'b1', name: 'Bash', input: { command: 'rm -rf build' } }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm -rf build' }, { source: 'hook' });
+    s.tick(30 * MIN);
+    expect(s.get().status).toBe('waiting');
+    s.tick(89 * MIN);
+    expect(s.get()).toMatchObject({ status: 'waiting', waiting: { certain: true } });
+    s.tick(1 * MIN);
+    expect(s.get()).toMatchObject({ status: 'offline', statusSince: T0 + 120 * MIN });
+    expect(s.kinds().at(-1)).toBe('left');
+
+    // a longer active window scales it (4 × 60 min)
+    const l = setup();
+    l.reg.setThresholds({ activeWindowMinutes: 60 });
+    l.reg.finishInitialLoad();
+    l.send({ type: 'user.prompt', text: 'x' });
+    l.send({ type: 'tool.start', toolUseId: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which DB?' }] } });
+    expect(l.get().waiting).toMatchObject({ reason: 'question', certain: true });
+    l.tick(239 * MIN);
+    expect(l.get().status).toBe('waiting');
+    l.tick(1 * MIN);
+    expect(l.get().status).toBe('offline');
+
+    // heuristic (uncertain) waits still leave after activeWindowMinutes
+    const u = setup();
+    u.reg.finishInitialLoad();
+    u.send({ type: 'user.prompt', text: 'x' });
+    u.send({ type: 'tool.start', toolUseId: 'p1', name: 'Bash', input: { command: 'make' } });
+    u.tick(8 * SEC);
+    expect(u.get().waiting).toMatchObject({ certain: false });
+    u.tick(30 * MIN - 8 * SEC);
+    expect(u.get().status).toBe('offline');
   });
 
   it('certain waits are cleared by newer events only; approvals only explicitly', () => {

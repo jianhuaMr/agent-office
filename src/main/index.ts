@@ -7,7 +7,9 @@
  *   AGENT_OFFICE_USER_DATA=<dir>   use <dir> as userData (settings, caches)
  *   AGENT_OFFICE_E2E=1             E2E mode: no single-instance lock, no extra windows,
  *                                  no blocking dialogs, boot diagnostics on stdout, console
- *                                  mirrored to globalThis.__agentOfficeLogs (see ./e2e.ts)
+ *                                  mirrored to globalThis.__agentOfficeLogs (see ./e2e.ts);
+ *                                  only $CLAUDE_CONFIG_DIR is watched (not ~/.claude),
+ *                                  dispatch uses a scripted fake SDK, no external programs
  *   ELECTRON_DISABLE_SANDBOX=1     (Electron's own) same as --no-sandbox; needed as root on Linux
  */
 import { resolve, join } from 'node:path';
@@ -42,6 +44,17 @@ if (process.env.AGENT_OFFICE_USER_DATA) {
  * Electron's own `ELECTRON_DISABLE_SANDBOX=1`. Renderers still run with `sandbox: true`
  * (sandboxed preload, no Node) either way.
  */
+
+/*
+ * No network traffic of our own: Chromium's component updater (Widevine CDM, CRLSets, …)
+ * and its other background services would otherwise contact Google endpoints on their own
+ * (blocked by corporate proxies, surprising for a local-only app). The only sockets the app
+ * opens are the hook server on 127.0.0.1 and — for dispatch — the user's own `claude` CLI.
+ * (Spellcheck dictionaries are disabled in shell/index.ts.)
+ */
+for (const sw of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) {
+  app.commandLine.appendSwitch(sw);
+}
 
 if (process.platform === 'win32') app.setAppUserModelId('com.agentoffice.app');
 

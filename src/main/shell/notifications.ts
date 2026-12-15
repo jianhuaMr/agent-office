@@ -4,6 +4,8 @@
  *
  * - `waiting` (settings.notifications.waiting) and `finished` (settings.notifications.finished,
  *   turns >= 30s, not while the main window is focused) → one notification each
+ * - heuristic waits (`params.certain === 0`, inferred from a silent transcript) never notify:
+ *   they may be false alarms, the office shows them with a "?" instead
  * - per agent+kind at most one every 30s; globally at most one every 3s — notifications
  *   arriving inside the global window are coalesced ("3 agents need you")
  */
@@ -126,6 +128,7 @@ export class FeedNotifier {
     const name = feed.agentName || feed.agentId.slice(0, 8);
     if (feed.kind === 'waiting') {
       if (!prefs.waiting) return null;
+      if (params.certain === 0) return null; // inferred, maybe wrong: UI-only ("?")
       const reason = String(params.reason ?? 'unknown');
       const tool = typeof params.tool === 'string' && params.tool ? params.tool : undefined;
       const message = typeof params.message === 'string' && params.message ? params.message : undefined;

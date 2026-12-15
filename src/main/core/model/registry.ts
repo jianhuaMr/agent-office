@@ -68,6 +68,11 @@ export const REGISTRY_TIMING = {
   promptDedupeMs: 10_000,
   /** a subagent leaves this long after its final turn.end without further growth */
   subagentOfflineMs: 15_000,
+  /**
+   * a CERTAIN wait (hook Notification, AskUserQuestion, in-app approval) keeps the agent in
+   * the office for max(this, 4 × activeWindowMinutes) — the user may just be away
+   */
+  certainWaitOfflineMinMs: 120 * 60_000,
   /** `finished` feed items only for turns at least this long */
   finishedMinMs: 5_000,
   /** `tool` feed items (writing) at most once per agent per window */
@@ -210,6 +215,8 @@ interface AgentState {
   waiting?: WaitingInfo;
   /** event time the current waiting started (events older than this don't clear it) */
   waitingSince: number;
+  /** message of the error that ended the last turn; cleared when the agent becomes active again */
+  lastError?: string;
   todos?: TodoItem[];
   usage: TokenUsage;
   counters: AgentCounters;
@@ -851,6 +858,7 @@ export class AgentRegistry {
     a.activity = 'none';
     if (isError) {
       const msg = clipLine(e.error ?? 'error', 300);
+      a.lastError = msg;
       this.addTimeline(a, 'error', msg, e.at);
       if (live) this.feed(a, 'error', 'error', e.at, { message: msg });
     } else if (live && e.reason !== 'interrupted' && a.turnStartedAt !== undefined) {
@@ -1032,6 +1040,8 @@ export class AgentRegistry {
     a.status = status;
     a.statusSince = at;
     if (status !== 'working' && status !== 'waiting') a.activity = 'none';
+    // the error is history once the agent does something again (going offline keeps it)
+    if (status !== 'error' && status !== 'offline') a.lastError = undefined;
     if (!skipTimeline && (status === 'done' || status === 'resting' || status === 'offline')) {
       this.addTimeline(a, 'status', timelineText ?? status, at, undefined, status);
     }
@@ -1147,9 +1157,11 @@ export class AgentRegistry {
         continue;
       }
 
-      // offline without activity
-      if (idleFor >= activeMs) {
-        const crossing = Math.min(now, a.lastActivityAt + activeMs);
+      // offline without activity (a certain wait keeps its seat longer: the user may be away)
+      const offlineMs =
+        a.status === 'waiting' && a.waiting?.certain ? Math.max(REGISTRY_TIMING.certainWaitOfflineMinMs, activeMs * 4) : activeMs;
+      if (idleFor >= offlineMs) {
+        const crossing = Math.min(now, a.lastActivityAt + offlineMs);
         this.goOffline(a, crossing, liveAt(crossing));
         if (idleFor >= historyMs) this.removeAgent(a.id);
         continue;
@@ -1365,6 +1377,7 @@ export class AgentRegistry {
     if (a.permissionMode) s.permissionMode = a.permissionMode;
     if (a.currentTool) s.currentTool = { ...a.currentTool };
     if (a.waiting) s.waiting = { ...a.waiting };
+    if (a.lastError) s.lastError = a.lastError;
     if (a.todos) s.todos = a.todos.map((t) => ({ ...t }));
     if (a.turnStartedAt !== undefined) s.turnStartedAt = a.turnStartedAt;
     if (a.claudeVersion) s.claudeVersion = a.claudeVersion;

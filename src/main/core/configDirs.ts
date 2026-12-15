@@ -1,7 +1,7 @@
 /**
  * Resolve the Claude Code config dirs to watch:
  *   1. $CLAUDE_CONFIG_DIR (if set)   — listed first: it is the one the CLI uses
- *   2. ~/.claude
+ *   2. ~/.claude                     — skipped in E2E mode (see `watchesHomeDir`)
  *   3. settings.extraConfigDirs
  * Paths are absolute (`~` expanded), deduped (case-insensitively on win32).
  */
@@ -22,6 +22,17 @@ export interface ResolveConfigDirsOptions {
   homeDir?: string;
   extra?: readonly string[];
   platform?: NodeJS.Platform | string;
+  /** include ~/.claude (default true; core passes `watchesHomeDir(env)`) */
+  includeHome?: boolean;
+}
+
+/**
+ * E2E isolation: with AGENT_OFFICE_E2E=1 only $CLAUDE_CONFIG_DIR and the extra dirs are
+ * watched — never the real ~/.claude of the machine running the tests — unless
+ * AGENT_OFFICE_E2E_REAL_HOME=1 opts back in.
+ */
+export function watchesHomeDir(env: NodeJS.ProcessEnv): boolean {
+  return env.AGENT_OFFICE_E2E !== '1' || env.AGENT_OFFICE_E2E_REAL_HOME === '1';
 }
 
 function expandHome(p: string, home: string): string {
@@ -59,7 +70,7 @@ export function resolveConfigDirs(opts: ResolveConfigDirsOptions = {}): ConfigDi
   };
   const envDir = env.CLAUDE_CONFIG_DIR;
   if (typeof envDir === 'string' && envDir.trim()) add(envDir, 'env');
-  add(join(home, '.claude'), 'home');
+  if (opts.includeHome !== false) add(join(home, '.claude'), 'home');
   for (const d of opts.extra ?? []) if (typeof d === 'string') add(d, 'extra');
   return out;
 }

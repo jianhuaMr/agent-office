@@ -141,6 +141,18 @@ describe('FeedNotifier', () => {
     expect(h.notifier.describe(feed('a', 'tool', {}))).toBeNull();
   });
 
+  it('waiting: heuristic (uncertain) waits are never notified, certain ones are', () => {
+    const h = harness();
+    expect(h.notifier.describe(feed('a', 'waiting', { reason: 'permission', tool: 'Bash', certain: 0 }))).toBeNull();
+    expect(h.notifier.describe(feed('a', 'waiting', { reason: 'permission', tool: 'Bash', certain: 1 }))?.body).toBe('Asks to use Bash');
+    h.notifier.handle(feed('b', 'waiting', { reason: 'permission', tool: 'Edit', certain: 0 }, 'Bob'));
+    h.advance(5_000);
+    expect(h.shown).toEqual([]);
+    expect(h.timers).toHaveLength(0);
+    h.notifier.handle(feed('b', 'waiting', { reason: 'permission', tool: 'Edit', certain: 1 }, 'Bob'));
+    expect(h.shown).toEqual([{ title: 'Bob needs you', body: 'Asks to use Edit', agentId: 'b' }]);
+  });
+
   it('falls back to a short agent id when the feed has no name', () => {
     const h = harness();
     expect(h.notifier.describe(feed('0123456789abcdef', 'waiting', { reason: 'question' }, ''))?.title).toBe('01234567 needs you');

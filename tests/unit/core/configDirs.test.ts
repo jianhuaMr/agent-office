@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dirExists, resolveConfigDirs } from '../../../src/main/core/configDirs';
+import { dirExists, resolveConfigDirs, watchesHomeDir } from '../../../src/main/core/configDirs';
 import { tempDir } from './helpers';
 
 const dirs: string[] = [];
@@ -41,5 +41,22 @@ describe('resolveConfigDirs', () => {
     expect(linux).toHaveLength(2);
     const win = resolveConfigDirs({ env: {}, homeDir: '/home/u', extra: ['/HOME/U/.claude'], platform: 'win32' });
     expect(win).toHaveLength(1);
+  });
+
+  it('E2E isolation: skips ~/.claude unless AGENT_OFFICE_E2E_REAL_HOME=1', () => {
+    expect(watchesHomeDir({})).toBe(true);
+    expect(watchesHomeDir({ AGENT_OFFICE_E2E: '0' })).toBe(true);
+    expect(watchesHomeDir({ AGENT_OFFICE_E2E: '1' })).toBe(false);
+    expect(watchesHomeDir({ AGENT_OFFICE_E2E: '1', AGENT_OFFICE_E2E_REAL_HOME: '1' })).toBe(true);
+
+    const env = { AGENT_OFFICE_E2E: '1', CLAUDE_CONFIG_DIR: '/tmp/e2e/claude' };
+    const out = resolveConfigDirs({ env, homeDir: '/home/u', extra: ['/opt/extra'], includeHome: watchesHomeDir(env), platform: 'linux' });
+    expect(out.map((d) => [d.path, d.origin])).toEqual([
+      ['/tmp/e2e/claude', 'env'],
+      ['/opt/extra', 'extra']
+    ]);
+    // an explicitly added ~/.claude still counts as an extra dir
+    const explicit = resolveConfigDirs({ env, homeDir: '/home/u', extra: ['~/.claude'], includeHome: false, platform: 'linux' });
+    expect(explicit.map((d) => d.path)).toEqual(['/tmp/e2e/claude', '/home/u/.claude']);
   });
 });
