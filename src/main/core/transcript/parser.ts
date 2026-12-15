@@ -1,0 +1,543 @@
+/**
+ * Claude Code transcript (jsonl) line parser -> NormalizedEvent[].
+ *
+ * Pure (no IO). One ParseContext per file keeps the small amount of state needed to
+ * emit `session.meta` only when values change, dedupe `turn.end` per message id and
+ * count malformed lines. `parseLine` never throws.
+ *
+ * Format facts (verified on Claude Code 2.1.347): see docs/tasks/WP1.md and DESIGN §5.3.
+ */
+import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind, TurnEndReason } from '@shared/events';
+import type { TodoItem, TokenUsage } from '@shared/types';
+
+export interface ParseOptions {
+  /** default 'transcript' */
+  source?: SourceKind;
+  /** config dir the file lives in (copied to every event) */
+  configDir?: string;
+  /** mark every produced event as historical (initial load) */
+  historical?: boolean;
+  /** timestamp used for records without one before any timestamped record was seen */
+  fallbackAt?: number;
+}
+
+interface MetaState {
+  cwd?: string;
+  gitBranch?: string;
+  model?: string;
+  version?: string;
+  entrypoint?: string;
+  permissionMode?: string;
+  title?: string;
+  /** 3 = custom-title, 2 = ai-title, 1 = summary */
+  titlePriority: number;
+  firstPrompt?: string;
+}
+
+export interface ParseContext {
+  readonly ref: AgentRef;
+  opts: ParseOptions;
+  meta: MetaState;
+  /** message ids for which a turn.end was emitted */
+  endedMessageIds: Set<string>;
+  /** turn.end deferred until the rest of the message's blocks have been seen */
+  pendingEnd?: { messageId: string; reason: TurnEndReason; at: number };
+  /** epoch ms of the last timestamped record */
+  lastAt?: number;
+  /** diagnostics */
+  lines: number;
+  malformed: number;
+  ignored: number;
+}
+
+export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): ParseContext {
+  return {
+    ref: { ...ref },
+    opts: { ...opts },
+    meta: { titlePriority: 0 },
+    endedMessageIds: new Set(),
+    lines: 0,
+    malformed: 0,
+    ignored: 0
+  };
+}
+
+/* ------------------------------------------------------------------------------------ */
+
+type Rec = Record<string, unknown>;
+
+const IGNORED_PROMPT_PREFIXES = [
+  '<command-name>',
+  '<command-message>',
+  '<command-args>',
+  '<local-command-stdout>',
+  '<local-command-stderr>',
+  '<local-command-caveat>',
+  '<system-reminder>',
+  '<task-notification>',
+  '<bash-input>',
+  '<bash-stdout>',
+  '<bash-stderr>',
+  '<user-memory-input>',
+  'Caveat:'
+];
+const INTERRUPT_PREFIX = '[Request interrupted by user';
+const PREVIEW_MAX = 200;
+
+function isRec(v: unknown): v is Rec {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function parseTime(v: unknown): number | undefined {
+  if (typeof v === 'string') {
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : undefined;
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return undefined;
+}
+
+function oneLine(s: string, n: number): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+/** Text the user typed (as opposed to harness-generated content). */
+export function isRealPromptText(text: string): boolean {
+  const t = text.trimStart();
+  if (!t) return false;
+  if (t.startsWith(INTERRUPT_PREFIX)) return false;
+  return !IGNORED_PROMPT_PREFIXES.some((p) => t.startsWith(p));
+}
+
+/** Short preview of a tool_result content (string | blocks), <= 200 chars. */
+export function toolResultPreview(content: unknown): string {
+  if (typeof content === 'string') return oneLine(content, PREVIEW_MAX);
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const b of content) {
+      if (!isRec(b)) continue;
+      if (b.type === 'text' && typeof b.text === 'string') parts.push(b.text);
+      else if (b.type === 'image') parts.push('[image]');
+      else if (b.type === 'tool_reference' && typeof b.tool_name === 'string') parts.push(`[${b.tool_name}]`);
+      if (parts.join(' ').length > PREVIEW_MAX * 2) break;
+    }
+    return oneLine(parts.join(' '), PREVIEW_MAX);
+  }
+  return '';
+}
+
+function toUsage(u: unknown): TokenUsage | undefined {
+  if (!isRec(u)) return undefined;
+  const usage: TokenUsage = {
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    cacheRead: num(u.cache_read_input_tokens),
+    cacheWrite: num(u.cache_creation_input_tokens)
+  };
+  return usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 ? usage : undefined;
+}
+
+function toTodos(input: unknown): TodoItem[] | undefined {
+  if (!isRec(input) || !Array.isArray(input.todos)) return undefined;
+  const out: TodoItem[] = [];
+  for (const t of input.todos) {
+    if (!isRec(t) || typeof t.content !== 'string') continue;
+    const status = t.status === 'in_progress' || t.status === 'completed' ? t.status : 'pending';
+    const item: TodoItem = { content: t.content, status };
+    if (typeof t.activeForm === 'string' && t.activeForm) item.activeForm = t.activeForm;
+    out.push(item);
+  }
+  return out;
+}
+
+function stopReasonToTurnEnd(r: unknown): TurnEndReason | undefined {
+  switch (r) {
+    case 'end_turn':
+    case 'stop_sequence':
+      return 'end_turn';
+    case 'max_tokens':
+    case 'model_context_window_exceeded':
+      return 'max_tokens';
+    case 'refusal':
+      return 'other';
+    default:
+      return undefined;
+  }
+}
+
+/* ------------------------------------------------------------------------------------ */
+
+class Emitter {
+  readonly out: NormalizedEvent[] = [];
+  constructor(
+    private readonly ctx: ParseContext,
+    private readonly at: number
+  ) {}
+  push(body: NormalizedEventBody, at = this.at): void {
+    const o = this.ctx.opts;
+    const e = { ...body, ref: { ...this.ctx.ref }, at, source: o.source ?? 'transcript' } as NormalizedEvent;
+    if (o.historical) e.historical = true;
+    if (o.configDir) e.configDir = o.configDir;
+    this.out.push(e);
+  }
+}
+
+/** Emit a deferred turn.end (e.g. at the end of a read when no more blocks follow). */
+export function flushPending(ctx: ParseContext): NormalizedEvent[] {
+  const p = ctx.pendingEnd;
+  if (!p) return [];
+  ctx.pendingEnd = undefined;
+  const em = new Emitter(ctx, p.at);
+  if (!ctx.endedMessageIds.has(p.messageId)) {
+    rememberEnded(ctx, p.messageId);
+    em.push({ type: 'turn.end', reason: p.reason });
+  }
+  return em.out;
+}
+
+function rememberEnded(ctx: ParseContext, id: string): void {
+  ctx.endedMessageIds.add(id);
+  if (ctx.endedMessageIds.size > 500) {
+    const first = ctx.endedMessageIds.values().next();
+    if (!first.done) ctx.endedMessageIds.delete(first.value);
+  }
+}
+
+/** Parse one jsonl line. Never throws; unknown record types yield []. */
+export function parseLine(line: string, ctx: ParseContext): NormalizedEvent[] {
+  try {
+    return parseLineUnsafe(line, ctx);
+  } catch {
+    ctx.malformed++;
+    return [];
+  }
+}
+
+function parseLineUnsafe(line: string, ctx: ParseContext): NormalizedEvent[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+  ctx.lines++;
+  let rec: unknown;
+  try {
+    rec = JSON.parse(trimmed);
+  } catch {
+    ctx.malformed++;
+    return [];
+  }
+  if (!isRec(rec) || typeof rec.type !== 'string') {
+    ctx.malformed++;
+    return [];
+  }
+
+  const ts = parseTime(rec.timestamp);
+  if (ts !== undefined) ctx.lastAt = ts;
+  const at = ts ?? ctx.lastAt ?? ctx.opts.fallbackAt ?? Date.now();
+
+  const pre: NormalizedEvent[] = [];
+  // A deferred turn.end is flushed by the next conversation record that isn't part of the
+  // same message (attachments / metadata records may be interleaved and don't flush).
+  if (ctx.pendingEnd) {
+    const msg = isRec(rec.message) ? rec.message : undefined;
+    const sameMessage = rec.type === 'assistant' && msg && msg.id === ctx.pendingEnd.messageId;
+    if (!sameMessage && (rec.type === 'user' || rec.type === 'assistant' || rec.type === 'system')) {
+      pre.push(...flushPending(ctx));
+    }
+  }
+
+  const em = new Emitter(ctx, at);
+  switch (rec.type) {
+    case 'user':
+      metaFromRecord(rec, ctx, em);
+      parseUser(rec, ctx, em, at);
+      break;
+    case 'assistant':
+      metaFromRecord(rec, ctx, em);
+      parseAssistant(rec, ctx, em, at);
+      break;
+    case 'system':
+      metaFromRecord(rec, ctx, em);
+      parseSystem(rec, ctx, em);
+      break;
+    case 'attachment':
+      parseAttachment(rec, ctx, em);
+      break;
+    case 'ai-title':
+      setTitle(ctx, em, str(rec.aiTitle), 2);
+      break;
+    case 'custom-title':
+      setTitle(ctx, em, str(rec.customTitle) ?? str(rec.title), 3);
+      break;
+    case 'summary':
+      setTitle(ctx, em, str(rec.summary), 1);
+      break;
+    default:
+      // last-prompt, queue-operation, tools-used, data-flow-records, api-request-route,
+      // atis-latch, file-history-snapshot, progress, ... -> no semantic content
+      ctx.ignored++;
+      break;
+  }
+  return pre.length ? [...pre, ...em.out] : em.out;
+}
+
+/* ------------------------------------------------------------------------------------ */
+
+function setTitle(ctx: ParseContext, em: Emitter, title: string | undefined, priority: number): void {
+  if (!title) return;
+  const t = title.trim().slice(0, 200);
+  if (!t) return;
+  if (priority < ctx.meta.titlePriority) return;
+  ctx.meta.titlePriority = priority;
+  if (ctx.meta.title === t) return;
+  ctx.meta.title = t;
+  em.push({ type: 'session.meta', title: t });
+}
+
+/** Common fields -> session.meta when any of them changed. */
+function metaFromRecord(rec: Rec, ctx: ParseContext, em: Emitter): void {
+  const m = ctx.meta;
+  const body: Extract<NormalizedEventBody, { type: 'session.meta' }> = { type: 'session.meta' };
+  let changed = false;
+  const cwd = str(rec.cwd);
+  if (cwd && cwd !== m.cwd) {
+    m.cwd = cwd;
+    body.cwd = cwd;
+    changed = true;
+  }
+  if (typeof rec.gitBranch === 'string' && rec.gitBranch !== m.gitBranch) {
+    m.gitBranch = rec.gitBranch;
+    body.gitBranch = rec.gitBranch;
+    changed = true;
+  }
+  const version = str(rec.version);
+  if (version && version !== m.version) {
+    m.version = version;
+    body.version = version;
+    changed = true;
+  }
+  const entrypoint = str(rec.entrypoint);
+  if (entrypoint && entrypoint !== m.entrypoint) {
+    m.entrypoint = entrypoint;
+    body.entrypoint = entrypoint;
+    changed = true;
+  }
+  const pm = str(rec.permissionMode);
+  if (pm && pm !== m.permissionMode) {
+    m.permissionMode = pm;
+    body.permissionMode = pm;
+    changed = true;
+  }
+  if (rec.type === 'assistant' && isRec(rec.message)) {
+    const model = str(rec.message.model);
+    // '<synthetic>' marks harness-generated messages (API errors, interrupts)
+    if (model && model !== '<synthetic>' && model !== m.model) {
+      m.model = model;
+      body.model = model;
+      changed = true;
+    }
+  }
+  if (changed) em.push(body);
+}
+
+function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
+  const msg = isRec(rec.message) ? rec.message : undefined;
+  if (!msg) return;
+  const content = msg.content;
+  const meta = rec.isMeta === true || rec.isCompactSummary === true || rec.isVisibleInTranscriptOnly === true;
+
+  if (typeof content === 'string') {
+    handleUserText(content, ctx, em, meta);
+  } else if (Array.isArray(content)) {
+    for (const b of content) {
+      if (!isRec(b)) continue;
+      if (b.type === 'tool_result') {
+        const id = str(b.tool_use_id);
+        if (!id) continue;
+        const preview = toolResultPreview(b.content);
+        const body: Extract<NormalizedEventBody, { type: 'tool.end' }> = {
+          type: 'tool.end',
+          toolUseId: id,
+          isError: b.is_error === true
+        };
+        if (preview) body.preview = preview;
+        em.push(body);
+      } else if (b.type === 'text' && typeof b.text === 'string') {
+        handleUserText(b.text, ctx, em, meta);
+      }
+    }
+  }
+  // Some tools end the turn without a final assistant message (e.g. a subagent's hand-back).
+  if (rec.toolEndsTurn === true) {
+    const id = str(rec.uuid) ?? `${at}`;
+    if (!ctx.endedMessageIds.has(id)) {
+      rememberEnded(ctx, id);
+      em.push({ type: 'turn.end', reason: 'end_turn' });
+    }
+  }
+}
+
+function handleUserText(text: string, ctx: ParseContext, em: Emitter, meta: boolean): void {
+  const t = text.trimStart();
+  if (t.startsWith(INTERRUPT_PREFIX)) {
+    ctx.pendingEnd = undefined;
+    em.push({ type: 'turn.end', reason: 'interrupted' });
+    return;
+  }
+  if (meta || !isRealPromptText(t)) return;
+  const prompt = text.trim();
+  if (!prompt) return;
+  if (!ctx.meta.firstPrompt) {
+    ctx.meta.firstPrompt = prompt.slice(0, 500);
+    em.push({ type: 'session.meta', firstPrompt: ctx.meta.firstPrompt });
+  }
+  em.push({ type: 'user.prompt', text: prompt });
+}
+
+function parseAssistant(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
+  const msg = isRec(rec.message) ? rec.message : undefined;
+  if (!msg) return;
+  const messageId = str(msg.id) ?? str(rec.uuid) ?? `${at}`;
+  const content = Array.isArray(msg.content) ? msg.content : typeof msg.content === 'string' ? [{ type: 'text', text: msg.content }] : [];
+
+  const synthetic = msg.model === '<synthetic>';
+  // API errors are written as synthetic assistant messages
+  if (rec.isApiErrorMessage === true || (synthetic && /^API Error/i.test(firstText(content)))) {
+    const text = content
+      .map((b) => (isRec(b) && typeof b.text === 'string' ? b.text : ''))
+      .join(' ')
+      .trim();
+    ctx.pendingEnd = undefined;
+    if (!ctx.endedMessageIds.has(messageId)) {
+      rememberEnded(ctx, messageId);
+      em.push({ type: 'turn.end', reason: 'error', error: oneLine(text || 'API Error', 300) });
+    }
+    return;
+  }
+  // other harness-generated messages ("No response requested.", interrupts) aren't model output
+  if (synthetic) {
+    if (firstText(content).startsWith(INTERRUPT_PREFIX) && !ctx.endedMessageIds.has(messageId)) {
+      rememberEnded(ctx, messageId);
+      ctx.pendingEnd = undefined;
+      em.push({ type: 'turn.end', reason: 'interrupted' });
+    }
+    return;
+  }
+  // a late block of a message whose turn.end was already emitted: re-close the turn after it
+  const alreadyEnded = ctx.endedMessageIds.has(messageId);
+
+  let sawText = false;
+  let sawTool = false;
+  let sawThinking = false;
+  for (const b of content) {
+    if (!isRec(b)) continue;
+    switch (b.type) {
+      case 'thinking':
+      case 'redacted_thinking':
+        sawThinking = true;
+        em.push({ type: 'assistant.thinking' });
+        break;
+      case 'text': {
+        const text = typeof b.text === 'string' ? b.text.trim() : '';
+        if (text) {
+          sawText = true;
+          em.push({ type: 'assistant.text', text });
+        }
+        break;
+      }
+      case 'tool_use':
+      case 'server_tool_use': {
+        const id = str(b.id);
+        const name = str(b.name);
+        if (!id || !name) break;
+        sawTool = true;
+        em.push({ type: 'tool.start', toolUseId: id, name, input: b.input ?? {} });
+        if (name === 'TodoWrite') {
+          const todos = toTodos(b.input);
+          if (todos) em.push({ type: 'todos', todos });
+        }
+        break;
+      }
+      default:
+        // server tool results (web_search_tool_result, ...) live in the assistant message
+        if (typeof b.type === 'string' && b.type.endsWith('_tool_result') && str(b.tool_use_id)) {
+          em.push({ type: 'tool.end', toolUseId: b.tool_use_id as string, isError: false });
+        }
+        break;
+    }
+  }
+
+  const usage = toUsage(msg.usage);
+  if (usage) {
+    const body: Extract<NormalizedEventBody, { type: 'usage' }> = { type: 'usage', messageId, usage };
+    const model = str(msg.model);
+    if (model && model !== '<synthetic>') body.model = model;
+    em.push(body);
+  }
+
+  const reason = stopReasonToTurnEnd(msg.stop_reason);
+  if (reason && alreadyEnded && (sawText || sawThinking)) {
+    em.push({ type: 'turn.end', reason });
+  } else if (reason && !alreadyEnded) {
+    if (sawText || sawTool || (!sawThinking && content.length === 0)) {
+      ctx.pendingEnd = undefined;
+      rememberEnded(ctx, messageId);
+      em.push({ type: 'turn.end', reason });
+    } else {
+      // e.g. a thinking line of an end_turn message: the text block follows on the next line
+      ctx.pendingEnd = { messageId, reason, at };
+    }
+  }
+}
+
+function firstText(content: unknown[]): string {
+  for (const b of content) if (isRec(b) && typeof b.text === 'string') return b.text.trimStart();
+  return '';
+}
+
+function parseSystem(rec: Rec, ctx: ParseContext, em: Emitter): void {
+  switch (rec.subtype) {
+    case 'api_error':
+      // retry notice while the request is retried: proves liveness
+      em.push({ type: 'heartbeat' });
+      break;
+    case 'compact_boundary':
+      em.push({ type: 'heartbeat' });
+      break;
+    case 'turn_duration': {
+      // older versions mark the end of each turn this way (idempotent in the registry)
+      ctx.pendingEnd = undefined;
+      em.push({ type: 'turn.end', reason: 'end_turn' });
+      break;
+    }
+    default:
+      // local_command, stop_hook_summary, informational, ... -> no semantic content
+      ctx.ignored++;
+      break;
+  }
+}
+
+function parseAttachment(rec: Rec, ctx: ParseContext, em: Emitter): void {
+  const a = isRec(rec.attachment) ? rec.attachment : undefined;
+  if (!a) {
+    ctx.ignored++;
+    return;
+  }
+  // A prompt queued while the agent was busy is delivered as an attachment.
+  if (a.type === 'queued_command' && typeof a.prompt === 'string') {
+    const isMeta = a.isMeta === true || rec.isMeta === true;
+    const mode = a.commandMode;
+    if (!isMeta && (mode === undefined || mode === 'prompt') && isRealPromptText(a.prompt)) {
+      em.push({ type: 'user.prompt', text: a.prompt.trim() });
+      return;
+    }
+  }
+  ctx.ignored++;
+}

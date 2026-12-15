@@ -1,0 +1,1407 @@
+/**
+ * AgentRegistry — the state machine that turns `NormalizedEvent`s (transcript, hooks,
+ * SDK, demo) into `AgentSnapshot`s, timelines, feed items and office stats.
+ *
+ * PURE TS: no Node/Electron imports (the renderer may reuse this module for browser
+ * simulations). Time comes from the injected clock (`now`) and timer functions.
+ *
+ * See docs/DESIGN.md §4.3 (status table) and §5.4 (registry rules).
+ */
+import { agentIdOf, type AgentRef, type NormalizedEvent, type NormalizedEventType } from '@shared/events';
+import { classifyTool, mayNeedPermission, summarizeToolInput } from '@shared/tools';
+import type {
+  AgentActivity,
+  AgentCapabilities,
+  AgentCounters,
+  AgentId,
+  AgentKind,
+  AgentOrigin,
+  AgentsUpdate,
+  AgentSnapshot,
+  AgentStatus,
+  FeedItem,
+  FeedKind,
+  Locale,
+  OfficeStats,
+  ProjectInfo,
+  TimelineEntry,
+  TimelineKind,
+  TodoItem,
+  TokenUsage,
+  ToolCall,
+  WaitingInfo,
+  WaitingReason
+} from '@shared/types';
+import { displayNameFor, hash32 } from './names';
+
+/* ------------------------------------------------------------------------------------ */
+/* options / constants                                                                  */
+/* ------------------------------------------------------------------------------------ */
+
+export interface RegistryThresholds {
+  /** done -> idle */
+  doneHoldSeconds: number;
+  /** idle -> resting (measured from the last activity) */
+  restingAfterMinutes: number;
+  /** any status -> offline without activity */
+  activeWindowMinutes: number;
+  /** offline agents older than this are removed */
+  historyHours: number;
+}
+
+export const DEFAULT_THRESHOLDS: RegistryThresholds = {
+  doneHoldSeconds: 20,
+  restingAfterMinutes: 5,
+  activeWindowMinutes: 30,
+  historyHours: 24
+};
+
+/** Fixed timing rules (ms). Exported for tests and documentation. */
+export const REGISTRY_TIMING = {
+  /** heuristic permission wait for tools that may need permission */
+  permissionWaitMs: 8_000,
+  /** same, in `auto` permission mode (a classifier decides first) */
+  autoModePermissionWaitMs: 45_000,
+  /** heuristics are disabled for sessions that produced hook events within this window */
+  hookSuppressMs: 10 * 60_000,
+  /** identical prompts within this window are the same prompt reported by two sources */
+  promptDedupeMs: 10_000,
+  /** a subagent leaves this long after its final turn.end without further growth */
+  subagentOfflineMs: 15_000,
+  /** `finished` feed items only for turns at least this long */
+  finishedMinMs: 5_000,
+  /** `tool` feed items (writing) at most once per agent per window */
+  toolFeedMs: 5_000,
+  /** timer transitions whose threshold was crossed longer ago than this produce no feed */
+  catchUpMs: 10_000
+} as const;
+
+export interface TimerFns {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface AgentRegistryOptions {
+  /** injected clock (epoch ms) */
+  now?: () => number;
+  locale?: Locale;
+  thresholds?: Partial<RegistryThresholds>;
+  /** custom names by AgentId (settings.nicknames) */
+  nicknames?: Record<string, string>;
+  /** process.platform of the machine the cwd paths come from (win32 -> case-insensitive keys) */
+  platform?: string;
+  /** min interval between `onUpdate` emissions (default 100ms = 10Hz) */
+  updateIntervalMs?: number;
+  /** timer functions used for update throttling (default: global setTimeout/clearTimeout) */
+  timers?: TimerFns;
+  /** timeline ring buffer size per agent (default 300) */
+  timelineLimit?: number;
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* small helpers                                                                        */
+/* ------------------------------------------------------------------------------------ */
+
+const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+const DELEGATION_TOOLS = new Set(['Agent', 'Task']);
+const TODO_STATUSES = new Set(['pending', 'in_progress', 'completed']);
+
+function clip(s: string, n: number): string {
+  const t = s.trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+function clipLine(s: string, n: number): string {
+  return clip(s.replace(/\s+/g, ' '), n);
+}
+
+function zeroUsage(): TokenUsage {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+}
+
+function addUsage(into: TokenUsage, u: TokenUsage): void {
+  into.input += safeNum(u.input);
+  into.output += safeNum(u.output);
+  into.cacheRead += safeNum(u.cacheRead);
+  into.cacheWrite += safeNum(u.cacheWrite);
+}
+
+function safeNum(n: unknown): number {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim().length > 0 ? v : undefined;
+}
+
+/** Local midnight (start of the day containing `t`). */
+export function localMidnight(t: number): number {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function nextLocalMidnight(t: number): number {
+  const d = new Date(localMidnight(t));
+  d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+/** Normalize a cwd into ProjectInfo (key: no trailing slash, lower-case on win32). */
+export function projectFromCwd(cwd: string, platform = 'linux'): ProjectInfo {
+  let c = cwd.trim();
+  while (c.length > 1 && /[\\/]$/.test(c) && !/^[A-Za-z]:[\\/]$/.test(c)) c = c.slice(0, -1);
+  const key = platform === 'win32' ? c.toLowerCase() : c;
+  const parts = c.split(/[\\/]+/).filter(Boolean);
+  const name = parts[parts.length - 1] ?? c;
+  return { key, cwd: c, name };
+}
+
+/** FIFO-bounded set (for idempotency bookkeeping). */
+class BoundedSet {
+  private readonly set = new Set<string>();
+  constructor(private readonly max: number) {}
+  has(v: string): boolean {
+    return this.set.has(v);
+  }
+  add(v: string): void {
+    if (this.set.has(v)) return;
+    this.set.add(v);
+    if (this.set.size > this.max) {
+      const first = this.set.values().next();
+      if (!first.done) this.set.delete(first.value);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* internal state                                                                       */
+/* ------------------------------------------------------------------------------------ */
+
+interface Delegation {
+  toolUseId: string;
+  at: number;
+  description?: string;
+  subagentType?: string;
+  childId?: AgentId;
+}
+
+interface AgentState {
+  id: AgentId;
+  ref: AgentRef;
+  kind: AgentKind;
+  origin: AgentOrigin;
+  parentId?: AgentId;
+  generatedName: string;
+  metaName?: string;
+  avatarSeed: number;
+  role?: string;
+  project: ProjectInfo;
+  title?: string;
+  firstPrompt?: string;
+  lastPrompt?: string;
+  lastText?: string;
+  model?: string;
+  permissionMode?: string;
+  status: AgentStatus;
+  activity: AgentActivity;
+  statusSince: number;
+  currentTool?: ToolCall;
+  waiting?: WaitingInfo;
+  /** event time the current waiting started (events older than this don't clear it) */
+  waitingSince: number;
+  todos?: TodoItem[];
+  usage: TokenUsage;
+  counters: AgentCounters;
+  createdAt: number;
+  lastActivityAt: number;
+  turnStartedAt?: number;
+  turnOpen: boolean;
+  /** event time the last turn was closed (turn.end / session.end / inactivity) */
+  turnClosedAt?: number;
+  claudeVersion?: string;
+  entrypoint?: string;
+  configDir?: string;
+
+  /* bookkeeping */
+  tools: Map<string, ToolCall>;
+  open: Map<string, ToolCall>;
+  knownToolIds: BoundedSet;
+  usageIds: BoundedSet;
+  lastPromptText?: string;
+  lastPromptAt?: number;
+  lastSemantic?: NormalizedEventType;
+  timeline: TimelineEntry[];
+  timelineSeq: number;
+  lastTimelineText?: { text: string; at: number };
+  delegations: Delegation[];
+  /** subagent: parent's Agent/Task tool_use id this child is linked to */
+  linkedToolUseId?: string;
+  /** subagent: tool_use id from subagent.meta */
+  parentToolUseId?: string;
+  description?: string;
+  lastToolFeedAt: number;
+  snapCache?: AgentSnapshot;
+}
+
+type Live = boolean;
+
+/* ------------------------------------------------------------------------------------ */
+/* registry                                                                             */
+/* ------------------------------------------------------------------------------------ */
+
+export class AgentRegistry {
+  private readonly clock: () => number;
+  private readonly platform: string;
+  private readonly updateIntervalMs: number;
+  private readonly timers: TimerFns;
+  private readonly timelineLimit: number;
+
+  private locale: Locale;
+  private thresholds: RegistryThresholds;
+  private nicknames: Record<string, string>;
+
+  private readonly agents = new Map<AgentId, AgentState>();
+  /** sessionId -> last time a hook event was seen */
+  private readonly hookSeen = new Map<string, number>();
+
+  private initialLoaded = false;
+
+  /* update throttling */
+  private seq = 0;
+  private readonly dirty = new Set<AgentId>();
+  private readonly removed = new Set<AgentId>();
+  private statsDirty = false;
+  private flushHandle: unknown = undefined;
+  private lastFlushAt = Number.NEGATIVE_INFINITY;
+  private readonly updateListeners = new Set<(u: AgentsUpdate) => void>();
+  private readonly feedListeners = new Set<(f: FeedItem) => void>();
+  private feedSeq = 0;
+  /** feed items produced while applying one event (emitted afterwards, `arrived` first) */
+  private feedBuffer: FeedItem[] | null = null;
+
+  /* today stats */
+  private day = { start: 0, next: 0 };
+  private today = {
+    usage: zeroUsage(),
+    toolCalls: 0,
+    edits: 0,
+    commands: 0,
+    sessions: new Set<string>()
+  };
+
+  constructor(opts: AgentRegistryOptions = {}) {
+    this.clock = opts.now ?? (() => Date.now());
+    this.platform = opts.platform ?? 'linux';
+    this.updateIntervalMs = opts.updateIntervalMs ?? 100;
+    this.timers = opts.timers ?? {
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>)
+    };
+    this.timelineLimit = opts.timelineLimit ?? 300;
+    this.locale = opts.locale ?? 'zh-CN';
+    this.thresholds = { ...DEFAULT_THRESHOLDS, ...(opts.thresholds ?? {}) };
+    this.nicknames = { ...(opts.nicknames ?? {}) };
+    this.resetDay(this.clock());
+  }
+
+  /* --------------------------------- public API --------------------------------- */
+
+  ingest(e: NormalizedEvent): void {
+    this.feedBuffer = [];
+    try {
+      this.ensureDay(this.clock());
+      this.apply(e);
+    } catch (err) {
+      // never let a malformed event break the pipeline
+      console.warn('[registry] failed to ingest event', e?.type, err);
+    }
+    const items = this.feedBuffer;
+    this.feedBuffer = null;
+    for (const item of items) this.emitFeed(item);
+  }
+
+  ingestMany(es: readonly NormalizedEvent[]): void {
+    for (const e of es) this.ingest(e);
+  }
+
+  /** Periodic timers (done->idle->resting->offline, waiting heuristic, removal, midnight). */
+  tick(now: number = this.clock()): void {
+    this.feedBuffer = [];
+    try {
+      this.ensureDay(now);
+      this.applyTimers(now, this.initialLoaded);
+    } catch (err) {
+      console.warn('[registry] tick failed', err);
+    }
+    const items = this.feedBuffer;
+    this.feedBuffer = null;
+    for (const item of items) this.emitFeed(item);
+  }
+
+  /** Historical replay done: apply thresholds to rebuilt state (silently) and go live. */
+  finishInitialLoad(now: number = this.clock()): void {
+    this.ensureDay(now);
+    this.applyTimers(now, false);
+    this.initialLoaded = true;
+    for (const a of this.agents.values()) this.markDirty(a);
+  }
+
+  get isInitialLoadDone(): boolean {
+    return this.initialLoaded;
+  }
+
+  list(): AgentSnapshot[] {
+    return [...this.agents.values()].map((a) => this.snapshot(a));
+  }
+
+  get(id: AgentId): AgentSnapshot | undefined {
+    const a = this.agents.get(id);
+    return a ? this.snapshot(a) : undefined;
+  }
+
+  timeline(id: AgentId): TimelineEntry[] {
+    const a = this.agents.get(id);
+    return a ? a.timeline.map((t) => ({ ...t, ...(t.tool ? { tool: { ...t.tool } } : {}) })) : [];
+  }
+
+  stats(): OfficeStats {
+    const s: OfficeStats = {
+      working: 0,
+      waiting: 0,
+      idle: 0,
+      offline: 0,
+      total: 0,
+      today: {
+        usage: { ...this.today.usage },
+        toolCalls: this.today.toolCalls,
+        sessions: this.today.sessions.size,
+        edits: this.today.edits,
+        commands: this.today.commands
+      }
+    };
+    for (const a of this.agents.values()) {
+      s.total++;
+      switch (a.status) {
+        case 'working':
+          s.working++;
+          break;
+        case 'waiting':
+          s.waiting++;
+          break;
+        case 'done':
+        case 'idle':
+        case 'resting':
+          s.idle++;
+          break;
+        case 'offline':
+          s.offline++;
+          break;
+        default:
+          break;
+      }
+    }
+    return s;
+  }
+
+  fullUpdate(): AgentsUpdate {
+    return { seq: this.seq, full: this.list(), stats: this.stats() };
+  }
+
+  onUpdate(cb: (u: AgentsUpdate) => void): () => void {
+    this.updateListeners.add(cb);
+    return () => {
+      this.updateListeners.delete(cb);
+    };
+  }
+
+  onFeed(cb: (f: FeedItem) => void): () => void {
+    this.feedListeners.add(cb);
+    return () => {
+      this.feedListeners.delete(cb);
+    };
+  }
+
+  setThresholds(t: Partial<RegistryThresholds>): void {
+    const next = { ...this.thresholds };
+    for (const k of Object.keys(DEFAULT_THRESHOLDS) as (keyof RegistryThresholds)[]) {
+      const v = t[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) next[k] = v;
+    }
+    this.thresholds = next;
+  }
+
+  getThresholds(): RegistryThresholds {
+    return { ...this.thresholds };
+  }
+
+  setLocale(locale: Locale): void {
+    if (locale === this.locale) return;
+    this.locale = locale;
+    for (const a of this.agents.values()) {
+      a.generatedName = displayNameFor(a.id, locale);
+      this.markDirty(a);
+    }
+  }
+
+  setNicknames(nicknames: Record<string, string>): void {
+    const prev = this.nicknames;
+    this.nicknames = { ...nicknames };
+    for (const a of this.agents.values()) {
+      if (prev[a.id] !== this.nicknames[a.id]) this.markDirty(a);
+    }
+  }
+
+  /** Remove agents matching a predicate (e.g. a config dir was removed from settings). */
+  removeWhere(pred: (a: AgentSnapshot) => boolean): AgentId[] {
+    const out: AgentId[] = [];
+    for (const a of [...this.agents.values()]) {
+      if (pred(this.snapshot(a))) {
+        this.removeAgent(a.id);
+        out.push(a.id);
+      }
+    }
+    return out;
+  }
+
+  /** Emit pending changes now (normally throttled to <= 10Hz). */
+  flushUpdates(): void {
+    if (this.flushHandle !== undefined) {
+      this.timers.clearTimeout(this.flushHandle);
+      this.flushHandle = undefined;
+    }
+    if (this.dirty.size === 0 && this.removed.size === 0 && !this.statsDirty) return;
+    const upserts: AgentSnapshot[] = [];
+    for (const id of this.dirty) {
+      const a = this.agents.get(id);
+      if (a) upserts.push(this.snapshot(a));
+    }
+    const removed = [...this.removed].filter((id) => !this.agents.has(id));
+    this.dirty.clear();
+    this.removed.clear();
+    this.statsDirty = false;
+    this.seq++;
+    this.lastFlushAt = this.clock();
+    const update: AgentsUpdate = { seq: this.seq, stats: this.stats() };
+    if (upserts.length) update.upserts = upserts;
+    if (removed.length) update.removed = removed;
+    for (const cb of [...this.updateListeners]) {
+      try {
+        cb(update);
+      } catch (err) {
+        console.warn('[registry] update listener failed', err);
+      }
+    }
+  }
+
+  /** Stop timers, drop listeners. */
+  dispose(): void {
+    if (this.flushHandle !== undefined) this.timers.clearTimeout(this.flushHandle);
+    this.flushHandle = undefined;
+    this.updateListeners.clear();
+    this.feedListeners.clear();
+  }
+
+  /* ------------------------------- event handling ------------------------------- */
+
+  private apply(e: NormalizedEvent): void {
+    if (!e || typeof e !== 'object' || !e.ref || typeof e.ref.sessionId !== 'string' || !e.ref.sessionId) return;
+    const at = typeof e.at === 'number' && Number.isFinite(e.at) ? e.at : this.clock();
+    const ev: NormalizedEvent = at === e.at ? e : { ...e, at };
+    const live: Live = !ev.historical;
+    if (ev.source === 'hook') {
+      const prev = this.hookSeen.get(ev.ref.sessionId) ?? 0;
+      this.hookSeen.set(ev.ref.sessionId, Math.max(prev, at));
+    }
+
+    const id = agentIdOf(ev.ref);
+    let a = this.agents.get(id);
+    let created = false;
+    if (!a) {
+      if (!createsAgent(ev.type)) return;
+      a = this.createAgent(ev);
+      created = true;
+    }
+
+    switch (ev.type) {
+      case 'session.meta':
+        this.onSessionMeta(a, ev);
+        break;
+      case 'subagent.meta':
+        this.onSubagentMeta(a, ev);
+        break;
+      case 'user.prompt':
+        this.onPrompt(a, ev, live);
+        break;
+      case 'assistant.thinking':
+      case 'assistant.text':
+        this.onAssistant(a, ev, live);
+        break;
+      case 'tool.start':
+        this.onToolStart(a, ev, live);
+        break;
+      case 'tool.end':
+        this.onToolEnd(a, ev);
+        break;
+      case 'usage':
+        this.onUsage(a, ev);
+        break;
+      case 'turn.end':
+        this.onTurnEnd(a, ev, live);
+        break;
+      case 'waiting':
+        this.onWaiting(a, ev, live);
+        break;
+      case 'waiting.cleared':
+        this.onWaitingCleared(a, ev);
+        break;
+      case 'todos':
+        this.onTodos(a, ev);
+        break;
+      case 'session.end':
+        this.onSessionEnd(a, ev, live);
+        break;
+      case 'heartbeat':
+        this.onHeartbeat(a, ev);
+        break;
+      default:
+        break;
+    }
+
+    if (ev.configDir && !a.configDir) a.configDir = ev.configDir;
+    if (created) this.afterCreate(a, live, ev);
+    this.markDirty(a);
+  }
+
+  private createAgent(e: NormalizedEvent): AgentState {
+    const id = agentIdOf(e.ref);
+    const isSub = !!e.ref.subagentId;
+    const parentId = isSub ? e.ref.sessionId : undefined;
+    const parent = parentId ? this.agents.get(parentId) : undefined;
+    let origin: AgentOrigin = e.source === 'demo' ? 'demo' : e.source === 'sdk' ? 'office' : 'cli';
+    if (parent) origin = parent.origin;
+    const a: AgentState = {
+      id,
+      ref: { sessionId: e.ref.sessionId, ...(e.ref.subagentId ? { subagentId: e.ref.subagentId } : {}) },
+      kind: isSub ? 'subagent' : 'main',
+      origin,
+      ...(parentId ? { parentId } : {}),
+      generatedName: displayNameFor(id, this.locale),
+      avatarSeed: hash32(id),
+      project: parent ? { ...parent.project } : { key: '', cwd: '', name: '' },
+      status: e.type === 'subagent.meta' ? 'working' : 'idle',
+      activity: e.type === 'subagent.meta' ? 'thinking' : 'none',
+      statusSince: e.at,
+      waitingSince: 0,
+      usage: zeroUsage(),
+      counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 },
+      createdAt: e.at,
+      lastActivityAt: e.at,
+      turnOpen: e.type === 'subagent.meta',
+      tools: new Map(),
+      open: new Map(),
+      knownToolIds: new BoundedSet(5000),
+      usageIds: new BoundedSet(5000),
+      timeline: [],
+      timelineSeq: 0,
+      delegations: [],
+      lastToolFeedAt: Number.NEGATIVE_INFINITY,
+      ...(e.configDir ? { configDir: e.configDir } : {})
+    };
+    if (a.turnOpen) a.turnStartedAt = e.at;
+    this.agents.set(id, a);
+    return a;
+  }
+
+  private afterCreate(a: AgentState, live: Live, e: NormalizedEvent): void {
+    if (a.kind === 'subagent') this.link(a);
+    if (a.kind === 'subagent' && a.parentId) {
+      const parent = this.agents.get(a.parentId);
+      if (parent) {
+        const desc = a.description ?? a.title;
+        this.addTimeline(parent, 'subagent', `${this.nameOf(a)}${desc ? `: ${clipLine(desc, 160)}` : ''}`, e.at);
+        if (live) {
+          this.feed(parent, 'subagent', 'info', e.at, {
+            child: this.nameOf(a),
+            ...(desc ? { description: clipLine(desc, 160) } : {})
+          });
+        }
+        this.markDirty(parent);
+      }
+    }
+    if (live && a.status !== 'offline') this.feedArrived(a, e.at, true);
+  }
+
+  private onSessionMeta(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.meta' }>): void {
+    if (str(e.cwd)) {
+      const p = projectFromCwd(e.cwd as string, this.platform);
+      const branch = a.project.gitBranch;
+      a.project = { ...p, ...(branch ? { gitBranch: branch } : {}) };
+    }
+    if (typeof e.gitBranch === 'string') {
+      if (e.gitBranch) a.project.gitBranch = e.gitBranch;
+      else delete a.project.gitBranch;
+    }
+    if (str(e.model)) a.model = e.model;
+    if (str(e.version)) a.claudeVersion = e.version;
+    if (str(e.entrypoint)) a.entrypoint = e.entrypoint;
+    if (str(e.permissionMode)) a.permissionMode = e.permissionMode;
+    if (str(e.title)) a.title = clip(e.title as string, 200);
+    if (str(e.firstPrompt) && !a.firstPrompt) a.firstPrompt = clip(e.firstPrompt as string, 500);
+    if (str(e.role)) a.role = e.role;
+    if (str(e.displayName)) a.metaName = clip(e.displayName as string, 40);
+    const origin = e.origin ?? (e.source === 'sdk' ? 'office' : e.source === 'demo' ? 'demo' : undefined);
+    if (origin) this.mergeOrigin(a, origin);
+  }
+
+  private mergeOrigin(a: AgentState, origin: AgentOrigin): void {
+    if (a.origin === 'office') return; // never downgrade office agents
+    if (origin === 'office' || origin === 'demo') a.origin = origin;
+    else if (a.origin !== 'demo') a.origin = origin;
+  }
+
+  private onSubagentMeta(a: AgentState, e: Extract<NormalizedEvent, { type: 'subagent.meta' }>): void {
+    if (a.kind !== 'subagent') return;
+    if (str(e.description)) {
+      a.description = clip(e.description as string, 200);
+      a.title = a.description;
+    }
+    if (str(e.subagentType)) a.role = e.subagentType;
+    if (str(e.parentToolUseId) && a.parentToolUseId !== e.parentToolUseId) {
+      a.parentToolUseId = e.parentToolUseId;
+      if (a.linkedToolUseId && a.linkedToolUseId !== e.parentToolUseId) this.unlink(a);
+    }
+    this.link(a);
+  }
+
+  private onPrompt(a: AgentState, e: Extract<NormalizedEvent, { type: 'user.prompt' }>, live: Live): void {
+    const text = typeof e.text === 'string' ? e.text.trim() : '';
+    if (!text) return;
+    if (a.lastPromptAt !== undefined) {
+      // same prompt reported by two sources (hook + transcript + sdk)
+      if (a.lastPromptText === text && Math.abs(e.at - a.lastPromptAt) <= REGISTRY_TIMING.promptDedupeMs) return;
+      // stale prompt (older than the latest known one): re-read history, ignore
+      if (e.at < a.lastPromptAt - REGISTRY_TIMING.promptDedupeMs) return;
+    }
+    this.bumpActivity(a, e.at, 'user.prompt');
+    const revived = this.reviveIfOffline(a, e.at, live);
+    this.clearWaiting(a, e, true);
+    this.closeOpenTools(a);
+    a.turnOpen = true;
+    a.turnStartedAt = e.at;
+    a.counters.turns++;
+    a.lastPrompt = clip(text, 500);
+    a.lastPromptText = text;
+    a.lastPromptAt = e.at;
+    if (!a.firstPrompt) a.firstPrompt = clip(text, 500);
+    this.setStatus(a, 'working', e.at, live);
+    a.activity = 'thinking';
+    this.addTimeline(a, 'prompt', clip(text, 300), e.at);
+    this.countSession(a, e.at);
+    if (live) {
+      if (revived) this.feedArrived(a, e.at, true);
+      this.feed(a, 'prompt', 'info', e.at, { text: clipLine(text, 120) });
+    }
+  }
+
+  private onAssistant(
+    a: AgentState,
+    e: Extract<NormalizedEvent, { type: 'assistant.thinking' } | { type: 'assistant.text' }>,
+    live: Live
+  ): void {
+    const stale = this.isStale(a, e.at);
+    this.bumpActivity(a, e.at, e.type);
+    const revived = stale ? false : this.reviveIfOffline(a, e.at, live);
+    if (!stale) {
+      this.clearWaiting(a, e, false);
+      this.openTurnIfClosed(a, e.at);
+    }
+    if (e.type === 'assistant.text') {
+      const text = typeof e.text === 'string' ? e.text.trim() : '';
+      if (text) {
+        a.lastText = clip(text, 500);
+        const prev = a.lastTimelineText;
+        if (!prev || prev.text !== text || Math.abs(prev.at - e.at) > REGISTRY_TIMING.promptDedupeMs) {
+          this.addTimeline(a, 'text', clip(text, 300), e.at);
+          a.lastTimelineText = { text, at: e.at };
+        }
+      }
+    }
+    if (!stale && a.status !== 'waiting') {
+      this.setStatus(a, 'working', e.at, live);
+      this.syncActivityFromOpenTools(a);
+    }
+    this.countSession(a, e.at);
+    if (live && revived) this.feedArrived(a, e.at, true);
+  }
+
+  private onToolStart(a: AgentState, e: Extract<NormalizedEvent, { type: 'tool.start' }>, live: Live): void {
+    const id = typeof e.toolUseId === 'string' ? e.toolUseId : '';
+    const name = typeof e.name === 'string' && e.name ? e.name : 'unknown';
+    if (!id || a.knownToolIds.has(id)) return; // idempotent across sources
+    a.knownToolIds.add(id);
+    // a lagging source reporting a tool of an already closed turn: remember the id only
+    if (this.isStale(a, e.at)) return;
+    this.bumpActivity(a, e.at, 'tool.start');
+    const revived = this.reviveIfOffline(a, e.at, live);
+    this.clearWaiting(a, e, false);
+    this.openTurnIfClosed(a, e.at);
+
+    const activity = classifyTool(name);
+    const tool: ToolCall = { id, name, activity, summary: summarizeToolInput(name, e.input), startedAt: e.at };
+    a.tools.set(id, tool);
+    if (a.tools.size > 400) {
+      const first = a.tools.keys().next();
+      if (!first.done && !a.open.has(first.value)) a.tools.delete(first.value);
+    }
+    a.open.set(id, tool);
+    a.currentTool = tool;
+    a.counters.toolCalls++;
+    if (activity === 'writing') a.counters.edits++;
+    if (activity === 'running') a.counters.commands++;
+    if (e.at >= this.day.start) {
+      this.today.toolCalls++;
+      if (activity === 'writing') this.today.edits++;
+      if (activity === 'running') this.today.commands++;
+      this.statsDirty = true;
+    }
+    this.countSession(a, e.at);
+    this.addTimeline(a, 'tool', `${name}${tool.summary && tool.summary !== name ? ` ${tool.summary}` : ''}`, e.at, tool);
+
+    if (DELEGATION_TOOLS.has(name)) {
+      const input = (e.input && typeof e.input === 'object' ? e.input : {}) as Record<string, unknown>;
+      const d: Delegation = { toolUseId: id, at: e.at };
+      const desc = str(input.description);
+      const type = str(input.subagent_type);
+      if (desc) d.description = desc;
+      if (type) d.subagentType = type;
+      a.delegations.push(d);
+      if (a.delegations.length > 100) a.delegations.shift();
+      this.linkChildrenOf(a);
+    }
+
+    if (name === 'AskUserQuestion' && !a.waiting?.approval) {
+      // the CLI shows the question and blocks until the user answers
+      this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name);
+    } else if (a.status !== 'waiting') {
+      this.setStatus(a, 'working', e.at, live);
+      a.activity = activity;
+    }
+
+    if (live) {
+      if (revived) this.feedArrived(a, e.at, true);
+      if (activity === 'writing' && e.at - a.lastToolFeedAt >= REGISTRY_TIMING.toolFeedMs) {
+        a.lastToolFeedAt = e.at;
+        this.feed(a, 'tool', 'info', e.at, { tool: name, summary: tool.summary, activity });
+      }
+    }
+  }
+
+  private onToolEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'tool.end' }>): void {
+    const t = a.tools.get(e.toolUseId);
+    if (!t || t.endedAt !== undefined) return; // unknown / already ended
+    t.endedAt = e.at;
+    t.isError = !!e.isError;
+    a.open.delete(t.id);
+    if (t.isError) a.counters.errors++;
+    this.updateToolTimeline(a, t, e.preview);
+    if (a.status === 'offline') return;
+    this.bumpActivity(a, e.at, 'tool.end');
+    this.clearWaiting(a, e, false);
+    if (a.currentTool?.id === t.id) a.currentTool = undefined;
+    if (a.turnOpen && (a.status === 'working' || a.status === 'waiting')) {
+      if (a.status !== 'waiting') this.setStatus(a, 'working', e.at, false);
+      this.syncActivityFromOpenTools(a);
+    } else if (!a.turnOpen) {
+      a.currentTool = undefined;
+    }
+  }
+
+  private onUsage(a: AgentState, e: Extract<NormalizedEvent, { type: 'usage' }>): void {
+    const mid = typeof e.messageId === 'string' ? e.messageId : '';
+    if (!mid || a.usageIds.has(mid)) return;
+    a.usageIds.add(mid);
+    if (!e.usage || typeof e.usage !== 'object') return;
+    addUsage(a.usage, e.usage);
+    if (str(e.model)) a.model = e.model;
+    if (e.at >= this.day.start) {
+      addUsage(this.today.usage, e.usage);
+      this.statsDirty = true;
+    }
+  }
+
+  private onTurnEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'turn.end' }>, live: Live): void {
+    if (a.status === 'offline') return;
+    if (!a.turnOpen && a.status !== 'working' && a.status !== 'waiting') return; // already ended
+    this.bumpActivity(a, e.at, 'turn.end');
+    a.turnOpen = false;
+    a.turnClosedAt = e.at;
+    this.closeOpenTools(a);
+    a.waiting = undefined;
+    const isError = e.reason === 'error';
+    if (isError) a.counters.errors++;
+    this.setStatus(a, isError ? 'error' : 'done', e.at, live, isError ? undefined : `done (${e.reason})`);
+    a.activity = 'none';
+    if (isError) {
+      const msg = clipLine(e.error ?? 'error', 300);
+      this.addTimeline(a, 'error', msg, e.at);
+      if (live) this.feed(a, 'error', 'error', e.at, { message: msg });
+    } else if (live && e.reason !== 'interrupted' && a.turnStartedAt !== undefined) {
+      const dur = e.at - a.turnStartedAt;
+      if (dur >= REGISTRY_TIMING.finishedMinMs) {
+        this.feed(a, 'finished', 'success', e.at, {
+          durationSec: Math.round(dur / 1000),
+          ...(a.title ? { title: clipLine(a.title, 120) } : {})
+        });
+      }
+    }
+  }
+
+  private onWaiting(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting' }>, live: Live): void {
+    if (a.status === 'offline' && e.at < a.statusSince) return; // stale
+    this.bumpActivity(a, e.at, 'waiting');
+    const revived = this.reviveIfOffline(a, e.at, live);
+    if (live && revived) this.feedArrived(a, e.at, true);
+    const reason: WaitingReason =
+      e.reason === 'permission' || e.reason === 'question' || e.reason === 'input' ? e.reason : 'unknown';
+    const info: WaitingInfo = { reason, certain: !!e.certain };
+    if (str(e.message)) info.message = clip(e.message as string, 300);
+    if (e.approval) info.approval = e.approval;
+    this.setWaiting(a, info, e.at, live, e.approval?.toolName ?? a.currentTool?.name);
+  }
+
+  private onWaitingCleared(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting.cleared' }>): void {
+    this.bumpActivity(a, e.at, 'waiting.cleared');
+    this.clearWaiting(a, e, true);
+  }
+
+  private onTodos(a: AgentState, e: Extract<NormalizedEvent, { type: 'todos' }>): void {
+    if (!Array.isArray(e.todos)) return;
+    const todos: TodoItem[] = [];
+    for (const t of e.todos.slice(0, 100)) {
+      if (!t || typeof t !== 'object' || typeof t.content !== 'string') continue;
+      const item: TodoItem = {
+        content: clip(t.content, 300),
+        status: TODO_STATUSES.has(t.status) ? t.status : 'pending'
+      };
+      if (str(t.activeForm)) item.activeForm = clip(t.activeForm as string, 300);
+      todos.push(item);
+    }
+    a.todos = todos;
+    if (a.status === 'offline') return;
+    this.bumpActivity(a, e.at, 'todos');
+    this.clearWaiting(a, e, false);
+  }
+
+  private onSessionEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.end' }>, live: Live): void {
+    if (a.status === 'offline') return;
+    a.lastSemantic = 'session.end';
+    this.goOffline(a, e.at, live);
+  }
+
+  private onHeartbeat(a: AgentState, e: Extract<NormalizedEvent, { type: 'heartbeat' }>): void {
+    if (e.at > a.lastActivityAt) a.lastActivityAt = e.at;
+    if (a.status === 'offline') return;
+    if (a.waiting && !a.waiting.certain && e.at >= a.waitingSince) {
+      a.waiting = undefined;
+      this.setStatus(a, a.turnOpen ? 'working' : 'idle', e.at, false);
+      if (a.turnOpen) this.syncActivityFromOpenTools(a);
+      else a.activity = 'none';
+    }
+  }
+
+  /* ---------------------------------- helpers ---------------------------------- */
+
+  private bumpActivity(a: AgentState, at: number, type: NormalizedEventType): void {
+    if (at > a.lastActivityAt) a.lastActivityAt = at;
+    if (at < a.createdAt) a.createdAt = at;
+    a.lastSemantic = type;
+  }
+
+  /**
+   * An activity event older than the moment the agent's last turn closed (or it went
+   * offline) comes from a source lagging behind another one (e.g. the transcript poller
+   * after a Stop hook). It must not reopen the turn.
+   */
+  private isStale(a: AgentState, at: number): boolean {
+    if (a.turnOpen) return false;
+    if (a.status === 'offline') return at < a.statusSince;
+    return a.turnClosedAt !== undefined && at < a.turnClosedAt;
+  }
+
+  private reviveIfOffline(a: AgentState, at: number, _live: Live): boolean {
+    if (a.status !== 'offline') return false;
+    a.status = 'idle';
+    a.statusSince = at;
+    a.turnOpen = false;
+    return true;
+  }
+
+  private openTurnIfClosed(a: AgentState, at: number): void {
+    if (a.turnOpen) return;
+    a.turnOpen = true;
+    a.turnStartedAt = at;
+  }
+
+  private closeOpenTools(a: AgentState): void {
+    a.open.clear();
+    a.currentTool = undefined;
+  }
+
+  private syncActivityFromOpenTools(a: AgentState): void {
+    let last: ToolCall | undefined;
+    for (const t of a.open.values()) last = t;
+    if (last) {
+      a.currentTool = last;
+      a.activity = last.activity;
+    } else {
+      a.currentTool = undefined;
+      a.activity = 'thinking';
+    }
+  }
+
+  /**
+   * Clear the current waiting state if `e` is newer than it.
+   * Approval waits (office agents) only clear on explicit events.
+   */
+  private clearWaiting(a: AgentState, e: NormalizedEvent, explicit: boolean): void {
+    if (!a.waiting) return;
+    if (e.at < a.waitingSince) return; // older record (e.g. transcript lagging behind a hook)
+    if (a.waiting.approval && !explicit) return;
+    a.waiting = undefined;
+    if (a.status === 'waiting') {
+      if (a.turnOpen) {
+        this.setStatus(a, 'working', e.at, false);
+        this.syncActivityFromOpenTools(a);
+      } else {
+        this.setStatus(a, 'idle', e.at, false);
+        a.activity = 'none';
+      }
+    }
+  }
+
+  private setWaiting(a: AgentState, info: WaitingInfo, at: number, live: Live, tool?: string): void {
+    const prev = a.waiting;
+    const wasWaiting = a.status === 'waiting';
+    a.waiting = info;
+    a.waitingSince = info.certain ? at : Math.min(at, a.lastActivityAt);
+    this.setStatus(a, 'waiting', at, live, undefined, true);
+    const changed =
+      !wasWaiting ||
+      !prev ||
+      prev.reason !== info.reason ||
+      (!prev.certain && info.certain) ||
+      prev.approval?.requestId !== info.approval?.requestId;
+    if (!changed) return;
+    if (info.approval) {
+      this.addTimeline(a, 'approval', `${info.approval.toolName}: ${clipLine(info.approval.summary, 200)}`, at);
+    } else {
+      this.addTimeline(
+        a,
+        'status',
+        `waiting (${info.reason}${info.certain ? '' : '?'})${info.message ? `: ${clipLine(info.message, 200)}` : ''}`,
+        at,
+        undefined,
+        'waiting'
+      );
+    }
+    if (live) {
+      const params: Record<string, string | number> = { reason: info.reason, certain: info.certain ? 1 : 0 };
+      if (info.message) params.message = clipLine(info.message, 200);
+      if (tool) params.tool = tool;
+      this.feed(a, 'waiting', 'warning', at, params);
+    }
+  }
+
+  private setStatus(
+    a: AgentState,
+    status: AgentStatus,
+    at: number,
+    _live: Live,
+    timelineText?: string,
+    skipTimeline = false
+  ): void {
+    if (a.status === status) return;
+    a.status = status;
+    a.statusSince = at;
+    if (status !== 'working' && status !== 'waiting') a.activity = 'none';
+    if (!skipTimeline && (status === 'done' || status === 'resting' || status === 'offline')) {
+      this.addTimeline(a, 'status', timelineText ?? status, at, undefined, status);
+    }
+  }
+
+  private goOffline(a: AgentState, at: number, live: Live): void {
+    if (a.status === 'offline') return;
+    a.turnOpen = false;
+    a.turnClosedAt = Math.max(a.turnClosedAt ?? at, at);
+    this.closeOpenTools(a);
+    a.waiting = undefined;
+    this.setStatus(a, 'offline', at, live);
+    a.activity = 'none';
+    this.markDirty(a);
+    if (live) this.feed(a, 'left', 'info', at, a.project.name ? { project: a.project.name } : {});
+    // children leave with their parent
+    if (a.kind === 'main') {
+      for (const c of this.agents.values()) {
+        if (c.parentId === a.id && c.status !== 'offline') this.goOffline(c, at, live);
+      }
+    }
+  }
+
+  private feedArrived(a: AgentState, at: number, first = false): void {
+    this.feed(a, 'arrived', 'info', at, a.project.name ? { project: a.project.name } : {}, first);
+  }
+
+  private countSession(a: AgentState, at: number): void {
+    if (a.kind !== 'main' || at < this.day.start) return;
+    if (!this.today.sessions.has(a.ref.sessionId)) {
+      this.today.sessions.add(a.ref.sessionId);
+      this.statsDirty = true;
+    }
+  }
+
+  private permissionModeOf(a: AgentState): string | undefined {
+    if (a.permissionMode) return a.permissionMode;
+    if (a.parentId) return this.agents.get(a.parentId)?.permissionMode;
+    return undefined;
+  }
+
+  private hooksActive(a: AgentState, now: number): boolean {
+    const t = this.hookSeen.get(a.ref.sessionId);
+    return t !== undefined && now - t <= REGISTRY_TIMING.hookSuppressMs;
+  }
+
+  /* ---------------------------------- linking ---------------------------------- */
+
+  private link(child: AgentState): void {
+    if (child.kind !== 'subagent' || !child.parentId || child.linkedToolUseId) return;
+    const parent = this.agents.get(child.parentId);
+    if (!parent) return;
+    let d: Delegation | undefined;
+    if (child.parentToolUseId) {
+      d = parent.delegations.find((x) => x.toolUseId === child.parentToolUseId);
+      if (d?.childId && d.childId !== child.id) d = undefined;
+    } else {
+      // fallback: the parent's most recent unmatched Agent/Task call that started before the child
+      for (let i = parent.delegations.length - 1; i >= 0; i--) {
+        const x = parent.delegations[i];
+        if (x && !x.childId && x.at <= child.createdAt + 2_000) {
+          d = x;
+          break;
+        }
+      }
+    }
+    if (!d) return;
+    d.childId = child.id;
+    child.linkedToolUseId = d.toolUseId;
+    if (!child.title && d.description) child.title = clip(d.description, 200);
+    if (!child.description && d.description) child.description = clip(d.description, 200);
+    if (!child.role && d.subagentType) child.role = d.subagentType;
+    this.markDirty(child);
+  }
+
+  private unlink(child: AgentState): void {
+    if (!child.parentId || !child.linkedToolUseId) return;
+    const parent = this.agents.get(child.parentId);
+    const d = parent?.delegations.find((x) => x.toolUseId === child.linkedToolUseId);
+    if (d && d.childId === child.id) delete d.childId;
+    child.linkedToolUseId = undefined;
+  }
+
+  private linkChildrenOf(parent: AgentState): void {
+    const children = [...this.agents.values()]
+      .filter((c) => c.parentId === parent.id && !c.linkedToolUseId)
+      .sort((x, y) => x.createdAt - y.createdAt);
+    // explicit ids first, then time-based pairing
+    for (const c of children) if (c.parentToolUseId) this.link(c);
+    for (const c of children) if (!c.parentToolUseId) this.link(c);
+  }
+
+  /* ---------------------------------- timers ---------------------------------- */
+
+  private applyTimers(now: number, live: Live): void {
+    const th = this.thresholds;
+    const doneMs = th.doneHoldSeconds * 1000;
+    const restMs = th.restingAfterMinutes * 60_000;
+    const activeMs = th.activeWindowMinutes * 60_000;
+    const historyMs = th.historyHours * 3_600_000;
+    // Transitions whose threshold was crossed long ago are catch-up (state rebuilt from
+    // history, a newly discovered file, ...): apply them silently.
+    const liveAt = (crossing: number): Live => live && now - crossing <= REGISTRY_TIMING.catchUpMs;
+
+    // parents first so their children can follow them offline in the same pass
+    const ordered = [...this.agents.values()].sort((x, y) => (x.kind === y.kind ? 0 : x.kind === 'main' ? -1 : 1));
+    for (const a of ordered) {
+      if (!this.agents.has(a.id)) continue;
+      const idleFor = now - a.lastActivityAt;
+
+      if (a.status === 'offline') {
+        if (idleFor >= historyMs) this.removeAgent(a.id);
+        continue;
+      }
+
+      // offline without activity
+      if (idleFor >= activeMs) {
+        const crossing = Math.min(now, a.lastActivityAt + activeMs);
+        this.goOffline(a, crossing, liveAt(crossing));
+        if (idleFor >= historyMs) this.removeAgent(a.id);
+        continue;
+      }
+
+      if (a.kind === 'subagent') {
+        const parent = a.parentId ? this.agents.get(a.parentId) : undefined;
+        if (parent && parent.status === 'offline') {
+          const crossing = Math.max(parent.statusSince, a.lastActivityAt);
+          this.goOffline(a, Math.min(now, crossing), liveAt(crossing));
+          continue;
+        }
+        if (
+          (a.status === 'done' || a.status === 'idle' || a.status === 'resting' || a.status === 'error') &&
+          idleFor >= REGISTRY_TIMING.subagentOfflineMs
+        ) {
+          const crossing = Math.min(now, a.lastActivityAt + REGISTRY_TIMING.subagentOfflineMs);
+          this.goOffline(a, crossing, liveAt(crossing));
+          continue;
+        }
+      }
+
+      if (a.status === 'done' && now - a.statusSince >= doneMs) {
+        this.setStatus(a, 'idle', Math.min(now, a.statusSince + doneMs), live);
+        this.markDirty(a);
+      }
+      if (a.status === 'idle' && idleFor >= restMs) {
+        this.setStatus(a, 'resting', Math.min(now, a.lastActivityAt + restMs), live);
+        this.markDirty(a);
+      }
+      if (a.status === 'working') this.applyPermissionHeuristic(a, now, live);
+    }
+  }
+
+  private applyPermissionHeuristic(a: AgentState, now: number, live: Live): void {
+    if (a.lastSemantic !== 'tool.start' || a.open.size === 0) return;
+    if (this.hooksActive(a, now)) return;
+    const mode = this.permissionModeOf(a);
+    if (mode === 'bypassPermissions' || mode === 'dontAsk') return;
+    let candidate: ToolCall | undefined;
+    for (const t of a.open.values()) {
+      if (!(mayNeedPermission(t.name) || t.name === 'ExitPlanMode')) continue;
+      if (mode === 'acceptEdits' && EDIT_TOOLS.has(t.name)) continue;
+      candidate = t;
+    }
+    if (!candidate) return;
+    const threshold = mode === 'auto' ? REGISTRY_TIMING.autoModePermissionWaitMs : REGISTRY_TIMING.permissionWaitMs;
+    if (now - a.lastActivityAt < threshold) return;
+    const message = candidate.summary && candidate.summary !== candidate.name ? `${candidate.name}: ${candidate.summary}` : candidate.name;
+    const crossing = a.lastActivityAt + threshold;
+    const feedLive = live && now - crossing <= REGISTRY_TIMING.catchUpMs;
+    this.setWaiting(a, { reason: 'permission', certain: false, message }, Math.min(now, crossing), feedLive, candidate.name);
+    this.markDirty(a);
+  }
+
+  private removeAgent(id: AgentId): void {
+    const a = this.agents.get(id);
+    if (!a) return;
+    this.agents.delete(id);
+    this.dirty.delete(id);
+    this.removed.add(id);
+    this.statsDirty = true;
+    if (a.parentId) {
+      const parent = this.agents.get(a.parentId);
+      const d = parent?.delegations.find((x) => x.childId === id);
+      if (d) delete d.childId;
+    }
+    this.scheduleFlush();
+  }
+
+  /* --------------------------------- today stats --------------------------------- */
+
+  private resetDay(now: number): void {
+    this.day = { start: localMidnight(now), next: nextLocalMidnight(now) };
+    this.today = { usage: zeroUsage(), toolCalls: 0, edits: 0, commands: 0, sessions: new Set() };
+  }
+
+  private ensureDay(now: number): void {
+    if (now >= this.day.next || now < this.day.start - 3_600_000) {
+      this.resetDay(now);
+      this.statsDirty = true;
+      this.scheduleFlush();
+    }
+  }
+
+  /* ------------------------------- timeline / feed ------------------------------- */
+
+  private addTimeline(
+    a: AgentState,
+    kind: TimelineKind,
+    text: string,
+    at: number,
+    tool?: ToolCall,
+    status?: AgentStatus
+  ): void {
+    const entry: TimelineEntry = { id: `${a.id}#${++a.timelineSeq}`, at, kind, text };
+    if (tool) entry.tool = { ...tool };
+    if (status) entry.status = status;
+    a.timeline.push(entry);
+    if (a.timeline.length > this.timelineLimit) a.timeline.splice(0, a.timeline.length - this.timelineLimit);
+  }
+
+  private updateToolTimeline(a: AgentState, t: ToolCall, preview?: string): void {
+    for (let i = a.timeline.length - 1; i >= 0; i--) {
+      const entry = a.timeline[i];
+      if (entry && entry.kind === 'tool' && entry.tool?.id === t.id) {
+        const next: TimelineEntry = { ...entry, tool: { ...t } };
+        if (t.isError && preview) next.text = `${entry.text} — ${clipLine(preview, 160)}`;
+        a.timeline[i] = next;
+        return;
+      }
+    }
+  }
+
+  private feed(
+    a: AgentState,
+    kind: FeedKind,
+    level: FeedItem['level'],
+    at: number,
+    params: Record<string, string | number>,
+    first = false
+  ): void {
+    const name = this.nameOf(a);
+    const item: FeedItem = {
+      id: `feed-${++this.feedSeq}`,
+      at,
+      agentId: a.id,
+      agentName: name,
+      level,
+      kind,
+      text: feedText(kind, name, params),
+      params
+    };
+    if (this.feedBuffer) {
+      if (first) this.feedBuffer.unshift(item);
+      else this.feedBuffer.push(item);
+    } else {
+      this.emitFeed(item);
+    }
+  }
+
+  private emitFeed(item: FeedItem): void {
+    for (const cb of [...this.feedListeners]) {
+      try {
+        cb(item);
+      } catch (err) {
+        console.warn('[registry] feed listener failed', err);
+      }
+    }
+  }
+
+  /* -------------------------------- snapshots -------------------------------- */
+
+  private nameOf(a: AgentState): string {
+    return this.nicknames[a.id] ?? a.metaName ?? a.generatedName;
+  }
+
+  private markDirty(a: AgentState): void {
+    a.snapCache = undefined;
+    if (this.agents.has(a.id)) this.dirty.add(a.id);
+    this.scheduleFlush();
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushHandle !== undefined) return;
+    const elapsed = this.clock() - this.lastFlushAt;
+    const delay = Math.max(0, Math.min(this.updateIntervalMs, this.updateIntervalMs - elapsed));
+    this.flushHandle = this.timers.setTimeout(() => {
+      this.flushHandle = undefined;
+      this.flushUpdates();
+    }, delay);
+  }
+
+  private snapshot(a: AgentState): AgentSnapshot {
+    if (a.snapCache) return a.snapCache;
+    const office = a.origin === 'office' && a.kind === 'main';
+    const capabilities: AgentCapabilities = { canMessage: office, canInterrupt: office, canApprove: office };
+    const s: AgentSnapshot = {
+      id: a.id,
+      sessionId: a.ref.sessionId,
+      kind: a.kind,
+      origin: a.origin,
+      displayName: this.nameOf(a),
+      avatarSeed: a.avatarSeed,
+      project: { ...a.project },
+      status: a.status,
+      activity: a.activity,
+      statusSince: a.statusSince,
+      usage: { ...a.usage },
+      counters: { ...a.counters },
+      createdAt: a.createdAt,
+      lastActivityAt: a.lastActivityAt,
+      capabilities
+    };
+    if (a.ref.subagentId) s.subagentId = a.ref.subagentId;
+    if (a.parentId) s.parentId = a.parentId;
+    if (a.role) s.role = a.role;
+    if (a.title) s.title = a.title;
+    if (a.firstPrompt) s.firstPrompt = a.firstPrompt;
+    if (a.lastPrompt) s.lastPrompt = a.lastPrompt;
+    if (a.lastText) s.lastText = a.lastText;
+    if (a.model) s.model = a.model;
+    if (a.permissionMode) s.permissionMode = a.permissionMode;
+    if (a.currentTool) s.currentTool = { ...a.currentTool };
+    if (a.waiting) s.waiting = { ...a.waiting };
+    if (a.todos) s.todos = a.todos.map((t) => ({ ...t }));
+    if (a.turnStartedAt !== undefined) s.turnStartedAt = a.turnStartedAt;
+    if (a.claudeVersion) s.claudeVersion = a.claudeVersion;
+    if (a.entrypoint) s.entrypoint = a.entrypoint;
+    if (a.configDir) s.configDir = a.configDir;
+    a.snapCache = s;
+    return s;
+  }
+}
+
+/* ------------------------------------------------------------------------------------ */
+
+function createsAgent(type: NormalizedEventType): boolean {
+  switch (type) {
+    case 'session.end':
+    case 'heartbeat':
+    case 'waiting.cleared':
+    case 'tool.end':
+    case 'turn.end':
+      return false;
+    default:
+      return true;
+  }
+}
+
+function feedText(kind: FeedKind, name: string, p: Record<string, string | number>): string {
+  const s = (k: string): string => (p[k] === undefined ? '' : String(p[k]));
+  switch (kind) {
+    case 'arrived':
+      return `${name} arrived${s('project') ? ` (${s('project')})` : ''}`;
+    case 'left':
+      return `${name} left${s('project') ? ` (${s('project')})` : ''}`;
+    case 'finished':
+      return `${name} finished${s('title') ? ` "${s('title')}"` : ''} in ${s('durationSec')}s`;
+    case 'waiting':
+      switch (s('reason')) {
+        case 'permission':
+          return `${name} needs your permission${s('tool') ? ` for ${s('tool')}` : ''}`;
+        case 'question':
+          return `${name} has a question${s('message') ? `: ${s('message')}` : ''}`;
+        case 'input':
+          return `${name} is waiting for your input`;
+        default:
+          return `${name} is waiting for you`;
+      }
+    case 'error':
+      return `${name} hit an error${s('message') ? `: ${s('message')}` : ''}`;
+    case 'subagent':
+      return `${name} started subagent ${s('child')}${s('description') ? `: ${s('description')}` : ''}`;
+    case 'tool':
+      return `${name} is editing ${s('summary') || s('tool')}`;
+    case 'prompt':
+      return `${name} got a new task: ${s('text')}`;
+    default:
+      return name;
+  }
+}

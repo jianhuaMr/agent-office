@@ -1,0 +1,12 @@
+{
+  "agentType": "general-purpose",
+  "isBuiltIn": true,
+  "description": "lorem ipsum dolor sit amet co",
+  "toolUseId": "toolu_01FXjXNpZbZfUXVpL6XLurWj",
+  "spawnDepth": 1,
+  "requestShape": "background",
+  "requestNonInteractive": true,
+  "model": "opus",
+  "pickedEffortModel": "claude-opus-5-5",
+  "finished": true
+}

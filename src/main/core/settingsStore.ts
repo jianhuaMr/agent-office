@@ -1,7 +1,20 @@
 /**
- * Settings store — WP0 STUB (in-memory). WP1 replaces it with a persistent store
- * (debounced atomic write of `filePath`), keeping the `SettingsStore` contract.
+ * Persistent settings store (`<userData>/settings.json`).
+ *
+ * - load: parse + `sanitizeSettings` (corrupt/missing file -> defaults; a corrupt file is
+ *   kept aside as `settings.json.corrupt-<ts>`)
+ * - `update`: deep-merge + sanitize, notify listeners `(next, prev)` when something changed,
+ *   persist with a debounced (300ms) atomic write (tmp file + rename); `flush()` writes now
+ * - `hooks.token`: 24 random url-safe chars generated (and persisted) when empty
+ * - `locale()`: 'auto' -> system locale (`zh*` -> zh-CN, else en)
+ *
+ * Electron is optional: `filePath`/`dir` and `systemLocale` are injectable; without them the
+ * store falls back to `app.getPath('userData')` / `app.getLocale()` when running inside
+ * Electron, and to an in-memory store otherwise (unit tests).
  */
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { DeepPartial } from '@shared/ipc';
 import type { Locale, LocaleSetting, Settings } from '@shared/types';
@@ -10,32 +23,171 @@ import type { SettingsStore } from '../contracts';
 export interface SettingsStoreOptions {
   /** absolute path of settings.json (index.ts passes `<userData>/settings.json`) */
   filePath?: string;
+  /** directory holding settings.json (alternative to `filePath`) */
+  dir?: string;
   /** system UI locale, e.g. `app.getLocale()` -> "zh-CN" / "en-US" */
   systemLocale?: () => string;
+  /** debounce for writes (default 300ms) */
+  debounceMs?: number;
+  /** token generator (tests) */
+  generateToken?: () => string;
+  /** log sink for IO problems */
+  log?: (msg: string) => void;
 }
+
+export const SETTINGS_FILE = 'settings.json';
+const DEBOUNCE_MS = 300;
 
 export function resolveLocale(setting: LocaleSetting, systemLocale: string): Locale {
   if (setting === 'zh-CN' || setting === 'en') return setting;
-  return systemLocale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  return (systemLocale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+/** 24 random url-safe characters ([A-Za-z0-9_-]). */
+export function generateHookToken(): string {
+  return randomBytes(18).toString('base64url');
+}
+
+interface ElectronAppLike {
+  getPath(name: 'userData'): string;
+  getLocale(): string;
+}
+
+async function electronApp(): Promise<ElectronAppLike | undefined> {
+  try {
+    const mod = (await import('electron')) as unknown as { app?: ElectronAppLike; default?: { app?: ElectronAppLike } };
+    const app = mod.app ?? mod.default?.app;
+    return app && typeof app.getPath === 'function' ? app : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 export async function createSettingsStore(opts: SettingsStoreOptions = {}): Promise<SettingsStore> {
+  const log = opts.log ?? ((m: string) => console.warn(`[settings] ${m}`));
+  const debounceMs = opts.debounceMs ?? DEBOUNCE_MS;
+  const genToken = opts.generateToken ?? generateHookToken;
+
+  let filePath = opts.filePath ?? (opts.dir ? join(opts.dir, SETTINGS_FILE) : '');
+  let systemLocale = opts.systemLocale;
+  if (!filePath || !systemLocale) {
+    const app = await electronApp();
+    if (app) {
+      if (!filePath) {
+        try {
+          filePath = join(app.getPath('userData'), SETTINGS_FILE);
+        } catch {
+          /* app not ready: stay in memory */
+        }
+      }
+      systemLocale ??= () => app.getLocale();
+    }
+  }
+  const persistent = filePath.length > 0;
+  const sysLocale = systemLocale ?? (() => 'en');
+
+  /* ------------------------------------ load ------------------------------------ */
+
   let current: Settings = defaultSettings();
+  let dirtyOnLoad = false;
+  if (persistent) {
+    let text: string | undefined;
+    try {
+      text = await readFile(filePath, 'utf8');
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'ENOENT') log(`cannot read ${filePath}: ${errMsg(err)}`);
+    }
+    if (text !== undefined) {
+      try {
+        current = sanitizeSettings(JSON.parse(text));
+      } catch (err) {
+        log(`corrupt settings file, using defaults: ${errMsg(err)}`);
+        current = defaultSettings();
+        dirtyOnLoad = true;
+        try {
+          await rename(filePath, `${filePath}.corrupt-${Date.now()}`);
+        } catch {
+          /* best effort */
+        }
+      }
+    }
+  }
+  if (!current.hooks.token) {
+    current = { ...current, hooks: { ...current.hooks, token: genToken() } };
+    dirtyOnLoad = true;
+  }
+
+  /* ------------------------------------ write ------------------------------------ */
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let writing: Promise<void> = Promise.resolve();
+  let pending = false;
+
+  async function writeNow(): Promise<void> {
+    if (!persistent) return;
+    const snapshot = JSON.stringify(current, null, 2) + '\n';
+    const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+    try {
+      await mkdir(dirname(filePath), { recursive: true });
+      await writeFile(tmp, snapshot, 'utf8');
+      await rename(tmp, filePath);
+    } catch (err) {
+      log(`cannot write ${filePath}: ${errMsg(err)}`);
+      try {
+        await unlink(tmp);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  function schedule(): void {
+    if (!persistent) return;
+    pending = true;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      void flush();
+    }, debounceMs);
+  }
+
+  function flush(): Promise<void> {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (!pending) return writing;
+    pending = false;
+    // serialize writes; each one writes the latest state
+    writing = writing.then(writeNow);
+    return writing;
+  }
+
+  if (dirtyOnLoad) schedule();
+
+  /* ------------------------------------ store ------------------------------------ */
+
   const listeners = new Set<(s: Settings, prev: Settings) => void>();
 
-  return {
-    filePath: opts.filePath ?? '',
+  const store: SettingsStore = {
+    filePath,
     get: () => current,
     update(patch: DeepPartial<Settings>): Settings {
       const prev = current;
-      const next = sanitizeSettings(patch, prev);
+      let next = sanitizeSettings(patch, prev);
+      if (!next.hooks.token) next = { ...next, hooks: { ...next.hooks, token: genToken() } };
       if (JSON.stringify(next) === JSON.stringify(prev)) return prev;
       current = next;
+      schedule();
       for (const cb of [...listeners]) {
         try {
           cb(next, prev);
         } catch (err) {
-          console.warn('[settings] listener failed', err);
+          log(`listener failed: ${errMsg(err)}`);
         }
       }
       return next;
@@ -46,7 +198,16 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
         listeners.delete(cb);
       };
     },
-    locale: () => resolveLocale(current.locale, opts.systemLocale?.() ?? 'en'),
-    flush: async () => {}
+    locale: () => resolveLocale(current.locale, safeLocale(sysLocale)),
+    flush
   };
+  return store;
+}
+
+function safeLocale(fn: () => string): string {
+  try {
+    return fn() ?? 'en';
+  } catch {
+    return 'en';
+  }
 }

@@ -1,0 +1,8 @@
+{
+  "agentType": "Explore",
+  "isBuiltIn": true,
+  "description": "Explore changelog",
+  "toolUseId": "toolu_agent_1",
+  "spawnDepth": 1,
+  "model": "haiku"
+}

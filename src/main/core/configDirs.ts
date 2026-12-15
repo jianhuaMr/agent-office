@@ -1,0 +1,82 @@
+/**
+ * Resolve the Claude Code config dirs to watch:
+ *   1. $CLAUDE_CONFIG_DIR (if set)   — listed first: it is the one the CLI uses
+ *   2. ~/.claude
+ *   3. settings.extraConfigDirs
+ * Paths are absolute (`~` expanded), deduped (case-insensitively on win32).
+ */
+import { stat } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
+
+export interface ConfigDirEntry {
+  path: string;
+  exists: boolean;
+  /** where it came from */
+  origin: 'env' | 'home' | 'extra';
+}
+
+export interface ResolveConfigDirsOptions {
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  extra?: readonly string[];
+  platform?: NodeJS.Platform | string;
+}
+
+function expandHome(p: string, home: string): string {
+  if (p === '~') return home;
+  if (p.startsWith('~/') || p.startsWith('~\\')) return join(home, p.slice(2));
+  return p;
+}
+
+function normalizeDir(p: string, home: string): string | undefined {
+  const raw = p.trim();
+  if (!raw) return undefined;
+  const expanded = expandHome(raw, home);
+  let abs = isAbsolute(expanded) ? resolve(expanded) : resolve(home, expanded);
+  // strip trailing separators (but keep roots like "/" or "C:\")
+  while (abs.length > 1 && /[\\/]$/.test(abs) && !/^[A-Za-z]:[\\/]$/.test(abs)) abs = abs.slice(0, -1);
+  return abs;
+}
+
+/** Ordered, deduped list of config dirs (existence checked synchronously; small list). */
+export function resolveConfigDirs(opts: ResolveConfigDirsOptions = {}): ConfigDirEntry[] {
+  const env = opts.env ?? process.env;
+  const home = opts.homeDir ?? homedir();
+  const platform = opts.platform ?? process.platform;
+  const keyOf = (p: string): string => (platform === 'win32' ? p.toLowerCase() : p);
+  const seen = new Set<string>();
+  const out: ConfigDirEntry[] = [];
+  const add = (p: string | undefined, origin: ConfigDirEntry['origin']): void => {
+    if (!p) return;
+    const abs = normalizeDir(p, home);
+    if (!abs) return;
+    const key = keyOf(abs);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ path: abs, exists: dirExistsSync(abs), origin });
+  };
+  const envDir = env.CLAUDE_CONFIG_DIR;
+  if (typeof envDir === 'string' && envDir.trim()) add(envDir, 'env');
+  add(join(home, '.claude'), 'home');
+  for (const d of opts.extra ?? []) if (typeof d === 'string') add(d, 'extra');
+  return out;
+}
+
+function dirExistsSync(p: string): boolean {
+  try {
+    return existsSync(p) && statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Async existence check (for refreshing cached info off the hot path). */
+export async function dirExists(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
+}
