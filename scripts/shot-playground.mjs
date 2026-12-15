@@ -9,7 +9,7 @@
  * Usage (also `npm run shot -- <args>`):
  *   node scripts/shot-playground.mjs --url-path /playground.html --out artifacts/screenshots/wp2/office.png
  *   node scripts/shot-playground.mjs --url-path "/index.html?scenario=busy" --out artifacts/screenshots/wp4/main.png \
- *        --width 1440 --height 900 --wait-ms 800 --wait-for "document.querySelector('[data-testid=agent-count]')"
+ *        --width 1440 --height 900 --wait-ms 800 --wait-for "document.querySelector('[data-testid=agent-list]')"
  *
  * Options:
  *   --url-path <path>     page path + query, default /playground.html
@@ -21,6 +21,7 @@
  *   --scale <n>           deviceScaleFactor, default 1
  *   --wait-ms <ms>        extra delay after load (+ after --wait-for), default 500
  *   --wait-for <js>       JS expression polled until truthy, e.g. "window.__playgroundReady === true"
+ *                         (evaluated with the page CSP bypassed, so eval-free CSPs don't block it)
  *   --selector <css>      screenshot only this element
  *   --full-page           capture the full scrollable page
  *   --transparent         omit the default white background (for the transparent widget page)
@@ -90,7 +91,10 @@ try {
   browser = await chromium.launch();
   const page = await browser.newPage({
     viewport: { width: Number(v.width) || 1280, height: Number(v.height) || 800 },
-    deviceScaleFactor: Number(v.scale) || 1
+    deviceScaleFactor: Number(v.scale) || 1,
+    // the pages' CSP forbids eval, which Playwright's string `--wait-for` expressions need;
+    // bypassing it here only affects this test browser, never the product's CSP
+    bypassCSP: true
   });
   page.on('console', (msg) => {
     if (msg.type() === 'error') problems.push(`console.error: ${msg.text()}`);

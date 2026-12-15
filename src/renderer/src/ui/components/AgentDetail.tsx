@@ -40,15 +40,22 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
   const locale = useOffice((s) => s.locale);
   const canMessage = agent.capabilities.canMessage && agent.status !== 'offline';
   const timeline = useTimeline(agent);
+  // a pending in-app approval is pinned above the scrolling detail: its buttons stay visible
+  const pinApproval = agent.status === 'waiting' && !!agent.waiting?.approval && agent.capabilities.canApprove;
   return (
     <div className="ao-detail" data-testid="agent-detail">
+      {pinApproval ? (
+        <div className="ao-detail-pinned" data-testid="approval-pinned">
+          <WaitingCard agent={agent} locale={locale} />
+        </div>
+      ) : null}
       <div className="ao-detail-scroll">
         <DetailHeader agent={agent} locale={locale} />
         <ActionsBar agent={agent} locale={locale} />
         {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
-        {agent.status === 'waiting' ? <WaitingCard agent={agent} locale={locale} /> : null}
+        {agent.status === 'waiting' && !pinApproval ? <WaitingCard agent={agent} locale={locale} /> : null}
         {agent.status === 'working' ? <CurrentActionCard agent={agent} locale={locale} /> : null}
-        {agent.status === 'error' ? <ErrorCard entries={timeline.entries} /> : null}
+        {agent.status === 'error' ? <ErrorCard agent={agent} entries={timeline.entries} /> : null}
         {agent.todos && agent.todos.length > 0 ? <TodosCard todos={agent.todos} /> : null}
         {agent.lastPrompt || agent.firstPrompt ? <TaskCard text={agent.lastPrompt ?? agent.firstPrompt ?? ''} /> : null}
         {agent.lastText ? <LastTextCard text={agent.lastText} /> : null}
@@ -384,9 +391,10 @@ function CurrentActionCard({ agent: a, locale }: { agent: AgentSnapshot; locale:
   );
 }
 
-function ErrorCard({ entries }: { entries: TimelineEntry[] | null }): React.JSX.Element {
+function ErrorCard({ agent, entries }: { agent: AgentSnapshot; entries: TimelineEntry[] | null }): React.JSX.Element {
   const t = useT();
-  const message = latestError(entries);
+  // the registry keeps the message that ended the turn; the timeline is the fallback
+  const message = agent.lastError ?? latestError(entries);
   return (
     <Card tone="error" className="ao-error-card">
       <SectionTitle icon="warning">{t('detail.errorTitle')}</SectionTitle>

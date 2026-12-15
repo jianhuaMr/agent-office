@@ -330,6 +330,9 @@ export const zhCN = {
   'hooks.uninstall': '卸载',
   'hooks.installedToast': '精准模式已安装',
   'hooks.uninstalledToast': '精准模式已卸载',
+  'hooks.portChanged.title': '端口已变化',
+  'hooks.portChanged.body': 'settings.json 里的 Hooks 还指向旧端口，本地服务现在用的是 {port}，Claude Code 的事件到不了办公室。重新安装一次即可修复。',
+  'hooks.reinstall': '重新安装…',
 
   'diff.title': '预览 settings.json 改动',
   'diff.creates': '文件还不存在，安装时会新建。',

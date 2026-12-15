@@ -1,4 +1,7 @@
-/** In-app toasts (top-right of the office): max 3, auto-dismiss, click selects the agent. */
+/**
+ * In-app toasts (top-right of the office): max 3, auto-dismiss, click selects the agent.
+ * `besideDrawer`: the narrow-layout drawer is open, so they sit left of it (above its scrim).
+ */
 import { useEffect, useRef, useState } from 'react';
 import { localizeFeed } from '../../i18n/agentText';
 import { officeActions, useOffice, type Toast } from '../../store/store';
@@ -15,10 +18,10 @@ const ICON: Record<Toast['level'], IconName> = {
   error: 'warning'
 };
 
-export function Toasts(): React.JSX.Element {
+export function Toasts({ besideDrawer = false }: { besideDrawer?: boolean }): React.JSX.Element {
   const toasts = useOffice((s) => s.toasts);
   return (
-    <div className="ao-toasts" aria-live="polite" data-testid="toasts">
+    <div className={`ao-toasts${besideDrawer ? ' is-beside-drawer' : ''}`} aria-live="polite" data-testid="toasts">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />
       ))}

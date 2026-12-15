@@ -328,6 +328,9 @@ export const en: Record<MessageKey, string> = {
   'hooks.uninstall': 'Uninstall',
   'hooks.installedToast': 'Precise mode installed',
   'hooks.uninstalledToast': 'Precise mode uninstalled',
+  'hooks.portChanged.title': 'The port has changed',
+  'hooks.portChanged.body': 'The hooks in settings.json still point to the old port while the local server now uses {port}, so Claude Code events can’t reach the office. Reinstall once to fix it.',
+  'hooks.reinstall': 'Reinstall…',
 
   'diff.title': 'Preview settings.json changes',
   'diff.creates': "The file doesn't exist yet — installing creates it.",

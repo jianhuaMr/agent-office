@@ -381,6 +381,8 @@ function HooksTab(): React.JSX.Element {
   const [busy, setBusy] = useState(false);
   const hooks = env?.hooks;
   const state = hooks ? (hooks.installed ? 'installed' : hooks.partial ? 'partial' : 'notInstalled') : null;
+  // the hook server had to move to another port: installed hooks point to the old one
+  const portMismatch = !!hooks?.error?.startsWith('PORT_MISMATCH:');
 
   const uninstall = async (): Promise<void> => {
     setBusy(true);
@@ -433,7 +435,19 @@ function HooksTab(): React.JSX.Element {
           <span className="ao-dim">{hooks?.lastEventAt ? formatRelativeTime(hooks.lastEventAt, now, locale) : t('hooks.never')}</span>
         </SettingRow>
       </Group>
-      {hooks?.error ? (
+      {portMismatch ? (
+        <div className="ao-callout tone-warning" role="alert" data-testid="hooks-port-mismatch">
+          <Icon name="warning" size={14} />
+          <div>
+            <b>{t('hooks.portChanged.title')}</b>
+            <p>{t('hooks.portChanged.body', { port: hooks?.port ?? '?' })}</p>
+            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-reinstall">
+              <Icon name="refresh" size={14} />
+              {t('hooks.reinstall')}
+            </button>
+          </div>
+        </div>
+      ) : hooks?.error ? (
         <div className="ao-callout tone-danger" role="alert">
           <Icon name="warning" size={14} />
           <span className="ao-mono-small">{hooks.error}</span>

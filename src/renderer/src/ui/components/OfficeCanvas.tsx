@@ -15,16 +15,6 @@ import { Toasts } from './Toasts';
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 8;
-/** rough native size of the office scene, used to guess the 'auto' scale before the first zoom step */
-const NATIVE_W = 640;
-const NATIVE_H = 400;
-
-function guessAutoScale(canvas: HTMLCanvasElement | null): number {
-  if (!canvas) return 2;
-  const dpr = window.devicePixelRatio || 1;
-  const fit = Math.floor(Math.min((canvas.clientWidth * dpr) / NATIVE_W, (canvas.clientHeight * dpr) / NATIVE_H));
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fit));
-}
 
 export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
@@ -43,6 +33,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
   const viewCommand = useOffice((s) => s.viewCommand);
   const ready = useOffice((s) => s.ready);
+  const drawerOpen = useOffice((s) => s.ui.drawerOpen);
 
   const agents = useMemo(
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
@@ -139,11 +130,11 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     }
   }, [viewCommand]);
 
+  // step from the scale the engine actually uses (also right after an 'auto' fit)
   const zoomBy = (dir: 1 | -1): void => {
-    setZoom((z) => {
-      const base = z === 'auto' ? guessAutoScale(canvasRef.current) : z;
-      return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, base + dir));
-    });
+    const engine = engineRef.current;
+    if (!engine) return;
+    setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(engine.getScale()) + dir)));
   };
 
   const showEmpty = ready && present === 0 && !engineError;
@@ -188,7 +179,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
         </button>
       </div>
 
-      <Toasts />
+      {/* narrow layouts: the drawer covers the right edge, toasts move next to it */}
+      <Toasts besideDrawer={narrow && drawerOpen} />
 
       {showEmpty ? <EmptyOffice /> : null}
     </section>
