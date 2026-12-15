@@ -10,6 +10,7 @@ import type { OfficeEngine } from '../../engine/api';
 import { presentCount } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
+import { watchDevicePixelRatio } from '../lib/dpr';
 import { Icon } from './Icon';
 import { Toasts } from './Toasts';
 
@@ -85,17 +86,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     const ro = new ResizeObserver(() => engine.resize());
     ro.observe(canvas);
 
-    let mql: MediaQueryList | null = null;
-    const onDpr = (): void => {
-      engine.resize();
-      watchDpr();
-    };
-    const watchDpr = (): void => {
-      mql?.removeEventListener('change', onDpr);
-      mql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
-      mql.addEventListener('change', onDpr);
-    };
-    watchDpr();
+    // moved to a display with another scale factor: the ResizeObserver does not fire
+    const offDpr = watchDevicePixelRatio(() => engine.resize());
 
     const onVisibility = (): void => engine.setPaused(document.hidden);
     document.addEventListener('visibilitychange', onVisibility);
@@ -104,7 +96,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     return () => {
       for (const off of offs) off();
       ro.disconnect();
-      mql?.removeEventListener('change', onDpr);
+      offDpr();
       document.removeEventListener('visibilitychange', onVisibility);
       engine.destroy();
       engineRef.current = null;
@@ -130,11 +122,16 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     }
   }, [viewCommand]);
 
-  // step from the scale the engine actually uses (also right after an 'auto' fit)
+  // one device pixel per step, from the scale the engine actually uses (also right after an
+  // 'auto' fit, which may be fractional: the step then lands on the neighbouring whole pixel)
   const zoomBy = (dir: 1 | -1): void => {
     const engine = engineRef.current;
     if (!engine) return;
-    setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(engine.getScale()) + dir)));
+    const dpr = window.devicePixelRatio || 1;
+    const k = engine.getScale() * dpr;
+    const next = dir > 0 ? Math.floor(k + 1e-6) + 1 : Math.ceil(k - 1e-6) - 1;
+    const lo = Math.max(1, Math.round(MIN_ZOOM * dpr));
+    setZoom(Math.min(Math.round(MAX_ZOOM * dpr), Math.max(lo, next)) / dpr);
   };
 
   const showEmpty = ready && present === 0 && !engineError;

@@ -6,6 +6,7 @@ import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../share
 import { activityLabel, statusLabel } from '../../../shared/tools';
 import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
 import { lightingAt, localHour } from './core/daynight';
+import { autoFitK, manualK, zoomStep } from './core/fit';
 import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
 import type { FrameInfo } from './render/frame';
@@ -58,9 +59,9 @@ export class Engine implements OfficeEngine {
   private dpr = 1;
   private cw = 1;
   private ch = 1;
-  /** device pixels per native pixel */
+  /** device pixels per native pixel: whole device pixels, or a fractional 'auto' fill */
   private K = 1;
-  /** CSS integer zoom (what getScale() reports) */
+  /** K / dpr: CSS px per native pixel (what getScale() reports) */
   private zoom = 1;
   private camX = 0;
   private camY = 0;
@@ -287,26 +288,15 @@ export class Engine implements OfficeEngine {
 
   // ------------------------------------------------------------------ camera
 
-  private fitZoom(): number {
-    const { W, H } = this.renderer.layout;
-    const cssW = this.cw / this.dpr;
-    const cssH = this.ch / this.dpr;
-    return Math.max(1, Math.floor(Math.min(cssW / W, cssH / H)));
-  }
-
-  /** recompute K from scaleOpt; keep the native point under `anchor` (device px) fixed */
+  /** recompute K from scaleOpt (core/fit.ts); keep the native point under `anchor` (device px) fixed */
   private applyScale(anchor: { x: number; y: number } | null): void {
     const { W, H } = this.renderer.layout;
     const oldK = this.K;
-    let K: number;
-    if (this.scaleOpt === 'auto') {
-      this.zoom = this.fitZoom();
-      const fitK = Math.max(1, Math.floor(Math.min(this.cw / W, this.ch / H)));
-      K = Math.max(1, Math.min(Math.round(this.zoom * this.dpr), fitK));
-    } else {
-      this.zoom = Math.max(1, Math.min(MAX_ZOOM, Math.round(this.scaleOpt)));
-      K = Math.max(1, Math.round(this.zoom * this.dpr));
-    }
+    const K =
+      this.scaleOpt === 'auto'
+        ? autoFitK(this.cw / this.dpr, this.ch / this.dpr, W, H, this.dpr)
+        : manualK(this.scaleOpt, this.dpr, MAX_ZOOM);
+    this.zoom = K / this.dpr;
     if (anchor && oldK > 0 && K !== oldK) {
       const nx = (anchor.x - this.offX()) / oldK;
       const ny = (anchor.y - this.offY()) / oldK;
@@ -494,8 +484,9 @@ export class Engine implements OfficeEngine {
     e.preventDefault();
     if (e.deltaY === 0) return;
     const p = this.toDevice(e.clientX, e.clientY);
-    const next = Math.max(1, Math.min(MAX_ZOOM, this.zoom + (e.deltaY < 0 ? 1 : -1)));
-    if (next === this.zoom && this.scaleOpt !== 'auto') return;
+    // one device pixel per notch, like the UI's +/- buttons
+    const next = zoomStep(this.K, e.deltaY < 0 ? 1 : -1, this.dpr, 1, MAX_ZOOM);
+    if (Math.abs(next * this.dpr - this.K) < 1e-6) return;
     this.scaleOpt = next;
     this.camAnim = null;
     this.applyScale(p);
@@ -712,7 +703,10 @@ export class Engine implements OfficeEngine {
     const sx1 = Math.min(W, Math.ceil((this.cw - offX) / K));
     const sy1 = Math.min(H, Math.ceil((this.ch - offY) / K));
     if (sx1 > sx0 && sy1 > sy0) {
-      ctx.drawImage(r.canvas, sx0, sy0, sx1 - sx0, sy1 - sy0, offX + sx0 * K, offY + sy0 * K, (sx1 - sx0) * K, (sy1 - sy0) * K);
+      // nearest-neighbour blit of the native buffer; whole device pixels for a fractional K too
+      const dx0 = offX + Math.round(sx0 * K);
+      const dy0 = offY + Math.round(sy0 * K);
+      ctx.drawImage(r.canvas, sx0, sy0, sx1 - sx0, sy1 - sy0, dx0, dy0, offX + Math.round(sx1 * K) - dx0, offY + Math.round(sy1 * K) - dy0);
     }
     this.drawOverlay(ctx, offX, offY);
   }

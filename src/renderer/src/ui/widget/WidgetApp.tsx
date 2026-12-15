@@ -11,6 +11,7 @@ import { agentPhrase } from '../../i18n/agentText';
 import { connectOffice } from '../../store/bridge';
 import { officeStore, useOffice } from '../../store/store';
 import { useT } from '../hooks';
+import { watchDevicePixelRatio } from '../lib/dpr';
 import './widget.css';
 
 interface Tip {
@@ -145,6 +146,8 @@ export function WidgetApp(): React.JSX.Element {
 
     const ro = new ResizeObserver(() => engine.resize());
     ro.observe(canvas);
+    // dragged to a display with another scale factor: the ResizeObserver does not fire
+    const offDpr = watchDevicePixelRatio(() => engine.resize());
     const onVisibility = (): void => engine.setPaused(document.hidden);
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -155,6 +158,7 @@ export function WidgetApp(): React.JSX.Element {
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onUp);
       ro.disconnect();
+      offDpr();
       document.removeEventListener('visibilitychange', onVisibility);
       engine.destroy();
       engineRef.current = null;

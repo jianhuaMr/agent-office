@@ -645,7 +645,8 @@ export class SceneRenderer {
     const pool = this.pool;
     const { W, H, ox, oy } = this.layout;
     pool.clear();
-    if (L.lamps > 0.01) {
+    // the widget gets no ceiling pools: overall ambient + small desk-lamp halos only
+    if (L.lamps > 0.01 && !this.widget) {
       for (const c of this.built.ceiling) {
         let on = c.spots === null;
         if (!on && c.spots) {

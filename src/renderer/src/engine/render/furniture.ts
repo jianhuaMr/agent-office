@@ -1232,7 +1232,6 @@ function miniDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
     p.r(3, 18, 7, 3, '#8a5634');
   });
   const spot = world.spots.find((s) => s.kind === 'desk' && s.tx === fd.tx && s.ty === fd.ty - 1)!;
-  const geom: DeskGeom = { spot, x: X0, y: Y0 - 8, top: true, outerLeft: (fd.variant ?? 0) % 3 === 0, seed: Math.floor(hash01(fd.variant ?? 0, 7) * 1000) };
   const s = sprites();
   return [
     { y: Y0 - 3, draw: (g) => g.drawImage(img, X0, Y0 - 8) },
@@ -1247,7 +1246,10 @@ function miniDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
         g.drawImage(s.mugs[(a?.accent ?? 0) % s.mugs.length]!, X0 + 25, Y0 - 6);
       },
       lights(l, f) {
-        deskLights(l, geom, f);
+        // widget night: just a small warm halo around a lit desk lamp — no screen / lamp pools,
+        // whose overlapping bands read as rings on the island rug (FOLLOWUPS 21)
+        const lamp = lampState(f, spot.id);
+        if (lamp !== 'off') l.add(X0 + 5, Y0 - 4, lamp === 'blink' ? 10 : 8, lamp === 'blink' ? LIGHT_COLORS.yellow : LIGHT_COLORS.lamp, 1);
       }
     }
   ];
