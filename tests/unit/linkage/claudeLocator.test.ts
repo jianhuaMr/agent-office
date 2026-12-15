@@ -1,0 +1,478 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ClaudeLocator,
+  mergePathLists,
+  parseCmdShimTarget,
+  parseShellPath,
+  parseVersion,
+  sdkLaunchOptions,
+  type LocatorFs,
+  type RunCommand,
+  type RunResult,
+  type SpawnFn
+} from '../../../src/main/linkage/claudeLocator';
+
+/** In-memory file system: `files` maps path → head text; `links` maps path → realpath. */
+function fakeFs(files: Record<string, string>, links: Record<string, string> = {}): LocatorFs & { probes: string[] } {
+  const probes: string[] = [];
+  return {
+    probes,
+    async isFile(p) {
+      probes.push(p);
+      const real = links[p] ?? p;
+      return Object.hasOwn(files, real);
+    },
+    async realpath(p) {
+      const real = links[p] ?? p;
+      if (!Object.hasOwn(files, real)) throw new Error(`ENOENT: ${p}`);
+      return real;
+    },
+    async readHead(p, bytes) {
+      return (files[links[p] ?? p] ?? '').slice(0, bytes);
+    }
+  };
+}
+
+interface RunCall {
+  command: string;
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+}
+
+function fakeRun(handler: (command: string, args: string[]) => Partial<RunResult> | undefined): RunCommand & {
+  calls: RunCall[];
+} {
+  const calls: RunCall[] = [];
+  const fn = (async (command: string, args: string[], opts: { timeoutMs: number; env?: NodeJS.ProcessEnv }) => {
+    calls.push({ command, args, ...(opts.env ? { env: opts.env } : {}) });
+    const r = handler(command, args);
+    return { code: 0, stdout: '', stderr: '', ...r };
+  }) as RunCommand & { calls: RunCall[] };
+  fn.calls = calls;
+  return fn;
+}
+
+/** Login shell prints our marker PATH; `claude --version` answers; npm prefix fails. */
+function posixRun(opts: { loginPath?: string; version?: string; npmPrefix?: string } = {}) {
+  return fakeRun((command, args) => {
+    if (args[0] === '-ilc') {
+      return opts.loginPath === undefined
+        ? { code: 1, stdout: '' }
+        : { stdout: `motd noise\n__AO_PATH_START__${opts.loginPath}__AO_PATH_END__` };
+    }
+    if (command === 'npm') return opts.npmPrefix ? { stdout: `${opts.npmPrefix}\n` } : { code: 1 };
+    if (args.includes('--version')) return { stdout: `${opts.version ?? '2.1.0'} (Claude Code)\n` };
+    return { code: 1 };
+  });
+}
+
+const HOME = '/home/u';
+const NATIVE = '\x7fELF\x02\x01\x01';
+
+describe('pure helpers', () => {
+  it('parseVersion picks the first semver token', () => {
+    expect(parseVersion('2.1.347 (Claude Code)')).toBe('2.1.347');
+    expect(parseVersion('claude v1.0.0-beta.2\n')).toBe('1.0.0-beta.2');
+    expect(parseVersion('no version here')).toBeUndefined();
+  });
+
+  it('parseShellPath reads the value between the last markers', () => {
+    expect(parseShellPath('welcome!\n__AO_PATH_START__/a:/b__AO_PATH_END__')).toBe('/a:/b');
+    expect(parseShellPath('__AO_PATH_START__x__AO_PATH_END__ __AO_PATH_START__/y__AO_PATH_END__')).toBe('/y');
+    expect(parseShellPath('__AO_PATH_START____AO_PATH_END__')).toBeUndefined();
+    expect(parseShellPath('__AO_PATH_START__/a')).toBeUndefined();
+    expect(parseShellPath('')).toBeUndefined();
+  });
+
+  it('mergePathLists keeps order, drops duplicates and empty entries', () => {
+    expect(mergePathLists('/login:/usr/bin', '/usr/bin::/own', ':')).toBe('/login:/usr/bin:/own');
+    expect(mergePathLists(undefined, 'C:\\a;C:\\b', ';')).toBe('C:\\a;C:\\b');
+  });
+
+  it('parseCmdShimTarget finds the npm shim target and skips node.exe', () => {
+    const shim = [
+      '@ECHO off',
+      'SETLOCAL',
+      'IF EXIST "%dp0%\\node.exe" (',
+      '  SET "_prog=%dp0%\\node.exe"',
+      ') ELSE (',
+      '  SET "_prog=node"',
+      ')',
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*'
+    ].join('\r\n');
+    expect(parseCmdShimTarget(shim)).toBe('node_modules\\@anthropic-ai\\claude-code\\cli.js');
+    expect(parseCmdShimTarget('@"%~dp0\\bin\\claude.exe" %*')).toBe('bin\\claude.exe');
+    expect(parseCmdShimTarget('@echo hello')).toBeUndefined();
+  });
+});
+
+describe('ClaudeLocator (posix)', () => {
+  it('finds claude on the login-shell PATH and reports a native launch + version', async () => {
+    const run = posixRun({ loginPath: '/opt/tools/bin:/usr/bin', version: '2.1.347' });
+    const fs = fakeFs({ '/opt/tools/bin/claude': NATIVE });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/usr/bin', SHELL: '/bin/zsh' }, homeDir: HOME, fs, run });
+    const info = await loc.locate();
+    expect(info).toEqual({
+      found: true,
+      path: '/opt/tools/bin/claude',
+      source: 'path',
+      version: '2.1.347',
+      launch: { kind: 'native', path: '/opt/tools/bin/claude' }
+    });
+    const shellCall = run.calls.find((c) => c.args[0] === '-ilc');
+    expect(shellCall?.command).toBe('/bin/zsh');
+    expect(shellCall?.env?.TERM).toBe('dumb');
+    // version probe gets the merged PATH (login first)
+    const versionCall = run.calls.find((c) => c.args.includes('--version'));
+    expect(versionCall?.command).toBe('/opt/tools/bin/claude');
+    expect(versionCall?.env?.PATH).toBe('/opt/tools/bin:/usr/bin');
+  });
+
+  it('falls back to the process PATH when the login shell fails', async () => {
+    const run = posixRun();
+    const fs = fakeFs({ '/own/bin/claude': NATIVE });
+    const loc = new ClaudeLocator({ platform: 'darwin', env: { PATH: '/own/bin' }, homeDir: HOME, fs, run });
+    expect((await loc.locate()).path).toBe('/own/bin/claude');
+    expect(run.calls[0]?.command).toBe('/bin/zsh'); // darwin default shell
+    expect(await loc.childEnv({ FOO: '1' })).toEqual({ FOO: '1', PATH: '/own/bin' });
+  });
+
+  it('uses the settings override first, expanding ~', async () => {
+    const fs = fakeFs({ [`${HOME}/bin/my-claude`]: NATIVE, '/usr/bin/claude': NATIVE });
+    const loc = new ClaudeLocator({
+      platform: 'linux',
+      env: { PATH: '/usr/bin' },
+      homeDir: HOME,
+      fs,
+      run: posixRun(),
+      overridePath: () => '  ~/bin/my-claude  '
+    });
+    const info = await loc.locate();
+    expect(info.source).toBe('settings');
+    expect(info.path).toBe(`${HOME}/bin/my-claude`);
+  });
+
+  it('reports an invalid override instead of silently searching elsewhere', async () => {
+    const fs = fakeFs({ '/usr/bin/claude': NATIVE });
+    const loc = new ClaudeLocator({
+      platform: 'linux',
+      env: { PATH: '/usr/bin' },
+      homeDir: HOME,
+      fs,
+      run: posixRun(),
+      overridePath: () => '/nope/claude'
+    });
+    const info = await loc.locate();
+    expect(info.found).toBe(false);
+    expect(info.path).toBe('/nope/claude');
+    expect(info.source).toBe('settings');
+    expect(info.error).toMatch(/does not exist/);
+  });
+
+  it('checks common install locations when PATH has nothing', async () => {
+    const fs = fakeFs({ [`${HOME}/.claude/local/claude`]: NATIVE });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/usr/bin' }, homeDir: HOME, fs, run: posixRun() });
+    const info = await loc.locate();
+    expect(info.source).toBe('common');
+    expect(info.path).toBe(`${HOME}/.claude/local/claude`);
+  });
+
+  it('checks the npm global prefix (env and `npm config get prefix`)', async () => {
+    const fs = fakeFs({ '/srv/npm/bin/claude': NATIVE });
+    const run = posixRun({ npmPrefix: '/srv/npm' });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/usr/bin' }, homeDir: HOME, fs, run });
+    const info = await loc.locate();
+    expect(info.source).toBe('npm-prefix');
+    expect(info.path).toBe('/srv/npm/bin/claude');
+
+    const fs2 = fakeFs({ '/env/prefix/bin/claude': NATIVE });
+    const loc2 = new ClaudeLocator({
+      platform: 'linux',
+      env: { PATH: '/usr/bin', npm_config_prefix: '/env/prefix' },
+      homeDir: HOME,
+      fs: fs2,
+      run: posixRun()
+    });
+    expect((await loc2.locate()).path).toBe('/env/prefix/bin/claude');
+  });
+
+  it('uses the SDK-bundled CLI as a last resort, then reports not found', async () => {
+    const fs = fakeFs({ '/sdk/claude': NATIVE });
+    const loc = new ClaudeLocator({
+      platform: 'linux',
+      env: { PATH: '' },
+      homeDir: HOME,
+      fs,
+      run: posixRun(),
+      sdkBundledCli: () => '/sdk/claude'
+    });
+    expect((await loc.locate()).source).toBe('sdk-bundled');
+
+    const none = new ClaudeLocator({ platform: 'linux', env: { PATH: '' }, homeDir: HOME, fs: fakeFs({}), run: posixRun() });
+    const info = await none.locate();
+    expect(info.found).toBe(false);
+    expect(info.error).toMatch(/not found/);
+  });
+
+  it('runs an npm cli.js symlink through an absolute node binary', async () => {
+    const script = '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js';
+    const fs = fakeFs(
+      { [script]: '#!/usr/bin/env node\nimport x', '/usr/local/bin/node': NATIVE },
+      { '/usr/local/bin/claude': script }
+    );
+    const run = posixRun({ version: '1.0.98' });
+    const loc = new ClaudeLocator({ platform: 'darwin', env: { PATH: '/usr/local/bin' }, homeDir: HOME, fs, run });
+    const info = await loc.locate();
+    expect(info.path).toBe('/usr/local/bin/claude');
+    expect(info.launch).toEqual({ kind: 'node', script, runtime: '/usr/local/bin/node', runtimeIsElectron: false });
+    expect(info.version).toBe('1.0.98');
+    const versionCall = run.calls.find((c) => c.args.includes('--version'));
+    expect(versionCall?.command).toBe('/usr/local/bin/node');
+    expect(versionCall?.args).toEqual([script, '--version']);
+  });
+
+  it('treats an extension-less `#!/usr/bin/env node` script as a node launch', async () => {
+    const fs = fakeFs({ '/x/claude': '#!/usr/bin/env node\n', '/x/node': NATIVE });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/x' }, homeDir: HOME, fs, run: posixRun() });
+    expect(await loc.resolveLaunch('/x/claude')).toEqual({
+      kind: 'node',
+      script: '/x/claude',
+      runtime: '/x/node',
+      runtimeIsElectron: false
+    });
+  });
+
+  it('treats shell-script launchers as native', async () => {
+    const fs = fakeFs({ '/x/claude': '#!/bin/sh\nexec "$HOME/.claude/local/node_modules/.bin/claude" "$@"\n' });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/x' }, homeDir: HOME, fs, run: posixRun() });
+    expect(await loc.resolveLaunch('/x/claude')).toEqual({ kind: 'native', path: '/x/claude' });
+  });
+
+  it('falls back to Electron-as-node when no node binary exists, and fails without it', async () => {
+    const script = '/lib/cli.js';
+    const fs = fakeFs({ [script]: '' });
+    const withElectron = new ClaudeLocator({
+      platform: 'linux',
+      env: { PATH: '/nothing' },
+      homeDir: HOME,
+      fs,
+      run: posixRun(),
+      electronExecPath: '/opt/AgentOffice/agent-office'
+    });
+    expect(await withElectron.resolveLaunch(script)).toEqual({
+      kind: 'node',
+      script,
+      runtime: '/opt/AgentOffice/agent-office',
+      runtimeIsElectron: true
+    });
+    const without = new ClaudeLocator({ platform: 'linux', env: { PATH: '/nothing' }, homeDir: HOME, fs, run: posixRun() });
+    await expect(without.resolveLaunch(script)).rejects.toThrow(/needs Node\.js/);
+  });
+
+  it('passes ELECTRON_RUN_AS_NODE to the version probe when Electron is the runtime', async () => {
+    const script = '/lib/cli.js';
+    const run = posixRun({ version: '3.0.0' });
+    const loc = new ClaudeLocator({
+      platform: 'linux',
+      env: { PATH: '/nothing' },
+      homeDir: HOME,
+      fs: fakeFs({ [script]: '' }),
+      run,
+      overridePath: () => script,
+      electronExecPath: '/e/electron'
+    });
+    const info = await loc.locate();
+    expect(info.version).toBe('3.0.0');
+    const call = run.calls.find((c) => c.args.includes('--version'));
+    expect(call?.command).toBe('/e/electron');
+    expect(call?.env?.ELECTRON_RUN_AS_NODE).toBe('1');
+  });
+
+  it('caches the probe; invalidate/refresh probe again', async () => {
+    const files: Record<string, string> = {};
+    const fs = fakeFs(files);
+    const run = posixRun({ loginPath: '/a' });
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/a' }, homeDir: HOME, fs, run });
+    expect((await loc.locate()).found).toBe(false);
+    files['/a/claude'] = NATIVE;
+    expect((await loc.locate()).found).toBe(false); // cached
+    loc.invalidate();
+    expect((await loc.locate()).found).toBe(true);
+    const shellCalls = run.calls.filter((c) => c.args[0] === '-ilc').length;
+    expect(shellCalls).toBe(1); // login-shell PATH kept by invalidate()
+    await loc.refresh();
+    expect(run.calls.filter((c) => c.args[0] === '-ilc').length).toBe(2);
+  });
+
+  it('never rejects even if the injected runner throws', async () => {
+    const run = (async () => {
+      throw new Error('boom');
+    }) as RunCommand;
+    const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/a' }, homeDir: HOME, fs: fakeFs({ '/a/claude': NATIVE }), run });
+    const info = await loc.locate();
+    expect(info.found).toBe(false);
+    expect(info.error).toBe('boom');
+  });
+});
+
+describe('ClaudeLocator (win32)', () => {
+  const winEnv = (extra: Record<string, string> = {}) => ({
+    Path: 'C:\\Windows\\System32;C:\\Users\\u\\AppData\\Roaming\\npm',
+    PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS',
+    APPDATA: 'C:\\Users\\u\\AppData\\Roaming',
+    USERPROFILE: 'C:\\Users\\u',
+    ...extra
+  });
+  const winRun = () =>
+    fakeRun((command, args) => {
+      if (command === 'cmd.exe') return { code: 1 };
+      if (args.includes('--version')) return { stdout: '2.0.5 (Claude Code)\r\n' };
+      return { code: 1 };
+    });
+
+  it('finds claude.exe on PATH (case-insensitive env, PATHEXT order) without a login shell', async () => {
+    const fs = fakeFs({ 'C:\\Users\\u\\AppData\\Roaming\\npm\\claude.exe': 'MZ' });
+    const run = winRun();
+    const loc = new ClaudeLocator({ platform: 'win32', env: winEnv(), homeDir: 'C:\\Users\\u', fs, run });
+    const info = await loc.locate();
+    expect(info.path).toBe('C:\\Users\\u\\AppData\\Roaming\\npm\\claude.exe');
+    expect(info.launch).toEqual({ kind: 'native', path: 'C:\\Users\\u\\AppData\\Roaming\\npm\\claude.exe' });
+    expect(info.version).toBe('2.0.5');
+    expect(run.calls.some((c) => c.args[0] === '-ilc')).toBe(false);
+    // only executable extensions are probed (.vbs / .js skipped)
+    expect(fs.probes.some((p) => /claude\.(vbs|js)$/i.test(p))).toBe(false);
+    // childEnv leaves PATH alone on Windows
+    expect(await loc.childEnv({ X: '1' })).toEqual({ X: '1' });
+  });
+
+  it('parses the npm claude.cmd shim and runs cli.js with the shim-local node.exe', async () => {
+    const npm = 'C:\\Users\\u\\AppData\\Roaming\\npm';
+    const shim = `@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n`;
+    const cli = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\cli.js`;
+    const fs = fakeFs({ [`${npm}\\claude.cmd`]: shim, [cli]: '', [`${npm}\\node.exe`]: 'MZ' });
+    const loc = new ClaudeLocator({ platform: 'win32', env: winEnv(), homeDir: 'C:\\Users\\u', fs, run: winRun() });
+    const info = await loc.locate();
+    expect(info.path).toBe(`${npm}\\claude.cmd`);
+    expect(info.launch).toEqual({ kind: 'node', script: cli, runtime: `${npm}\\node.exe`, runtimeIsElectron: false });
+  });
+
+  it('uses node.exe from PATH when the shim directory has none; native target for .exe shims', async () => {
+    const npm = 'C:\\Users\\u\\AppData\\Roaming\\npm';
+    const cli = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\cli.js`;
+    const fs = fakeFs({
+      [`${npm}\\claude.cmd`]: `"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*`,
+      [cli]: '',
+      'C:\\Program Files\\nodejs\\node.exe': 'MZ',
+      'C:\\tools\\claude.cmd': '@"%~dp0\\bin\\claude.exe" %*',
+      'C:\\tools\\bin\\claude.exe': 'MZ'
+    });
+    const loc = new ClaudeLocator({
+      platform: 'win32',
+      env: winEnv({ Path: `C:\\Program Files\\nodejs;${npm}` }),
+      homeDir: 'C:\\Users\\u',
+      fs,
+      run: winRun()
+    });
+    expect(await loc.resolveLaunch(`${npm}\\claude.cmd`)).toEqual({
+      kind: 'node',
+      script: cli,
+      runtime: 'C:\\Program Files\\nodejs\\node.exe',
+      runtimeIsElectron: false
+    });
+    expect(await loc.resolveLaunch('C:\\tools\\claude.cmd')).toEqual({ kind: 'native', path: 'C:\\tools\\bin\\claude.exe' });
+  });
+
+  it('rejects shims it cannot follow and unknown file types', async () => {
+    const fs = fakeFs({
+      'C:\\x\\claude.cmd': '@echo off\r\nsomething else',
+      'C:\\x\\broken.cmd': '"%dp0%\\missing\\cli.js" %*',
+      'C:\\x\\claude.ps1': ''
+    });
+    const loc = new ClaudeLocator({ platform: 'win32', env: winEnv(), homeDir: 'C:\\Users\\u', fs, run: winRun() });
+    await expect(loc.resolveLaunch('C:\\x\\claude.cmd')).rejects.toThrow(/could not find its target/);
+    await expect(loc.resolveLaunch('C:\\x\\broken.cmd')).rejects.toThrow(/missing file/);
+    await expect(loc.resolveLaunch('C:\\x\\claude.ps1')).rejects.toThrow(/Unsupported/);
+  });
+
+  it('checks the native installer location and asks npm via cmd.exe', async () => {
+    const fs = fakeFs({ 'C:\\Users\\u\\.local\\bin\\claude.exe': 'MZ' });
+    const loc = new ClaudeLocator({ platform: 'win32', env: winEnv({ Path: 'C:\\Windows' }), homeDir: 'C:\\Users\\u', fs, run: winRun() });
+    const info = await loc.locate();
+    expect(info.source).toBe('common');
+    expect(info.path).toBe('C:\\Users\\u\\.local\\bin\\claude.exe');
+
+    const run = fakeRun((command) => (command === 'cmd.exe' ? { stdout: 'D:\\npm-global\r\n' } : { code: 1 }));
+    const fs2 = fakeFs({ 'D:\\npm-global\\claude.cmd': '"%dp0%\\node_modules\\x\\cli.js" %*', 'D:\\npm-global\\node_modules\\x\\cli.js': '', 'D:\\npm-global\\node.exe': 'MZ' });
+    const loc2 = new ClaudeLocator({ platform: 'win32', env: winEnv({ Path: 'C:\\Windows' }), homeDir: 'C:\\Users\\u', fs: fs2, run });
+    const info2 = await loc2.locate();
+    expect(info2.source).toBe('npm-prefix');
+    expect(run.calls.find((c) => c.command === 'cmd.exe')?.args).toEqual(['/d', '/s', '/c', 'npm config get prefix']);
+  });
+});
+
+class FakeChild extends EventEmitter {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  killed = false;
+  exitCode: number | null = null;
+  kill() {
+    this.killed = true;
+    return true;
+  }
+}
+
+describe('sdkLaunchOptions', () => {
+  it('native: only pathToClaudeCodeExecutable', () => {
+    expect(sdkLaunchOptions({ kind: 'native', path: '/bin/claude' })).toEqual({ pathToClaudeCodeExecutable: '/bin/claude' });
+  });
+
+  it('node: custom spawner runs the script with the absolute runtime and normalises args', () => {
+    const calls: Array<{ cmd: string; args: readonly string[]; opts: Record<string, unknown> }> = [];
+    const child = new FakeChild();
+    const spawn = vi.fn((cmd: string, args: readonly string[], opts: Record<string, unknown>) => {
+      calls.push({ cmd, args, opts });
+      return child;
+    }) as unknown as SpawnFn;
+    const stderr: string[] = [];
+    const launch = { kind: 'node' as const, script: '/lib/cli.js', runtime: '/usr/bin/node', runtimeIsElectron: false };
+    const opts = sdkLaunchOptions(launch, { spawn, onStderr: (c) => stderr.push(c) });
+    expect(opts.pathToClaudeCodeExecutable).toBe('/lib/cli.js');
+    expect(opts.executable).toBe('node');
+    const signal = new AbortController().signal;
+
+    // SDK form for *.js entries: command 'node', args [script, ...]
+    const proc = opts.spawnClaudeCodeProcess!({
+      command: 'node',
+      args: ['/lib/cli.js', '--output-format', 'stream-json'],
+      cwd: '/work',
+      env: { PATH: '/usr/bin' },
+      signal
+    });
+    expect(proc).toBe(child);
+    expect(calls[0]?.cmd).toBe('/usr/bin/node');
+    expect(calls[0]?.args).toEqual(['/lib/cli.js', '--output-format', 'stream-json']);
+    expect(calls[0]?.opts).toMatchObject({ cwd: '/work', env: { PATH: '/usr/bin' }, stdio: ['pipe', 'pipe', 'pipe'], signal, windowsHide: true });
+
+    // SDK form for extension-less scripts: command = script, args = cli args only
+    opts.spawnClaudeCodeProcess!({ command: '/lib/cli.js', args: ['--verbose'], env: {}, signal });
+    expect(calls[1]?.args).toEqual(['/lib/cli.js', '--verbose']);
+    expect(calls[1]?.opts.cwd).toBeUndefined();
+
+    child.stderr.write('warning: something\n');
+    expect(stderr.join('')).toContain('warning: something');
+  });
+
+  it('node via Electron: adds ELECTRON_RUN_AS_NODE to the child env', () => {
+    let env: Record<string, unknown> | undefined;
+    const spawn = ((_: string, __: readonly string[], opts: { env: Record<string, unknown> }) => {
+      env = opts.env;
+      return new FakeChild();
+    }) as unknown as SpawnFn;
+    const opts = sdkLaunchOptions({ kind: 'node', script: '/s.js', runtime: '/app/electron', runtimeIsElectron: true }, { spawn });
+    opts.spawnClaudeCodeProcess!({ command: 'node', args: ['/s.js'], env: { A: '1' }, signal: new AbortController().signal });
+    expect(env).toEqual({ A: '1', ELECTRON_RUN_AS_NODE: '1' });
+  });
+});

@@ -137,9 +137,9 @@ export const defaultRun: RunCommand = (command, args, opts) =>
     }
   });
 
-/** First semver-looking token of `claude --version` output ("2.1.347 (Claude Code)"). */
+/** First semver-looking token of `claude --version` output ("2.1.347 (Claude Code)", "v1.2.3"). */
 export function parseVersion(output: string): string | undefined {
-  return /\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/.exec(output)?.[1];
+  return /(?:^|[^\d.])(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]*[0-9A-Za-z])?)/.exec(output)?.[1];
 }
 
 /** Extracts the PATH printed between our markers by `$SHELL -ilc`. */
