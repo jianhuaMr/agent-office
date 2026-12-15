@@ -1,62 +1,633 @@
 /**
- * Engine playground (WP0 placeholder — WP2 replaces it). Works in a plain browser: no
- * `window.office` needed. Renders one sample agent per status + their avatars.
- *
- * Exposes `window.__engine` for poking from devtools and sets `window.__playgroundReady`
- * once the first frame is drawn (used by scripts/shot-playground.mjs --wait-for).
+ * WP2 engine playground — full-window canvas + floating control panel. Works in a plain browser
+ * (no `window.office`). URL params (deterministic screenshots):
+ *   ?scene=office|widget &preset=showcase|crowd|story|empty|avatars|sprites &time=HH:MM &seed=1
+ *   &step=<ms> &scale=<n> &select=<agentIndex> &locale=zh-CN|en &panel=0|1 &reduced=1 &sound=1
+ * Exposes `window.__engine`, `window.__playground`; sets `window.__playgroundReady` after the
+ * first frame. `preset=crowd` logs the average frame time over 5 s (`window.__perf`).
  */
-import { sampleAgents, statsOf } from './mock/fakeAgents';
+import type { AgentActivity, AgentSnapshot, AgentStatus, Locale, OfficeStats, ToolCall } from '@shared/types';
+import { hashSeed, makeFakeAgent } from './mock/fakeAgents';
 import { createOfficeEngine, renderAvatarDataUrl } from './engine';
-import type { OfficeEngine } from './engine/api';
+import type { OfficeEngine, SceneKind } from './engine/api';
+
+interface PerfResult {
+  frames: number;
+  avgMs: number;
+  maxMs: number;
+  fps: number;
+  seconds: number;
+}
+
+interface Playground {
+  engine: OfficeEngine | null;
+  agents: AgentSnapshot[];
+  preset(name: string): void;
+  setScene(scene: SceneKind): void;
+  setTime(hours: number | null): void;
+  push(): void;
+  measurePerf(ms?: number): Promise<PerfResult>;
+}
 
 declare global {
   interface Window {
     __engine?: OfficeEngine;
+    __playground?: Playground;
     __playgroundReady?: boolean;
+    __perf?: PerfResult;
   }
 }
 
+const params = new URLSearchParams(location.search);
+const num = (k: string): number | null => {
+  const v = params.get(k);
+  if (v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+let scene: SceneKind = params.get('scene') === 'widget' ? 'widget' : 'office';
+const presetParam = params.get('preset') ?? 'showcase';
+let locale: Locale = params.get('locale') === 'en' ? 'en' : 'zh-CN';
+const seed = num('seed') ?? 1;
+const showPanel = params.get('panel') !== '0';
+let reduced = params.get('reduced') === '1';
+let sound = params.get('sound') === '1';
+const scaleParam = num('scale');
+
+// ------------------------------------------------------------------ clock (time=HH:MM)
+
+const t0 = performance.now();
+let fixedHours: number | null = null;
+{
+  const m = /^(\d{1,2}):(\d{2})$/.exec(params.get('time') ?? '');
+  if (m) fixedHours = Number(m[1]) + Number(m[2]) / 60;
+}
+function baseEpoch(hours: number): number {
+  const d = new Date();
+  d.setHours(Math.floor(hours), Math.round((hours % 1) * 60), 0, 0);
+  return d.getTime();
+}
+let clockBase = fixedHours !== null ? baseEpoch(fixedHours) : Date.now();
+const clock = (): number => clockBase + (performance.now() - t0);
+
+// ------------------------------------------------------------------ fake agents
+
+const PROJECTS = [
+  { cwd: '/home/dev/agent-office', name: 'agent-office' },
+  { cwd: '/home/dev/pixel-art', name: 'pixel-art' },
+  { cwd: '/home/dev/数据看板', name: '数据看板' },
+  { cwd: '/home/dev/api-gateway', name: 'api-gateway' },
+  { cwd: '/home/dev/blog', name: 'blog' }
+] as const;
+
+const NAMES = ['小橙', '阿蓝', 'Mochi', '豆豆', 'Pixel', '小米', 'Nova', '阿杰', 'Kiki', '糖糖', 'Leo', '小白', 'Ruby', '大熊', 'Iris', '七七', 'Toby', '南瓜', 'Zed', '花卷', 'Juno', '阿福', 'Momo', '可乐'];
+
+const TOOLS: Record<AgentActivity, Omit<ToolCall, 'id' | 'startedAt' | 'activity'> | null> = {
+  thinking: null,
+  writing: { name: 'Edit', summary: 'src/engine/render/scene.ts' },
+  reading: { name: 'Read', summary: 'docs/DESIGN.md' },
+  searching: { name: 'Grep', summary: 'activityLabel' },
+  running: { name: 'Bash', summary: 'npm test' },
+  browsing: { name: 'WebFetch', summary: 'developer.mozilla.org' },
+  delegating: { name: 'Agent', summary: '调研现有代码结构' },
+  planning: { name: 'TodoWrite', summary: '4 todos' },
+  asking: { name: 'AskUserQuestion', summary: 'Which layout do you prefer?' },
+  tooling: { name: 'mcp__github__create_issue', summary: 'github: create issue' },
+  none: null
+};
+
+const WORKING: AgentActivity[] = ['thinking', 'writing', 'reading', 'searching', 'running', 'browsing', 'delegating', 'planning', 'asking', 'tooling'];
+const STATUSES: AgentStatus[] = ['working', 'waiting', 'done', 'idle', 'resting', 'error'];
+
+let serial = 0;
+
+interface MkOpts {
+  id?: string;
+  name?: string;
+  project?: number;
+  status: AgentStatus;
+  activity?: AgentActivity;
+  /** seconds since the status started */
+  age?: number;
+  extra?: Partial<AgentSnapshot>;
+}
+
+function mk(o: MkOpts): AgentSnapshot {
+  const id = o.id ?? `pg-${++serial}`;
+  const p = PROJECTS[(o.project ?? 0) % PROJECTS.length]!;
+  const now = clock();
+  const activity: AgentActivity = o.status === 'working' ? o.activity ?? 'thinking' : 'none';
+  const tool = o.status === 'working' ? TOOLS[activity] : null;
+  return makeFakeAgent(
+    {
+      id,
+      displayName: o.name ?? NAMES[hashSeed(id) % NAMES.length]!,
+      project: { key: p.cwd, cwd: p.cwd, name: p.name },
+      status: o.status,
+      activity,
+      statusSince: now - (o.age ?? 60) * 1000,
+      lastActivityAt: now - 5000,
+      currentTool: tool ? { id: `${id}-t`, activity, startedAt: now - 2000, ...tool } : undefined,
+      ...o.extra
+    },
+    now
+  );
+}
+
+function stamp(a: AgentSnapshot, patch: Partial<AgentSnapshot>): AgentSnapshot {
+  const now = clock();
+  const next: AgentSnapshot = { ...a, ...patch, lastActivityAt: now };
+  if (patch.status && patch.status !== a.status && patch.statusSince === undefined) next.statusSince = now;
+  if (next.status !== 'working') {
+    next.activity = 'none';
+    next.currentTool = undefined;
+  } else if (patch.activity && patch.currentTool === undefined) {
+    const tool = TOOLS[patch.activity];
+    next.currentTool = tool ? { id: `${a.id}-t${++serial}`, activity: patch.activity, startedAt: now, ...tool } : undefined;
+  }
+  return next;
+}
+
+function showcase(): AgentSnapshot[] {
+  const list: AgentSnapshot[] = [];
+  let n = 0;
+  const name = (): string => NAMES[n++ % NAMES.length]!;
+  // every working activity, spread over the pods
+  WORKING.forEach((activity, i) => {
+    list.push(mk({ id: `sc-${activity}`, name: name(), project: i % 4, status: 'working', activity, age: 40 }));
+  });
+  const planner = list.find((a) => a.activity === 'planning')!;
+  planner.todos = [
+    { content: '设计像素办公室地图', status: 'completed' },
+    { content: 'Director: status → behaviour', status: 'completed' },
+    { content: '夜间灯光与显示器辉光', status: 'in_progress', activeForm: '调灯光' },
+    { content: 'Widget island + chip', status: 'pending' }
+  ];
+  list.push(mk({ id: 'sc-waiting', name: name(), project: 0, status: 'waiting', age: 20, extra: { waiting: { reason: 'permission', certain: true, message: 'Bash: rm -rf dist' } } }));
+  list.push(mk({ id: 'sc-unsure', name: name(), project: 1, status: 'waiting', age: 25, extra: { waiting: { reason: 'unknown', certain: false } } }));
+  list.push(mk({ id: 'sc-done', name: name(), project: 2, status: 'done', age: 3 }));
+  list.push(mk({ id: 'sc-idle', name: name(), project: 3, status: 'idle', age: 12 }));
+  list.push(mk({ id: 'sc-lounge', name: name(), project: 1, status: 'idle', age: 200 }));
+  list.push(mk({ id: 'sc-resting', name: name(), project: 2, status: 'resting', age: 900 }));
+  list.push(mk({ id: 'sc-error', name: name(), project: 3, status: 'error', age: 8 }));
+  // approval-waiting office agent
+  list.push(
+    mk({
+      id: 'sc-approval',
+      name: name(),
+      project: 0,
+      status: 'waiting',
+      age: 15,
+      extra: {
+        origin: 'office',
+        capabilities: { canMessage: true, canInterrupt: true, canApprove: true },
+        waiting: {
+          reason: 'permission',
+          certain: true,
+          message: 'Edit src/main/index.ts',
+          approval: { requestId: 'req-1', toolName: 'Edit', summary: 'src/main/index.ts', input: {}, createdAt: clock() - 15_000 }
+        }
+      }
+    })
+  );
+  // an intern next to the delegating parent
+  const parent = list.find((a) => a.activity === 'delegating')!;
+  list.push(
+    mk({
+      id: 'sc-intern',
+      name: '实习生 · Explore',
+      project: WORKING.indexOf('delegating') % 4,
+      status: 'working',
+      activity: 'reading',
+      age: 30,
+      extra: { kind: 'subagent', parentId: parent.id, sessionId: parent.sessionId, subagentId: 'a1', role: 'Explore' }
+    })
+  );
+  list.forEach((a, i) => {
+    a.lastText = i % 3 === 0 ? '好的，我先看一下现有的代码结构。' : 'Let me check the tests first.';
+  });
+  return list;
+}
+
+function crowd(): AgentSnapshot[] {
+  const list: AgentSnapshot[] = [];
+  let r = (seed * 2654435761) >>> 0;
+  const rnd = (): number => {
+    r = (r + 0x6d2b79f5) >>> 0;
+    let t = r;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < 20; i++) {
+    const roll = rnd();
+    const status: AgentStatus = roll < 0.55 ? 'working' : roll < 0.65 ? 'waiting' : roll < 0.72 ? 'done' : roll < 0.85 ? 'idle' : roll < 0.93 ? 'resting' : 'error';
+    const activity = WORKING[Math.floor(rnd() * WORKING.length)]!;
+    list.push(mk({ id: `cr-${i}`, name: NAMES[i % NAMES.length], project: Math.floor(rnd() * 5), status, activity, age: status === 'idle' ? (rnd() < 0.5 ? 10 : 120) : 30 }));
+  }
+  // two interns
+  list.push(mk({ id: 'cr-i1', name: '实习生', project: list[0]!.project.cwd === PROJECTS[0].cwd ? 0 : 1, status: 'working', activity: 'searching', extra: { kind: 'subagent', parentId: list[0]!.id } }));
+  list[list.length - 1]!.project = list[0]!.project;
+  return list;
+}
+
+function statsFor(list: AgentSnapshot[]): OfficeStats {
+  const c = (p: (a: AgentSnapshot) => boolean): number => list.filter(p).length;
+  return {
+    working: c((a) => a.status === 'working'),
+    waiting: c((a) => a.status === 'waiting'),
+    idle: c((a) => a.status === 'done' || a.status === 'idle' || a.status === 'resting'),
+    offline: c((a) => a.status === 'offline'),
+    total: list.length,
+    today: {
+      usage: { input: 182_000, output: 96_500, cacheRead: 1_040_000, cacheWrite: 54_000 },
+      toolCalls: 342 + list.length * 7,
+      sessions: list.length,
+      edits: 58,
+      commands: 41
+    }
+  };
+}
+
+// ------------------------------------------------------------------ story (scripted 60 s)
+
+interface StoryStep {
+  at: number;
+  run(): void;
+}
+
+let story: { start: number; steps: StoryStep[]; next: number } | null = null;
+
+function storySteps(): StoryStep[] {
+  const H = 'story-hero';
+  const I = 'story-intern';
+  const upd = (id: string, patch: Partial<AgentSnapshot>): void => {
+    agents = agents.map((a) => (a.id === id ? stamp(a, patch) : a));
+    push();
+  };
+  return [
+    { at: 1, run: () => (agents.push(mk({ id: H, name: '小橙', project: 0, status: 'working', activity: 'thinking', age: 0 })), push()) },
+    { at: 6, run: () => upd(H, { activity: 'reading', lastText: '先读一下设计文档。' }) },
+    { at: 11, run: () => upd(H, { activity: 'writing', lastText: 'Editing the scene renderer…' }) },
+    { at: 16, run: () => upd(H, { activity: 'running', lastText: '跑一下测试 npm test' }) },
+    {
+      at: 20,
+      run: () => {
+        upd(H, { activity: 'delegating', lastText: '派个实习生去查资料' });
+        const hero = agents.find((a) => a.id === H)!;
+        agents.push(mk({ id: I, name: '实习生 · Explore', project: 0, status: 'working', activity: 'searching', age: 0, extra: { kind: 'subagent', parentId: H, sessionId: hero.sessionId } }));
+        push();
+      }
+    },
+    { at: 27, run: () => upd(I, { activity: 'reading' }) },
+    { at: 31, run: () => upd(I, { activity: 'writing' }) },
+    { at: 35, run: () => ((agents = agents.filter((a) => a.id !== I)), push()) },
+    { at: 38, run: () => upd(H, { status: 'waiting', waiting: { reason: 'permission', certain: true, message: 'Bash: git push' }, lastText: '需要你批准 git push' }) },
+    { at: 43, run: () => upd(H, { status: 'done', waiting: undefined, lastText: '全部完成！' }) },
+    { at: 46, run: () => upd(H, { status: 'idle', statusSince: clock() - 26_000 }) },
+    { at: 54, run: () => upd(H, { status: 'resting' }) },
+    { at: 59, run: () => upd(H, { status: 'offline' }) },
+    { at: 64, run: () => preset('story') }
+  ];
+}
+
+function tickStory(): void {
+  if (!story) return;
+  const t = (performance.now() - story.start) / 1000;
+  while (story && story.next < story.steps.length && story.steps[story.next]!.at <= t) {
+    const s = story.steps[story.next++]!;
+    s.run();
+  }
+}
+
+// ------------------------------------------------------------------ DOM
+
 const style = document.createElement('style');
 style.textContent = `
-  html, body { margin: 0; height: 100%; background: #1b1820; color: #f2e9dc;
-    font: 13px system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
-  #playground { display: flex; flex-direction: column; height: 100%; }
-  .pg-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #26212d; }
-  .pg-bar img { image-rendering: pixelated; border-radius: 4px; background: #2f2938; }
-  .pg-title { font-weight: 700; margin-right: 8px; }
-  canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1820; color: #f2e9dc;
+    font: 12px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; }
+  body.is-widget { background-color: #d9d4de;
+    background-image: linear-gradient(45deg,#c4bccb 25%,transparent 25%),linear-gradient(-45deg,#c4bccb 25%,transparent 25%),
+      linear-gradient(45deg,transparent 75%,#c4bccb 75%),linear-gradient(-45deg,transparent 75%,#c4bccb 75%);
+    background-size: 16px 16px; background-position: 0 0,0 8px,8px -8px,-8px 0; }
+  #pg-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #pg-panel { position: fixed; top: 10px; right: 10px; width: 250px; max-height: calc(100% - 20px); overflow: auto;
+    background: rgba(38,33,45,.94); border: 2px solid #120d14; border-radius: 6px; padding: 8px 10px; box-shadow: 0 4px 0 rgba(0,0,0,.35); }
+  #pg-panel h3 { margin: 8px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #b9a7c9; }
+  #pg-panel h3:first-child { margin-top: 0; }
+  #pg-panel .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 4px; }
+  #pg-panel button, #pg-panel select { font: inherit; color: #f2e9dc; background: #3b3346; border: 1px solid #120d14;
+    border-radius: 3px; padding: 2px 6px; cursor: pointer; }
+  #pg-panel button:hover { background: #4d4359; }
+  #pg-panel input[type=range] { width: 100%; }
+  #pg-panel .muted { color: #9d93a8; }
+  #pg-avatars { position: fixed; inset: 0; overflow: auto; padding: 24px; display: grid;
+    grid-template-columns: repeat(6, 1fr); gap: 16px; align-content: start; }
+  #pg-avatars figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    background: #26212d; border: 2px solid #120d14; border-radius: 6px; padding: 10px; }
+  #pg-avatars img { image-rendering: pixelated; background: #3a3244; border-radius: 4px; }
+  #pg-avatars figcaption { font-size: 12px; color: #d9cfe3; }
 `;
 document.head.appendChild(style);
 
 const root = document.getElementById('playground') ?? document.body;
-const bar = document.createElement('div');
-bar.className = 'pg-bar';
-const title = document.createElement('span');
-title.className = 'pg-title';
-title.textContent = 'Engine playground (placeholder)';
-bar.appendChild(title);
-
 const canvas = document.createElement('canvas');
-root.append(bar, canvas);
+canvas.id = 'pg-canvas';
 
-const agents = sampleAgents();
-for (const a of agents) {
-  const img = document.createElement('img');
-  img.src = renderAvatarDataUrl(a.avatarSeed, { kind: a.kind, scale: 2 });
-  img.width = img.height = 32;
-  img.alt = img.title = a.displayName;
-  bar.appendChild(img);
+let engine: OfficeEngine | null = null;
+let agents: AgentSnapshot[] = [];
+let currentPreset = presetParam;
+
+function push(): void {
+  if (!engine) return;
+  engine.setAgents(agents.slice());
+  engine.setStats(statsFor(agents));
+  refreshAgentSelect();
 }
 
-const engine = createOfficeEngine({ canvas, scene: 'office', locale: 'zh-CN', seed: 1 });
-engine.setAgents(agents);
-engine.setStats(statsOf(agents));
-engine.select(agents[0]?.id ?? null);
-engine.on('select', (id) => engine.select(id));
-engine.on('activate', (id) => engine.focus(id));
-engine.step(16);
+function createEngine(): void {
+  engine?.destroy();
+  document.body.classList.toggle('is-widget', scene === 'widget');
+  engine = createOfficeEngine({
+    canvas,
+    scene,
+    locale,
+    seed,
+    reducedMotion: reduced,
+    sound,
+    scale: scaleParam ?? (scene === 'widget' ? 2 : 'auto'),
+    now: clock
+  });
+  window.__engine = engine;
+  engine.on('select', (id) => {
+    selectedId = id;
+    if (agentSelect && id) agentSelect.value = id;
+  });
+  engine.on('activate', (id) => engine?.follow(id));
+}
 
-window.__engine = engine;
-requestAnimationFrame(() => {
-  window.__playgroundReady = true;
-});
+let selectedId: string | null = null;
+
+function preset(name: string): void {
+  currentPreset = name;
+  story = null;
+  if (name === 'crowd') agents = crowd();
+  else if (name === 'empty') agents = [];
+  else if (name === 'story') {
+    agents = [mk({ id: 'story-bg1', name: 'Mochi', project: 1, status: 'working', activity: 'writing' }), mk({ id: 'story-bg2', name: '阿蓝', project: 1, status: 'working', activity: 'reading' })];
+    story = { start: performance.now(), steps: storySteps(), next: 0 };
+  } else agents = showcase();
+  createEngine();
+  push();
+}
+
+// ------------------------------------------------------------------ panel
+
+let agentSelect: HTMLSelectElement | null = null;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, children: (Node | string)[] = []): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  for (const c of children) e.append(c);
+  return e;
+}
+
+function button(label: string, fn: () => void): HTMLButtonElement {
+  return el('button', { textContent: label, onclick: fn });
+}
+
+function refreshAgentSelect(): void {
+  if (!agentSelect) return;
+  const keep = agentSelect.value;
+  agentSelect.replaceChildren(...agents.map((a) => el('option', { value: a.id, textContent: `${a.displayName} · ${a.status}${a.status === 'working' ? '/' + a.activity : ''}` })));
+  if (agents.some((a) => a.id === keep)) agentSelect.value = keep;
+}
+
+function target(): AgentSnapshot | undefined {
+  const id = agentSelect?.value ?? selectedId;
+  return agents.find((a) => a.id === id);
+}
+
+function patchTarget(patch: Partial<AgentSnapshot>): void {
+  const t = target();
+  if (!t) return;
+  agents = agents.map((a) => (a.id === t.id ? stamp(a, patch) : a));
+  push();
+}
+
+function buildPanel(): HTMLElement {
+  const statusSel = el('select', {}, STATUSES.map((s) => el('option', { value: s, textContent: s })));
+  const actSel = el('select', {}, WORKING.map((s) => el('option', { value: s, textContent: s })));
+  const projSel = el('select', {}, PROJECTS.map((p, i) => el('option', { value: String(i), textContent: p.name })));
+  agentSelect = el('select');
+  agentSelect.style.maxWidth = '100%';
+  agentSelect.onchange = () => {
+    const id = agentSelect?.value;
+    if (id) {
+      engine?.select(id);
+      engine?.focus(id);
+    }
+  };
+  const timeLabel = el('span', { className: 'muted' });
+  const range = el('input', { type: 'range', min: '0', max: '24', step: '0.25', value: String(fixedHours ?? new Date().getHours()) });
+  const setTimeLabel = (): void => {
+    const h = Number(range.value);
+    timeLabel.textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+  };
+  range.oninput = () => {
+    setTime(Number(range.value));
+    setTimeLabel();
+  };
+  setTimeLabel();
+  const perfOut = el('div', { className: 'muted', textContent: '—' });
+  const panel = el('div', { id: 'pg-panel' }, [
+    el('h3', { textContent: 'Scene / preset' }),
+    el('div', { className: 'row' }, [
+      button('office', () => setScene('office')),
+      button('widget', () => setScene('widget')),
+      button(locale === 'en' ? 'EN' : '中文', function (this: HTMLButtonElement) {
+        locale = locale === 'en' ? 'zh-CN' : 'en';
+        this.textContent = locale === 'en' ? 'EN' : '中文';
+        engine?.setLocale(locale);
+      })
+    ]),
+    el('div', { className: 'row' }, ['showcase', 'crowd', 'story', 'empty'].map((p) => button(p, () => preset(p)))),
+    el('h3', { textContent: 'Add agent' }),
+    el('div', { className: 'row' }, [statusSel, actSel, projSel]),
+    el('div', { className: 'row' }, [
+      button('+ agent', () => {
+        agents.push(mk({ project: Number(projSel.value), status: statusSel.value as AgentStatus, activity: actSel.value as AgentActivity, age: 0 }));
+        push();
+      }),
+      button('+ 20 crowd', () => preset('crowd'))
+    ]),
+    el('h3', { textContent: 'Agent' }),
+    el('div', { className: 'row' }, [agentSelect]),
+    el('div', { className: 'row' }, [
+      button('cycle activity', () => {
+        const t = target();
+        if (!t) return;
+        const i = (WORKING.indexOf(t.activity) + 1) % WORKING.length;
+        patchTarget({ status: 'working', activity: WORKING[i]!, lastText: `Now ${WORKING[i]}…` });
+      }),
+      button('subagent', () => {
+        const t = target();
+        if (!t) return;
+        agents.push(mk({ name: '实习生', status: 'working', activity: 'searching', age: 0, project: PROJECTS.findIndex((p) => p.cwd === t.project.cwd), extra: { kind: 'subagent', parentId: t.id, sessionId: t.sessionId } }));
+        push();
+      })
+    ]),
+    el('div', { className: 'row' }, [
+      button('work', () => patchTarget({ status: 'working', activity: 'thinking' })),
+      button('wait', () => patchTarget({ status: 'waiting', waiting: { reason: 'permission', certain: true, message: 'Bash: npm publish' } })),
+      button('finish', () => patchTarget({ status: 'done' })),
+      button('error', () => patchTarget({ status: 'error' })),
+      button('idle', () => patchTarget({ status: 'idle' })),
+      button('rest', () => patchTarget({ status: 'resting' })),
+      button('leave', () => patchTarget({ status: 'offline' })),
+      button('remove', () => {
+        const t = target();
+        agents = agents.filter((a) => a !== t);
+        push();
+      }),
+      button('say', () => patchTarget({ lastText: ['这个函数可以再简化一下', 'Tests are green ✅', '我需要再确认一下需求', 'Refactoring the director table'][serial++ % 4] }))
+    ]),
+    el('h3', { textContent: 'Time of day' }),
+    range,
+    el('div', { className: 'row' }, [timeLabel, button('live', () => setTime(null))]),
+    el('h3', { textContent: 'View' }),
+    el('div', { className: 'row' }, [
+      button('−', () => engine?.setOptions({ scale: Math.max(1, (engine?.getScale() ?? 2) - 1) })),
+      button('+', () => engine?.setOptions({ scale: (engine?.getScale() ?? 2) + 1 })),
+      button('fit', () => engine?.resetView()),
+      button('follow', () => {
+        const t = target();
+        engine?.follow(t ? t.id : null);
+      }),
+      button(reduced ? 'motion: reduced' : 'motion: full', function (this: HTMLButtonElement) {
+        reduced = !reduced;
+        this.textContent = reduced ? 'motion: reduced' : 'motion: full';
+        engine?.setOptions({ reducedMotion: reduced });
+      }),
+      button(sound ? 'sound: on' : 'sound: off', function (this: HTMLButtonElement) {
+        sound = !sound;
+        this.textContent = sound ? 'sound: on' : 'sound: off';
+        engine?.setOptions({ sound });
+      })
+    ]),
+    el('h3', { textContent: 'Perf' }),
+    el('div', { className: 'row' }, [
+      button('measure 5s', () => {
+        perfOut.textContent = 'measuring…';
+        void measurePerf(5000).then((r) => (perfOut.textContent = `${r.avgMs.toFixed(2)} ms avg · ${r.maxMs.toFixed(1)} max · ${r.fps.toFixed(1)} fps`));
+      })
+    ]),
+    perfOut
+  ]);
+  return panel;
+}
+
+function setScene(s: SceneKind): void {
+  scene = s;
+  preset(currentPreset === 'avatars' ? 'showcase' : currentPreset);
+}
+
+function setTime(hours: number | null): void {
+  fixedHours = hours;
+  const elapsed = performance.now() - t0;
+  clockBase = (hours === null ? Date.now() : baseEpoch(hours)) - elapsed;
+}
+
+function measurePerf(ms = 5000): Promise<PerfResult> {
+  return new Promise((resolve) => {
+    const e = engine as unknown as { perf?: { frames: number; total: number; max: number } } | null;
+    if (!e?.perf) {
+      resolve({ frames: 0, avgMs: 0, maxMs: 0, fps: 0, seconds: 0 });
+      return;
+    }
+    const p = e.perf;
+    p.frames = 0;
+    p.total = 0;
+    p.max = 0;
+    const start = performance.now();
+    setTimeout(() => {
+      const secs = (performance.now() - start) / 1000;
+      const r: PerfResult = { frames: p.frames, avgMs: p.frames ? p.total / p.frames : 0, maxMs: p.max, fps: p.frames / secs, seconds: secs };
+      console.log(`[perf] ${currentPreset}: ${r.frames} frames in ${secs.toFixed(1)}s, avg ${r.avgMs.toFixed(2)} ms/frame, max ${r.maxMs.toFixed(2)} ms, ${r.fps.toFixed(1)} fps`);
+      window.__perf = r;
+      resolve(r);
+    }, ms);
+  });
+}
+
+// ------------------------------------------------------------------ boot
+
+function bootAvatars(): void {
+  const grid = el('div', { id: 'pg-avatars' });
+  for (let i = 0; i < 24; i++) {
+    const kind = i % 6 === 5 ? 'subagent' : 'main';
+    const s = hashSeed(`avatar-${i}`);
+    const img = el('img', { src: renderAvatarDataUrl(s, { kind, scale: 5 }), alt: '' });
+    grid.append(el('figure', {}, [img, el('figcaption', { textContent: `${NAMES[i]}${kind === 'subagent' ? ' · 实习生' : ''}` })]));
+  }
+  root.append(grid);
+  requestAnimationFrame(() => (window.__playgroundReady = true));
+}
+
+function bootSprites(): void {
+  void import('./engine/render/spriteSheet').then(({ renderSpriteSheet }) => {
+    const c = renderSpriteSheet(num('zoom') ?? 3);
+    document.body.style.overflow = 'auto';
+    root.append(c);
+    window.__playgroundReady = true;
+  });
+}
+
+function boot(): void {
+  if (presetParam === 'avatars') return bootAvatars();
+  if (presetParam === 'sprites') return bootSprites();
+  root.append(canvas);
+  if (showPanel) root.append(buildPanel());
+  preset(presetParam);
+  const sel = num('select');
+  const stepMs = num('step');
+  if (sel !== null && engine && agents[sel]) {
+    selectedId = agents[sel]!.id;
+    engine.select(selectedId);
+    engine.focus(selectedId);
+    if (agentSelect) agentSelect.value = selectedId;
+  }
+  if (stepMs !== null && engine) {
+    engine.step(stepMs);
+    if (presetParam === 'showcase') {
+      // a couple of fresh lines so speech bubbles show up in screenshots
+      agents = agents.map((a, i) => (i === 1 || i === 6 ? stamp(a, { lastText: i === 1 ? '好的，这个组件我来改。' : 'Found 3 call sites, updating them.' }) : a));
+      push();
+      engine.step(1200);
+    }
+  }
+  const loop = (): void => {
+    tickStory();
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  requestAnimationFrame(() => requestAnimationFrame(() => (window.__playgroundReady = true)));
+  if (presetParam === 'crowd') setTimeout(() => void measurePerf(5000), 1500);
+}
+
+window.__playground = {
+  get engine() {
+    return engine;
+  },
+  get agents() {
+    return agents;
+  },
+  preset,
+  setScene,
+  setTime,
+  push,
+  measurePerf
+};
+
+boot();

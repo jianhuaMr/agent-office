@@ -1,6 +1,7 @@
 /**
  * The desktop widget "office island": a floating wooden slab with up to 6 mini desks
- * (two rows of three, everyone facing the viewer) and a tiny door on the left.
+ * (two rows of three, everyone facing the viewer) and a tiny door on the right (the UI puts
+ * its status chip in the top-left corner).
  */
 import { TILE, type FurnitureDef, type SpotDef, type WorldDef } from './types';
 
@@ -23,11 +24,11 @@ function buildWidget(): WorldDef {
     }
   }
   furniture.push(
-    { kind: 'miniDoor', tx: 0, ty: 0, w: 1, h: 1, block: false },
-    { kind: 'plantSmall', tx: 11, ty: 0, w: 1, h: 1 },
+    { kind: 'miniDoor', tx: 11, ty: 0, w: 1, h: 1, block: false },
+    { kind: 'plantSmall', tx: 0, ty: 0, w: 1, h: 1 },
     { kind: 'plantBush', tx: 11, ty: 4, w: 1, h: 1 }
   );
-  spots.push({ id: 'door', kind: 'door', tx: 0, ty: 0, x: 8, y: 6, facing: 'down', seat: 'stand' });
+  spots.push({ id: 'door', kind: 'door', tx: 11, ty: 0, x: 11 * TILE + 8, y: 6, facing: 'down', seat: 'stand' });
   return {
     name: 'widget',
     cols: COLS,
@@ -37,7 +38,7 @@ function buildWidget(): WorldDef {
     spots,
     pods: [],
     doorSpot: 'door',
-    doorX: 8,
+    doorX: 11 * TILE + 8,
     doorY: 2
   };
 }

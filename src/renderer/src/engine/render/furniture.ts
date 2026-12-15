@@ -936,9 +936,8 @@ function clockItem(fd: FurnitureDef): WallItem {
   return {
     draw(g, f) {
       g.drawImage(face, x, y);
-      const d = new Date(f.now);
-      const mins = d.getMinutes();
-      const hours = (d.getHours() % 12) + mins / 60;
+      const mins = (f.hour * 60) % 60;
+      const hours = f.hour % 12;
       const p = new Painter(g);
       const cx = x + 7;
       const cy = y + 7;
@@ -1259,31 +1258,32 @@ function miniDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
 
 function miniDoor(fd: FurnitureDef): Drawable {
   const x = fd.tx * TILE;
-  const frame = bake(18, 30, (p) => {
-    p.r(0, 0, 18, 30, O);
-    p.r(1, 1, 16, 29, PAL.plum2);
+  const frame = bake(18, 22, (p) => {
+    p.r(0, 0, 18, 22, O);
+    p.r(1, 1, 16, 21, PAL.plum2);
     p.hl(1, 1, 16, PAL.plum3);
-    p.r(3, 4, 12, 26, O);
+    p.r(3, 4, 12, 18, O);
+    p.px(8, 2, PAL.yellow).px(9, 2, PAL.yellow);
   });
   return {
     y: 0,
     draw(g, f) {
-      const y = -24;
+      const y = -21;
       g.drawImage(frame, x - 1, y);
       g.fillStyle = '#ffe3a3';
-      g.fillRect(x + 3, y + 5, 10, 25);
+      g.fillRect(x + 3, y + 5, 10, 17);
       const w = Math.round(10 * (1 - f.doorOpen));
       if (w > 0) {
         g.fillStyle = PAL.teal2;
-        g.fillRect(x + 3, y + 5, w, 25);
+        g.fillRect(x + 3, y + 5, w, 17);
         g.fillStyle = PAL.teal1;
-        g.fillRect(x + 3 + w - 1, y + 5, 1, 25);
+        g.fillRect(x + 3 + w - 1, y + 5, 1, 17);
         g.fillStyle = PAL.yellow;
-        if (w > 3) g.fillRect(x + 3 + w - 3, y + 17, 1, 2);
+        if (w > 3) g.fillRect(x + 3 + w - 3, y + 13, 1, 2);
       }
     },
     lights(l, f) {
-      if (f.doorOpen > 0.05) l.add(x + 8, 4, 18, LIGHT_COLORS.warm, f.doorOpen);
+      if (f.doorOpen > 0.05) l.add(x + 8, 2, 18, LIGHT_COLORS.warm, f.doorOpen);
     }
   };
 }
