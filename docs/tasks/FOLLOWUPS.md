@@ -19,3 +19,22 @@
 11. 建议契约新增 `AgentSnapshot.lastError?: string`（WP1 在 turn.end{error}/API 错误时填写，下一次活动清空）→ UI 错误卡直接显示。
 12. 删除不再引用的 `src/renderer/src/widget.css`（WP0 遗留）。
 13. 窄屏抽屉打开时遮住 toasts；960×600 下审批按钮需要滚动 → 审批卡置顶/按钮常驻可见。
+
+## 来自架构师对“精确模式”钩子的安全/体验审查（WP5b 处理）
+背景（已核实：Claude Code 公开 CHANGELOG + 2.1.347 SDK 类型 `sdk.d.ts` 的 settings hooks 定义）：
+- HTTP 钩子自 **2.1.63** 起支持；失败（连不上/超时/非 2xx）默认 `onFailure:'continue'`：动作照常执行，但**失败会被报告**——钩子错误会显示在 Claude Code 对话记录里（`PreToolUse:Bash hook error: …`）。即：**办公室没开时，用户每次工具调用都可能看到一行钩子报错**，体验很差。
+- HTTP 钩子是同步的：响应体会被 Claude Code 当作钩子输出解析（可含 `permissionDecision:"allow"`、`additionalContext` 等）。多用户机器上，若办公室未运行，其他本机用户可以抢占该端口并回写决策/注入上下文。
+- command 钩子支持 `async: true`（≥2.1.23；≥2.1.75 起异步完成消息默认不显示）；新版本会报告**失败的**后台钩子，所以命令必须永远以 0 退出。
+
+14. **钩子传输方式 `hooks.transport: 'auto' | 'http' | 'command'`（默认 `auto`）**（契约字段由架构师在 WP5b 开始前加好）：
+    - `auto`：macOS/Linux 且 PATH 中能找到 `curl` → `command`；否则（含 Windows）→ `http`。
+    - `command` 条目（每个事件一个 group，matcher 规则不变）：
+      `{"type":"command","command":"curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:<port>/hooks/<token>' >/dev/null 2>&1 || true","async":true,"timeout":5}`
+      ——异步不阻塞、输出丢弃（无法注入决策/上下文）、永远 exit 0（办公室没开时完全静默）。纯 POSIX sh 语法，不用 bashism。
+    - 构造命令前校验：token 必须匹配 `^[A-Za-z0-9_-]{16,128}$`、port 为 1024–65535 整数，否则拒绝安装（防 shell 注入）。
+    - 识别“我们的条目”：http 条目按 URL 路径 `/hooks/<当前 token>`（任意端口）；command 条目按上面这个确切形状 + 当前 token（任意端口）。切换传输方式 = 先移除我们的旧条目再写新条目（同一次原子写入、同样走预览/确认）。
+    - `HooksStatus` 增加 `transport?: 'http' | 'command'`（已安装条目的实际方式）；设置页显示当前方式并允许切换（切换时若已安装 → 弹预览重新安装）。
+    - 测试：applyInstall/applyUninstall 的 command 形态、幂等、http→command 迁移、不碰用户自己的条目；**POSIX 实测**：用 `/bin/sh -c '<命令>'` 把一段 hook JSON 从 stdin 喂进去 → 测试 HookServer 收到事件；服务器关闭时 → 退出码 0、stdout/stderr 均为空。
+15. **版本门槛**：`cliVersion` 可解析（取第一个 `\d+\.\d+\.\d+`）且 < **2.1.75** → 拒绝安装，错误码 `CLI_TOO_OLD:2.1.75`，界面提示“精确模式需要 Claude Code ≥ 2.1.75，请先运行 `claude update`”；版本未知（没找到 CLI）→ 允许，但预览弹窗里给出警告。
+16. HookServer：**已通过 token 校验**的请求即使超大（>1 MB）也回 `200 {}`（丢弃事件、记一次日志），不要回 413——否则 Claude Code 会在对话里报钩子错误。硬上限照旧：>8 MB 直接断开。
+17. README「精确模式」小节写清楚：两种传输方式的差异；办公室没开时会怎样（command：静默；http：Claude Code 里会出现钩子报错，可在设置里一键卸载）；多用户/共享机器上不建议开启精确模式（端口可被本机其他用户占用）；手动卸载方法（删除 `settings.json` 里含 `/hooks/` 的我们的条目，或用自动备份 `settings.json.agent-office.bak.*` 还原）。
