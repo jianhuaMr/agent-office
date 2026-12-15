@@ -1,0 +1,71 @@
+# electron-builder config — `npm run package:linux|win|mac` (builds with electron-vite first).
+appId: com.agentoffice.app
+productName: Agent Office
+copyright: Copyright © 2026 Agent Office contributors
+directories:
+  output: release
+  buildResources: resources
+# No native modules: never rebuild.
+npmRebuild: false
+asar: true
+files:
+  - out/**/*
+  - package.json
+  # The app talks to the user's installed `claude` CLI (pathToClaudeCodeExecutable):
+  # do NOT ship the SDK's ~300 MB platform-native CLI packages.
+  - '!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**'
+  # Renderer-only deps are bundled by Vite into out/renderer.
+  - '!**/node_modules/{react,react-dom,scheduler,zustand}/**'
+  - '!**/node_modules/**/*.{map,md,ts,mts,cts,tsx}'
+  - '!**/node_modules/**/{test,tests,__tests__,docs,example,examples}/**'
+# resources/** (tray icons, app icon) next to app.asar: process.resourcesPath/resources/...
+# (see src/main/paths.ts resourcesDir()).
+extraResources:
+  - from: resources
+    to: resources
+    filter:
+      - '**/*'
+icon: resources/icon.png
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  artifactName: ${name}-${version}-mac-${arch}.${ext}
+dmg:
+  artifactName: ${name}-${version}-${arch}.${ext}
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${name}-${version}-setup-${arch}.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+portable:
+  artifactName: ${name}-${version}-portable-${arch}.${ext}
+linux:
+  icon: resources/icon.png
+  category: Development
+  executableName: agent-office
+  syncDesktopName: true
+  synopsis: A living pixel-art office for your local Claude Code agents
+  maintainer: Agent Office contributors <agent-office@users.noreply.github.com>
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: ${name}-${version}-${arch}.${ext}
+appImage:
+  artifactName: ${name}-${version}-${arch}.${ext}
+publish: null

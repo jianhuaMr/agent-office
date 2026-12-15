@@ -1,0 +1,28 @@
+html,
+body {
+  background: transparent;
+  margin: 0;
+  overflow: hidden;
+}
+
+.ao-widget {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(38, 33, 45, 0.92);
+  color: #f2e9dc;
+  font: 600 13px system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.ao-widget-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ad6c4;
+}

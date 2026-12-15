@@ -1,0 +1,125 @@
+/**
+ * Main-process entry: pre-ready configuration, single-instance lock, boot in the order
+ * documented in ./contracts.ts and graceful disposal on quit. Keep this file thin — all
+ * behaviour lives in core/, shell/ and linkage/.
+ *
+ * Environment overrides (tests / CI):
+ *   AGENT_OFFICE_USER_DATA=<dir>   use <dir> as userData (settings, caches)
+ *   AGENT_OFFICE_E2E=1             E2E mode: no single-instance lock, no extra windows,
+ *                                  no blocking dialogs, boot diagnostics on stdout, console
+ *                                  mirrored to globalThis.__agentOfficeLogs (see ./e2e.ts)
+ *   ELECTRON_DISABLE_SANDBOX=1     (Electron's own) same as --no-sandbox; needed as root on Linux
+ */
+import { resolve, join } from 'node:path';
+import { app, dialog } from 'electron';
+import type { CoreHandle, LinkageHandle, SettingsStore, ShellHandle } from './contracts';
+import { createSettingsStore } from './core/settingsStore';
+import { startCore } from './core';
+import { startShell } from './shell';
+import { startLinkage } from './linkage';
+import { errorMessage } from './ipc';
+import { probeAgentSdk } from './sdk';
+import { installE2EHooks } from './e2e';
+
+const E2E = process.env.AGENT_OFFICE_E2E === '1';
+const DEV = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
+
+if (E2E) installE2EHooks();
+
+const log = (...args: unknown[]): void => console.log('[agent-office]', ...args);
+
+/* ----------------------------- pre-ready configuration ----------------------------- */
+
+if (process.env.AGENT_OFFICE_USER_DATA) {
+  app.setPath('userData', resolve(process.env.AGENT_OFFICE_USER_DATA));
+}
+
+/*
+ * Chromium sandbox: Electron aborts *before any JS runs* when started as root on Linux
+ * without --no-sandbox (also when the SUID helper is misconfigured), so
+ * `app.commandLine.appendSwitch('no-sandbox')` here would be too late. Containers/CI must
+ * pass `--no-sandbox` on the command line (E2E does; `npm run dev -- --noSandbox`) or set
+ * Electron's own `ELECTRON_DISABLE_SANDBOX=1`. Renderers still run with `sandbox: true`
+ * (sandboxed preload, no Node) either way.
+ */
+
+if (process.platform === 'win32') app.setAppUserModelId('com.agentoffice.app');
+
+/* ------------------------------------- boot ------------------------------------- */
+
+interface Handles {
+  settings?: SettingsStore;
+  core?: CoreHandle;
+  shell?: ShellHandle;
+  linkage?: LinkageHandle;
+}
+const handles: Handles = {};
+
+async function boot(): Promise<void> {
+  handles.settings = await createSettingsStore({
+    filePath: join(app.getPath('userData'), 'settings.json'),
+    systemLocale: () => app.getLocale()
+  });
+  handles.core = await startCore({ settings: handles.settings });
+  handles.shell = await startShell({ settings: handles.settings, core: handles.core });
+  handles.linkage = await startLinkage({ settings: handles.settings, core: handles.core, shell: handles.shell });
+
+  if (DEV || E2E) {
+    log(`booted (version ${app.getVersion()}, electron ${process.versions.electron}, userData ${app.getPath('userData')})`);
+    const sdk = await probeAgentSdk();
+    log(`agent-sdk query: ${sdk.queryType}${sdk.error ? ` (error: ${sdk.error})` : ''}`);
+  }
+}
+
+async function disposeAll(): Promise<void> {
+  // reverse boot order; method calls (not extracted references) so class-based handles keep `this`
+  const steps: [string, () => Promise<void> | undefined][] = [
+    ['linkage', () => handles.linkage?.dispose()],
+    ['shell', () => handles.shell?.dispose()],
+    ['core', () => handles.core?.dispose()],
+    ['settings', () => handles.settings?.flush()]
+  ];
+  for (const [name, fn] of steps) {
+    try {
+      await fn();
+    } catch (err) {
+      console.error(`[agent-office] dispose ${name} failed: ${errorMessage(err)}`);
+    }
+  }
+}
+
+type QuitState = 'running' | 'disposing' | 'done';
+let quitState: QuitState = 'running';
+
+function onBeforeQuit(event: Electron.Event): void {
+  if (quitState === 'done') return;
+  event.preventDefault();
+  if (quitState === 'disposing') return;
+  quitState = 'disposing';
+  const timeout = new Promise<void>((r) => setTimeout(r, 5000).unref());
+  void Promise.race([disposeAll(), timeout]).finally(() => {
+    quitState = 'done';
+    if (DEV || E2E) log('disposed, quitting');
+    app.quit();
+  });
+}
+
+function fatal(err: unknown): void {
+  console.error('[agent-office] fatal boot error:', err);
+  if (!E2E) dialog.showErrorBox('Agent Office', `Failed to start: ${errorMessage(err)}`);
+  void disposeAll().finally(() => app.exit(1));
+}
+
+const gotLock = E2E ? true : app.requestSingleInstanceLock();
+
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => handles.shell?.showMain());
+  app.on('activate', () => handles.shell?.showMain());
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+  app.on('before-quit', onBeforeQuit);
+  app.whenReady().then(boot).catch(fatal);
+}
