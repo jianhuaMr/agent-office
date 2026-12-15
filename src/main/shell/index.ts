@@ -22,6 +22,14 @@ import { WindowManager } from './windows';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
 
+/**
+ * E2E mode never launches external programs (terminal running `claude --resume`, file
+ * manager, browser) and never opens a native folder picker: those calls are validated as
+ * usual, logged, and reported as successful. `AGENT_OFFICE_E2E_REAL_SHELL=1` opts back in.
+ * `AGENT_OFFICE_E2E_PICK_DIR=<dir>` is what pickDirectory returns in E2E mode (else null).
+ */
+const E2E_NO_EXTERNAL = process.env.AGENT_OFFICE_E2E === '1' && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
+
 function isHttpUrl(url: string): boolean {
   try {
     const u = new URL(url);
@@ -215,17 +223,23 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         properties: ['openDirectory', 'createDirectory'],
         ...(start ? { defaultPath: start } : {})
       };
+      if (E2E_NO_EXTERNAL) {
+        log('E2E mode: folder picker skipped');
+        return process.env.AGENT_OFFICE_E2E_PICK_DIR || null;
+      }
       const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
       return res.canceled ? null : (res.filePaths[0] ?? null);
     }),
     handle('shell:openPath', async (_e, path) => {
       const p = requireString(path, 'path', 4096);
       if (!existsSync(p)) throw new Error(`NOT_FOUND: ${p} does not exist`);
+      if (E2E_NO_EXTERNAL) return log(`E2E mode: would open ${p}`);
       const err = await electronShell.openPath(p);
       if (err) throw new Error(err);
     }),
     handle('shell:openExternal', async (_e, url) => {
       if (typeof url !== 'string' || url.length > 4096 || !isHttpUrl(url)) throw new Error('INVALID_ARGS: only http(s) URLs can be opened');
+      if (E2E_NO_EXTERNAL) return log(`E2E mode: would open ${url}`);
       await electronShell.openExternal(url);
     }),
     handle('shell:copyText', (_e, text) => {
@@ -244,6 +258,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       }
       if (agent.origin === 'demo') return { ok: false, command, error: 'DEMO: demo agents have no real session to resume.' };
       if (!cwd || !existsSync(cwd)) return { ok: false, command, error: `CWD_INVALID: the project folder no longer exists: ${cwd}` };
+      if (E2E_NO_EXTERNAL) {
+        log(`E2E mode: would open a terminal running: ${command}`);
+        return { ok: true, command };
+      }
       const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env));
       if (res.ok) log(`resumed ${agent.sessionId} in ${res.launcher}`);
       return res.ok ? { ok: true, command } : { ok: false, command, error: `NO_TERMINAL: ${res.error ?? 'no terminal could be opened'}` };
