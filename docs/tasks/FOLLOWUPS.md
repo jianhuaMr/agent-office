@@ -43,3 +43,7 @@
 18. `shell:openPath`：只直接打开**目录**；若是文件则改用 `shell.showItemInFolder(p)`（避免渲染进程一旦被攻破就能“打开”可执行文件）。补单测。
 19. Windows Terminal 启动参数：`wt.exe` 会把 `;` 当作子命令分隔符 → `-d` 目录和命令参数里的 `;` 需转义为 `\;`。补单测（`terminalLaunchCandidates('win32', 'C:\\a;b', id)`）。
 20. 主进程给默认 session 加 `setPermissionRequestHandler((_wc, _perm, cb) => cb(false))` 与 `setPermissionCheckHandler(() => false)`（渲染进程只加载本地页面，不需要任何权限；Notification 由主进程发）。确认 UI 里的系统通知/剪贴板功能不受影响（剪贴板走 IPC）。
+
+## 来自 WP2 验收（WP5b 处理，低优先级打磨）
+21. 小部件夜景：岛屿地毯上仍能看到菱形/同心色带（多个灯光池叠加的凹陷）→ 小部件夜间改为“整体环境色 + 每张桌子一个很小的暖色台灯光晕”，不要大范围光池；截图复查 `widget-night`。
+22. `OfficeCanvas`：显示器缩放变化（窗口拖到另一块 DPR 不同的屏幕）时也要调用 `engine.resize()`（`matchMedia('(resolution: Xdppx)')` 监听，变化后重新注册），ResizeObserver 不会因此触发。
