@@ -50,11 +50,19 @@ if (process.env.AGENT_OFFICE_USER_DATA) {
  * and its other background services would otherwise contact Google endpoints on their own
  * (blocked by corporate proxies, surprising for a local-only app). The only sockets the app
  * opens are the hook server on 127.0.0.1 and — for dispatch — the user's own `claude` CLI.
- * (Spellcheck dictionaries are disabled in shell/index.ts.)
+ * (Spellcheck dictionary downloads are cancelled below.)
  */
 for (const sw of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) {
   app.commandLine.appendSwitch(sw);
 }
+// Spellcheck makes Chromium download Hunspell dictionaries (redirector.gvt1.com) as soon as a
+// session exists (the dictionary for the UI locale starts loading when the session is created).
+// Dropping the language list here, synchronously, cancels that load before its download starts;
+// disabling the feature alone does not (shell/index.ts also disables it). No-op on macOS.
+app.on('session-created', (ses) => {
+  ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerLanguages([]);
+});
 
 if (process.platform === 'win32') app.setAppUserModelId('com.agentoffice.app');
 
