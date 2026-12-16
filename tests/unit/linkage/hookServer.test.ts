@@ -223,7 +223,7 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
 
   it('SessionStart → session.meta', () => {
     expect(map({ hook_event_name: 'SessionStart', source: 'startup', model: 'claude-opus-5', session_title: 'Fix login' })).toEqual([
-      { ...base, type: 'session.meta', cwd: '/home/me/proj', permissionMode: 'default', model: 'claude-opus-5', title: 'Fix login' }
+      { ...base, type: 'session.meta', sessionStart: true, cwd: '/home/me/proj', permissionMode: 'default', model: 'claude-opus-5', title: 'Fix login' }
     ]);
   });
 

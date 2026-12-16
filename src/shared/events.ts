@@ -53,6 +53,12 @@ export type NormalizedEventBody =
       origin?: AgentOrigin;
       role?: string;
       displayName?: string;
+      /**
+       * (WP9) the session (re)started: the SessionStart hook (startup / resume / clear) or an
+       * office dispatch / resume. With `user.prompt` the only thing that brings back an agent
+       * whose session ended (docs/TRUST.md §2.2).
+       */
+      sessionStart?: boolean;
     }
   | {
       type: 'subagent.meta';

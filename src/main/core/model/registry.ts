@@ -292,6 +292,12 @@ interface AgentState {
   turnOpen: boolean;
   /** event time the last turn was closed (turn.end / session.end / inactivity) */
   turnClosedAt?: number;
+  /**
+   * (WP9) Event time the session ENDED (session.end: office "end", SessionEnd hook, the dispatch
+   * process exiting) — as opposed to going offline for inactivity. While set, only a later
+   * `user.prompt` or a session (re)start brings the agent back (docs/TRUST.md §2.2).
+   */
+  endedAt?: number;
   claudeVersion?: string;
   entrypoint?: string;
   configDir?: string;
@@ -646,13 +652,24 @@ export class AgentRegistry {
     let created = false;
     if (!a) {
       if (!createsAgent(ev.type)) return;
+      // (WP9) a session that ended does not grow new subagents (late lines of a killed CLI)
+      if (ev.ref.subagentId && this.agents.get(ev.ref.sessionId)?.endedAt !== undefined) return;
       a = this.createAgent(ev);
       created = true;
     }
 
+    // (WP9) ended means ended: only a later prompt / session start brings the agent back; any
+    // other late event may record usage and history, never reopen a turn or change the status
+    if (a.endedAt !== undefined && !this.revivesEnded(a, ev)) {
+      this.recordAfterEnd(a, ev, live);
+      if (ev.configDir && !a.configDir) a.configDir = ev.configDir;
+      this.markDirty(a);
+      return;
+    }
+
     switch (ev.type) {
       case 'session.meta':
-        this.onSessionMeta(a, ev);
+        this.onSessionMeta(a, ev, live);
         break;
       case 'subagent.meta':
         this.onSubagentMeta(a, ev);
@@ -762,7 +779,44 @@ export class AgentRegistry {
     if (live && a.status !== 'offline') this.feedArrived(a, e.at, true);
   }
 
-  private onSessionMeta(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.meta' }>): void {
+  /** (WP9) may `e` bring back an agent whose session ended? */
+  private revivesEnded(a: AgentState, e: NormalizedEvent): boolean {
+    if (a.endedAt === undefined || e.at < a.endedAt) return false;
+    if (e.type === 'user.prompt') return a.kind === 'main' && typeof e.text === 'string' && e.text.trim().length > 0;
+    return e.type === 'session.meta' && e.sessionStart === true && a.kind === 'main';
+  }
+
+  /** (WP9) what a late event of an ended session may still do: usage, metadata, history */
+  private recordAfterEnd(a: AgentState, e: NormalizedEvent, live: Live): void {
+    switch (e.type) {
+      case 'usage':
+        this.onUsage(a, e);
+        break;
+      case 'session.meta':
+        this.onSessionMeta(a, e, live);
+        break;
+      case 'subagent.meta':
+        this.onSubagentMeta(a, e);
+        break;
+      case 'todos':
+        this.onTodos(a, e);
+        break;
+      case 'tool.end':
+        // the outcome of a call we know (e.g. approved just before the end): settle it, no status
+        this.onToolEnd(a, e, live);
+        break;
+      case 'assistant.text': {
+        const text = typeof e.text === 'string' ? e.text.trim() : '';
+        if (text) this.addTimeline(a, 'text', clip(text, 300), e.at);
+        break;
+      }
+      default:
+        // thinking, tool.start, waiting, turn.end, heartbeat, …: nothing to show for an ended session
+        break;
+    }
+  }
+
+  private onSessionMeta(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.meta' }>, live: Live = false): void {
     if (str(e.cwd)) {
       const p = projectFromCwd(e.cwd as string, this.platform);
       const branch = a.project.gitBranch;
@@ -782,6 +836,13 @@ export class AgentRegistry {
     if (str(e.displayName)) a.metaName = clip(e.displayName as string, 40);
     const origin = e.origin ?? (e.source === 'sdk' ? 'office' : e.source === 'demo' ? 'demo' : undefined);
     if (origin) this.mergeOrigin(a, origin);
+    // (WP9) the session (re)started (SessionStart hook, office dispatch / resume): it is back
+    if (e.sessionStart === true && a.kind === 'main' && a.status === 'offline' && e.at >= a.statusSince) {
+      a.endedAt = undefined;
+      this.bumpActivity(a, e.at, 'session.meta');
+      this.reviveIfOffline(a, e.at, live);
+      if (live) this.feedArrived(a, e.at, true);
+    }
   }
 
   private mergeOrigin(a: AgentState, origin: AgentOrigin): void {
@@ -1188,9 +1249,21 @@ export class AgentRegistry {
   }
 
   private onSessionEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.end' }>, live: Live): void {
-    if (a.status === 'offline') return;
+    if (a.status === 'offline') {
+      // already gone for inactivity: the session has now ended for good
+      if (a.endedAt === undefined && e.at >= a.statusSince) this.markEnded(a, e.at);
+      return;
+    }
     a.lastSemantic = 'session.end';
     this.goOffline(a, e.at, live);
+    this.markEnded(a, e.at);
+  }
+
+  /** (WP9) the session ended: the agent and its subagents stay gone (see `endedAt`) */
+  private markEnded(a: AgentState, at: number): void {
+    a.endedAt = at;
+    if (a.kind !== 'main') return;
+    for (const c of this.agents.values()) if (c.parentId === a.id) c.endedAt = at;
   }
 
   private onHeartbeat(a: AgentState, e: Extract<NormalizedEvent, { type: 'heartbeat' }>): void {
@@ -1225,6 +1298,7 @@ export class AgentRegistry {
 
   private reviveIfOffline(a: AgentState, at: number, _live: Live): boolean {
     if (a.status !== 'offline') return false;
+    a.endedAt = undefined;
     a.status = 'idle';
     a.statusSince = at;
     a.turnOpen = false;

@@ -284,6 +284,7 @@ export class OfficeAgentRunner {
     await this.startQuery(session, spec.prompt, false, [
       {
         type: 'session.meta',
+        sessionStart: true,
         origin: 'office',
         entrypoint: 'sdk-ts',
         cwd: spec.cwd,
@@ -316,6 +317,7 @@ export class OfficeAgentRunner {
     await this.startQuery(session, text, true, [
       {
         type: 'session.meta',
+        sessionStart: true,
         origin: 'office',
         cwd: session.spec.cwd,
         permissionMode: session.spec.permissionMode,
@@ -338,12 +340,18 @@ export class OfficeAgentRunner {
     }
   }
 
+  /**
+   * End the session (docs/TRUST.md §2.2): kill the CLI first, then settle pending approvals (so
+   * the CLI cannot act on a refusal), close a turn that is still open as interrupted, then end.
+   */
   async stop(agentId: unknown): Promise<void> {
     const session = this.require(agentId);
     if (session.stopped && session.query === null) return;
+    const turnOpen = session.turnActive;
     session.stopped = true;
     session.turnActive = false;
     this.teardown(session);
+    if (turnOpen) this.emit(session, { type: 'turn.end', reason: 'interrupted' });
     this.emit(session, { type: 'session.end', reason: 'stopped' });
     this.log(`stopped ${session.agentId}`);
   }
@@ -598,7 +606,10 @@ export class OfficeAgentRunner {
     if (events.length) this.deps.sink.emitMany(events);
   }
 
-  /** Close input, abort the process, settle approvals. Safe to call repeatedly. */
+  /**
+   * Close input, abort the process, then settle approvals (TRUST.md §1: settling first let the CLI
+   * receive the refusal and start a new turn before it was killed). Safe to call repeatedly.
+   */
   private teardown(session: OfficeSession): void {
     this.clearInitTimer(session);
     session.generation += 1;
@@ -606,10 +617,6 @@ export class OfficeAgentRunner {
     session.queue = null;
     session.query = null;
     session.abort = null;
-    for (const [id, p] of [...session.pending]) {
-      session.pending.delete(id);
-      p.settle(null);
-    }
     queue?.close();
     try {
       abort?.abort();
@@ -620,6 +627,10 @@ export class OfficeAgentRunner {
       query?.close();
     } catch {
       /* ignore */
+    }
+    for (const [id, p] of [...session.pending]) {
+      session.pending.delete(id);
+      p.settle(null);
     }
   }
 
@@ -634,7 +645,7 @@ export class OfficeAgentRunner {
     }
     if (opts.signal.aborted || session.stopped) {
       this.rememberDenied(session, opts.toolUseID);
-      return { behavior: 'deny', message: 'The request was cancelled.', toolUseID: opts.toolUseID };
+      return { behavior: 'deny', message: 'The request was cancelled.', interrupt: true, toolUseID: opts.toolUseID };
     }
 
     const requestId = this.uuid();
@@ -679,7 +690,8 @@ export class OfficeAgentRunner {
 
     if (!decision || decision.behavior === 'deny') this.rememberDenied(session, opts.toolUseID);
     if (!decision) {
-      return { behavior: 'deny', message: 'The request was cancelled.', toolUseID: opts.toolUseID };
+      // cancelled (stop / abort): if the CLI still hears this, it must stop the turn, not go on
+      return { behavior: 'deny', message: 'The request was cancelled.', interrupt: true, toolUseID: opts.toolUseID };
     }
     if (decision.behavior === 'allow') {
       const always = decision.always === true;

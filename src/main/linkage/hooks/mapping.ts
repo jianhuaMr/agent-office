@@ -3,7 +3,7 @@
  * `NormalizedEvent`s with `source: 'hook'`, `ref.sessionId = session_id` and
  * `ref.subagentId = agent_id` when the hook fired inside a subagent.
  *
- *   SessionStart        → session.meta (cwd, permissionMode, model, title)
+ *   SessionStart        → session.meta (sessionStart, cwd, permissionMode, model, title)
  *   UserPromptSubmit    → session.meta (cwd, permissionMode) + user.prompt
  *   PreToolUse          → tool.start (+ todos for TodoWrite)
  *   PostToolUse         → tool.end
@@ -84,6 +84,7 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       const title = str(input.session_title);
       push({
         type: 'session.meta',
+        sessionStart: true,
         ...(cwd ? { cwd } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         ...(model ? { model } : {}),

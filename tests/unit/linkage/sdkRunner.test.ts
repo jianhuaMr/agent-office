@@ -169,6 +169,7 @@ describe('dispatch', () => {
         at: 1000,
         source: 'sdk',
         type: 'session.meta',
+        sessionStart: true,
         origin: 'office',
         entrypoint: 'sdk-ts',
         cwd,
@@ -536,7 +537,7 @@ describe('follow-ups, interrupt, stop, resume', () => {
     expect(last().interrupts).toBe(1);
   });
 
-  it('stop closes the query, aborts, denies pending approvals and emits session.end', async () => {
+  it('stop closes the query, aborts, denies pending approvals, closes the open turn and emits session.end', async () => {
     const runner = makeRunner();
     await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
     const q = last();
@@ -546,15 +547,27 @@ describe('follow-ups, interrupt, stop, resume', () => {
     await runner.stop(AGENT);
     expect(q.closed).toBe(true);
     expect(q.options.abortController?.signal.aborted).toBe(true);
-    await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
-    expect(types()).toEqual(['session.end']);
-    expect(events[0]).toMatchObject({ reason: 'stopped' });
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny', interrupt: true });
+    // (WP9) the turn was still open: it ends as interrupted before the session ends
+    expect(types()).toEqual(['turn.end', 'session.end']);
+    expect(events[0]).toMatchObject({ reason: 'interrupted' });
+    expect(events[1]).toMatchObject({ reason: 'stopped' });
     expect(runner.runningIds()).toEqual([]);
     // late messages from the old query are ignored
     q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'x' });
     await tick();
-    expect(types()).toEqual(['session.end']);
+    expect(types()).toEqual(['turn.end', 'session.end']);
     // stopping twice is a no-op
+    await runner.stop(AGENT);
+    expect(types()).toEqual(['turn.end', 'session.end']);
+  });
+
+  it('stop after a finished turn only ends the session', async () => {
+    const runner = makeRunner();
+    await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
+    last().emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await tick();
+    events.length = 0;
     await runner.stop(AGENT);
     expect(types()).toEqual(['session.end']);
   });
@@ -572,7 +585,7 @@ describe('follow-ups, interrupt, stop, resume', () => {
     expect(o.permissionMode).toBe('acceptEdits');
     expect((o.systemPrompt as { append?: string }).append).toBe(getRole('tester')!.systemPromptAppend);
     expect(types()).toEqual(['session.meta', 'user.prompt']);
-    expect(events[0]).toMatchObject({ origin: 'office', role: 'tester' });
+    expect(events[0]).toMatchObject({ origin: 'office', role: 'tester', sessionStart: true });
     await tick();
     expect(last().inputs).toEqual(['continue please']);
   });
