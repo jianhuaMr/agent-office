@@ -6,7 +6,7 @@
  * (WP10) delivery:open. Other modules inject hook / SDK events through `CoreHandle.sink`.
  */
 import { app, shell } from 'electron';
-import { stat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { NormalizedEvent } from '@shared/events';
@@ -255,11 +255,13 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
           return a ? { items: a.delivery?.items ?? [], demo: a.origin === 'demo' } : undefined;
         },
         staffHistory: (id) => staff.history(id),
-        stat: (p) => stat(p),
+        lstat: (p) => lstat(p),
+        realpath: (p) => realpath(p),
         open: async (p) => {
           if (E2E_NO_EXTERNAL) return console.log(`[core] E2E mode: would open ${p}`);
+          // the file is there (checked just before): a failure is the system's, not "gone"
           const err = await shell.openPath(p);
-          if (err) throw new Error(`delivery:not-found: ${err}`);
+          if (err) throw new Error(err);
         },
         reveal: (p) => {
           if (E2E_NO_EXTERNAL) return console.log(`[core] E2E mode: would reveal ${p}`);

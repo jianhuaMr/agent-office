@@ -68,6 +68,8 @@ export interface DeliveryVerifyRequest {
   candidates: DeliveryCandidate[];
   cwd: string;
   turnStartedAt: number;
+  /** (WP10) files modified after this (+ slack) were written by a later turn */
+  turnEndedAt?: number;
 }
 
 /** Verifies candidates on disk (never rejects; see delivery/verify.ts). */

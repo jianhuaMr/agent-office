@@ -2,11 +2,18 @@
  * (WP10) Candidates verified on disk (docs/OFFICE.md §2.4): exists, regular file, modified during
  * the turn (minus 2 s); priority then recency; <= 20 items; 1 s timeout. Synthetic temp dirs.
  */
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DeliveryCandidate } from '../../../src/main/core/delivery/candidates';
-import { MAX_ITEMS, resolveCandidate, verifyCandidates } from '../../../src/main/core/delivery/verify';
+import {
+  MAX_CONCURRENT_STATS,
+  MAX_ITEMS,
+  isRemotePath,
+  resolveCandidate,
+  statQueueSize,
+  verifyCandidates
+} from '../../../src/main/core/delivery/verify';
 import { tempDir } from './helpers';
 
 const dirs: string[] = [];
@@ -30,6 +37,11 @@ function file(dir: string, rel: string, mtimeMs?: number): string {
 
 const c = (path: string, source: 1 | 2 | 3 = 1, at = 0): DeliveryCandidate => ({ path, source, at });
 
+/** wait for stats of earlier tests (late answers after a timeout) to leave the process-wide limiter */
+async function idleLimiter(): Promise<void> {
+  for (let i = 0; i < 100 && statQueueSize().inFlight > 0; i++) await new Promise((r) => setTimeout(r, 10));
+}
+
 describe('resolveCandidate', () => {
   it('relative to the cwd, ~/ to home, absolute as is; nothing without a usable base', () => {
     expect(resolveCandidate('out/a.xlsx', '/work/demo-finance', '/home/u', 'linux')).toBe('/work/demo-finance/out/a.xlsx');
@@ -39,6 +51,29 @@ describe('resolveCandidate', () => {
     expect(resolveCandidate('rel.md', '', '/home/u', 'linux')).toBeUndefined();
     expect(resolveCandidate('~/x.md', '/work', '', 'linux')).toBeUndefined();
     expect(resolveCandidate('out\\a.xlsx', 'C:\\work\\fin', '', 'win32')).toBe('C:\\work\\fin\\out\\a.xlsx');
+  });
+
+  it('(WP10) network, device and drive-less paths are never resolved (no SMB / autofs lookups)', () => {
+    const remote = [
+      '\\\\files.example.net\\share\\报表.xlsx',
+      '//files.example.net/share/r.docx',
+      '\\\\?\\C:\\x\\r.pdf',
+      '\\\\.\\PhysicalDrive0',
+      '/net/files.example.net/r.pdf',
+      'file://files.example.net/r.pdf'
+    ];
+    for (const p of remote) {
+      expect(isRemotePath(p), p).toBe(true);
+      expect(resolveCandidate(p, 'C:\\work', '', 'win32'), p).toBeUndefined();
+      expect(resolveCandidate(p, '/work', '/home/u', 'linux'), p).toBeUndefined();
+      expect(resolveCandidate(p, '/work', '/home/u', 'darwin'), p).toBeUndefined();
+    }
+    // relative to a session that itself runs on a share
+    expect(resolveCandidate('r.pdf', '\\\\files.example.net\\share', '', 'win32')).toBeUndefined();
+    expect(resolveCandidate('r.pdf', '//files.example.net/share', '', 'linux')).toBeUndefined();
+    // "\\x.pdf" on Windows is relative to the current drive: a guess
+    expect(resolveCandidate('\\x.pdf', 'C:\\work', '', 'win32')).toBeUndefined();
+    expect(resolveCandidate('/network/r.pdf', '/work', '', 'linux')).toBe('/network/r.pdf');
   });
 });
 
@@ -84,7 +119,7 @@ describe('verifyCandidates', () => {
   it('gives up after the timeout with what was verified so far', async () => {
     const stat = (p: string) =>
       p.endsWith('slow.xlsx')
-        ? new Promise<never>(() => {}) // never answers
+        ? new Promise<never>((_, reject) => setTimeout(() => reject(new Error('late')), 300)) // answers too late
         : Promise.resolve({ isFile: () => true, mtimeMs: 2_000 });
     const t0 = Date.now();
     const items = await verifyCandidates(
@@ -93,6 +128,70 @@ describe('verifyCandidates', () => {
     );
     expect(Date.now() - t0).toBeLessThan(1_000);
     expect(items).toEqual([{ path: '/w/fast.md', name: 'fast.md', kind: 'doc' }]);
+  });
+
+  it('(WP10) a file modified after the turn ended (a later turn, a future mtime) is not this turn’s', async () => {
+    const dir = workDir();
+    const start = Date.now() - 3_600_000;
+    const end = start + 60_000;
+    file(dir, 'during.xlsx', start + 30_000);
+    file(dir, 'edge.md', end + 1_500); // within the slack
+    file(dir, 'later.csv', end + 600_000); // rewritten by a later turn
+    file(dir, 'future.pdf', Date.now() + 86_400_000); // unzip / clock skew
+    const items = await verifyCandidates({
+      candidates: [c('during.xlsx'), c('edge.md'), c('later.csv'), c('future.pdf')],
+      cwd: dir,
+      turnStartedAt: start,
+      turnEndedAt: end
+    });
+    expect(items.map((i) => i.name)).toEqual(['during.xlsx', 'edge.md']);
+  });
+
+  it('(WP10) a symbolic link is never a deliverable, whatever it points to', async () => {
+    const dir = workDir();
+    file(dir, 'payload.command');
+    symlinkSync(join(dir, 'payload.command'), join(dir, 'report.pdf'));
+    file(dir, 'real.pdf');
+    const items = await verifyCandidates({ candidates: [c('report.pdf'), c('real.pdf')], cwd: dir, turnStartedAt: Date.now() - 60_000 });
+    expect(items.map((i) => i.name)).toEqual(['real.pdf']);
+  });
+
+  it('(WP10) remote paths are never stat’ed; at most MAX_CONCURRENT_STATS checks run at once', async () => {
+    await idleLimiter();
+    const seen: string[] = [];
+    let running = 0;
+    let peak = 0;
+    const stat = async (p: string) => {
+      seen.push(p);
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 5));
+      running--;
+      return { isFile: () => true, mtimeMs: 2_000 };
+    };
+    const local = Array.from({ length: 12 }, (_, i) => c(`/w/${i}.md`));
+    const items = await verifyCandidates(
+      { candidates: [c('//files.example.net/s/r.docx'), c('/net/h/r.pdf'), ...local], cwd: '/w', turnStartedAt: 1_000 },
+      { stat, platform: 'linux' }
+    );
+    expect(items).toHaveLength(12);
+    expect(seen.some((p) => p.includes('example') || p.startsWith('/net'))).toBe(false);
+    expect(peak).toBeLessThanOrEqual(MAX_CONCURRENT_STATS);
+    expect(statQueueSize()).toEqual({ inFlight: 0, waiting: 0 });
+  });
+
+  it('(WP10) checks still queued when a request times out are never started', async () => {
+    await idleLimiter();
+    const seen: string[] = [];
+    const stat = (p: string) => {
+      seen.push(p);
+      return new Promise<{ isFile(): boolean; mtimeMs: number }>((r) => setTimeout(() => r({ isFile: () => true, mtimeMs: 2_000 }), 100));
+    };
+    const cands = Array.from({ length: 10 }, (_, i) => c(`/w/${i}.md`));
+    await verifyCandidates({ candidates: cands, cwd: '/w', turnStartedAt: 1_000 }, { stat, platform: 'linux', timeoutMs: 20 });
+    await new Promise((r) => setTimeout(r, 250));
+    expect(seen.length).toBe(MAX_CONCURRENT_STATS);
+    expect(statQueueSize()).toEqual({ inFlight: 0, waiting: 0 });
   });
 
   it('never rejects: stat errors mean no item', async () => {

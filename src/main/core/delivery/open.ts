@@ -5,7 +5,11 @@
  *
  * - `open` (default application) only for document / sheet / slides / image types
  *   (`canOpenWithDefaultApp`); everything else can only be revealed in its folder.
- * - The file is stat'ed again right before: gone → `delivery:not-found` ("no longer there").
+ * - The file is checked again right before (`lstat`, never following a link): gone →
+ *   `delivery:not-found` ("no longer there"); replaced by a symbolic link → `delivery:not-allowed`.
+ *   The type rule is applied again to the real path (`realpath`), which is what gets opened.
+ * - The system could not open an existing file (no application for it…) → `delivery:open-failed`.
+ * - Network / device paths are never touched (`isRemotePath`) → `delivery:not-allowed`.
  * - Demo data (`demo://` paths, demo agents, demo staff) → `delivery:demo`.
  *
  * Errors are `Error`s whose message starts with a `DeliveryOpenError` code (Electron only keeps
@@ -13,6 +17,7 @@
  */
 import { canOpenWithDefaultApp, type DeliveryItem } from '@shared/delivery';
 import type { DeliveryOpenError, DeliveryRef } from '@shared/ipc';
+import { isRemotePath } from './verify';
 
 const MAX_ID = 512;
 const MAX_PATH = 4096;
@@ -28,7 +33,10 @@ export interface DeliveryOpenDeps {
   agentDelivery(agentId: string): DeliverySource | undefined;
   /** the person's recent deliveries, all items (undefined: unknown staff id) */
   staffHistory(staffId: string): DeliverySource | undefined;
-  stat(path: string): Promise<{ isFile(): boolean }>;
+  /** must not follow a final symbolic link (fs.promises.lstat) */
+  lstat(path: string): Promise<{ isFile(): boolean; isSymbolicLink(): boolean }>;
+  realpath(path: string): Promise<string>;
+  /** rejects when the system could not open the file */
   open(path: string): Promise<void>;
   reveal(path: string): void;
   /** case-insensitive path comparison (win32 / darwin) */
@@ -84,22 +92,49 @@ export function checkDeliveryOpen(
     if (item) break;
   }
   if (!item) throw new DeliveryOpenFailure('delivery:not-allowed', 'not a verified file of this delivery');
+  if (isRemotePath(item.path)) throw new DeliveryOpenFailure('delivery:not-allowed', 'not a local file');
   if (action === 'open' && !canOpenWithDefaultApp(item.path)) {
     throw new DeliveryOpenFailure('delivery:not-allowed', 'this file type can only be shown in its folder');
   }
   return { item, action };
 }
 
-/** Check, stat again, then open / reveal (the verified path, never the renderer's string). */
+/** Check, look at the file again, then open / reveal (the verified path, never the renderer's string). */
 export async function openDelivery(ref: unknown, path: unknown, action: unknown, deps: DeliveryOpenDeps): Promise<void> {
   const { item, action: act } = checkDeliveryOpen(ref, path, action, deps);
-  let isFile = false;
+  let st: { isFile(): boolean; isSymbolicLink(): boolean } | undefined;
   try {
-    isFile = (await deps.stat(item.path)).isFile();
+    st = await deps.lstat(item.path);
   } catch {
-    isFile = false;
+    st = undefined;
   }
-  if (!isFile) throw new DeliveryOpenFailure('delivery:not-found', 'the file is no longer there');
-  if (act === 'reveal') deps.reveal(item.path);
-  else await deps.open(item.path);
+  if (st?.isSymbolicLink()) throw new DeliveryOpenFailure('delivery:not-allowed', 'the file was replaced by a link');
+  if (!st?.isFile()) throw new DeliveryOpenFailure('delivery:not-found', 'the file is no longer there');
+  if (act === 'reveal') {
+    deps.reveal(item.path);
+    return;
+  }
+  // a parent folder may be a link: open what the path really is, after the type rule again
+  let real: string;
+  try {
+    real = await deps.realpath(item.path);
+  } catch {
+    throw new DeliveryOpenFailure('delivery:not-found', 'the file is no longer there');
+  }
+  if (isRemotePath(real) || !canOpenWithDefaultApp(real)) {
+    throw new DeliveryOpenFailure('delivery:not-allowed', 'this file type can only be shown in its folder');
+  }
+  let realSt: { isFile(): boolean; isSymbolicLink(): boolean } | undefined;
+  try {
+    realSt = await deps.lstat(real);
+  } catch {
+    realSt = undefined;
+  }
+  if (!realSt?.isFile() || realSt.isSymbolicLink()) throw new DeliveryOpenFailure('delivery:not-found', 'the file is no longer there');
+  try {
+    await deps.open(real);
+  } catch (err) {
+    if (err instanceof DeliveryOpenFailure) throw err;
+    throw new DeliveryOpenFailure('delivery:open-failed', err instanceof Error ? err.message : String(err));
+  }
 }
