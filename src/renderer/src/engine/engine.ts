@@ -113,7 +113,11 @@ export function fillNameTag(tag: TagText, s: AgentSnapshot, locale: Locale): Tag
     tag.dot = LEGEND_COLOR.maybeWaiting;
   } else {
     tag.detail = tool ? `${what} · ${tool}` : what;
-    if (level === 'delivered') tag.dot = LEGEND_COLOR.delivered;
+    if (level === 'delivered') {
+      // the same word as the list, the detail and the widget (TRUST.md §2.6), not "空闲"
+      tag.detail = S.toReview;
+      tag.dot = LEGEND_COLOR.delivered;
+    }
   }
   return tag;
 }

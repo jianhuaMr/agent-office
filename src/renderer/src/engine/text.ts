@@ -29,6 +29,8 @@ interface Strings {
   processRunning: string;
   error: string;
   delivered: string;
+  /** (v0.2.0) name tag word for an unseen delivery: the legend's word (wdg.level.delivered) */
+  toReview: string;
   calm: string;
   empty: string;
   /** "+N" chip suffix when folded agents need the user */
@@ -78,6 +80,7 @@ const STRINGS: Record<Locale, Strings> = {
     processRunning: '进程仍在运行',
     error: '出错了',
     delivered: '交付了',
+    toReview: '交付待看',
     calm: '大家都在休息',
     empty: '办公室空着，等你派活',
     foldedNeed: (n) => `${n} 人等你`,
@@ -123,6 +126,7 @@ const STRINGS: Record<Locale, Strings> = {
     processRunning: 'process still running',
     error: 'hit an error',
     delivered: 'delivered',
+    toReview: 'To review',
     calm: 'Everyone is taking a break',
     empty: 'The office is empty',
     foldedNeed: (n) => `${n} need you`,
