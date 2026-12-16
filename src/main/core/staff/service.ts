@@ -630,6 +630,11 @@ export class StaffService implements StaffHooks {
       recent: []
     };
     scratch.staff.push(stored);
+    // everyone else in the demo directory, by the name shown: a rename is checked against them
+    for (const o of dir.staff) {
+      if (o.id === id) continue;
+      scratch.staff.push({ ...stored, id: o.id, departmentId: o.departmentId, kind: o.kind, slot: o.slot, names: { 'zh-CN': o.name, en: o.name }, seed: o.seed });
+    }
     editStaff(scratch, id, patch);
     const p = patch as { name?: unknown; title?: unknown; appearance?: unknown };
     const e = { ...(this.demoStaffEdits.get(id) ?? {}) };

@@ -348,6 +348,27 @@ describe('StaffService with the registry', () => {
     expect(saved?.staff ?? []).toEqual([]); // nothing of the demo is persisted
   });
 
+  it('(WP12) renaming a demo person to another demo person\'s name is refused', async () => {
+    const b = await boot(userData(), T0);
+    for (const sid of ['demo-1', 'demo-2']) {
+      b.send({ type: 'session.meta', cwd: '/work/finance-reports' }, { session: sid, source: 'demo' });
+      b.send({ type: 'user.prompt', text: 'demo work' }, { session: sid, source: 'demo' });
+    }
+    b.staff.reconcile();
+    const [p1, p2] = ['demo-1', 'demo-2'].map((sid) => b.reg.get(sid)!.staffId!);
+    const nameOf = (id: string) => b.staff.directory().staff.find((s) => s.id === id)!.name;
+    const other = nameOf(p2!);
+    const own = nameOf(p1!);
+    expect(other).not.toBe(own);
+    expect(() => b.staff.edit(p1!, { name: other })).toThrow('staff:name-taken');
+    expect(nameOf(p1!)).toBe(own);
+    b.staff.edit(p2!, { name: '演示名' });
+    expect(() => b.staff.edit(p1!, { name: '演示名' })).toThrow('staff:name-taken');
+    // the person's own name, and a free one, are fine
+    expect(b.staff.edit(p1!, { name: own })).toMatchObject({ name: own });
+    expect(b.staff.edit(p1!, { name: other })).toMatchObject({ name: other }); // p2 no longer uses it
+  });
+
   it('(WP12) the demo directory follows the locale, and resetting a renamed demo person reverts it', async () => {
     const b = await boot(userData(), T0);
     const o = { session: 'demo-x', source: 'demo' as const };
