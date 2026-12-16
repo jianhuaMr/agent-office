@@ -56,6 +56,17 @@ describe('themes and titles', () => {
     expect(autoTheme('misc', { sheet: 3, doc: 1 })).toBe('finance');
     expect(autoTheme('misc', {})).toBe('general');
   });
+
+  it('autoTheme: short English keywords only match whole words', () => {
+    for (const name of ['quickstart', 'smart-home', 'shopping-cart', 'party-planner', 'gui-tools', 'heredoc-lint', 'combine'])
+      expect(autoTheme(name, {}), name).toBe('general');
+    expect(autoTheme('quickstart', { code: 3 })).toBe('engineering');
+    expect(autoTheme('pixel_art', {})).toBe('design');
+    expect(autoTheme('ui-kit', {})).toBe('design');
+    expect(autoTheme('Brand UX', {})).toBe('design');
+    expect(autoTheme('team-docs', {})).toBe('docs');
+    expect(autoTheme('bi-weekly', {})).toBe('data');
+  });
   it('titles follow the theme; interns show their type', () => {
     expect(autoTitle('docs', 'staff', undefined, 'zh-CN')).toBe('文档助理');
     expect(autoTitle('docs', 'intern', 'Explore', 'zh-CN')).toBe('实习生（Explore）');
