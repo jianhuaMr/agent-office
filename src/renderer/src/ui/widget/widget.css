@@ -1,4 +1,6 @@
-/* Desktop widget: transparent window, the engine draws the floating island. */
+/* Desktop widget: transparent window; three forms (office / roster / pill) + overlay cards.
+ * Colour = attention level (docs/WIDGET.md §1): amber waits for me, red failed, pale amber may
+ * wait, teal delivered, neutral works, dim rests. No blinking: only "needs me" breathes softly. */
 html,
 body,
 #root {
@@ -17,11 +19,56 @@ body {
 }
 
 .ao-widget-root {
+  --amber: #ffc531;
+  --amber-ink: #2b1d00;
+  --amber-pale: #f4e2a8;
+  --red: #e5484d;
+  --teal: #3fd0bd;
+  --panel: rgba(29, 24, 35, 0.95);
+  --panel-edge: #463c54;
+  --muted: #b3a8bf;
+  --notch: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
   position: relative;
   width: 100%;
   height: 100%;
 }
 
+/* ------------------------------------------------------------------ frame (anchored corner) */
+.ao-wframe {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+}
+.ao-wframe.is-bottom {
+  bottom: 0;
+  flex-direction: column-reverse;
+}
+.ao-wframe.is-top {
+  top: 0;
+  flex-direction: column;
+}
+.ao-wframe.is-right {
+  right: 0;
+  align-items: flex-end;
+}
+.ao-wframe.is-left {
+  left: 0;
+  align-items: flex-start;
+}
+.ao-wbody {
+  flex: none;
+}
+.ao-woverlay-slot {
+  flex: none;
+}
+.is-dragging {
+  cursor: grabbing;
+}
+
+/* ------------------------------------------------------------------ office form */
+.ao-woffice {
+  position: relative;
+}
 .ao-widget-canvas {
   position: absolute;
   inset: 0;
@@ -30,84 +77,571 @@ body {
   display: block;
   touch-action: none;
 }
-.ao-widget-canvas.is-dragging {
-  cursor: grabbing;
-}
 
-.ao-widget-chip {
-  position: absolute;
-  top: 6px;
-  left: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 22px;
-  padding: 0 3px;
-  background: rgba(30, 25, 36, 0.92);
-  box-shadow: inset 0 0 0 2px #3d3449;
-  clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
+/* ------------------------------------------------------------------ roster form */
+.ao-wroster {
+  display: flex;
+  align-items: stretch;
+  padding: 4px;
+  background: rgba(18, 14, 23, 0.82);
+  clip-path: var(--notch);
+  touch-action: none;
 }
-.ao-wchip {
-  --c: #4ad6c4;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 16px;
-  padding: 0 6px;
-  font-variant-numeric: tabular-nums;
-}
-.ao-wchip i {
-  width: 6px;
-  height: 6px;
-  background: var(--c);
-}
-.ao-wchip.st-waiting {
-  --c: #ffd23f;
-}
-.ao-wchip.is-hot {
-  color: #241b06;
-  background: #ffd23f;
-}
-.ao-wchip.is-hot i {
-  background: #241b06;
-  animation: ao-w-blink 1s steps(2) infinite;
-}
-@keyframes ao-w-blink {
-  50% {
-    opacity: 0.2;
-  }
-}
-.ao-widget-empty {
-  padding: 0 6px;
-  color: #a99fb3;
+.ao-wroster.is-empty {
+  padding: 8px 14px;
+  font-size: 12px;
   font-weight: 600;
+  color: var(--muted);
 }
 
-.ao-widget-tip {
-  position: absolute;
-  transform: translate(-50%, calc(-100% - 6px));
+.ao-wrc {
+  --bg: #2b2535;
+  --edge: var(--panel-edge);
+  --ink: #f2e9dc;
+  --sub: #c9bfd3;
+  position: relative;
+  box-sizing: border-box;
+  width: 72px;
+  min-height: 88px;
+  padding: 3px 4px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 220px;
-  padding: 4px 8px;
-  background: rgba(30, 25, 36, 0.95);
-  box-shadow: inset 0 0 0 2px #3d3449;
-  font-size: 11px;
-  line-height: 1.35;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 2px var(--edge);
+  clip-path: var(--notch);
+  color: var(--ink);
+  cursor: default;
+}
+.ao-wrc-fig {
+  position: relative;
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: none;
+}
+.ao-wrc-kids {
+  position: absolute;
+  right: 0;
+  top: 3px;
+  padding: 0 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--ink);
+}
+.ao-wrc-name {
+  max-width: 100%;
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 14px;
+  font-weight: 700;
   white-space: nowrap;
-  pointer-events: none;
-  z-index: 2;
-}
-.ao-widget-tip b {
-  font-size: 12px;
-}
-.ao-widget-tip span {
-  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #cfc3d6;
+}
+.ao-wrc-line {
+  align-self: stretch;
+  font-size: 10px;
+  line-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--sub);
+  text-align: center;
+  -webkit-mask-image: linear-gradient(90deg, #000 78%, transparent);
+  mask-image: linear-gradient(90deg, #000 78%, transparent);
+}
+.ao-wrc-time {
+  font-size: 9.5px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+/* level colours (shared by cards, chips, rows) */
+.lv-waiting {
+  --bg: var(--amber);
+  --edge: #fff0b8;
+  --ink: var(--amber-ink);
+  --sub: #4a3606;
+}
+.lv-maybeWaiting {
+  --bg: var(--amber-pale);
+  --edge: #c9a640;
+  --ink: #3d2f08;
+  --sub: #5c4a1c;
+}
+.lv-error {
+  --bg: var(--red);
+  --edge: #ff9a9d;
+  --ink: #fff;
+  --sub: #ffe1e2;
+}
+.lv-delivered {
+  --bg: #163a38;
+  --edge: var(--teal);
+  --ink: #b5fff3;
+  --sub: #8fd9cd;
+}
+.lv-working {
+  --bg: #2b2535;
+  --edge: var(--panel-edge);
+}
+.lv-calm {
+  --bg: rgba(36, 31, 43, 0.92);
+  --edge: #352e3f;
+  --ink: #b8afc2;
+  --sub: #8c8397;
+}
+.ao-wrc.lv-calm .ao-wrc-fig {
+  opacity: 0.72;
+}
+.ao-wrc.lv-waiting,
+.ao-wrc.lv-error {
+  box-shadow: inset 0 0 0 2px var(--edge), inset 0 -3px 0 2px rgba(0, 0, 0, 0.18);
+}
+
+.ao-wmore {
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  --bg: #241f2c;
+  --edge: #3a3245;
+  --sub: var(--muted);
+  cursor: pointer;
+}
+.ao-wmore-n {
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ao-wmore-sub {
+  font-size: 10px;
+  line-height: 13px;
+  text-align: center;
+  color: var(--sub);
+}
+.ao-wmore.is-hot {
+  --bg: var(--amber);
+  --edge: #fff0b8;
+  --ink: var(--amber-ink);
+  --sub: #4a3606;
+}
+
+.ao-wsolo {
+  box-sizing: border-box;
+  width: 156px;
+  padding: 8px 10px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+.ao-wsolo b {
+  font-size: 13px;
+  line-height: 16px;
+}
+.ao-wsolo span {
+  font-size: 11.5px;
+  line-height: 15px;
+  color: #d9cfe2;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ao-wsolo.lv-waiting b,
+.ao-wsolo.lv-maybeWaiting b {
+  color: var(--amber);
+}
+.ao-wsolo.lv-error b {
+  color: #ff8589;
+}
+.ao-wsolo.lv-delivered b {
+  color: var(--teal);
+}
+
+/* ------------------------------------------------------------------ pill form */
+.ao-wpill {
+  box-sizing: border-box;
+  height: 36px;
+  min-width: 180px;
+  max-width: 320px;
+  padding: 0 14px 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 2px var(--panel-edge);
+  clip-path: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #ddd3e6;
+  cursor: pointer;
+  touch-action: none;
+}
+.ao-wpill-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: #7d7389;
+}
+.ao-wpill-dot.is-busy {
+  background: #8fb7ff;
+}
+.ao-wpill-dot.has-delivery {
+  background: var(--teal);
+}
+.ao-wpill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.ao-wpill.is-hot {
+  min-width: 240px;
+  padding-left: 6px;
+  background: var(--amber);
+  box-shadow: inset 0 0 0 2px #fff0b8;
+  color: var(--amber-ink);
+  font-size: 14px;
+  font-weight: 800;
+  animation: ao-w-breathe 2s ease-in-out infinite;
+}
+.ao-wpill-heads {
+  display: inline-flex;
+  align-items: flex-end;
+  height: 32px;
+  margin-top: 2px;
+}
+.ao-wpill-head {
+  display: inline-flex;
+  align-items: flex-end;
+  margin-right: -2px;
+}
+@keyframes ao-w-breathe {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.1) saturate(1.08);
+  }
+}
+.is-reduced .ao-wpill.is-hot {
+  animation: none;
+}
+
+/* ------------------------------------------------------------------ overlay cards */
+.ao-woverlay {
+  position: relative;
+  box-sizing: border-box;
+  padding: 8px 10px 9px;
+  background: rgba(27, 22, 33, 0.97);
+  box-shadow: inset 0 0 0 2px #514563;
+  clip-path: var(--notch);
+  font-size: 12px;
+  line-height: 1.4;
+  color: #efe6f5;
+}
+.ao-whover {
+  width: 248px;
+  pointer-events: none;
+}
+.ao-wquick {
+  width: 272px;
+}
+.ao-waway {
+  width: 288px;
+}
+.ao-wpill-list {
+  width: 300px;
+  padding: 6px;
+}
+.ao-wcard-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.ao-wcard-fig {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 2px var(--edge);
+}
+.ao-wcard-id {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.ao-wcard-id b {
+  font-size: 13.5px;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ao-wcard-id span {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ao-wtag {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.ao-wquick .ao-wtag {
+  margin-right: 16px;
+}
+.ao-wline {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.ao-wline.is-strong {
+  font-weight: 650;
+}
+.ao-wline.is-muted {
+  color: var(--muted);
+  font-size: 11px;
+}
+.ao-wline.is-thought {
+  color: #e4d9ff;
+  font-style: italic;
+}
+.ao-wline.is-note {
+  color: #ffd98a;
+  font-size: 11px;
+}
+.ao-wline-time {
+  font-weight: 500;
+  color: var(--muted);
+}
+.ao-wcode {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 3px 6px;
+  background: rgba(255, 197, 49, 0.12);
+  color: #ffe2a0;
+}
+.ao-wclamp2,
+.ao-wclamp3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ao-wclamp2 {
+  -webkit-line-clamp: 2;
+}
+.ao-wclamp3 {
+  -webkit-line-clamp: 3;
+}
+.ao-wclose {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.ao-wclose:hover {
+  color: #fff;
+}
+.ao-wbtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.ao-wbtn {
+  padding: 3px 8px;
+  border: 0;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #efe6f5;
+  background: #3a3147;
+  box-shadow: inset 0 0 0 1px #5a4d6b;
+  cursor: pointer;
+}
+.ao-wbtn:hover:not(:disabled) {
+  background: #4a3f5a;
+}
+.ao-wbtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ao-wbtn.is-allow {
+  background: #2f8f5b;
+  box-shadow: inset 0 0 0 1px #5fd08f;
+}
+.ao-wbtn.is-deny {
+  background: #8f3236;
+  box-shadow: inset 0 0 0 1px #e07a7e;
+}
+
+/* away digest */
+.ao-waway-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.ao-waway-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.ao-waway-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ao-waway-head i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  font-weight: 800;
+  font-size: 11px;
+  background: var(--edge);
+  color: #1a1420;
+}
+.ao-waway-row.lv-waiting .ao-waway-head i,
+.ao-waway-row.lv-maybeWaiting .ao-waway-head i {
+  background: var(--amber);
+}
+.ao-waway-row.lv-error .ao-waway-head i {
+  background: var(--red);
+  color: #fff;
+}
+.ao-waway-row.lv-working .ao-waway-head i {
+  background: #8fb7ff;
+}
+.ao-wchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 22px;
+}
+.ao-wnamechip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 0;
+  font: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  cursor: pointer;
+}
+.ao-wmore-names {
+  font-size: 11px;
+  color: var(--muted);
+  align-self: center;
+}
+
+/* pill list */
+.ao-wpill-list-title {
+  margin: 0 4px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.ao-wrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 3px 8px 3px 4px;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 2px var(--edge);
+  cursor: pointer;
+}
+.ao-wrow-fig {
+  flex: none;
+  width: 30px;
+  display: flex;
+  justify-content: center;
+}
+.ao-wrow-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ao-wrow-text b {
+  display: flex;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.ao-wrow-text b em {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--sub);
+}
+.ao-wrow-text span {
+  font-size: 11px;
+  color: var(--sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ browser-mock wallpapers (legibility checks) */
+html.ao-wall-light body {
+  background: linear-gradient(135deg, #f4f1ea 0%, #dfe8f2 45%, #c9d6e6 100%);
+}
+html.ao-wall-dark body {
+  background: linear-gradient(160deg, #1c2333 0%, #0e131c 70%, #0a0d12 100%);
+}
+html.ao-wall-photo body {
+  background:
+    radial-gradient(circle at 78% 82%, #f2b45a 0, transparent 28%),
+    radial-gradient(circle at 92% 60%, #3d7a5a 0, transparent 30%),
+    radial-gradient(circle at 60% 95%, #e8e4d8 0, transparent 22%),
+    linear-gradient(180deg, #7fa7c9 0%, #c7d7e2 55%, #6b8a5a 100%);
 }

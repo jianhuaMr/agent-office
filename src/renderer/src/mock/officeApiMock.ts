@@ -13,6 +13,7 @@ import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings, UpdateStatus } fro
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
 import { OfficeSimulation } from './simulation';
+import { buildWidgetPreset } from './widgetPresets';
 
 export interface OfficeApiMockOptions {
   windowKind?: WindowKind;
@@ -29,6 +30,8 @@ export interface OfficeApiMockOptions {
   freeze?: boolean;
   /** pretend the Claude Code CLI is installed (default true) */
   cliFound?: boolean;
+  /** send `ui:returned` this many minutes after connecting (widget away digest) */
+  awayMin?: number;
 }
 
 /** OfficeAPI + helpers to push main->renderer events from tests/scenarios. */
@@ -116,6 +119,10 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       for (const f of sim.takeBacklog()) emit('feed:item', f);
       if (!opts.freeze) sim.start();
     }, 30);
+    const away = opts.awayMin;
+    if (away !== undefined && away > 0) {
+      setTimeout(() => emit('ui:returned', { awayMs: away * 60_000, since: Date.now() - away * 60_000 }), 1200);
+    }
   };
 
   const applySettings = (next: Settings): Settings => {
@@ -242,8 +249,9 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     dragWidget: () => {},
     endWidgetDrag: () => {},
     resizeWidget: () => {},
-    // (WP8) the data package replaces this stub with a real acknowledge in the simulation
-    acknowledge: async () => {},
+    acknowledge: async (agentId) => {
+      sim.acknowledge(agentId);
+    },
 
     // a browser can't self-update: pretend a check finds nothing new
     getUpdateStatus: async () => updateStatus,
@@ -279,11 +287,30 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
   const w = window as Window & { office?: OfficeAPI };
   if (typeof w.office === 'undefined') {
     const p = readMockParams();
+    const preset = p.preset ? buildWidgetPreset(p.preset, Date.now(), p.locale === 'en') : undefined;
+    const base = mockSettings(p.locale);
+    const focusUntil = p.focus ? Date.now() + 30 * 60_000 : undefined;
+    const settings = sanitizeSettings(
+      {
+        widget: {
+          enabled: true,
+          placed: true,
+          ...(p.form ? { form: p.form } : {}),
+          ...(p.scale ? { scale: p.scale } : {}),
+          ...(p.rosterMax ? { rosterMax: p.rosterMax } : {}),
+          ...(focusUntil ? { focusUntil } : {})
+        }
+      },
+      base
+    );
     w.office = createOfficeApiMock({
       locale: p.locale,
       empty: p.empty,
-      freeze: p.freeze,
+      freeze: p.freeze || !!preset,
       cliFound: p.cliFound,
+      settings,
+      awayMin: p.awayMin,
+      ...(preset ? { agents: preset, living: false } : {}),
       ...opts
     });
     console.info('[agent-office] window.office not found — using browser mock');

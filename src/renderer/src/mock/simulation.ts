@@ -18,6 +18,7 @@ import type {
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 import { buildCast, buildFeedBacklog, buildTimeline, feedItem, NAME_POOL, tool, WORK_STEPS } from './scenario';
 import { enText, toEnglish } from './scenarioEn';
+import { deliveryFor, liveTextFor } from './widgetPresets';
 
 export type MockEmit = <C extends keyof IpcEvents>(channel: C, payload: IpcEvents[C]) => void;
 
@@ -66,6 +67,7 @@ export class OfficeSimulation {
   private backlog: FeedItem[] = [];
   private requestCounter = 1;
   private dispatched = 0;
+  private liveCounter = 0;
 
   private readonly tx = (s: string): string => (this.opts.english ? enText(s) : s);
   private readonly txDeep = <T,>(v: T): T => (this.opts.english ? toEnglish(v) : v);
@@ -138,7 +140,7 @@ export class OfficeSimulation {
 
   populate(origin: 'cli' | 'demo', notify = true): void {
     const now = Date.now();
-    const cast = this.txDeep(buildCast({ now, origin }));
+    const cast = this.txDeep(buildCast({ now, origin })).map((a, i) => this.decorate(a, i, now));
     for (const a of cast) {
       this.timelines.set(a.id, this.txDeep(buildTimeline(a, now)));
       this.sim.set(a.id, { ticks: 0, workTicks: 10 + Math.floor(this.rnd() * 12), step: Math.floor(this.rnd() * WORK_STEPS.length) });
@@ -148,6 +150,23 @@ export class OfficeSimulation {
     const blue = cast.find((a) => a.id === 'sess-blue');
     // one fresh live event so the toast stack has something to show
     if (blue) this.backlog.push(feedItem(blue, 'waiting', now, { reason: 'permission', tool: 'Bash', message: 'npm run test -- --coverage' }));
+  }
+
+  /** (WP8) live thoughts for working agents, an unseen delivery for finished ones */
+  private decorate(a: AgentSnapshot, i: number, now: number): AgentSnapshot {
+    const en = !!this.opts.english;
+    if (a.status === 'working' && a.kind === 'main' && i % 3 !== 2) return { ...a, liveText: liveTextFor(i, now - 5_000, en) };
+    if (a.status === 'done') {
+      const at = a.statusSince;
+      return { ...a, delivery: deliveryFor(i, at, Math.round((at - (a.turnStartedAt ?? at - 240_000)) / 1000), en) };
+    }
+    return a;
+  }
+
+  /** (WP8) the user has seen the delivery ('all' = everyone's) */
+  acknowledge(id: AgentId | 'all'): void {
+    const targets = id === 'all' ? this.list().filter((a) => a.delivery) : [this.agents.get(id)].filter((a): a is AgentSnapshot => !!a?.delivery);
+    for (const a of targets) this.patch(a.id, { delivery: undefined });
   }
 
   clearDemo(): void {
@@ -236,6 +255,11 @@ export class OfficeSimulation {
       this.finish(a, st, now);
       return;
     }
+    if (a.kind === 'main' && this.rnd() < 0.35) {
+      const k = this.liveCounter++;
+      this.patch(a.id, { liveText: liveTextFor(k, now, !!this.opts.english, k % 3 === 0 ? 'text' : 'thinking') });
+      return;
+    }
     if (this.rnd() > 0.55) return;
     // end the current tool, start the next one
     const cur = a.currentTool;
@@ -271,7 +295,9 @@ export class OfficeSimulation {
   }
 
   private finish(a: AgentSnapshot, st: SimState, now: number): void {
-    const done = this.patch(a.id, { status: 'done', activity: 'none', currentTool: undefined, lastActivityAt: now });
+    const durationSec = Math.round((now - (a.turnStartedAt ?? a.statusSince)) / 1000);
+    const delivery = a.kind === 'main' ? deliveryFor(this.liveCounter++, now, durationSec, !!this.opts.english) : undefined;
+    const done = this.patch(a.id, { status: 'done', activity: 'none', currentTool: undefined, liveText: undefined, delivery, lastActivityAt: now });
     st.ticks = 0;
     if (!done) return;
     this.addTimeline(a.id, { at: now, kind: 'status', text: 'done', status: 'done' });
@@ -287,6 +313,8 @@ export class OfficeSimulation {
       status: 'working',
       activity: 'thinking',
       currentTool: undefined,
+      liveText: undefined,
+      delivery: undefined,
       lastPrompt: text,
       turnStartedAt: now,
       lastActivityAt: now,
@@ -398,6 +426,7 @@ export class OfficeSimulation {
       activity: a.status === 'waiting' ? a.activity : 'thinking',
       lastPrompt: text,
       lastActivityAt: now,
+      delivery: undefined,
       turnStartedAt: a.status === 'working' || a.status === 'waiting' ? a.turnStartedAt : now
     });
     if (next) this.feed(next, 'prompt', { text: text.slice(0, 120) });

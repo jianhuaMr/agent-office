@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import type { DeepPartial } from '@shared/ipc';
-import type { Locale, LocaleSetting, Settings, UpdateStatus } from '@shared/types';
+import type { Locale, LocaleSetting, Settings, UpdateStatus, WidgetForm } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
@@ -535,6 +535,23 @@ function WidgetTab(): React.JSX.Element {
   return (
     <Group>
       <SwitchRow label={t('widget.enable')} description={t('widget.enable.desc')} checked={w.enabled} onChange={(v) => void toggle(v)} />
+      <SettingRow label={t('widget.form')} description={t('widget.form.desc')}>
+        <Segmented<WidgetForm>
+          label={t('widget.form')}
+          value={w.form}
+          onChange={(v) => set({ form: v, placed: true })}
+          options={(['office', 'roster', 'pill'] as const).map((f) => ({ value: f, label: t(`widget.form.${f}`) }))}
+        />
+      </SettingRow>
+      <SettingRow label={t('widget.rosterMax')} description={t('widget.rosterMax.desc')}>
+        <Segmented<number>
+          label={t('widget.rosterMax')}
+          value={w.rosterMax}
+          onChange={(v) => set({ rosterMax: v })}
+          options={[4, 6, 8, 10, 12].map((n) => ({ value: n, label: t('widget.rosterMax.unit', { n }) }))}
+        />
+      </SettingRow>
+      <SwitchRow label={t('widget.awayDigest')} description={t('widget.awayDigest.desc')} checked={w.awayDigest} onChange={(v) => set({ awayDigest: v })} />
       <SwitchRow label={t('widget.alwaysOnTop')} description={t('widget.alwaysOnTop.desc')} checked={w.alwaysOnTop} onChange={(v) => set({ alwaysOnTop: v })} />
       <SwitchRow label={t('widget.clickThrough')} description={t('widget.clickThrough.desc')} checked={w.clickThrough} onChange={(v) => set({ clickThrough: v })} />
       <SettingRow label={t('widget.scale')} description={t('widget.scale.desc')}>

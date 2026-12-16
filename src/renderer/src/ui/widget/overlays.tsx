@@ -1,0 +1,258 @@
+/**
+ * Widget overlay cards (docs/WIDGET.md §4, §5, §7): hover card, quick card (pinned on click),
+ * "while you were away" card and the pill's "needs me" list. They open toward the inside of
+ * the screen (the window grows temporarily, see WidgetApp).
+ */
+import { useState } from 'react';
+import type { RosterEntry } from '@shared/attention';
+import type { AgentSnapshot, Delivery, Locale } from '@shared/types';
+import { formatRelativeTime } from '../../i18n/format';
+import type { TFunction } from '../../i18n';
+import { Figure } from './Figure';
+import {
+  activityWithElapsed,
+  deliveryFacts,
+  minutesLabel,
+  poseFor,
+  refAgent,
+  statusLine,
+  timeLabel,
+  waitingDetail,
+  type AwayDigest
+} from './model';
+
+interface Common {
+  t: TFunction;
+  locale: Locale;
+  now: number;
+  still: boolean;
+}
+
+function LevelTag({ level, t }: { level: RosterEntry['level']; t: TFunction }): React.JSX.Element {
+  return <span className={`ao-wtag lv-${level}`}>{t(`wdg.level.${level}`)}</span>;
+}
+
+/** `delivery`: the delivery the quick card was opened for (already acknowledged since). */
+function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunction; still: boolean; delivery?: Delivery }): React.JSX.Element {
+  const a = entry.agent;
+  const shown: RosterEntry = delivery && entry.level === 'calm' ? { ...entry, level: 'delivered' } : entry;
+  const pose = poseFor(shown);
+  return (
+    <div className="ao-wcard-head">
+      <div className={`ao-wcard-fig lv-${shown.level}`}>
+        <Figure seed={a.avatarSeed} kind={a.kind} pose={pose.pose} uncertain={pose.uncertain} still={still && entry.level !== 'waiting' && entry.level !== 'maybeWaiting'} height={30} />
+      </div>
+      <div className="ao-wcard-id">
+        <b>{a.displayName}</b>
+        <span>{a.project.name}</span>
+      </div>
+      <LevelTag level={shown.level} t={t} />
+    </div>
+  );
+}
+
+/** Body lines shared by the hover and the quick card. */
+function Details({ entry, delivery, t, locale, now }: Common & { entry: RosterEntry; delivery?: Delivery }): React.JSX.Element {
+  const a = entry.agent;
+  const ref = refAgent(entry);
+  const d = delivery ?? a.delivery;
+  const time = timeLabel(entry, now, locale);
+  if (entry.level === 'delivered' || (d && delivery)) {
+    const summary = d?.summary ?? a.lastText;
+    return (
+      <>
+        <p className="ao-wline is-strong">{a.title ? t('wdg.doneTitle', { title: a.title }) : t('phrase.doneNoTitle')}</p>
+        {d ? <p className="ao-wline is-muted">{[...deliveryFacts(d, locale), formatRelativeTime(d.at, now, locale)].join(' · ')}</p> : null}
+        {summary ? <p className="ao-wline ao-wclamp2">{summary}</p> : null}
+      </>
+    );
+  }
+  if (entry.level === 'waiting' || entry.level === 'maybeWaiting') {
+    const detail = waitingDetail(ref, locale);
+    return (
+      <>
+        <p className="ao-wline is-strong">
+          {statusLine(entry, now, locale)}
+          {time ? <span className="ao-wline-time"> · {time}</span> : null}
+        </p>
+        {detail ? <p className="ao-wline ao-wcode">{detail}</p> : null}
+        {ref.origin !== 'office' || !ref.waiting?.approval ? <p className="ao-wline is-muted">{t('wdg.q.cliHint')}</p> : null}
+      </>
+    );
+  }
+  if (entry.level === 'error') {
+    return (
+      <>
+        <p className="ao-wline is-strong">
+          {t('phrase.error')}
+          {time ? <span className="ao-wline-time"> · {time}</span> : null}
+        </p>
+        {ref.lastError ? <p className="ao-wline ao-wclamp3">{ref.lastError}</p> : null}
+      </>
+    );
+  }
+  if (entry.level !== 'working') {
+    return <p className="ao-wline is-strong">{statusLine(entry, now, locale)}</p>;
+  }
+  // working: what it is doing (+ how long), then its live thoughts — never a bare "…"
+  const live = a.liveText?.text;
+  return (
+    <>
+      <p className="ao-wline is-strong">{a.title ?? activityWithElapsed(a, now, locale)}</p>
+      {live ? <p className={`ao-wline ao-wclamp3 ${a.liveText?.kind === 'thinking' ? 'is-thought' : ''}`}>{live}</p> : null}
+      {a.title ? <p className="ao-wline is-muted">{activityWithElapsed(a, now, locale)}</p> : null}
+      {entry.children.length > 0 ? <p className="ao-wline is-muted">{t('wdg.interns', { n: entry.children.length })}</p> : null}
+    </>
+  );
+}
+
+export function HoverCard(p: Common & { entry: RosterEntry }): React.JSX.Element {
+  return (
+    <div className="ao-woverlay ao-whover" data-testid="widget-hover" role="tooltip">
+      <CardHead entry={p.entry} t={p.t} still={p.still} />
+      <Details {...p} />
+    </div>
+  );
+}
+
+export interface QuickActions {
+  openDetail(id: string): void;
+  acknowledge(id: string): void;
+  resume(id: string): Promise<{ ok: boolean; command: string }>;
+  approve(a: AgentSnapshot, allow: boolean): Promise<void>;
+  close(): void;
+}
+
+export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery; acked: boolean; actions: QuickActions }): React.JSX.Element {
+  const { entry, t, actions } = p;
+  const a = entry.agent;
+  const ref = refAgent(entry);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const approval = ref.origin === 'office' && ref.capabilities.canApprove ? ref.waiting?.approval : undefined;
+  const hasDelivery = !!a.delivery || !!p.delivery;
+  const run = async (fn: () => Promise<void>): Promise<void> => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="ao-woverlay ao-wquick" data-testid="widget-quick" data-agent={a.id} data-hit="">
+      <button type="button" className="ao-wclose" aria-label={t('wdg.q.close')} onClick={actions.close}>
+        ×
+      </button>
+      <CardHead entry={entry} t={t} still={p.still} delivery={p.delivery} />
+      <Details {...p} />
+      {note ? <p className="ao-wline is-note">{note}</p> : null}
+      <div className="ao-wbtns">
+        {approval ? (
+          <>
+            <button type="button" className="ao-wbtn is-allow" disabled={busy} onClick={() => void run(() => actions.approve(ref, true))}>
+              {t('wdg.q.approve')}
+            </button>
+            <button type="button" className="ao-wbtn is-deny" disabled={busy} onClick={() => void run(() => actions.approve(ref, false))}>
+              {t('wdg.q.deny')}
+            </button>
+          </>
+        ) : null}
+        <button type="button" className="ao-wbtn" onClick={() => actions.openDetail(a.id)}>
+          {t('wdg.q.detail')}
+        </button>
+        <button type="button" className="ao-wbtn" disabled={!hasDelivery || p.acked} onClick={() => actions.acknowledge(a.id)} data-testid="widget-quick-ack">
+          {p.acked ? t('wdg.q.acked') : t('wdg.q.ack')}
+        </button>
+        {a.origin !== 'demo' ? (
+          <button
+            type="button"
+            className="ao-wbtn"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const res = await actions.resume(a.id);
+                setNote(res.ok ? t('wdg.q.resumeOk') : t('wdg.q.resumeCopied'));
+              })
+            }
+          >
+            {t('wdg.q.resume')}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function NameChips({ entries, onPick }: { entries: RosterEntry[]; onPick: (e: RosterEntry) => void }): React.JSX.Element {
+  return (
+    <span className="ao-wchips">
+      {entries.slice(0, 4).map((e) => {
+        return (
+          <button type="button" key={e.agent.id} className={`ao-wnamechip lv-${e.level}`} onClick={() => onPick(e)}>
+            {e.agent.displayName}
+          </button>
+        );
+      })}
+      {entries.length > 4 ? <span className="ao-wmore-names">+{entries.length - 4}</span> : null}
+    </span>
+  );
+}
+
+export function AwayCard(p: Common & { digest: AwayDigest; onPick: (e: RosterEntry) => void }): React.JSX.Element {
+  const { digest: d, t, locale } = p;
+  const rows: { key: string; icon: string; cls: string; text: string; entries: RosterEntry[] }[] = [];
+  if (d.delivered.length) rows.push({ key: 'done', icon: '✓', cls: 'lv-delivered', text: t('wdg.away.done', { n: d.delivered.length }), entries: d.delivered });
+  if (d.waiting.length)
+    rows.push({
+      key: 'waiting',
+      icon: '!',
+      cls: 'lv-waiting',
+      text: d.longestWaitMs >= 60_000 ? t('wdg.away.waitingLong', { n: d.waiting.length, time: minutesLabel(d.longestWaitMs, locale) }) : t('wdg.away.waiting', { n: d.waiting.length }),
+      entries: d.waiting
+    });
+  if (d.errors.length) rows.push({ key: 'error', icon: '×', cls: 'lv-error', text: t('wdg.away.error', { n: d.errors.length }), entries: d.errors });
+  if (d.working.length) rows.push({ key: 'working', icon: '●', cls: 'lv-working', text: t('wdg.away.working', { n: d.working.length }), entries: d.working });
+  return (
+    <div className="ao-woverlay ao-waway" data-testid="widget-away" data-hit="">
+      <p className="ao-waway-title">{t('wdg.away.title', { time: minutesLabel(d.awayMs, locale) })}</p>
+      {rows.map((r) => (
+        <div key={r.key} className={`ao-waway-row ${r.cls}`}>
+          <button type="button" className="ao-waway-head" onClick={() => r.entries[0] && p.onPick(r.entries[0])}>
+            <i>{r.icon}</i>
+            {r.text}
+          </button>
+          <NameChips entries={r.entries} onPick={p.onPick} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PillList(p: Common & { entries: RosterEntry[]; needsMe: boolean; onPick: (e: RosterEntry, el: HTMLElement) => void }): React.JSX.Element {
+  const { t, locale, now } = p;
+  return (
+    <div className="ao-woverlay ao-wpill-list" data-testid="widget-pill-list" data-hit="">
+      <p className="ao-wpill-list-title">{p.needsMe ? t('wdg.list.title') : t('wdg.list.team')}</p>
+      {p.entries.map((e) => {
+        const pose = poseFor(e);
+        return (
+          <button type="button" key={e.agent.id} className={`ao-wrow lv-${e.level}`} data-agent-id={e.agent.id} onClick={(ev) => p.onPick(e, ev.currentTarget)}>
+            <span className="ao-wrow-fig">
+              <Figure seed={e.agent.avatarSeed} kind={e.agent.kind} pose={pose.pose} uncertain={pose.uncertain} still={false} height={30} />
+            </span>
+            <span className="ao-wrow-text">
+              <b>
+                {e.agent.displayName}
+                <em>{timeLabel(e, now, locale)}</em>
+              </b>
+              <span>{statusLine(e, now, locale)}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
