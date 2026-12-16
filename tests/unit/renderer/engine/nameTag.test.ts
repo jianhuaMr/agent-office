@@ -42,7 +42,7 @@ describe('office name tag follows the attention level', () => {
   it('a certain wait keeps the status wording and the waiting dot', () => {
     const t = fillNameTag(tag(), snap({ status: 'waiting', waiting: { reason: 'permission', certain: true } }), 'zh-CN');
     expect(t.detail).not.toContain('可能');
-    expect(t.dot).toBeUndefined();
+    expect(t.dot).toBe(LEGEND_COLOR.waiting);
     expect(t.status).toBe('waiting');
   });
 
@@ -55,8 +55,24 @@ describe('office name tag follows the attention level', () => {
     expect(en.detail).toBe('To review');
   });
 
-  it('a calm idle agent keeps the plain status dot', () => {
-    const t = fillNameTag(tag(), snap({ status: 'idle', activity: 'none' }), 'zh-CN');
-    expect(t.dot).toBeUndefined();
+  it('a calm agent says what the list says, with the calm dot (never "刚完成" in the delivered blue)', () => {
+    const idle = fillNameTag(tag(), snap({ status: 'idle', activity: 'none' }), 'zh-CN');
+    expect(idle.dot).toBe(LEGEND_COLOR.calm);
+    expect(idle.detail).toBe('空闲');
+    // a turn that ended without an unseen delivery (seen, interrupted, empty, still being checked)
+    const done = fillNameTag(tag(), snap({ status: 'done', activity: 'none' }), 'zh-CN');
+    expect(done.dot).toBe(LEGEND_COLOR.calm);
+    expect(done.detail).toBe('空闲');
+    expect(fillNameTag(tag(), snap({ status: 'done', activity: 'none' }), 'en').detail).toBe('Idle');
+    const resting = fillNameTag(tag(), snap({ status: 'resting', activity: 'none' }), 'zh-CN');
+    expect(resting.dot).toBe(LEGEND_COLOR.calm);
+    expect(resting.detail).toBe('休息中');
+  });
+
+  it('every level but offline takes its legend colour', () => {
+    expect(fillNameTag(tag(), snap(), 'zh-CN').dot).toBe(LEGEND_COLOR.working);
+    expect(fillNameTag(tag(), snap({ status: 'waiting', waiting: { reason: 'permission', certain: true } }), 'zh-CN').dot).toBe(LEGEND_COLOR.waiting);
+    expect(fillNameTag(tag(), snap({ status: 'error', activity: 'none' }), 'zh-CN').dot).toBe(LEGEND_COLOR.error);
+    expect(fillNameTag(tag(), snap({ status: 'offline', activity: 'none' }), 'zh-CN').dot).toBeUndefined();
   });
 });

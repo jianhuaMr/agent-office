@@ -31,6 +31,8 @@ interface Strings {
   delivered: string;
   /** (v0.2.0) name tag word for an unseen delivery: the legend's word (wdg.level.delivered) */
   toReview: string;
+  /** (WP9) name tag word for a calm agent that is not resting: the legend's word (wdg.level.calm) */
+  idle: string;
   calm: string;
   empty: string;
   /** "+N" chip suffix when folded agents need the user */
@@ -83,6 +85,7 @@ const STRINGS: Record<Locale, Strings> = {
     error: '出错了',
     delivered: '交付了',
     toReview: '交付待看',
+    idle: '空闲',
     calm: '大家都在休息',
     empty: '办公室空着，等你派活',
     foldedNeed: (n) => `${n} 人等你`,
@@ -130,6 +133,7 @@ const STRINGS: Record<Locale, Strings> = {
     error: 'hit an error',
     delivered: 'delivered',
     toReview: 'To review',
+    idle: 'Idle',
     calm: 'Everyone is taking a break',
     empty: 'The office is empty',
     foldedNeed: (n) => `${n} need you`,

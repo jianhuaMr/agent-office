@@ -92,7 +92,8 @@ interface HudRect {
  * (WP9) The office name tag of an agent: wording and dot follow the attention level
  * (src/shared/attention.ts) and the shared legend colours, never the raw status alone — a
  * guessed wait says "可能在等你" with the light-amber dot, an unacknowledged delivery gets the
- * delivered blue, an unconfirmed agent says it cannot confirm (grey).
+ * delivered blue, an unconfirmed agent says it cannot confirm (grey), a calm one says 空闲 /
+ * 休息中 like the list (light purple). Every level but offline has its legend dot.
  */
 export function fillNameTag(tag: TagText, s: AgentSnapshot, locale: Locale): TagText {
   const level = attentionOf(s);
@@ -116,8 +117,13 @@ export function fillNameTag(tag: TagText, s: AgentSnapshot, locale: Locale): Tag
     if (level === 'delivered') {
       // the same word as the list, the detail and the widget (TRUST.md §2.6), not "空闲"
       tag.detail = S.toReview;
-      tag.dot = LEGEND_COLOR.delivered;
+    } else if (level === 'calm') {
+      // as the list says it: resting, else idle — a turn that ended without an unseen delivery
+      // (seen, interrupted, empty, still being checked) is not "刚完成" in the delivered blue
+      tag.detail = s.status === 'resting' ? statusLabel('resting', locale) : S.idle;
     }
+    // (WP9) every level but offline takes its legend colour
+    if (level !== 'offline') tag.dot = LEGEND_COLOR[level];
   }
   return tag;
 }
