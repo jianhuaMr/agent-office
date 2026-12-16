@@ -40,6 +40,10 @@ interface Sp {
 const cache = new Map<string, Sp>();
 
 function sprite(key: string, w: number, h: number, fn: Bake): Sp {
+  return sized(key, w, h, fn);
+}
+
+function sized(key: string, w: number, h: number, fn: Bake): Sp {
   let s = cache.get(key);
   if (!s) {
     s = { c: bake(w, h, fn), w, h };
@@ -54,12 +58,22 @@ function sprite(key: string, w: number, h: number, fn: Bake): Sp {
  * The deliverable on an office desk: the biggest thing on it (about twice a personal item), a
  * distinct silhouette per kind, crisp ink outline, anchored bottom-centre.
  */
+export const BIG_DELIVERY_SIZE: Readonly<Record<DeliveryKind, readonly [number, number]>> = {
+  sheet: [14, 12],
+  code: [14, 12],
+  doc: [12, 13],
+  slides: [14, 11],
+  image: [14, 11],
+  note: [12, 13]
+};
+
 export function bigDeliverySprite(kind: DeliveryKind): Sp {
+  const [w, h] = BIG_DELIVERY_SIZE[kind];
   const W = '#ffffff';
   switch (kind) {
     case 'sheet':
     case 'code':
-      return sprite(`D:${kind}`, 14, 12, (p) => {
+      return sprite(`D:${kind}`, w, h, (p) => {
         const [c, d, l] = DELIVERY_COLORS[kind];
         // a folder: tab, a white sheet sticking out, the front flap with the kind's mark
         p.r(1, 0, 6, 3, O).r(2, 1, 4, 2, l);
@@ -77,7 +91,7 @@ export function bigDeliverySprite(kind: DeliveryKind): Sp {
         }
       });
     case 'doc':
-      return sprite('D:doc', 12, 13, (p) => {
+      return sprite('D:doc', w, h, (p) => {
         const [c, d, l] = DELIVERY_COLORS.doc;
         // an upright document with a folded corner and lines of text
         p.r(1, 0, 8, 13, O).r(9, 2, 2, 11, O).px(9, 1, O);
@@ -87,7 +101,7 @@ export function bigDeliverySprite(kind: DeliveryKind): Sp {
         p.hl(2, 11, 8, d);
       });
     case 'slides':
-      return sprite('D:slides', 14, 11, (p) => {
+      return sprite('D:slides', w, h, (p) => {
         const [c, d, l] = DELIVERY_COLORS.slides;
         // a coral deck: a slide with a bar chart on the cover
         p.r(0, 0, 14, 11, O).r(1, 1, 12, 9, c).hl(1, 1, 12, l).hl(1, 9, 12, d);
@@ -95,7 +109,7 @@ export function bigDeliverySprite(kind: DeliveryKind): Sp {
         p.vl(4, 6, 1, d).vl(6, 5, 2, d).vl(8, 4, 3, d).hl(4, 7, 6, mixHex(d, W, 0.4));
       });
     case 'image':
-      return sprite('D:image', 14, 11, (p) => {
+      return sprite('D:image', w, h, (p) => {
         const [c, d] = DELIVERY_COLORS.image;
         // a framed picture: sky, sun, hills
         p.r(0, 0, 14, 11, O).r(1, 1, 12, 9, c).hl(1, 9, 12, d);
@@ -105,7 +119,7 @@ export function bigDeliverySprite(kind: DeliveryKind): Sp {
       });
     case 'note':
     default:
-      return sprite('D:note', 12, 13, (p) => {
+      return sprite('D:note', w, h, (p) => {
         const [c, d] = DELIVERY_COLORS.note;
         // an off-white note with a blue pin and a folded corner (never yellow)
         p.r(0, 2, 12, 11, O).r(1, 3, 10, 9, c);
@@ -186,9 +200,14 @@ export function deliverySprite(kind: DeliveryKind): Sp {
 }
 
 /** "×N" corner badge (N ≤ 9, "9+" beyond): an ink pill with white 4 × 6 digits, legible at 1× */
+/** the "×N" badge's size [w, h] for a count */
+export function badgeSize(n: number): [number, number] {
+  return [n > 9 ? 14 : 10, 8];
+}
+
 export function countBadge(n: number): Sp {
   const k = n > 9 ? 10 : n;
-  const w = k > 9 ? 14 : 10;
+  const w = badgeSize(k)[0];
   return sprite(`n:${k}`, w, 8, (p) => {
     const W = '#ffffff';
     p.r(1, 0, w - 2, 8, O).r(0, 1, w, 6, O);
@@ -225,64 +244,87 @@ export function glintSprite(): Sp {
 
 // ------------------------------------------------------------------ personal things
 
+/** personal item sprite sizes [w, h] (the slot boxes below are built from these) */
+export const ITEM_SIZE: Readonly<Record<string, readonly [number, number]>> = {
+  mug: [5, 5],
+  plant: [5, 6],
+  succulent: [5, 6],
+  photo: [5, 6],
+  figurine: [4, 6],
+  headphones: [6, 4],
+  notebook: [6, 3],
+  snack: [5, 5],
+  stickyWall: [6, 5],
+  deskToy: [6, 5],
+  postcard: [6, 5],
+  bigPlant: [7, 8],
+  trophy: [5, 7],
+  bonsai: [7, 7],
+  pile1: [8, 3],
+  pile2: [8, 5],
+  pile3: [8, 9]
+};
+
 /** a personal desk item (anchored bottom-centre); `null` for ids without art */
 export function itemSprite(item: DeskItem): Sp | null {
   const id = item.kind === 'pile' ? `pile${item.size}` : item.id;
+  const size = ITEM_SIZE[id];
+  if (!size) return null;
   switch (id) {
     case 'mug':
-      return sprite(id, 5, 5, (p) => p.r(0, 0, 4, 5, Q).r(1, 1, 2, 3, '#d8d2c8').hl(1, 1, 2, '#7a5a48').px(4, 1, Q).px(4, 2, Q));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 4, 5, Q).r(1, 1, 2, 3, '#d8d2c8').hl(1, 1, 2, '#7a5a48').px(4, 1, Q).px(4, 2, Q));
     case 'plant':
     case 'succulent':
-      return sprite(id, 5, 6, (p) => {
+      return sized(id, size[0], size[1], (p) => {
         p.r(1, 0, 3, 3, '#5d8a5a').px(0, 1, '#5d8a5a').px(4, 1, '#5d8a5a').px(2, 0, '#8fb886');
         p.r(1, 3, 3, 3, Q).r(1, 3, 3, 2, id === 'plant' ? '#b07e66' : '#a8a2b4');
       });
     case 'photo':
-      return sprite(id, 5, 6, (p) => p.r(0, 0, 5, 6, Q).r(1, 1, 3, 3, '#c8d8e4').px(2, 2, '#c29a86').hl(1, 4, 3, '#b8a58e'));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 5, 6, Q).r(1, 1, 3, 3, '#c8d8e4').px(2, 2, '#c29a86').hl(1, 4, 3, '#b8a58e'));
     case 'figurine':
-      return sprite(id, 4, 6, (p) => {
+      return sized(id, size[0], size[1], (p) => {
         p.r(1, 0, 2, 2, '#e2c6b0').hl(1, 0, 2, '#6b5a78');
         p.r(0, 2, 4, 3, '#8c88b8').px(0, 2, Q).px(3, 2, Q);
         p.hl(0, 5, 4, Q);
       });
     case 'headphones':
-      return sprite(id, 6, 4, (p) => p.hl(1, 0, 4, Q).px(0, 1, Q).px(5, 1, Q).r(0, 2, 2, 2, '#6f6a80').r(4, 2, 2, 2, '#6f6a80'));
+      return sized(id, size[0], size[1], (p) => p.hl(1, 0, 4, Q).px(0, 1, Q).px(5, 1, Q).r(0, 2, 2, 2, '#6f6a80').r(4, 2, 2, 2, '#6f6a80'));
     case 'notebook':
-      return sprite(id, 6, 3, (p) => p.r(0, 0, 6, 3, Q).r(1, 0, 5, 2, '#7d8fb0').vl(1, 0, 2, '#d8d2c8'));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 6, 3, Q).r(1, 0, 5, 2, '#7d8fb0').vl(1, 0, 2, '#d8d2c8'));
     case 'snack':
-      return sprite(id, 5, 5, (p) => p.r(0, 0, 5, 5, Q).r(1, 1, 3, 3, '#c98f84').hl(1, 1, 3, '#e8d2c8').px(2, 3, '#f4ead8'));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 5, 5, Q).r(1, 1, 3, 3, '#c98f84').hl(1, 1, 3, '#e8d2c8').px(2, 3, '#f4ead8'));
     case 'stickyWall':
       // a little cluster of sticky notes (pastel pink / blue / mint — never yellow)
-      return sprite(id, 6, 5, (p) => p.r(0, 0, 3, 3, '#e8b8c4').r(3, 1, 3, 3, '#b8cfe8').r(1, 2, 3, 3, '#bfe0cc'));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 3, 3, '#e8b8c4').r(3, 1, 3, 3, '#b8cfe8').r(1, 2, 3, 3, '#bfe0cc'));
     case 'deskToy':
       // a tiny Newton's cradle
-      return sprite(id, 6, 5, (p) => p.hl(0, 0, 6, Q).vl(0, 0, 5, Q).vl(5, 0, 5, Q).px(1, 3, '#a8a6b8').px(2, 3, '#a8a6b8').px(3, 3, '#a8a6b8').px(4, 2, '#a8a6b8').hl(0, 4, 6, Q));
+      return sized(id, size[0], size[1], (p) => p.hl(0, 0, 6, Q).vl(0, 0, 5, Q).vl(5, 0, 5, Q).px(1, 3, '#a8a6b8').px(2, 3, '#a8a6b8').px(3, 3, '#a8a6b8').px(4, 2, '#a8a6b8').hl(0, 4, 6, Q));
     case 'postcard':
-      return sprite(id, 6, 5, (p) => p.r(0, 0, 6, 5, Q).r(1, 1, 4, 3, '#e6dccb').px(4, 1, '#c98f84').hl(1, 3, 2, '#9fb8d0'));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 6, 5, Q).r(1, 1, 4, 3, '#e6dccb').px(4, 1, '#c98f84').hl(1, 3, 2, '#9fb8d0'));
     case 'bigPlant':
-      return sprite(id, 7, 8, (p) => {
+      return sized(id, size[0], size[1], (p) => {
         p.r(1, 0, 5, 4, '#4f7d55').px(0, 2, '#4f7d55').px(6, 2, '#4f7d55').px(2, 1, '#83b07c').px(4, 0, '#83b07c');
         p.vl(3, 4, 1, '#3c5e42');
         p.r(1, 5, 5, 3, Q).r(2, 5, 3, 2, '#a7836c');
       });
     case 'trophy':
       // a pewter cup: a keepsake, not a gold flash (amber is for "waiting")
-      return sprite(id, 5, 7, (p) => p.r(0, 0, 5, 3, '#9a98aa').px(0, 0, Q).px(4, 0, Q).hl(1, 0, 3, '#d4d2de').vl(2, 3, 2, '#7d7a90').hl(1, 5, 3, '#7d7a90').hl(0, 6, 5, Q));
+      return sized(id, size[0], size[1], (p) => p.r(0, 0, 5, 3, '#9a98aa').px(0, 0, Q).px(4, 0, Q).hl(1, 0, 3, '#d4d2de').vl(2, 3, 2, '#7d7a90').hl(1, 5, 3, '#7d7a90').hl(0, 6, 5, Q));
     case 'bonsai':
-      return sprite(id, 7, 7, (p) => {
+      return sized(id, size[0], size[1], (p) => {
         p.r(0, 0, 4, 2, '#5b7f5a').r(3, 1, 4, 2, '#5b7f5a').px(1, 0, '#86ad7e');
         p.vl(3, 3, 2, '#6b5444');
         p.r(1, 5, 5, 2, Q).hl(2, 5, 3, '#8a7f9c');
       });
     case 'pile1':
-      return sprite(id, 8, 3, (p) => p.hl(1, 0, 6, '#f6f2ea').hl(0, 1, 7, '#e3dccd').hl(0, 2, 8, '#b9b0a0'));
+      return sized(id, size[0], size[1], (p) => p.hl(1, 0, 6, '#f6f2ea').hl(0, 1, 7, '#e3dccd').hl(0, 2, 8, '#b9b0a0'));
     case 'pile2':
-      return sprite(id, 8, 5, (p) => {
+      return sized(id, size[0], size[1], (p) => {
         for (let y = 0; y < 5; y++) p.hl(y % 2, y, 7, y === 4 ? '#b9b0a0' : y % 2 ? '#e3dccd' : '#f6f2ea');
       });
     case 'pile3':
       // a tall pile on its archive box
-      return sprite(id, 8, 9, (p) => {
+      return sized(id, size[0], size[1], (p) => {
         for (let y = 0; y < 4; y++) p.hl(y % 2, y, 7, y % 2 ? '#e3dccd' : '#f6f2ea');
         p.r(0, 4, 8, 5, Q).r(1, 4, 6, 4, '#b49a7c').hl(1, 4, 6, '#c9b293').r(3, 5, 2, 1, '#ece2d2');
       });
@@ -301,19 +343,31 @@ export function lampSprite(on: boolean): Sp {
   });
 }
 
+/**
+ * A monitor light bar for the pod desks (their side columns are full): `top` desks show only its
+ * thin back along the monitor's top edge (12 × 1); the others the bar with its lit underside
+ * (12 × 2) — off (grey) / on (warm).
+ */
+export function screenBarSprite(on: boolean, top: boolean): Sp {
+  return sprite(`bar${top ? 't' : 'b'}${on ? 1 : 0}`, 12, top ? 1 : 2, (p) => {
+    p.hl(0, 0, 12, Q);
+    if (!top) p.hl(1, 1, 10, on ? '#fff3d6' : '#8c8698');
+  });
+}
+
 // ------------------------------------------------------------------ places on a desk
 
 /**
  * Where things go on one desk (world px, bottom-centre anchors). `top`: the sitter is behind the
- * desk (facing the viewer, monitor back at the far edge); else the sitter has their back to the
+ * desk (facing the viewer, monitor back at the near edge); else the sitter has their back to the
  * viewer (monitor front at the far edge). `outerLeft`: the desk's outer corner is on the left.
  */
 export interface DeskSlots {
+  /** the monitor light bar (bottom-centre) and where its light falls */
   lamp: [number, number];
+  lampLight: [number, number];
+  /** front-centre: the deliverable owns it */
   delivery: [number, number];
-  /** the deliverable while the owner of a bottom-row desk sits at it (their back would hide it) */
-  deliverySide: [number, number];
-  /** signature, tenure 3, tenure 10, tenure 30, pile */
   signature: [number, number];
   tenure3: [number, number];
   tenure10: [number, number];
@@ -321,35 +375,55 @@ export interface DeskSlots {
   pile: [number, number];
 }
 
+/** the biggest sprite each slot takes [w, h] (personal items from ITEM_SIZE; see the slot test) */
+export const SLOT_MAX = {
+  signature: [6, 6],
+  tenure3: [6, 6],
+  tenure10: [7, 8],
+  tenure30: [7, 7],
+  pile: [8, 9]
+} as const;
+
+/** the office deliverable with its badge and glint: one box of 14 × 17 above its anchor */
+export const DELIVERY_SLOT = { w: 14, h: 17 } as const;
+
+/**
+ * Every item has a place of its own (docs/OFFICE.md §1.5): the deliverable takes the
+ * front-centre column over the keyboard (the monitor's 14 px); the owner's things stand in two
+ * 8 px columns beside it, each column a stack from the far edge to the near edge. The first
+ * thing of a top desk's column may stand up past the far edge (behind it is floor); a bottom
+ * desk's stacks fit between the top desk's and its own near edge, so even the two desks of a
+ * pod never overlap (tests/unit/renderer/engine/deskSlots.test.ts).
+ */
 export function deskSlots(x: number, y: number, top: boolean, outerLeft: boolean): DeskSlots {
-  // two side columns (8 px each) beside the monitor for the owner's things; the deliverable
-  // takes the front-centre (the keyboard), the one place nothing else uses
   const ox = outerLeft ? x + 5 : x + 27;
   const ix = outerLeft ? x + 27 : x + 5;
   if (top) {
-    // surface y..y+15; the sitter is above, the monitor's back faces the viewer from y + 6
+    // surface y+1..y+15; the sitter is above; the monitor's back faces the viewer from y + 6
     return {
-      lamp: [ox, y + 5],
-      tenure10: [ox, y + 10],
-      pile: [ox, y + 16],
-      signature: [ix, y + 5],
-      tenure3: [ix, y + 10],
-      delivery: [x + 16, y + 7],
-      deliverySide: [ix, y + 16],
-      tenure30: [x + 16, y + 6]
+      lamp: [x + 16, y + 7],
+      lampLight: [x + 16, y + 2],
+      delivery: [x + 16, y + 6],
+      // outer: the pile at the far corner (it may rise behind the desk), then tenure 30
+      pile: [ox, y + 2],
+      tenure30: [ox, y + 9],
+      // inner: tenure 10 at the far corner, the signature, tenure 3
+      tenure10: [ix, y + 2],
+      signature: [ix, y + 8],
+      tenure3: [ix, y + 14]
     };
   }
   // surface y+1..y+15 behind the sitter's back; the monitor stands at the far edge; the
   // deliverable overhangs the near edge, towards the viewer
   return {
-    lamp: [ox, y + 7],
-    tenure10: [ox, y + 11],
-    pile: [ox, y + 15],
-    signature: [ix, y + 7],
+    lamp: [x + 16, y - 6],
+    lampLight: [x + 16, y + 5],
     delivery: [x + 16, y + 19],
-    deliverySide: [ix, y + 11],
-    tenure3: [ix, y + 15],
-    tenure30: [x + 16, y - 6]
+    pile: [ox, y + 4],
+    signature: [ox, y + 10],
+    tenure3: [ox, y + 16],
+    tenure10: [ix, y + 9],
+    tenure30: [ix, y + 16]
   };
 }
 
@@ -366,6 +440,12 @@ export function slotOf(item: DeskItem, s: DeskSlots): [number, number] {
     default:
       return s.pile;
   }
+}
+
+/** [x0, y0, x1, y1) of a w × h sprite drawn at a bottom-centre anchor (as drawAt rounds it) */
+export function anchoredRect(anchor: readonly [number, number], w: number, h: number): [number, number, number, number] {
+  const x = Math.round(anchor[0] - w / 2);
+  return [x, anchor[1] - h, x + w, anchor[1]];
 }
 
 /** draw a sprite anchored at its bottom-centre */
@@ -386,15 +466,46 @@ export interface DeliveryLook {
   badgeLeft?: boolean;
 }
 
-/** a deliverable with its tray of light (big), "×N" badge and the still glint */
+/** the tray of light alone (a desk whose owner sits in front of their deliverable) */
+export function drawTray(g: CanvasRenderingContext2D, anchor: readonly [number, number]): void {
+  const t = trayGlow(14);
+  g.drawImage(t.c, Math.round(anchor[0] - t.w / 2), anchor[1] - 4);
+}
+
+type Rect = [number, number, number, number];
+
+/** where the big deliverable's sprite, "×N" badge (count > 1) and glint go: [x0, y0, x1, y1) */
+export function bigDeliveryParts(kind: DeliveryKind, count: number, anchor: readonly [number, number]): { sprite: Rect; badge: Rect | null; glint: Rect } {
+  const [w, h] = BIG_DELIVERY_SIZE[kind];
+  const x = Math.round(anchor[0] - w / 2);
+  const y = anchor[1] - h;
+  let badge: Rect | null = null;
+  if (count > 1) {
+    // right-aligned to the column, over the sprite's top edge
+    const [bw, bh] = badgeSize(count);
+    const bx = Math.round(anchor[0] + DELIVERY_SLOT.w / 2 - bw);
+    badge = [bx, y - 4, bx + bw, y - 4 + bh];
+  }
+  return { sprite: [x, y, x + w, anchor[1]], badge, glint: [x, y - 1, x + 3, y + 2] };
+}
+
+/**
+ * A deliverable with its tray of light (big), "×N" badge and the still glint. The big one keeps
+ * all three inside its 14 px column (DELIVERY_SLOT), clear of the owner's things.
+ */
 export function drawDelivery(g: CanvasRenderingContext2D, kind: DeliveryKind, count: number, anchor: readonly [number, number], look: DeliveryLook = {}): void {
-  const sp = look.big ? bigDeliverySprite(kind) : deliverySprite(kind);
+  if (look.big) {
+    const t = trayGlow(BIG_DELIVERY_SIZE[kind][0]);
+    g.drawImage(t.c, Math.round(anchor[0] - t.w / 2), anchor[1] - 4);
+    const parts = bigDeliveryParts(kind, count, anchor);
+    g.drawImage(bigDeliverySprite(kind).c, parts.sprite[0], parts.sprite[1]);
+    if (parts.badge) g.drawImage(countBadge(count).c, parts.badge[0], parts.badge[1]);
+    g.drawImage(glintSprite().c, parts.glint[0], parts.glint[1]);
+    return;
+  }
+  const sp = deliverySprite(kind);
   const x = Math.round(anchor[0] - sp.w / 2);
   const y = anchor[1] - sp.h;
-  if (look.big) {
-    const t = trayGlow(sp.w);
-    g.drawImage(t.c, Math.round(anchor[0] - t.w / 2), anchor[1] - 4);
-  }
   g.drawImage(sp.c, x, y);
   if (count > 1) {
     const b = countBadge(count);

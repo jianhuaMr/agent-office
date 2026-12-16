@@ -11,7 +11,7 @@ import { WIDGET_SOFA } from '../world/widgetMap';
 import { compactNumber, drawPixelText, textWidth } from './font';
 import { LIGHT_COLORS, type Drawable, type FrameInfo, type LightPool } from './frame';
 import { bake, Painter } from './paint';
-import { deskSlots, drawAt, drawDelivery, itemSprite, lampSprite, slotOf, type DeskSlots } from './deskItems';
+import { deskSlots, drawAt, drawDelivery, drawTray, itemSprite, lampSprite, screenBarSprite, slotOf, type DeskSlots } from './deskItems';
 import { drawScreen } from './screens';
 
 const O = PAL.ink;
@@ -181,7 +181,8 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
   }
   if (!owned && !v) return; // a bare, unassigned desk
   const sl = d.slots;
-  if (owned) drawAt(g, lampSprite(lampOn(f, d.spot.id)), sl.lamp);
+  // the desk light is a bar on the monitor: the side columns are the owner's things
+  if (owned) drawAt(g, screenBarSprite(lampOn(f, d.spot.id), top), sl.lamp);
   if (v) {
     // the owner's things step back on an absent desk, and further where work waits to be seen
     g.globalAlpha = (absent ? 0.72 : 1) * (v.delivery ? 0.55 : 1);
@@ -192,10 +193,10 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
     }
     g.globalAlpha = 1;
     if (v.delivery) {
-      // front-centre and big; beside the monitor only while a bottom-row owner's back would hide it
-      const side = !top && f.occ.has(d.spot.id);
-      const at = side ? sl.deliverySide : sl.delivery;
-      drawDelivery(g, v.delivery.kind, v.delivery.count, at, { big: !side, badgeLeft: side && at[0] > x + 16 });
+      // front-centre and big; while a bottom-row owner sits in front of it (holding their work),
+      // only its tray of light shows around them
+      if (!top && f.occ.has(d.spot.id)) drawTray(g, sl.delivery);
+      else drawDelivery(g, v.delivery.kind, v.delivery.count, sl.delivery, { big: true });
     }
   }
 }
@@ -214,12 +215,12 @@ function deskLights(l: LightPool, d: DeskGeom, f: FrameInfo): void {
     }
   }
   if (lampOn(f, d.spot.id)) {
-    const [lx, ly] = d.slots.lamp;
-    l.add(lx, ly + 2, 26, LIGHT_COLORS.lamp, 0.95);
+    const [lx, ly] = d.slots.lampLight;
+    l.add(lx, ly, 24, LIGHT_COLORS.lamp, 0.95);
   }
   // an unviewed deliverable lies in a small, still pool of blue light (well below the waiting amber)
   if (f.desks.get(d.spot.id)?.delivery) {
-    const [ax, ay] = !d.top && f.occ.has(d.spot.id) ? d.slots.deliverySide : d.slots.delivery;
+    const [ax, ay] = d.slots.delivery;
     l.add(ax, ay - 4, 13, '#9cc2ff', 0.55);
   }
 }
@@ -1854,7 +1855,7 @@ export function deskRect(world: WorldDef, spotId: string): [number, number, numb
 }
 
 /** bottom-centre anchor of the deliverable on a desk / hot-desk place / widget island desk
- * (`seated`: its owner sits at it, which moves it aside on a bottom-row desk) */
+ * (`seated`: its owner sits at it; on a bottom-row desk their back covers it: null) */
 export function deliveryAnchor(world: WorldDef, spotId: string, seated = false): [number, number] | null {
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
@@ -1862,7 +1863,8 @@ export function deliveryAnchor(world: WorldDef, spotId: string, seated = false):
     const top = i < 2;
     const x = pod.tx * TILE + (i % 2) * 32;
     const sl = deskSlots(x, top ? pod.ty * TILE - 8 : pod.ty * TILE + 8, top, i % 2 === 0);
-    return !top && seated ? sl.deliverySide : sl.delivery;
+    // a bottom-row owner sitting in front of it covers it: they are the click target then
+    return !top && seated ? null : sl.delivery;
   }
   const sp = world.spots.find((s) => s.id === spotId);
   if (!sp) return null;
