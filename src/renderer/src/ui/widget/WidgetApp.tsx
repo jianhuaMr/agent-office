@@ -212,7 +212,7 @@ export function WidgetApp(): React.JSX.Element {
     if (!e) return;
     const delivery = e.agent.delivery;
     // clicking an employee with an unseen delivery = the user has seen it (§1.1)
-    if (delivery) void window.office.acknowledge(id).catch(() => undefined);
+    if (delivery) void window.office.acknowledge(id, delivery.at).catch(() => undefined);
     setHover(null);
     setPinned({ kind: 'quick', id, center, delivery, acked: !!delivery, order: entriesRef.current.map((x) => x.agent.id) });
   }, []);
@@ -236,8 +236,8 @@ export function WidgetApp(): React.JSX.Element {
   const quickActions: QuickActions = useMemo(
     () => ({
       openDetail: (id) => openMain(id),
-      acknowledge: (id) => {
-        void window.office.acknowledge(id).catch(() => undefined);
+      acknowledge: (id, at) => {
+        void window.office.acknowledge(id, at).catch(() => undefined);
         setPinned((p) => (p?.kind === 'quick' && p.id === id ? { ...p, acked: true } : p));
       },
       resume: async (id) => {
@@ -481,6 +481,15 @@ export function WidgetApp(): React.JSX.Element {
   let overlay: React.JSX.Element | null = null;
   let overlayMargin = 0;
   const quickEntry = pinned?.kind === 'quick' ? entryById(pinned.id) : undefined;
+  // the same person delivered again while their quick card is open: show the new one, and the
+  // open card counts as having seen it (docs/OFFICE.md §2.6)
+  const newerDelivery = pinned?.kind === 'quick' && quickEntry?.agent.delivery && quickEntry.agent.delivery.at !== pinned.delivery?.at ? quickEntry.agent.delivery : undefined;
+  useEffect(() => {
+    if (!newerDelivery || pinned?.kind !== 'quick') return;
+    const id = pinned.id;
+    void window.office.acknowledge(id, newerDelivery.at).catch(() => undefined);
+    setPinned((p) => (p?.kind === 'quick' && p.id === id ? { ...p, delivery: newerDelivery, acked: true } : p));
+  }, [newerDelivery, pinned]);
   const hoverEntry = hover ? entryById(hover.id) : undefined;
   if (pinned?.kind === 'quick' && quickEntry) {
     overlay = <QuickCard {...common} entry={quickEntry} delivery={pinned.delivery} acked={pinned.acked} actions={quickActions} />;

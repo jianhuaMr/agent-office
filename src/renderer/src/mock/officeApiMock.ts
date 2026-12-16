@@ -273,10 +273,10 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     dragWidget: () => {},
     endWidgetDrag: () => {},
     resizeWidget: () => {},
-    acknowledge: async (agentId) => {
+    acknowledge: async (agentId, at) => {
       // the person keeps what they delivered in their history (the profile's "recent work")
       staffMock.capture();
-      sim.acknowledge(agentId);
+      sim.acknowledge(agentId, at);
     },
     // (WP12) the synthetic demo directory, live: edits apply in memory and push `staff:update`
     getStaff: async () => staffMock.directory(),

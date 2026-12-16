@@ -9,7 +9,8 @@
  *
  * A text-only answer is the sticky note itself: off-white paper, blue pin, the whole text.
  * Opened from an agent's desk, the card has already acknowledged the delivery (lib/deliveries);
- * from a person's history it is a record ("从档案打开 · 12/15").
+ * from the profile it is a record ("从档案打开 · 12/15"); an already seen one opened elsewhere
+ * says "已阅 · 12/15 14:02".
  */
 import { useState } from 'react';
 import type { DeliveryKind } from '@shared/delivery';
@@ -40,7 +41,9 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
   const note = view.kind === 'note';
   const name = staff?.name ?? view.name;
   const title = t(titleKey(view.kind, view.items.length), { name, n: view.items.length });
-  const when = view.fromHistory ? t('dlv.fromHistory', { date: `${localDate(view.at).slice(5).replace('-', '/')} ${formatClock(view.at)}` }) : formatClock(view.at);
+  // where it comes from (§2.5): the desk = just now; the profile = "从档案打开"; elsewhere = "已阅"
+  const date = `${localDate(view.at).slice(5).replace('-', '/')} ${formatClock(view.at)}`;
+  const when = view.source === 'profile' ? t('dlv.fromHistory', { date }) : view.source === 'seen' ? t('dlv.seenOn', { date }) : formatClock(view.at);
   const sub = [when, view.durationSec !== undefined ? t('dlv.took', { duration: formatDuration(view.durationSec * 1000, locale) }) : null].filter(Boolean).join(' · ');
 
   const text = view.text?.trim() ?? '';
@@ -63,7 +66,7 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
           {t('dlv.profile', { name })}
         </button>
       ) : null}
-      {view.fromHistory ? null : (
+      {view.source !== 'desk' ? null : (
         // opening the card already marked it as seen (the desk object is archived)
         <button type="button" className="ao-btn sm is-done" disabled data-testid="delivery-seen">
           ✓ {t('dlv.seen')}

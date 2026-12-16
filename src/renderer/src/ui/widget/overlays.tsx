@@ -184,7 +184,8 @@ export function HoverCard(p: Common & { entry: RosterEntry }): React.JSX.Element
 
 export interface QuickActions {
   openDetail(id: string): void;
-  acknowledge(id: string): void;
+  /** `at`: the `Delivery.at` on the card (main clears only up to it) */
+  acknowledge(id: string, at?: number): void;
   resume(id: string): Promise<{ ok: boolean; command: string }>;
   approve(a: AgentSnapshot, allow: boolean): Promise<void>;
   close(): void;
@@ -230,7 +231,7 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
         <button type="button" className="ao-wbtn" onClick={() => actions.openDetail(a.id)}>
           {t('wdg.q.detail')}
         </button>
-        <button type="button" className="ao-wbtn" disabled={!hasDelivery || p.acked} onClick={() => actions.acknowledge(a.id)} data-testid="widget-quick-ack">
+        <button type="button" className="ao-wbtn" disabled={!hasDelivery || p.acked} onClick={() => actions.acknowledge(a.id, (p.delivery ?? a.delivery)?.at)} data-testid="widget-quick-ack">
           {p.acked ? t('wdg.q.acked') : t('wdg.q.ack')}
         </button>
         {a.origin !== 'demo' ? (

@@ -582,6 +582,7 @@ export const zhCN = {
   'dlv.seen': '已阅',
   'dlv.more': '展开全文',
   'dlv.less': '收起',
+  'dlv.seenOn': '已阅 · {date}',
   'dlv.fromHistory': '从档案打开 · {date}',
   'dlv.noText': '这次没有留下文字说明。',
   'dlv.view': '查看成果',

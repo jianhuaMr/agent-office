@@ -97,7 +97,7 @@ function LatestDeliveryCard({ agent: a }: { agent: AgentSnapshot }): React.JSX.E
   const name = first ? (items.length > 1 ? `${first.name} +${items.length - 1}` : first.name) : t(`dk.${kind}` as MessageKey);
   const open = (): void => {
     if (current) openAgentDelivery(a.id);
-    else if (staff && fresh) openRecordDelivery(staff.id, fresh);
+    else if (staff && fresh) openRecordDelivery(staff.id, fresh, 'seen');
   };
   return (
     <div className="ao-detail-dlv" data-testid="detail-delivery">

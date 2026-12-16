@@ -580,6 +580,7 @@ export const en: Record<MessageKey, string> = {
   'dlv.seen': 'Seen',
   'dlv.more': 'Show all',
   'dlv.less': 'Show less',
+  'dlv.seenOn': 'Seen · {date}',
   'dlv.fromHistory': 'From the profile · {date}',
   'dlv.noText': 'No written reply this time.',
   'dlv.view': 'Open the work',

@@ -3,7 +3,7 @@
  *
  * Opening the card of an agent's current delivery is "the user has seen it": it acknowledges
  * (`agents:acknowledge`) once per delivery, the desk object is archived, and the card stays open
- * with its snapshot. A card opened from a person's history acknowledges nothing.
+ * with its snapshot. A card of an already seen delivery acknowledges nothing.
  * Files go through `delivery:open`; the main process validates every path.
  */
 import type { DeliveryItem } from '@shared/delivery';
@@ -22,7 +22,8 @@ export function acknowledgeOnce(agentId: AgentId, at: number): void {
   if (acked.has(key)) return;
   acked.add(key);
   if (acked.size > 500) acked.clear();
-  void window.office.acknowledge(agentId).catch(() => undefined);
+  // only the delivery on the card: a newer one that arrived meanwhile stays unseen
+  void window.office.acknowledge(agentId, at).catch(() => undefined);
 }
 
 /** Main window: open the delivery card of the agent's unseen delivery. False when there is none. */
@@ -37,12 +38,12 @@ export function openAgentDelivery(agentId: AgentId): boolean {
   return true;
 }
 
-/** Main window: open a past delivery from a person's history (already seen). */
-export function openRecordDelivery(staffId: string, record: DeliveryRecord): void {
+/** Main window: open a past delivery (already seen): from the profile, or elsewhere (the detail panel). */
+export function openRecordDelivery(staffId: string, record: DeliveryRecord, from: 'profile' | 'seen' = 'profile'): void {
   const s = officeActions();
   const staff = staffById(s.staff, staffId);
   if (!staff) return;
-  s.openPanel({ kind: 'delivery', view: deliveryViewOfRecord(staff, record) });
+  s.openPanel({ kind: 'delivery', view: deliveryViewOfRecord(staff, record, from) });
 }
 
 export interface OpenProblem {

@@ -250,4 +250,14 @@ describe('widget presets and the mock (synthetic data, §9 composition)', () => 
     await api.acknowledge('all');
     expect(withDelivery()).toEqual([]);
   });
+
+  it('acknowledge with `at` clears only the delivery the user saw, not a newer one', async () => {
+    const api = createOfficeApiMock({ agents: buildWidgetPreset('w5', NOW), living: false, freeze: true });
+    const pixel = api.simulation.list().find((a) => a.displayName === 'Pixel')!;
+    const at = pixel.delivery!.at;
+    await api.acknowledge(pixel.id, at - 1);
+    expect(api.simulation.list().find((a) => a.id === pixel.id)?.delivery?.at).toBe(at);
+    await api.acknowledge(pixel.id, at);
+    expect(api.simulation.list().find((a) => a.id === pixel.id)?.delivery).toBeUndefined();
+  });
 });

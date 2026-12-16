@@ -10,6 +10,7 @@ import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 import { StaffMock } from '../../../../src/renderer/src/mock/staffMock';
 import {
   deliveryViewOfAgent,
+  deliveryViewOfRecord,
   fileActions,
   folderOf,
   middleTruncate,
@@ -67,7 +68,14 @@ describe('delivery view', () => {
     expect(v?.kind).toBe('sheet');
     expect(v?.items).toHaveLength(1);
     expect(v?.durationSec).toBe(252);
-    expect(v?.fromHistory).toBe(false);
+    expect(v?.source).toBe('desk');
+  });
+
+  it('a history record says where it was opened from: the profile, or elsewhere (already seen)', () => {
+    const person = { id: 's1', name: '阿青', presentAgentId: 'a' } as StaffInfo;
+    const r = { at: NOW, kind: 'doc' as const, summary: 'x' };
+    expect(deliveryViewOfRecord(person, r).source).toBe('profile');
+    expect(deliveryViewOfRecord(person, r, 'seen').source).toBe('seen');
   });
 });
 

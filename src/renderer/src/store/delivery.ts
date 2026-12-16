@@ -31,8 +31,12 @@ export interface DeliveryView {
   commands?: number;
   /** demo data: files cannot be opened */
   demo: boolean;
-  /** opened from history (the profile): already seen, nothing to acknowledge */
-  fromHistory: boolean;
+  /**
+   * where the card comes from: 'desk' = the agent's unseen delivery (opening acknowledges it);
+   * 'profile' = the person's history, opened from the profile; 'seen' = an already seen delivery
+   * opened elsewhere (the detail panel). Only 'desk' acknowledges.
+   */
+  source: 'desk' | 'profile' | 'seen';
 }
 
 export function isDemoPath(path: string): boolean {
@@ -57,11 +61,11 @@ export function deliveryViewOfAgent(a: AgentSnapshot, staff?: StaffInfo): Delive
     edits: d.edits,
     commands: d.commands,
     demo: a.origin === 'demo' || items.some((i) => isDemoPath(i.path)),
-    fromHistory: false
+    source: 'desk'
   };
 }
 
-export function deliveryViewOfRecord(s: StaffInfo, r: DeliveryRecord): DeliveryView {
+export function deliveryViewOfRecord(s: StaffInfo, r: DeliveryRecord, source: 'profile' | 'seen' = 'profile'): DeliveryView {
   const items = r.items ?? [];
   return {
     ref: { staffId: s.id },
@@ -74,7 +78,7 @@ export function deliveryViewOfRecord(s: StaffInfo, r: DeliveryRecord): DeliveryV
     text: r.summary,
     summary: r.summary,
     demo: items.some((i) => isDemoPath(i.path)),
-    fromHistory: true
+    source
   };
 }
 

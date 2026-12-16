@@ -165,9 +165,11 @@ export class OfficeSimulation {
     return a;
   }
 
-  /** (WP8) the user has seen the delivery ('all' = everyone's) */
-  acknowledge(id: AgentId | 'all'): void {
-    const targets = id === 'all' ? this.list().filter((a) => a.delivery) : [this.agents.get(id)].filter((a): a is AgentSnapshot => !!a?.delivery);
+  /** (WP8) the user has seen the delivery ('all' = everyone's); `at` = the one they saw (a newer one stays) */
+  acknowledge(id: AgentId | 'all', at?: number): void {
+    const targets = (id === 'all' ? this.list() : [this.agents.get(id)]).filter(
+      (a): a is AgentSnapshot => !!a?.delivery && (at === undefined || a.delivery.at <= at)
+    );
     for (const a of targets) this.patch(a.id, { delivery: undefined });
   }
 
