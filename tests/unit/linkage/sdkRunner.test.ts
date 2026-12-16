@@ -7,6 +7,9 @@ import type { NormalizedEvent } from '@shared/events';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { DeepPartial } from '@shared/ipc';
 import type { Settings } from '@shared/types';
+import { attentionOf } from '@shared/attention';
+import type { FeedItem } from '@shared/types';
+import { AgentRegistry } from '../../../src/main/core/model/registry';
 import { AsyncQueue } from '../../../src/main/linkage/asyncQueue';
 import { getRole } from '../../../src/main/linkage/roles';
 import {
@@ -675,6 +678,61 @@ describe('follow-ups, interrupt, stop, resume', () => {
     last().end();
     await tick();
     expect(events).toEqual([]);
+  });
+
+  it('(WP9) SDK messages with nothing to show still count as evidence (a bare heartbeat, throttled)', async () => {
+    let t = 1000;
+    const runner = makeRunner({ now: () => t });
+    await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
+    events.length = 0;
+    last().emit({ type: 'system', subtype: 'thinking_tokens', session_id: AGENT });
+    last().emit({ type: 'system', subtype: 'task_progress', session_id: AGENT });
+    await tick();
+    expect(events).toEqual([expect.objectContaining({ type: 'heartbeat', ref: { sessionId: AGENT }, source: 'sdk', at: 1000 })]);
+    t += 1000;
+    last().emit({ type: 'system', subtype: 'hook_progress', session_id: AGENT });
+    last().emit({ type: 'stream_event', event: { type: 'content_block_delta' } });
+    await tick();
+    expect(types()).toEqual(['heartbeat', 'heartbeat']);
+  });
+
+  it('(WP9) through the registry: such messages keep an office agent confirmed, invent nothing', async () => {
+    const T = Date.parse('2026-12-14T10:00:00.000Z');
+    let t = T;
+    const reg = new AgentRegistry({ now: () => t, locale: 'en', timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    reg.finishInitialLoad();
+    const feed: FeedItem[] = [];
+    reg.onFeed((f) => feed.push(f));
+    const runner = makeRunner({ now: () => t, sink: { emit: (e) => reg.ingest(e), emitMany: (es) => es.forEach((e) => reg.ingest(e)) } });
+    await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
+    last().emit({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: AGENT });
+    await tick();
+    feed.length = 0;
+    for (let i = 0; i < 10; i++) {
+      t += 60_000;
+      reg.tick(t);
+      last().emit({ type: 'system', subtype: 'thinking_tokens', session_id: AGENT });
+      await tick();
+    }
+    expect(reg.get(AGENT)?.status).toBe('working');
+    expect(attentionOf(reg.get(AGENT)!)).toBe('working');
+    // without them it would have been unconfirmed after 3 minutes
+    t += 3 * 60_000;
+    reg.tick(t);
+    expect(attentionOf(reg.get(AGENT)!)).toBe('unconfirmed');
+
+    // a finished turn stays finished: evidence opens no turn and makes no feed
+    last().emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await tick();
+    expect(reg.get(AGENT)?.status).toBe('done');
+    const before = { feed: feed.length, timeline: reg.timeline(AGENT).length };
+    t += 2000;
+    last().emit({ type: 'system', subtype: 'task_progress', session_id: AGENT });
+    await tick();
+    expect(reg.get(AGENT)?.status).toBe('done');
+    expect(reg.get(AGENT)?.lastActivityAt).toBe(t);
+    expect({ feed: feed.length, timeline: reg.timeline(AGENT).length }).toEqual(before);
+    runner.disposeAll();
   });
 
   it('iteration errors become turn.end errors including the stderr tail', async () => {

@@ -121,6 +121,8 @@ export const APPROVAL_INPUT_MAX_BYTES = 4096;
 const PERMISSION_MODES: readonly DispatchPermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]@/-]{0,79}$/;
 const STDERR_KEEP = 4000;
+/** (WP9) unmapped SDK messages count as evidence at most this often (stream events are many) */
+const EVIDENCE_MIN_INTERVAL_MS = 1000;
 /** (WP9) mapped events that only happen inside a turn (heartbeats, meta and usage do not open one) */
 const TURN_ACTIVITY: ReadonlySet<NormalizedEvent['type']> = new Set([
   'user.prompt',
@@ -223,6 +225,8 @@ interface OfficeSession {
   mapCtx: SdkMapContext;
   stderrTail: string;
   initTimer: ReturnType<typeof setTimeout> | null;
+  /** (WP9) when an otherwise unmapped SDK message was last reported as evidence */
+  evidenceAt: number;
 }
 
 /* ------------------------------------ runner ------------------------------------ */
@@ -290,7 +294,8 @@ export class OfficeAgentRunner {
         }
       },
       stderrTail: '',
-      initTimer: null
+      initTimer: null,
+      evidenceAt: 0
     };
 
     // Launch first: SDK/CLI failures reject dispatch without leaving a ghost agent behind.
@@ -625,6 +630,20 @@ export class OfficeAgentRunner {
       }
     }
     if (events.length) this.deps.sink.emitMany(events);
+    else this.reportEvidence(session);
+  }
+
+  /**
+   * (WP9) TRUST §2.3: any SDK message of a dispatched agent is evidence that it is alive, also the
+   * ones with nothing to show (thinking_tokens, task_progress, hook_progress, other system
+   * subtypes, stream events). They are reported as a bare heartbeat on the session — no feed, no
+   * turn, no activity — at most once per second.
+   */
+  private reportEvidence(session: OfficeSession): void {
+    const now = this.now();
+    if (now - session.evidenceAt < EVIDENCE_MIN_INTERVAL_MS) return;
+    session.evidenceAt = now;
+    this.emit(session, { type: 'heartbeat' });
   }
 
   /** a turn is open: one this runner started or saw starting, or one the registry still sees */
