@@ -149,11 +149,14 @@ export interface MeetingBoardView {
   count: string;
   /** the rows to list, most urgent first (fold them with `foldBoard`) */
   rows: BoardRow[];
-  /** "+N 在工位": interns at work at a desk outside the room (no chair), or null */
+  /**
+   * "+N 在工位": interns working at a desk outside the room (no chair), or null. An intern that
+   * cannot be confirmed is never summed up here: it keeps its own "? 无法确认" row.
+   */
   away: string | null;
   /** "还有 N 位" for N rows that do not fit */
   moreLabel(n: number): string;
-  /** "分头处理中 · 2/3 份已交回" / "汇总中" (· N 位遇到困难 · N 位已离开) */
+  /** "分头处理中 · 2/3 份已交回" (· N 位无法确认) / "汇总中" (· N 位遇到困难 · N 位已离开) */
   phase: string;
   /** nobody is at work any more */
   summing: boolean;
@@ -167,6 +170,7 @@ interface BoardStrings {
   summing: string;
   stuck(n: number): string;
   left(n: number): string;
+  unsure(n: number): string;
   fallbackTitle: string;
   marks: Record<RowState, string>;
 }
@@ -180,6 +184,7 @@ const STRINGS: Record<Locale, BoardStrings> = {
     summing: '汇总中',
     stuck: (n) => `${n} 位遇到困难`,
     left: (n) => `${n} 位已离开`,
+    unsure: (n) => `${n} 位无法确认`,
     fallbackTitle: '协作',
     marks: { returned: '✓ 已交回', working: '…', waiting: '举手', maybe: '举手？', error: '× 遇到困难', unknown: '? 无法确认', left: '? 已离开' }
   },
@@ -191,6 +196,7 @@ const STRINGS: Record<Locale, BoardStrings> = {
     summing: 'Summing up',
     stuck: (n) => `${n} stuck`,
     left: (n) => `${n} left`,
+    unsure: (n) => `${n} unconfirmed`,
     fallbackTitle: 'Team work',
     marks: { returned: '✓ handed in', working: '…', waiting: 'hand up', maybe: 'hand up?', error: '× stuck', unknown: '? unsure', left: '? left' }
   }
@@ -221,20 +227,23 @@ export function meetingBoard(title: string | undefined, rows: readonly MeetingRo
   let stuck = 0;
   let left = 0;
   let away = 0;
+  let unsure = 0;
   const listed: MeetingRow[] = [];
   for (const r of rows) {
     if (r.state === 'returned') done++;
     else if (r.state === 'error') stuck++;
     else if (r.state === 'left') left++;
+    else if (r.state === 'unknown') unsure++;
     if (activeRow(r.state)) active++;
-    if (!r.chair && (r.state === 'working' || r.state === 'unknown')) away++;
+    // only interns seen at work are summed up as "at their desks"; an unconfirmed one keeps its row
+    if (!r.chair && r.state === 'working') away++;
     else listed.push(r);
   }
   // most urgent first; join order among equals (sort is stable)
   listed.sort((a, b) => URGENCY[a.state] - URGENCY[b.state]);
   const raw = title?.trim() || rows.find((r) => r.desc.trim())?.desc || S.fallbackTitle;
   const summing = n > 0 && active === 0;
-  let phase = S.split(done, n);
+  let phase = unsure > 0 ? `${S.split(done, n)} · ${S.unsure(unsure)}` : S.split(done, n);
   if (summing) {
     const parts = [S.summing];
     if (stuck > 0) parts.push(S.stuck(stuck));
@@ -261,3 +270,6 @@ export function foldBoard(v: MeetingBoardView, maxRows: number): { rows: BoardRo
   if (maxRows === 1) return { rows: v.rows.slice(0, 1), more: null };
   return { rows: v.rows.slice(0, maxRows - 1), more: v.moreLabel(n - (maxRows - 1)) };
 }
+
+/** (WP11b) where the report of an intern without a chair lies: stacked at the lead's end of the table */
+export const REPORT_STACK = 'meeting:stack';

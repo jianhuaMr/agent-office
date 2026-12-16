@@ -5,6 +5,7 @@
 import { ACCENTS, PAL, mixHex } from '../core/palette';
 import { hash01 } from '../core/rng';
 import { SCREEN_GLOW, type ScreenMode } from '../sim/director';
+import { REPORT_STACK } from '../sim/meeting';
 import type { DepartmentTheme } from '../../../../shared/staff';
 import { TILE, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from '../world/types';
 import { WIDGET_SOFA } from '../world/widgetMap';
@@ -807,7 +808,14 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
         // reports are kept per intern, so one chair can have several: each further sheet lies a
         // little to the side of the one before, so the table shows as many sheets as the board counts
         const stacked = f.meetingReports.length > 1 ? new Map<string, number>() : null;
+        let pile = 0;
         for (const id of f.meetingReports) {
+          if (id === REPORT_STACK) {
+            // interns that worked without a chair: their sheets pile up at the lead's (left) end
+            g.drawImage(reportSprite(), X0 + 3 + pile, Y0 + 3 - pile);
+            pile++;
+            continue;
+          }
           const sp = laptops.find((x) => x.id === id);
           if (!sp) continue;
           const n = stacked?.get(id) ?? 0;

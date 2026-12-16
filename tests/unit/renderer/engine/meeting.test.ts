@@ -129,7 +129,7 @@ describe('the whiteboard text', () => {
   });
 
   it('the phase: split while anyone still works or waits; then 汇总中, with who is stuck or left', () => {
-    expect(meetingBoard('t', rows(['returned', 'unknown']), 'zh-CN').phase).toBe('分头处理中 · 1/2 份已交回');
+    expect(meetingBoard('t', rows(['returned', 'unknown']), 'zh-CN').phase).toBe('分头处理中 · 1/2 份已交回 · 1 位无法确认');
     expect(meetingBoard('t', rows(['returned', 'maybe']), 'zh-CN').summing).toBe(false);
     const e = meetingBoard('t', rows(['returned', 'error']), 'zh-CN');
     expect(e.phase).toBe('汇总中 · 1 位遇到困难');
@@ -299,7 +299,7 @@ describe('the meeting board stays true to the data (review findings)', () => {
     expect(sim.actors.get('lead')!.pose).toBe('chat');
   });
 
-  it('an unconfirmed intern is counted from the start (and keeps the split phase)', () => {
+  it('an unconfirmed intern is counted from the start, keeps the split phase and its own "? 无法确认" row', () => {
     const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
     sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y'), intern('i3', 'lead', 'z', { unconfirmedSince: NOW - 2000 })], NOW);
     run(sim, 40_000);
@@ -308,7 +308,10 @@ describe('the meeting board stays true to the data (review findings)', () => {
     run(sim, 1000);
     const v = sim.meetingBoardView('zh-CN')!;
     expect(v.count).toBe('3 位员工参与');
-    expect(v.phase).toBe('分头处理中 · 2/3 份已交回');
+    expect(v.phase).toBe('分头处理中 · 2/3 份已交回 · 1 位无法确认');
+    // never summed up as "+N 在工位" (it is not seen at work)
+    expect(v.away).toBe(null);
+    expect(v.rows.map((x) => x.mark)).toContain('? 无法确认');
   });
 
   it('gone straight from working: "? 已离开", not handed in, no report; then 汇总中 · 1 位已离开', () => {
@@ -408,6 +411,97 @@ describe('the meeting board stays true to the data (review findings)', () => {
   });
 });
 
+describe('the table shows as many sheets as the board counts handed in', () => {
+  /** small seeded generator (the scenarios are random but reproducible) */
+  function rng(seed: number): () => number {
+    let x = seed >>> 0 || 1;
+    return () => {
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      return (x >>> 0) / 4294967296;
+    };
+  }
+  const settle = (sim: OfficeSim) => {
+    for (let k = 0; k < 200 && sim.list.some((a) => a.handInUntil > 0); k++) sim.update(STEP);
+  };
+  const check = (sim: OfficeSim, where: string) => {
+    const m = sim.meeting;
+    if (!m) return;
+    const returned = m.rows.filter((r) => r.state === 'returned').map((r) => r.id).sort();
+    expect(m.reports.map((r) => r.intern).sort(), where).toEqual(returned);
+    const v = sim.meetingBoardView('zh-CN')!;
+    if (!v.summing) expect(v.phase.startsWith(`分头处理中 · ${returned.length}/`), where).toBe(true);
+  };
+
+  it('random teams: chairs or none, finishing at the chair, on the way to it or at the desk', () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const r = rng(seed * 7919);
+      const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed });
+      const n = 2 + Math.floor(r() * 9);
+      const state = new Map<string, 'working' | 'done' | 'error' | 'gone'>();
+      for (let i = 0; i < n; i++) state.set(`i${i}`, 'working');
+      let t = NOW;
+      const list = () => {
+        const out: AgentSnapshot[] = [snap('lead', { title: '整理季度对账' })];
+        for (const [id, st] of state) {
+          if (st === 'gone') continue;
+          out.push(intern(id, 'lead', `任务 ${id}`, st === 'working' ? {} : { status: st, activity: 'none', statusSince: t }));
+        }
+        return out;
+      };
+      sim.setAgents(list(), t);
+      run(sim, 40_000);
+      t += 40_000;
+      expect(sim.meeting, `seed ${seed}`).not.toBe(null);
+      for (let round = 0; round < 6 && sim.meeting; round++) {
+        // a newcomer now and then: it finishes while walking to its chair (or at its desk)
+        if (r() < 0.5) {
+          const id = `n${round}`;
+          state.set(id, 'working');
+          sim.setAgents(list(), t);
+          const walk = 200 + r() * 1500;
+          run(sim, walk);
+          t += walk;
+          state.set(id, 'done');
+        }
+        for (const id of state.keys()) {
+          const x = r();
+          if (state.get(id) !== 'working') continue;
+          if (x < 0.35) state.set(id, 'done');
+          else if (x < 0.45) state.set(id, 'error');
+          else if (x < 0.55) state.set(id, 'gone');
+        }
+        sim.setAgents(list(), t);
+        const dt = 300 + r() * 4000;
+        run(sim, dt);
+        t += dt;
+        settle(sim);
+        check(sim, `seed ${seed} round ${round}`);
+      }
+    }
+  });
+
+  it('a put-down still running when the meeting ends is not filed on the next team\'s table', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    const pB = { project: { key: '/work/demo-b', cwd: '/work/demo-b', name: 'demo-b' } };
+    const teamB = [snap('lead2', pB), intern('j1', 'lead2', 'a', pB), intern('j2', 'lead2', 'b', pB)];
+    sim.setAgents([snap('lead'), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y'), ...teamB], NOW);
+    run(sim, 40_000);
+    expect(sim.meeting?.lead).toBe('lead');
+    let t = NOW + 40_000;
+    sim.setAgents([snap('lead'), intern('i1', 'lead', 'x', { status: 'done', statusSince: t }), intern('i2', 'lead', 'y'), ...teamB], t);
+    run(sim, 500);
+    t += 500;
+    expect(sim.actors.get('i1')!.handInUntil).toBeGreaterThan(sim.time);
+    sim.setAgents([snap('lead', { status: 'done', statusSince: t }), intern('i1', 'lead', 'x', { status: 'done', statusSince: t - 500 }), intern('i2', 'lead', 'y'), ...teamB], t);
+    run(sim, 10_000);
+    expect(sim.meeting?.lead).toBe('lead2');
+    expect(sim.meeting!.reports).toEqual([]);
+    expect(sim.meetingBoardView('zh-CN')!.phase).toBe('分头处理中 · 0/2 份已交回');
+  });
+});
+
 describe('the whiteboard never overprints (small fitted scales)', () => {
   const many = (n: number): MeetingRow[] => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, name: `实习生${i}`, desc: `任务${i}`, state: 'working' as const, chair: true }));
   it('lines fit the board at the minimum font, else rows fold or go', () => {
@@ -423,6 +517,34 @@ describe('the whiteboard never overprints (small fitted scales)', () => {
         }
       }
     }
+  });
+
+  it('a raised hand wins over the title and "+N 在工位" (small fitted scales: K/dpr 1.0 to 1.15)', () => {
+    const team: MeetingRow[] = [
+      { id: 'i1', name: '实习生1', desc: '核对银行流水', state: 'waiting', chair: true },
+      { id: 'i2', name: '实习生2', desc: '汇总发票', state: 'working', chair: true },
+      { id: 'i3', name: '实习生3', desc: '检查报销单', state: 'working', chair: false }
+    ];
+    const v = meetingBoard('整理季度对账', team, 'zh-CN');
+    expect(v.away).toBe('+1 在工位');
+    for (const K of [1, 1.05, 1.1, 1.15]) {
+      const L = meetingBoardLayout(v, 42 * K, 1);
+      expect(L.rows.map((r) => r.mark), `K ${K}`).toContain('举手');
+      // "+N 在工位" is never lost: on its own line or with the phase
+      expect(L.away !== null || (L.phase ?? '').includes('+1 在工位'), `K ${K}`).toBe(true);
+      expect(L.lines * L.lh).toBeLessThanOrEqual(42 * K + 1e-6);
+    }
+    // more rows than fit: the urgent ones stay, the others fold into "还有 N 位" (never silently dropped)
+    const crowd = meetingBoard('t', [...team, ...many(5).map((r) => ({ ...r, id: `w${r.id}` }))], 'zh-CN');
+    for (const K of [1, 1.05, 1.1, 1.15, 1.3]) {
+      const L = meetingBoardLayout(crowd, 42 * K, 1);
+      expect(L.rows[0]!.mark, `K ${K}`).toBe('举手');
+      expect(L.rows.length + (L.more ? 1 : 0), `K ${K}`).toBeGreaterThanOrEqual(Math.min(2, L.lines));
+    }
+    // one line only: the raised hand rather than the summary
+    const one = meetingBoardLayout(v, 14, 1);
+    expect(one.rows.map((r) => r.mark)).toEqual(['举手']);
+    expect(one.phase).toBe(null);
   });
 });
 

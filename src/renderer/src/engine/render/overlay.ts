@@ -410,11 +410,14 @@ const BOARD_MAX_PX = 13.5;
 const BOARD_TYPE = 0.74;
 
 export interface MeetingBoardLayout {
-  /** the title line (dropped only when the board has room for one line) */
+  /** the title line (dropped before a row that needs the user) */
   title: boolean;
   rows: BoardRow[];
   more: string | null;
+  /** "+N 在工位" on its own line (null: none, or folded into the phase line) */
   away: string | null;
+  /** the phase line, "+N 在工位" appended when it has no line of its own; null: one line, an urgent row */
+  phase: string | null;
   lines: number;
   /** line height and type size, device px */
   lh: number;
@@ -422,24 +425,47 @@ export interface MeetingBoardLayout {
   padY: number;
 }
 
+/** rows that need the user: a raised hand, a guessed one, an intern in trouble */
+function urgentTone(t: BoardTone): boolean {
+  return t === 'wait' || t === 'maybe' || t === 'error';
+}
+
+/** at most this many row lines (the rest fold into "还有 N 位") */
+const BOARD_MAX_ROWS = 4;
+
 /**
  * (WP11b) What fits on the whiteboard at height `h` (device px): lines never get smaller than the
- * minimum type, so rows fold ("还有 N 位") or go before anything overprints. The phase line
- * always stays; then the title; then "+N 在工位"; then the rows, most urgent first.
+ * minimum type, so things fold or go before anything overprints. Rows that need the user (most
+ * urgent first) win over the title and "+N 在工位": first "+N 在工位" joins the phase line, then
+ * ordinary rows fold into "还有 N 位", then the title goes. With rows dropped, "还有 N 位" or the
+ * most urgent row stays; with a single line, an urgent row takes the phase line's place.
  */
 export function meetingBoardLayout(v: MeetingBoardView, h: number, d: number): MeetingBoardLayout {
   const padY = Math.max(3 * d, h * 0.05);
   const avail = Math.max(0, h - padY * 2);
   const minLine = (BOARD_MIN_PX * d) / BOARD_TYPE;
   const maxLines = Math.max(1, Math.floor(avail / minLine + 1e-9));
-  const title = maxLines >= 2;
-  const away = v.away && maxLines >= 3 ? v.away : null;
-  const fixed = 1 + (title ? 1 : 0) + (away ? 1 : 0);
-  const fold = foldBoard(v, Math.min(4, maxLines - fixed));
-  const lines = fixed + fold.rows.length + (fold.more ? 1 : 0);
-  const lh = Math.min(avail / lines, (BOARD_MAX_PX * d) / BOARD_TYPE * 1.6);
+  const n = v.rows.length;
+  let urgent = 0;
+  for (const r of v.rows) if (urgentTone(r.tone)) urgent++;
+  // the row lines the board should keep: every urgent row, and "还有 N 位" for the others
+  const want = n === 0 ? 0 : Math.min(BOARD_MAX_ROWS, n, Math.max(1, urgent + (n > urgent ? 1 : 0)));
+  const besides = maxLines - 1; // lines besides the phase
+  let away = v.away;
+  if (away && besides - 2 < want) away = null;
+  const title = besides - (away ? 1 : 0) >= 1 + want;
+  let rowLines = Math.min(BOARD_MAX_ROWS, besides - (title ? 1 : 0) - (away ? 1 : 0));
+  let phase: string | null = !away && v.away ? `${v.phase} · ${v.away}` : v.phase;
+  if (besides === 0 && urgent > 0) {
+    // one line: the most urgent row rather than the summary
+    phase = null;
+    rowLines = 1;
+  }
+  const fold = foldBoard(v, rowLines);
+  const lines = (title ? 1 : 0) + fold.rows.length + (fold.more ? 1 : 0) + (away ? 1 : 0) + (phase !== null ? 1 : 0);
+  const lh = Math.min(avail / Math.max(1, lines), (BOARD_MAX_PX * d) / BOARD_TYPE * 1.6);
   const px = Math.max(BOARD_MIN_PX * d, Math.min(BOARD_MAX_PX * d, lh * BOARD_TYPE));
-  return { title, rows: fold.rows, more: fold.more, away, lines, lh, px: Math.min(px, lh), padY };
+  return { title, rows: fold.rows, more: fold.more, away, phase, lines, lh, px: Math.min(px, lh), padY };
 }
 
 /**
@@ -500,5 +526,5 @@ export function drawMeetingBoard(ctx: CanvasRenderingContext2D, v: MeetingBoardV
     cy += lh;
   }
   // phase
-  drawLabel(ctx, v.phase, x + padX, cy, inner, lh, px, v.summing ? '#2b5fb0' : '#26325a', true, 'left');
+  if (L.phase !== null) drawLabel(ctx, L.phase, x + padX, cy, inner, lh, px, v.summing ? '#2b5fb0' : '#26325a', true, 'left');
 }

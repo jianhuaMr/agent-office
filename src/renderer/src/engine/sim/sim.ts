@@ -22,7 +22,7 @@ import { clipUnits } from '../text';
 import { WIDGET_LOUNGE_SPOTS } from '../world/widgetMap';
 import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose, type Ritual } from './director';
 import { GESTURE_MS, nextGesture, pickBreakSpot, preferredSpots, WALK_POSE, WALK_SPEED_MUL, type Gesture } from './life';
-import { collaborating, collaboratingTeams, leadBusy, MeetingWatch, meetingBoard, rowState, stillAtWork, type MeetingBoardView, type MeetingReport, type MeetingRow } from './meeting';
+import { collaborating, collaboratingTeams, leadBusy, MeetingWatch, meetingBoard, REPORT_STACK, rowState, stillAtWork, type MeetingBoardView, type MeetingReport, type MeetingRow } from './meeting';
 import { Seating } from './seating';
 import { planWidgetSeats, type SeatCandidate, type SeatState } from './widgetSeats';
 
@@ -641,7 +641,7 @@ export class OfficeSim {
     // release desk + reservations so newcomers can use them
     this.seating.release(a.id);
     // (WP11b) gone mid hand-in: the report is on the table all the same
-    if (a.handInUntil > 0) this.fileReport(a);
+    if (a.handInUntil > 0) this.fileReport(a.id, a);
     if (a.hidden) {
       // never shown (widget overflow): drop immediately
       a.phase = 'exiting';
@@ -845,7 +845,7 @@ export class OfficeSim {
     if (a.handInUntil > 0) {
       // (WP11b) the report goes on the table, then the intern leaves
       if (this.time < a.handInUntil) return;
-      this.fileReport(a);
+      this.fileReport(a.id, a);
       a.dirty = true;
     }
     if (a.ritual !== 'none') this.stepRitual(a);
@@ -1286,9 +1286,15 @@ export class OfficeSim {
         changed = true;
       }
       // a real turn end: the report goes on the table, then out (an error or a cut-off run just leaves)
+      const a = this.actors.get(r.id);
       if (st === 'returned') {
-        const a = this.actors.get(r.id);
         if (a && !a.dismissed && !a.leaving) this.dismiss(a);
+        // every intern that handed in has its sheet on the table once the put-down is over
+        // (one that left before it was dismissed: stacked at the lead's end)
+        else if (!(a && a.handInUntil > 0)) this.fileReport(r.id, a);
+      } else if (this.takeReport(r.id)) {
+        // not handed in (any more): no sheet
+        if (a) a.handInUntil = 0;
       }
     }
     if (changed) this.meetingVersion++;
@@ -1330,7 +1336,8 @@ export class OfficeSim {
       const a = this.actors.get(r.id);
       if (!a) continue;
       a.dirty = true;
-      if (a.handInUntil > 0) a.handInUntil = this.time;
+      // a put-down still running belongs to this meeting: it is cancelled, never filed on the next
+      a.handInUntil = 0;
     }
   }
 
@@ -1340,7 +1347,7 @@ export class OfficeSim {
     this.dismissedIds.add(a.id);
     a.bubble = null;
     if (a.atSpot && a.spot?.kind === 'meeting' && !this.reduced) a.handInUntil = this.time + HAND_IN_MS;
-    else this.fileReport(a);
+    else this.fileReport(a.id, a);
     a.dirty = true;
   }
 
@@ -1361,21 +1368,30 @@ export class OfficeSim {
     a.dirty = true;
   }
 
-  /** (WP11b) the intern's report comes off the meeting table (it works on it again) */
-  private takeReport(id: AgentId): void {
+  /** (WP11b) the intern's report comes off the meeting table (it works on it again); true if there was one */
+  private takeReport(id: AgentId): boolean {
     const m = this.meeting;
     const k = m ? m.reports.findIndex((r) => r.intern === id) : -1;
-    if (k < 0) return;
+    if (k < 0) return false;
     m!.reports.splice(k, 1);
     this.meetingVersion++;
+    return true;
   }
 
-  /** (WP11b) the intern's report lies on the meeting table at its chair (`meeting.reports`) */
-  private fileReport(a: Actor): void {
-    a.handInUntil = 0;
+  /**
+   * (WP11b) The intern's report goes on the table: at its chair, else at the chair it was walking
+   * to, else (no chair) stacked at the lead's end — so the table always shows as many sheets as the
+   * board counts handed in. Only for a row of the current meeting that really handed in.
+   */
+  private fileReport(id: AgentId, a: Actor | undefined): void {
+    if (a) a.handInUntil = 0;
     const m = this.meeting;
-    if (!m || !a.atSpot || a.spot?.kind !== 'meeting' || m.reports.some((r) => r.intern === a.id)) return;
-    m.reports.push({ intern: a.id, seat: a.spot.id });
+    if (!m || m.reports.some((r) => r.intern === id)) return;
+    const row = m.rows.find((r) => r.id === id);
+    if (!row || row.state !== 'returned') return;
+    const t = this.seating.tempOf(id);
+    const seat = a && a.atSpot && a.spot?.kind === 'meeting' ? a.spot.id : t?.kind === 'meeting' ? t.id : REPORT_STACK;
+    m.reports.push({ intern: id, seat });
     this.meetingVersion++;
   }
 
