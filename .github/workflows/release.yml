@@ -1,12 +1,21 @@
 # Release: package for macOS, Windows and Linux (targets in electron-builder.yml) and attach
 # everything to a GitHub Release. Builds are not code-signed / notarized (see README:
-# first-run steps for macOS Gatekeeper and Windows SmartScreen).
+# first-run steps for macOS Gatekeeper and Windows SmartScreen). Rules: docs/RELEASING.md.
 #
-# Triggers: pushing the `release` branch (a PUBLISHED release `v<major>.<minor>.<run number>`,
-# major.minor from package.json: every push gets a new, higher version, which the in-app
-# updater finds through GitHub's "latest release"); pushing a tag `v*` (draft release, app
-# version = the tag); or manually ("Run workflow"; give a tag to also create a draft release,
-# leave it empty to only build the packages).
+# The version is package.json's `version`; the notes are its `## v<version>` section in
+# CHANGELOG.md (scripts/release-notes.mjs). A version number means exactly one build: a version
+# whose tag (or release) already exists FAILS the run; nothing is ever overwritten, re-uploaded
+# or deleted.
+#
+# Triggers:
+#  - push to the `release` branch: a PUBLISHED release `v<version>` (latest; the in-app updater
+#    finds it through GitHub's "latest release"). Fails if tag v<version> exists on the remote.
+#  - push of a tag `v*`: the tag must equal v<version>; creates a DRAFT release for it. Fails if
+#    a release for that tag already exists.
+#  - manual ("Run workflow"): builds the packages only (same version / CHANGELOG checks), no release.
+#
+# After creating the release, the notes of every OTHER existing release are synced from
+# CHANGELOG.md (`gh release edit --notes-file`: text only, assets are never touched).
 #
 # Besides the installers, the release carries latest*.yml and *.blockmap: electron-updater
 # reads them (NSIS differential downloads).
@@ -17,32 +26,50 @@ on:
     tags: ['v*']
     branches: [release]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Tag for the draft release (e.g. v0.1.0). Empty: build the packages only.'
-        required: false
-        default: ''
 
 permissions:
   contents: read
 
 jobs:
   version:
-    name: Compute the version
+    name: Check the version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+
       - id: v
+        name: Read the version (package.json) and check it is new and documented
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}"
+          set -euo pipefail
+          VERSION="$(node scripts/release-notes.mjs version)"
+          TAG="v$VERSION"
+          echo "App version: $VERSION"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::package.json version '$VERSION' is not semver"; exit 1
+          fi
+          # (c) the CHANGELOG must describe this version
+          node scripts/release-notes.mjs check "$VERSION"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # tag push: the tag must be this version, and must not have a release yet
+            if [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match package.json version ($TAG)"; exit 1
+            fi
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::release $TAG already exists; versions are immutable, bump package.json"; exit 1
+            fi
+          elif [ "$GITHUB_REF_NAME" = release ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            # (b) release branch: the tag must not exist yet, never overwrite
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+              echo "::error::tag $TAG already exists on the remote; versions are immutable, bump package.json"; exit 1
+            fi
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "App version: $VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   package:
     name: Package (${{ matrix.os }})
@@ -81,9 +108,6 @@ jobs:
       - name: Point the homepage at this repository
         run: npm pkg set homepage="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
 
-      - name: Set the app version
-        run: npm version --no-git-tag-version --allow-same-version "${{ needs.version.outputs.version }}"
-
       - name: Build
         run: npm run build
 
@@ -113,11 +137,13 @@ jobs:
   release:
     name: GitHub Release
     needs: [version, package]
-    if: github.ref_type == 'tag' || github.ref_name == 'release' || inputs.tag != ''
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref_name == 'release')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all packages
         uses: actions/download-artifact@v4
         with:
@@ -125,28 +151,49 @@ jobs:
           path: packages
           merge-multiple: true
 
+      # (d) create once: no --clobber, no upload into an existing release, no delete
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          set -euo pipefail
           ls -la packages
-          KIND=--draft
-          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$GITHUB_REF_NAME" = release ]; then
-            # a new version per run: published (not draft / pre-release) so that
-            # electron-updater's "latest release" lookup finds it
-            TAG="v$VERSION"
+          node scripts/release-notes.mjs notes "$VERSION" "$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists; versions are immutable"; exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            KIND=--draft
+          else
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+              echo "::error::tag $TAG already exists on the remote; versions are immutable"; exit 1
+            fi
+            # published (not draft / pre-release) so electron-updater's "latest release" finds it
             KIND=--latest
           fi
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # re-run of the same workflow run: replace the files, keep the release
-            gh release upload "$TAG" packages/* --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$TAG" packages/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "Agent Office $TAG" \
-              --generate-notes \
-              $KIND
-          fi
+          gh release create "$TAG" packages/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Agent Office $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            $KIND
+
+      # (e) notes only (text), never assets: backfills / corrects older releases from CHANGELOG.md
+      - name: Sync the notes of the other releases from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for t in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName'); do
+            [ "$t" = "$TAG" ] && continue
+            f="$RUNNER_TEMP/notes-$t.md"
+            if node scripts/release-notes.mjs notes "${t#v}" "$f" 2>/dev/null; then
+              gh release edit "$t" --repo "$GITHUB_REPOSITORY" --notes-file "$f"
+              echo "notes synced: $t"
+            else
+              echo "::warning::CHANGELOG.md has no section for $t; its notes are left as they are"
+            fi
+          done

@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { extractSection, hasSection, listVersions } from '../../../scripts/release-notes.mjs';
+
+const SAMPLE = `# 更新日志
+
+## v0.2.0 — 2027-01-02
+
+### 新功能
+- A
+
+\`\`\`
+## not a heading inside a fence
+\`\`\`
+
+### 开发记录
+- abc1234 Something
+
+## v0.1.10 — 2027-01-01
+
+- ten
+
+## v0.1.1 — 2026-12-30
+
+- one
+
+## v0.1.2
+
+`;
+
+describe('release-notes.mjs', () => {
+  it('lists the versions in file order', () => {
+    expect(listVersions(SAMPLE)).toEqual(['0.2.0', '0.1.10', '0.1.1', '0.1.2']);
+  });
+
+  it('extracts a section body without its heading, up to the next ## heading (fences respected)', () => {
+    const s = extractSection(SAMPLE, '0.2.0') as string;
+    expect(s.startsWith('### 新功能')).toBe(true);
+    expect(s).toContain('## not a heading inside a fence');
+    expect(s.trimEnd().endsWith('- abc1234 Something')).toBe(true);
+    expect(s).not.toContain('v0.1.10');
+  });
+
+  it('matches the exact version (0.1.1 is not 0.1.10), with or without "v"', () => {
+    expect(extractSection(SAMPLE, '0.1.1')).toBe('- one\n');
+    expect(extractSection(SAMPLE, 'v0.1.10')).toBe('- ten\n');
+  });
+
+  it('missing or empty sections are absent', () => {
+    expect(hasSection(SAMPLE, '0.3.0')).toBe(false);
+    expect(hasSection(SAMPLE, '0.1.2')).toBe(false);
+    expect(hasSection(SAMPLE, '')).toBe(false);
+    expect(extractSection('## v1.0.0\r\n\r\n- crlf\r\n', '1.0.0')).toBe('- crlf\n');
+  });
+});
