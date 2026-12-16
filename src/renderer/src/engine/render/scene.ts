@@ -13,7 +13,7 @@ import type { DepartmentTheme } from '../../../../shared/staff';
 import type { AgentId } from '../../../../shared/types';
 import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
-import type { Pose } from '../sim/director';
+import { isWalkPose, type Pose } from '../sim/director';
 import type { Actor } from '../sim/sim';
 import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
 import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
@@ -74,13 +74,15 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
   let pose: Pose = a.pose;
   const p = a.pose;
   if (a.micro === 'sip' && (p === 'idle' || p === 'drink' || p === 'look' || p === 'chat')) pose = 'drink';
-  else if (a.micro === 'stretch' && (p === 'idle' || p === 'drink' || p === 'look')) pose = 'celebrate';
   else if (a.micro === 'look' && seated && (p === 'idle' || p === 'think' || p === 'read')) pose = 'look';
   const facing: Facing = !seated && a.atSpot && a.micro === 'look' ? a.lookFacing : a.facing;
   let anim = animFor(posture, facing, pose);
   const typing = pose === 'type' || pose === 'typeFast';
   if (typing && (widget || focus)) anim = quietTyping(anim, focus);
-  const still = reduced ? pose !== 'walk' : focus && !typing && pose !== 'walk' && !needsMe(a.level);
+  // a walk keeps its steps (any walking style: reduced and focus modes only send 'walk' anyway);
+  // every other pose (stretch, putDown, book, …) holds its first frame there
+  const walking = isWalkPose(pose);
+  const still = reduced ? !walking : focus && !typing && !walking && !needsMe(a.level);
   const fi = still ? 0 : frameIndex(anim, a.t);
   const fr = anim.frames[fi] ?? anim.frames[0]!;
   out.anim = anim;
