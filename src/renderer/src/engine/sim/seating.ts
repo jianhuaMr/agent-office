@@ -40,6 +40,8 @@ interface Member {
   projectName: string;
   kind: AgentKind;
   order: number;
+  /** a subagent's lead: the intern's stool follows the lead's desk */
+  parentId?: AgentId;
 }
 
 export class Seating {
@@ -193,7 +195,7 @@ export class Seating {
     for (const id of moved) {
       if (!this.home.has(id) && this.members.has(id)) {
         const m = this.members.get(id)!;
-        const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind });
+        const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind, parentId: m.parentId });
         if (spot) {
           this.home.set(id, spot);
           this.occupant.set(spot.id, id);
@@ -201,8 +203,46 @@ export class Seating {
         }
       }
     }
+    // 4) interns follow a lead who moved to the stool beside the lead's new desk
+    moved.push(...this.followLeads(moved));
     return [...new Set(moved)];
   }
+
+  /**
+   * Interns (subagents) whose lead is in `leads` move to the stool beside the lead's new desk (or
+   * the nearest place `pick` finds). Returns the interns whose home changed.
+   */
+  private followLeads(leads: readonly AgentId[]): AgentId[] {
+    if (leads.length === 0) return [];
+    const set = new Set(leads);
+    const going: [AgentId, Member, SpotDef | undefined][] = [];
+    for (const [id, m] of this.members) {
+      if (m.kind !== 'subagent' || !m.parentId || !set.has(m.parentId)) continue;
+      const ph = this.home.get(m.parentId);
+      if (!ph) continue;
+      const before = this.home.get(id);
+      const stool = ph.kind === 'desk' ? this.spots('stool').find((s) => s.pod === ph.pod && s.desk === ph.desk) : undefined;
+      if (before && stool && before.id === stool.id) continue;
+      going.push([id, m, before]);
+    }
+    // everyone leaves first (two interns may swap stools), then each takes the place by their lead
+    for (const [id] of going) {
+      this.release(id, true);
+      this.lastHome.delete(id);
+    }
+    const out: AgentId[] = [];
+    for (const [id, m, before] of going) {
+      const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind, parentId: m.parentId });
+      if (spot) {
+        this.home.set(id, spot);
+        this.occupant.set(spot.id, id);
+        this.lastHome.set(id, spot.id);
+      }
+      if (spot?.id !== before?.id) out.push(id);
+    }
+    return out;
+  }
+
 
   spots(kind: SpotKind): readonly SpotDef[] {
     return this.spotsByKind.get(kind) ?? [];
@@ -234,7 +274,7 @@ export class Seating {
     const existing = this.home.get(req.id);
     if (existing) return existing;
     if (req.staffId && this.staffById.has(req.staffId) && !this.agentStaff.has(req.id)) this.agentStaff.set(req.id, req.staffId);
-    this.members.set(req.id, { projectKey: req.projectKey, projectName: req.projectName ?? '', kind: req.kind, order: this.order++ });
+    this.members.set(req.id, { projectKey: req.projectKey, projectName: req.projectName ?? '', kind: req.kind, order: this.order++, parentId: req.parentId });
     const spot = this.pick(req);
     if (!spot) {
       this.members.delete(req.id);
@@ -383,7 +423,7 @@ export class Seating {
       const id = this.pendingMoves.shift()!;
       if (this.home.has(id) || !this.members.has(id)) continue;
       const m = this.members.get(id)!;
-      const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind });
+      const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind, parentId: m.parentId });
       if (spot) {
         this.home.set(id, spot);
         this.occupant.set(spot.id, id);
@@ -391,6 +431,8 @@ export class Seating {
       }
       out.push(id);
     }
+    // interns follow the leads who moved
+    out.push(...this.followLeads(out));
     return out;
   }
 

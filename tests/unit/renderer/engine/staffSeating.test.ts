@@ -120,4 +120,67 @@ describe('seating by staff (WP11)', () => {
     expect(new Set(a.map((x) => x.pod)).size).toBe(1);
     expect(a[0]!.pod).toBe(0);
   });
+
+  describe('interns follow their lead', () => {
+    const stoolOf = (deskId: string): string => deskId.replace('desk:', 'stool:');
+
+    it('when the department swaps areas', () => {
+      const s = newSeating();
+      const staff = [person('a', 'fin', 1, 'ag-a'), person('b', 'eng', 1, 'ag-b')];
+      s.setStaff(directory([dept('fin', 0), dept('eng', 2)], staff));
+      s.assign({ id: 'ag-a', projectKey: '/work/fin', kind: 'main' });
+      s.assign({ id: 'ag-b', projectKey: '/work/eng', kind: 'main' });
+      expect(s.assign({ id: 'ag-i', projectKey: '/work/fin', kind: 'subagent', parentId: 'ag-a' })!.id).toBe(stoolOf(area(0)[1]!));
+      expect(s.assign({ id: 'ag-j', projectKey: '/work/eng', kind: 'subagent', parentId: 'ag-b' })!.id).toBe(stoolOf(area(2)[1]!));
+      const moved = s.setStaff(directory([dept('fin', 2), dept('eng', 0)], staff));
+      expect(s.homeOf('ag-a')!.id).toBe(area(2)[1]);
+      expect(s.homeOf('ag-i')!.id).toBe(stoolOf(area(2)[1]!));
+      expect(s.homeOf('ag-j')!.id).toBe(stoolOf(area(0)[1]!));
+      expect(moved).toEqual(expect.arrayContaining(['ag-a', 'ag-b', 'ag-i', 'ag-j']));
+    });
+
+    it('when the lead is bound late (snapshot staffId arrives after both sat down)', () => {
+      const s = newSeating();
+      s.setStaff(directory([dept('fin', 1)], [person('a', 'fin', 2)]));
+      const before = s.assign({ id: 'ag-a', projectKey: '/work/fin', kind: 'main' })!;
+      expect(area(1)).not.toContain(before.id);
+      const i0 = s.assign({ id: 'ag-i', projectKey: '/work/fin', kind: 'subagent', parentId: 'ag-a' })!;
+      expect(i0.id).toBe(stoolOf(before.id));
+      const moved = s.bindAgents(new Map([['ag-a', 'a']]));
+      expect(s.homeOf('ag-a')!.id).toBe(area(1)[2]);
+      expect(s.homeOf('ag-i')!.id).toBe(stoolOf(area(1)[2]!));
+      expect(moved).toContain('ag-i');
+      // nobody is left on the old stool
+      expect(s.isFree(i0.id)).toBe(true);
+    });
+
+    it('when the department gains an area', () => {
+      const s = newSeating();
+      const staff = [person('a', 'fin', 0, 'ag-a')];
+      s.setStaff(directory([dept('fin', undefined)], staff));
+      const before = s.assign({ id: 'ag-a', projectKey: '/work/fin', kind: 'main' })!;
+      expect(area(4)).toContain(before.id);
+      s.assign({ id: 'ag-i', projectKey: '/work/fin', kind: 'subagent', parentId: 'ag-a' });
+      const moved = s.setStaff(directory([dept('fin', 3)], staff));
+      expect(s.homeOf('ag-a')!.id).toBe(area(3)[0]);
+      expect(s.homeOf('ag-i')!.id).toBe(stoolOf(area(3)[0]!));
+      expect(moved).toContain('ag-i');
+    });
+
+    it('when an unbound lead makes room for the owner of the desk they sat at', () => {
+      // without a directory an unbound lead and their intern take desk 0 of area 0
+      const s = newSeating();
+      const x = s.assign({ id: 'x', projectKey: '/p/x', kind: 'main' })!;
+      expect(x.id).toBe(area(0)[0]);
+      expect(s.assign({ id: 'x-i', projectKey: '/p/x', kind: 'subagent', parentId: 'x' })!.id).toBe(stoolOf(x.id));
+      // the directory now gives that desk to a person
+      const moved = s.setStaff(directory([dept('fin', 0)], [person('b', 'fin', 0)]));
+      const home = s.homeOf('x')!;
+      expect(home.id).not.toBe(x.id);
+      expect(home.kind).toBe('desk');
+      expect(s.homeOf('x-i')!.id).toBe(stoolOf(home.id));
+      expect(moved).toEqual(expect.arrayContaining(['x', 'x-i']));
+      expect(s.isFree(stoolOf(x.id))).toBe(true);
+    });
+  });
 });
