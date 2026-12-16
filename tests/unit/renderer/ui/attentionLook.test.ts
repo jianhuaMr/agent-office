@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot, FeedItem } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
-import { buildGroups, toneLabel, toneOf } from '../../../../src/renderer/src/store/selectors';
+import { buildGroups, firstAtLevel, officeRoster, toneLabel, toneOf } from '../../../../src/renderer/src/store/selectors';
 import { statusLineKey, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
 import { moreLine, rosterLayout } from '../../../../src/renderer/src/ui/widget/model';
-import { buildRoster } from '@shared/attention';
+import { buildRoster, countAttention } from '@shared/attention';
 
 const NOW = 1_800_000_000_000;
 const p = { key: '/work/demo', cwd: '/work/demo', name: 'demo' };
@@ -62,6 +62,43 @@ describe('group badges', () => {
     expect(g?.unconfirmed).toBe(1);
     expect(g?.waiting).toBe(1);
     expect(g?.maybe).toBe(2);
+    expect(g?.error).toBe(1);
+  });
+
+  it('count a lead and their interns as one person, like the top bar and the widget', () => {
+    const lead = agent('lead', { status: 'working' });
+    const intern = agent('kid', { status: 'waiting', kind: 'subagent', parentId: 'lead', waiting: { reason: 'permission', certain: true } });
+    const agents = { lead, kid: intern };
+    const [g] = buildGroups(agents, ['lead', 'kid'], '', 'zh-CN');
+    expect(g?.waiting).toBe(1);
+    expect(g?.working).toBe(0);
+  });
+});
+
+describe('top bar (TRUST.md §2.6)', () => {
+  const cast = [
+    agent('w1', { status: 'working' }),
+    agent('q1', { status: 'waiting', waiting: { reason: 'permission', certain: true }, statusSince: NOW - 60_000 }),
+    agent('q0', { status: 'waiting', waiting: { reason: 'permission', certain: true }, statusSince: NOW - 300_000 }),
+    agent('m1', { status: 'waiting', waiting: { reason: 'question', certain: false } }),
+    agent('e1', { status: 'error' }),
+    agent('d1', { status: 'idle', delivery }),
+    agent('c1', { status: 'idle' }),
+    agent('c2', { status: 'resting' })
+  ];
+  const agents = Object.fromEntries(cast.map((a) => [a.id, a]));
+
+  it('counts with countAttention(buildRoster(...)): errors and deliveries apart, idle only calm', () => {
+    const c = countAttention(officeRoster(agents));
+    expect(c).toMatchObject({ working: 1, waiting: 2, maybeWaiting: 1, error: 1, delivered: 1, calm: 2 });
+  });
+
+  it('each counter jumps only to its own kind: 等你 to who waited longest, never to a guess', () => {
+    const roster = officeRoster(agents);
+    expect(firstAtLevel(roster, 'waiting')).toBe('q0');
+    expect(firstAtLevel(roster, 'maybeWaiting')).toBe('m1');
+    expect(firstAtLevel(roster, 'error')).toBe('e1');
+    expect(firstAtLevel(officeRoster({ m1: agents.m1! }), 'waiting')).toBeNull();
   });
 });
 

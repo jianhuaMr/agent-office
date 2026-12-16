@@ -121,10 +121,15 @@ function Group({
         <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} className="ao-group-chevron" />
         <Icon name={group.offline ? 'door' : 'folder'} size={14} className="ao-group-icon" />
         <span className="ao-group-name">{title}</span>
-        {/* (WP9) counted by attention level: certain waits, guessed waits (pale amber), working; never "unconfirmed" as working */}
+        {/* counted like the top bar (TRUST.md §2.6): certain waits, errors, guessed waits, working; never "unconfirmed" as working */}
         {group.waiting > 0 ? (
           <span className="ao-group-badge st-waiting" title={t('wdg.level.waiting')} data-testid="group-badge-waiting">
             {group.waiting}
+          </span>
+        ) : null}
+        {group.error > 0 ? (
+          <span className="ao-group-badge st-error" title={t('wdg.level.error')} data-testid="group-badge-error">
+            {group.error}
           </span>
         ) : null}
         {group.maybe > 0 ? (

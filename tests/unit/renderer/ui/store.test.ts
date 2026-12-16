@@ -260,7 +260,7 @@ describe('selectors', () => {
     const one = groups[0];
     expect(one?.rows.map((r) => r.agent.id)).toEqual(['m1', 'm1/s']);
     expect(one?.rows[1]?.depth).toBe(1);
-    expect(one?.working).toBe(2);
+    expect(one?.working).toBe(1); // a lead and their working intern are one person (TRUST.md §2.6)
     expect(groups[1]?.waiting).toBe(2);
     expect(groups[2]?.rows.map((r) => r.agent.id)).toEqual(['m3']);
   });

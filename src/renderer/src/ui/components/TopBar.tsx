@@ -1,7 +1,8 @@
 /** Top bar: logo, live status counters, today's tokens, primary actions. */
 import { useMemo, useState } from 'react';
 import { formatCount, formatTokens } from '../../i18n/format';
-import { firstWaiting, levelCounters } from '../../store/selectors';
+import { countAttention, type AttentionLevel } from '@shared/attention';
+import { firstAtLevel, officeRoster } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { localizeError } from '../lib/errors';
@@ -11,9 +12,9 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
   const stats = useOffice((s) => s.stats);
   const agents = useOffice((s) => s.agents);
-  // (WP9) by attention level: certain waits, guessed waits and "unconfirmed" counted apart
-  const lc = useMemo(() => levelCounters(agents), [agents]);
-  const needs = lc.waiting + lc.maybeWaiting;
+  // one way to count (TRUST.md §2.6): the roster the info screen, the widget and the tray count
+  const roster = useMemo(() => officeRoster(agents), [agents]);
+  const lc = useMemo(() => countAttention(roster), [roster]);
   const locale = useOffice((s) => s.locale);
   const widgetEnabled = useOffice((s) => s.settings.widget.enabled);
   const panelCollapsed = useOffice((s) => s.ui.panelCollapsed);
@@ -24,9 +25,10 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   const todayTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
   const panelVisible = narrow ? drawerOpen : !panelCollapsed;
 
-  const jumpToWaiting = (): void => {
+  // each counter jumps only to its own kind: 等你 to a certain wait, 可能在等 to a guess, 出错 to an error
+  const jumpTo = (level: AttentionLevel): void => {
     const s = officeActions();
-    const id = firstWaiting(s.agents, s.order);
+    const id = firstAtLevel(officeRoster(s.agents), level);
     if (!id) return;
     s.select(id, { focus: true });
     if (narrow) s.setDrawerOpen(true);
@@ -66,19 +68,34 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
         <button
           type="button"
           className={`ao-counter st-waiting is-button${lc.waiting > 0 ? ' is-hot' : ''}`}
-          onClick={jumpToWaiting}
-          disabled={needs === 0}
+          onClick={() => jumpTo('waiting')}
+          disabled={lc.waiting === 0}
           title={t('top.waitingHint')}
+          data-testid="counter-waiting"
         >
           <span className={`ao-dot st-waiting${lc.waiting > 0 ? ' is-pulsing' : ''}`} />
           <span className="ao-counter-label">{t('top.waiting')}</span>
           <b data-testid="count-waiting">{lc.waiting}</b>
         </button>
         {lc.maybeWaiting > 0 ? (
-          <button type="button" className="ao-counter st-maybeWaiting is-button" onClick={jumpToWaiting} title={t('top.maybeHint')}>
+          <button type="button" className="ao-counter st-maybeWaiting is-button" onClick={() => jumpTo('maybeWaiting')} title={t('top.maybeHint')} data-testid="counter-maybe">
             <span className="ao-dot st-maybeWaiting" />
             <span className="ao-counter-label">{t('top.maybe')}</span>
             <b data-testid="count-maybe">{lc.maybeWaiting}</b>
+          </button>
+        ) : null}
+        {lc.error > 0 ? (
+          <button type="button" className="ao-counter st-error is-button is-hot" onClick={() => jumpTo('error')} title={t('top.errorHint')} data-testid="counter-error">
+            <span className="ao-dot st-error" />
+            <span className="ao-counter-label">{t('top.error')}</span>
+            <b data-testid="count-error">{lc.error}</b>
+          </button>
+        ) : null}
+        {lc.delivered > 0 ? (
+          <button type="button" className="ao-counter st-delivered is-button is-hot" onClick={() => jumpTo('delivered')} title={t('top.deliveredHint')} data-testid="counter-delivered">
+            <span className="ao-dot st-delivered" />
+            <span className="ao-counter-label">{t('top.delivered')}</span>
+            <b data-testid="count-delivered">{lc.delivered}</b>
           </button>
         ) : null}
         {lc.unconfirmed > 0 ? (
@@ -88,10 +105,10 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
             <b data-testid="count-unconfirmed">{lc.unconfirmed}</b>
           </span>
         ) : null}
-        <span className="ao-counter st-idle" title={t('top.idle')}>
+        <span className="ao-counter st-idle" title={t('top.idleHint')}>
           <span className="ao-dot st-idle" />
           <span className="ao-counter-label">{t('top.idle')}</span>
-          <b>{lc.idle}</b>
+          <b data-testid="count-idle">{lc.calm}</b>
         </span>
       </div>
 

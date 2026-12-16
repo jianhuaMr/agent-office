@@ -1,7 +1,7 @@
 /**
  * Derived data for the agent list (pure; unit-tested).
  */
-import { attentionOf, type AttentionLevel } from '@shared/attention';
+import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import { statusLabel } from '@shared/tools';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import { translate } from '../i18n';
@@ -29,6 +29,8 @@ export interface ListGroup {
   waiting: number;
   /** guessed waits, counted apart (light amber) */
   maybe: number;
+  /** errored (red) */
+  error: number;
   /** working by the last evidence, but silent for minutes (grey; never counted as working) */
   unconfirmed: number;
 }
@@ -64,12 +66,12 @@ export function buildGroups(
   const visibleIds = new Set(visible.map((a) => a.id));
 
   const groups = new Map<string, ListGroup>();
-  const offline: ListGroup = { key: OFFLINE_GROUP, name: '', cwd: '', offline: true, rows: [], working: 0, waiting: 0, maybe: 0, unconfirmed: 0 };
+  const offline: ListGroup = { key: OFFLINE_GROUP, name: '', cwd: '', offline: true, rows: [], working: 0, waiting: 0, maybe: 0, error: 0, unconfirmed: 0 };
   const groupOf = (a: AgentSnapshot): ListGroup => {
     if (a.status === 'offline') return offline;
     let g = groups.get(a.project.key);
     if (!g) {
-      g = { key: a.project.key, name: a.project.name, cwd: a.project.cwd, offline: false, rows: [], working: 0, waiting: 0, maybe: 0, unconfirmed: 0 };
+      g = { key: a.project.key, name: a.project.name, cwd: a.project.cwd, offline: false, rows: [], working: 0, waiting: 0, maybe: 0, error: 0, unconfirmed: 0 };
       groups.set(a.project.key, g);
     }
     return g;
@@ -96,25 +98,14 @@ export function buildGroups(
   }
 
   const result = [...groups.values()].filter((g) => g.rows.length > 0);
+  // (v0.2.0) badges count like the top bar (TRUST.md §2.6): a lead and their interns are one person
   for (const g of result) {
-    for (const r of g.rows) {
-      switch (attentionOf(r.agent)) {
-        case 'working':
-          g.working += 1;
-          break;
-        case 'waiting':
-          g.waiting += 1;
-          break;
-        case 'maybeWaiting':
-          g.maybe += 1;
-          break;
-        case 'unconfirmed':
-          g.unconfirmed += 1;
-          break;
-        default:
-          break;
-      }
-    }
+    const c = countAttention(buildRoster(g.rows.map((r) => r.agent)));
+    g.working = c.working;
+    g.waiting = c.waiting;
+    g.maybe = c.maybeWaiting;
+    g.error = c.error;
+    g.unconfirmed = c.unconfirmed;
   }
   if (offline.rows.length > 0) result.push(offline);
   return result;
@@ -143,40 +134,21 @@ export function firstWaiting(agents: Record<AgentId, AgentSnapshot>, order: Agen
   return null;
 }
 
-/** (WP9) top-bar counters by attention level: certain and guessed waits apart (TRUST.md §2.4) */
-export interface LevelCounters {
-  working: number;
-  waiting: number;
-  maybeWaiting: number;
-  unconfirmed: number;
-  idle: number;
+/**
+ * (v0.2.0) The top bar counts the way the info screen, the widget and the tray do (TRUST.md §2.6):
+ * `countAttention(buildRoster(...))`, a lead and their interns are one person.
+ */
+export function officeRoster(agents: Record<AgentId, AgentSnapshot>): RosterEntry[] {
+  return buildRoster(Object.values(agents));
 }
 
-export function levelCounters(agents: Record<AgentId, AgentSnapshot>): LevelCounters {
-  const c: LevelCounters = { working: 0, waiting: 0, maybeWaiting: 0, unconfirmed: 0, idle: 0 };
-  for (const a of Object.values(agents)) {
-    switch (attentionOf(a)) {
-      case 'working':
-        c.working++;
-        break;
-      case 'waiting':
-        c.waiting++;
-        break;
-      case 'maybeWaiting':
-        c.maybeWaiting++;
-        break;
-      case 'unconfirmed':
-        c.unconfirmed++;
-        break;
-      case 'delivered':
-      case 'calm':
-        c.idle++;
-        break;
-      default:
-        break;
-    }
-  }
-  return c;
+/**
+ * The person a top-bar counter jumps to: the first entry at exactly that level, in roster order
+ * (waited longest first); the intern who made the lead wait, when it was them.
+ */
+export function firstAtLevel(roster: readonly RosterEntry[], level: AttentionLevel): AgentId | null {
+  const e = roster.find((x) => x.level === level);
+  return e ? (e.urgentChild?.id ?? e.agent.id) : null;
 }
 
 /**

@@ -64,12 +64,13 @@
 .ao-counter.is-button:not(:disabled):hover {
   background: var(--surface-3);
 }
+/* a level that wants the user (certain waits amber, errors red, unseen deliveries blue) */
 .ao-counter.is-hot {
-  background: color-mix(in srgb, var(--st-waiting) 13%, transparent);
-  color: color-mix(in srgb, var(--st-waiting) 75%, white);
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  color: color-mix(in srgb, var(--c) 75%, white);
 }
 .ao-counter.is-hot b {
-  color: var(--st-waiting);
+  color: var(--c);
 }
 .ao-counter:focus-visible {
   outline: none;
