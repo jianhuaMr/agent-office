@@ -2,7 +2,7 @@
  * (WP10/WP12) UI logic of deliveries, profiles, the team view, the wardrobe, department settings
  * and the live mock directory. Synthetic agents and fictional paths only.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildDemoDirectory, DEMO_DEPARTMENTS } from '@shared/demoStaff';
 import type { StaffInfo } from '@shared/staff';
 import type { AgentSnapshot } from '@shared/types';
@@ -24,6 +24,7 @@ import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/component
 import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
 import { translate } from '../../../../src/renderer/src/i18n';
+import { createOfficeStore } from '../../../../src/renderer/src/store/store';
 
 const NOW = new Date(2026, 11, 16, 15, 0, 0).getTime();
 const DAY = 86_400_000;
@@ -209,6 +210,30 @@ describe('mock directory (browser mock)', () => {
     expect(info.name).toBe('午饭');
     expect(renamed).toContainEqual(['a', '午饭']);
     expect(() => mock.editStaff(s.id, { name: '布丁' })).toThrow(/staff:name-taken/);
+  });
+
+  it('like main, an edit answers at once and pushes `staff:update` later, throttled', () => {
+    vi.useFakeTimers();
+    try {
+      const { mock, sent } = make([agent('a', { displayName: '小午' })]);
+      const s = mock.directory().staff.find((x) => x.presentAgentId === 'a')!;
+      expect(mock.editStaff(s.id, { title: '对账' }).title).toBe('对账');
+      expect(sent).toHaveLength(0);
+      vi.advanceTimersByTime(600);
+      expect(sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the store merges an edit\'s answer at once', () => {
+    const store = createOfficeStore();
+    const { directory } = buildDemoDirectory([agent('a', { displayName: '小午' })], NOW, 'zh-CN');
+    store.getState().setStaff(directory);
+    const s = directory.staff[0]!;
+    store.getState().mergeStaffInfo({ ...s, name: '午饭' });
+    expect(store.getState().staff?.staff.find((x) => x.id === s.id)?.name).toBe('午饭');
+    expect(store.getState().staff?.staff).toHaveLength(directory.staff.length);
   });
 
   it('moving a department swaps areas with the holder', () => {

@@ -5,7 +5,7 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { InitialState } from '@shared/ipc';
-import type { StaffDirectory } from '@shared/staff';
+import type { StaffDirectory, StaffInfo } from '@shared/staff';
 import { defaultSettings } from '@shared/settings';
 import type {
   AgentId,
@@ -157,6 +157,8 @@ export interface OfficeActions {
   setFeedExpanded(open: boolean): void;
   /** (WP12) */
   setStaff(dir: StaffDirectory): void;
+  /** (WP12) an edit's answer, merged at once (the `staff:update` push is throttled and comes later) */
+  mergeStaffInfo(info: StaffInfo): void;
   /** (WP10/WP12) push a panel (the same kind on top is replaced, the same panel is not stacked twice) */
   openPanel(p: Panel): void;
   /** pop the top panel */
@@ -387,6 +389,11 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       },
       setStaff(dir) {
         set({ staff: dir });
+      },
+      mergeStaffInfo(info) {
+        const dir = get().staff;
+        if (!dir || !dir.staff.some((x) => x.id === info.id)) return;
+        set({ staff: { ...dir, staff: dir.staff.map((x) => (x.id === info.id ? info : x)) } });
       },
       openPanel(p) {
         const panels = get().ui.panels;

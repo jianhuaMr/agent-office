@@ -81,7 +81,7 @@ export function WardrobePanel({ staffId, level }: { staffId: string; level: 1 | 
     setBusy(true);
     setError(null);
     try {
-      await window.office.editStaff(staff.id, { appearance: preview ?? null });
+      officeActions().mergeStaffInfo(await window.office.editStaff(staff.id, { appearance: preview ?? null }));
       officeActions().pushToast({ level: 'success', text: t('wd.saved') });
       close();
     } catch (err) {

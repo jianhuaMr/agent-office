@@ -245,7 +245,7 @@ function NameLine({ staff }: { staff: StaffInfo }): React.JSX.Element {
       return;
     }
     try {
-      await window.office.editStaff(staff.id, { [what]: v ? v.slice(0, 24) : null });
+      officeActions().mergeStaffInfo(await window.office.editStaff(staff.id, { [what]: v ? v.slice(0, 24) : null }));
       setEditing(null);
       if (what === 'name' && v) officeActions().pushToast({ level: 'success', text: t('pf.renamed', { name: v }) });
     } catch (err) {

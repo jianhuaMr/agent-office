@@ -216,9 +216,10 @@ export class StaffMock {
       if (look) this.looks.set(staffId, look);
       else this.looks.delete(staffId);
     }
-    const next = this.push(true);
-    const out = next.staff.find((x) => x.id === staffId);
+    // like main: the answer now, the `staff:update` push later (throttled, at most 2 Hz)
+    const out = this.directory().staff.find((x) => x.id === staffId);
     if (!out) throw new Error('NOT_FOUND: no such staff member');
+    this.changed();
     return out;
   }
 

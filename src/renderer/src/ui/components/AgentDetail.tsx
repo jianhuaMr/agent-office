@@ -139,7 +139,7 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
     if (name === a.displayName) return;
     try {
       // (WP12) the name belongs to the person: rename them in the directory (office and list follow)
-      if (staff) await window.office.editStaff(staff.id, { name: name ? name.slice(0, 24) : null });
+      if (staff) officeActions().mergeStaffInfo(await window.office.editStaff(staff.id, { name: name ? name.slice(0, 24) : null }));
       else await window.office.renameAgent(a.id, name ? name.slice(0, 24) : null);
       if (name) officeActions().pushToast({ level: 'success', text: t('detail.renamed', { name }) });
     } catch (err) {
