@@ -44,15 +44,15 @@ interface EngineDebug {
   actors: number;
   hour: number;
   darkness: number;
+  /** native scene size in world px (the office map; it changed size in v0.2.0) */
+  nativeW: number;
+  nativeH: number;
 }
 type EngineHandle = {
   debugState(): EngineDebug;
   agentScreenRect(id: string): { x: number; y: number; width: number; height: number } | null;
 };
 type E2EWindow = { __aoEngine?: EngineHandle; __aoWidgetEngine?: EngineHandle };
-
-const W = 704;
-const H = 416;
 
 function engineState(page: Page, widget = false): Promise<EngineDebug | null> {
   return page.evaluate((w) => {
@@ -117,7 +117,8 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const st = (await engineState(page))!;
   expect(st).toMatchObject({ scene: 'office', auto: true, paused: false });
   const canvas = (await page.getByTestId('office-canvas').boundingBox())!;
-  const fill = Math.max((W * st.scale) / canvas.width, (H * st.scale) / canvas.height);
+  // the whole office is visible (no side overflows the canvas) and one side fills it well
+  const fill = Math.max((st.nativeW * st.scale) / canvas.width, (st.nativeH * st.scale) / canvas.height);
   expect(fill).toBeGreaterThan(0.85);
   expect(fill).toBeLessThanOrEqual(1.002);
   expect(st.scale).toBeGreaterThan(1.3);

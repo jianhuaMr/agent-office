@@ -476,6 +476,9 @@ export class Engine implements OfficeEngine {
     actors: number;
     hour: number;
     darkness: number;
+    /** native scene size (world px) that auto-fit fits into the canvas */
+    nativeW: number;
+    nativeH: number;
   } {
     return {
       scene: this.scene,
@@ -492,7 +495,9 @@ export class Engine implements OfficeEngine {
       frames: this.perf.frames,
       actors: this.sim.list.filter((a) => !a.hidden).length,
       hour: this.frame.hour,
-      darkness: this.frame.light.darkness
+      darkness: this.frame.light.darkness,
+      nativeW: this.renderer.layout.W,
+      nativeH: this.renderer.layout.H
     };
   }
 
