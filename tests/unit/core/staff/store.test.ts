@@ -83,8 +83,78 @@ describe('StaffStore', () => {
     expect((await StaffStore.open({ filePath, ...quiet })).state).toBe('reset');
     const asDir = join(d, 'isadir.json');
     mkdirSync(asDir);
-    const s = await StaffStore.open({ filePath: asDir, now: () => T0, ...quiet });
-    expect(s.state).toBe('reset');
+    const s = await StaffStore.open({ filePath: asDir, now: () => T0, retryDelaysMs: [1], ...quiet });
+    expect(s.state).toBe('unavailable'); // cannot be read: left alone
+    expect(existsSync(asDir)).toBe(true);
+  });
+
+  it('(WP12) a read error is retried, not treated as corruption', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const good = emptyStaffFile(T0 - 1000);
+    writeFileSync(filePath, JSON.stringify(good));
+    let calls = 0;
+    const readFile = async (p: string): Promise<string> => {
+      if (++calls <= 2) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return readFileSync(p, 'utf8');
+    };
+    const s = await StaffStore.open({ filePath, readFile, retryDelaysMs: [1, 1, 1], ...quiet });
+    expect(s.state).toBe('loaded');
+    expect(s.data.recordingSince).toBe(T0 - 1000);
+    expect(calls).toBe(3);
+    expect(readdirSync(d)).toEqual([STAFF_FILE]); // no .bad- copy
+  });
+
+  it('(WP12) a staff.json that cannot be read is never overwritten: in memory, not saved', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const original = JSON.stringify(emptyStaffFile(T0 - 1000));
+    writeFileSync(filePath, original);
+    const logs: string[] = [];
+    const s = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      readFile: async () => {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      },
+      retryDelaysMs: [1, 1],
+      debounceMs: 1,
+      log: (m) => logs.push(m)
+    });
+    expect(s.state).toBe('unavailable');
+    expect(s.readOnly).toBe(true);
+    s.data.recordingSince = T0;
+    s.changed();
+    await s.flush();
+    await s.dispose();
+    expect(readFileSync(filePath, 'utf8')).toBe(original);
+    expect(readdirSync(d)).toEqual([STAFF_FILE]);
+    expect(logs.join('\n')).toMatch(/EACCES.*will not be saved/);
+  });
+
+  it('(WP12) a corrupt file that cannot be moved aside is not overwritten either', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(filePath, '{ not json');
+    const s = await StaffStore.open({
+      filePath,
+      rename: async () => {
+        throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      },
+      debounceMs: 1,
+      ...quiet
+    });
+    expect(s.state).toBe('unavailable');
+    s.changed();
+    await s.dispose();
+    expect(readFileSync(filePath, 'utf8')).toBe('{ not json');
+  });
+
+  it('(WP12) a .git probe that hangs counts as "no .git" after the timeout', async () => {
+    const s = await StaffStore.open({ filePath: '', statGit: () => new Promise(() => {}), gitProbeTimeoutMs: 20, ...quiet });
+    const t = Date.now();
+    expect(await s.hasGitEntry('/net-mount/slow')).toBe(false);
+    expect(Date.now() - t).toBeLessThan(1000);
   });
 
   it('in memory when there is no path', async () => {
