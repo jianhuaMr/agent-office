@@ -1,0 +1,652 @@
+/**
+ * (WP12) The staff directory at run time: binds agents to persistent people, keeps their
+ * statistics, answers the IPC (`staff:*`, `departments:edit`) and pushes `staff:update`.
+ *
+ * - The registry asks `identify()` synchronously for a live agent without identity: a known
+ *   folder binds at once (the feed's "arrived" already carries the person's name). Unknown
+ *   folders resolve their department key asynchronously and are bound on the next reconcile.
+ * - History replay binds nothing while it runs; `afterInitialLoad()` resolves the folders,
+ *   migrates on the very first run (no staff.json) and binds everything eligible in creation
+ *   order. Eligible: in the office, or active at or after `recordingSince`.
+ * - Activity and finished turns of agents not bound yet wait in a small queue.
+ * - Demo agents get an in-memory directory (`buildDemoDirectory`); their edits stay in memory.
+ *
+ * Rules are in logic.ts (pure), I/O in store.ts.
+ */
+import { buildDemoDirectory, type DemoStaffResult } from '@shared/demoStaff';
+import type { DeliveryItem } from '@shared/delivery';
+import type { StaffPreview } from '@shared/ipc';
+import { PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
+import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
+import type { AgentIdentity, AgentPresence, StaffHooks, TurnOutcome } from '../model/identity';
+import { findDepartmentKey, type DepartmentKey, type DepartmentKeyEnv } from './departments';
+import { emptyStaffFile, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
+import {
+  assignArea,
+  bindStaff,
+  departmentByKey,
+  departmentName,
+  editDepartment,
+  editStaff,
+  ensureDepartment,
+  findDepartment,
+  findStaff,
+  localDayKey,
+  migrate,
+  nextFreeStaff,
+  pruneFile,
+  recordActivity,
+  recordTurn,
+  refreshAutoTheme,
+  reviseTurn,
+  staffName,
+  toDirectory,
+  toStaffInfo,
+  type MigrationAgent
+} from './logic';
+import type { StaffStore } from './store';
+
+/** what the service needs from the registry */
+export interface StaffRegistryPort {
+  presence(): AgentPresence[];
+  setIdentity(id: AgentId, identity: AgentIdentity | undefined): void;
+  /** snapshots (demo directory only) */
+  list(): AgentSnapshot[];
+}
+
+export interface StaffServiceOptions {
+  store: StaffStore;
+  locale: () => Locale;
+  /** settings.nicknames (read once, for the migration) */
+  nicknames: () => Record<string, string>;
+  env: DepartmentKeyEnv;
+  now?: () => number;
+  /** min interval between `staff:update` pushes (default 500 ms = 2 Hz) */
+  emitIntervalMs?: number;
+  /** `.git` probe (default: the store's) */
+  hasGitEntry?: (dir: string) => Promise<boolean>;
+  log?: (msg: string) => void;
+}
+
+/** a subagent whose type is still unknown waits this long before it is taken as general-purpose */
+export const INTERN_TYPE_WAIT_MS = 2_000;
+/** "last worked" moves are saved / pushed at most this often per person */
+const ACTIVITY_SAVE_MS = 60_000;
+const PENDING_MAX = 500;
+const MAX_ID = 512;
+const MAX_PATH = 4096;
+const DEMO_PREFIX = 'demo-';
+
+interface DemoState {
+  result: DemoStaffResult;
+  sig: string;
+}
+
+export class StaffService implements StaffHooks {
+  private readonly store: StaffStore;
+  private readonly file: StaffFile;
+  private readonly opts: StaffServiceOptions;
+  private readonly clock: () => number;
+  private readonly hasGit: (dir: string) => Promise<boolean>;
+  private registry?: StaffRegistryPort;
+  private ready = false;
+  private disposed = false;
+
+  /** agent -> person, for the agents of this run */
+  private readonly bound = new Map<AgentId, string>();
+  /** when each bound agent was last seen arriving in the office (who keeps a contested person) */
+  private readonly presentSince = new Map<AgentId, number>();
+  private presentMap = new Map<string, AgentId>();
+  private readonly pendingDays = new Map<AgentId, Map<string, number>>();
+  private readonly pendingTurns = new Map<AgentId, TurnOutcome[]>();
+  private readonly activitySavedAt = new Map<string, number>();
+
+  private readonly keys = new Map<string, DepartmentKey>();
+  private readonly inflight = new Map<string, Promise<DepartmentKey>>();
+
+  private demo?: DemoState;
+  private demoEpoch?: number;
+  private readonly demoStaffEdits = new Map<string, Partial<Pick<StaffInfo, 'name' | 'title' | 'appearance'>> & { resetAppearance?: boolean }>();
+  private readonly demoDeptEdits = new Map<string, Partial<Pick<DepartmentInfo, 'name' | 'theme' | 'themeSource' | 'area' | 'pinned'>>>();
+
+  private readonly listeners = new Set<(dir: StaffDirectory) => void>();
+  private emitTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastEmitAt = Number.NEGATIVE_INFINITY;
+  private reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(opts: StaffServiceOptions) {
+    this.opts = opts;
+    this.store = opts.store;
+    this.file = opts.store.data;
+    this.clock = opts.now ?? (() => Date.now());
+    this.hasGit = opts.hasGitEntry ?? ((d) => this.store.hasGitEntry(d));
+    if (pruneFile(this.file, this.clock())) this.store.changed();
+  }
+
+  attach(registry: StaffRegistryPort): void {
+    this.registry = registry;
+  }
+
+  get recordingSince(): number {
+    return this.file.recordingSince;
+  }
+
+  /* ------------------------------------------------------------ registry hooks */
+
+  identify(agent: AgentPresence): AgentIdentity | undefined {
+    if (!this.ready || this.disposed || agent.origin === 'demo' || !this.registry) return undefined;
+    return this.tryBind(agent, this.registry.presence());
+  }
+
+  activity(id: AgentId, at: number): void {
+    if (!Number.isFinite(at) || at < this.file.recordingSince) return;
+    const sid = this.bound.get(id);
+    if (sid) return this.recordAct(sid, at);
+    let days = this.pendingDays.get(id);
+    if (!days) this.pendingDays.set(id, (days = new Map()));
+    const key = localDayKey(at);
+    if ((days.get(key) ?? 0) < at && (days.has(key) || days.size < 64)) days.set(key, at);
+  }
+
+  wantsTurn(id: AgentId, endedAt: number): boolean {
+    if (!Number.isFinite(endedAt) || endedAt < this.file.recordingSince) return false;
+    const mark = this.file.counted[id];
+    return mark === undefined || endedAt > mark;
+  }
+
+  turnDone(o: TurnOutcome): void {
+    const sid = this.bound.get(o.agentId);
+    if (sid) return this.applyTurn(sid, o);
+    const q = this.pendingTurns.get(o.agentId) ?? [];
+    if (q.length < PENDING_MAX) q.push(o);
+    this.pendingTurns.set(o.agentId, q);
+  }
+
+  /* ------------------------------------------------------------ lifecycle */
+
+  /**
+   * History replay is done: resolve every folder, migrate on the first run (staff.json did not
+   * exist), then bind what is eligible. Windows open after this.
+   */
+  async afterInitialLoad(): Promise<void> {
+    if (!this.registry || this.disposed) return;
+    const all = this.registry.presence().filter((a) => a.origin !== 'demo' && a.cwd);
+    await Promise.all([...new Set(all.map((a) => a.cwd))].map((cwd) => this.resolveKey(cwd).catch(() => undefined)));
+    if (this.store.state !== 'loaded' && this.file.staff.length === 0) this.migrate(all);
+    this.ready = true;
+    this.reconcile();
+  }
+
+  /** Bind what can be bound, follow presence, keep identities current. Cheap; call on updates. */
+  reconcile(): void {
+    if (!this.ready || this.disposed || !this.registry) return;
+    const now = this.clock();
+    const all = this.registry.presence();
+    const ids = new Set(all.map((a) => a.id));
+    for (const id of [...this.bound.keys()]) if (!ids.has(id)) this.bound.delete(id);
+    for (const m of [this.pendingDays, this.pendingTurns, this.presentSince] as Map<AgentId, unknown>[]) {
+      for (const id of [...m.keys()]) if (!ids.has(id)) m.delete(id);
+    }
+    this.reconcileDemo(all);
+
+    const real = all.filter((a) => a.origin !== 'demo');
+    for (const a of real) {
+      if (a.status === 'offline') this.presentSince.delete(a.id);
+      else if (!this.presentSince.has(a.id)) this.presentSince.set(a.id, now);
+    }
+    // two agents in the office on one person (a session came back while its person was taken):
+    // whoever arrived later gets another seat
+    const holder = new Map<string, AgentId>();
+    const present = real
+      .filter((a) => a.status !== 'offline' && this.bound.has(a.id))
+      .sort((x, y) => (this.presentSince.get(x.id) ?? 0) - (this.presentSince.get(y.id) ?? 0) || x.createdAt - y.createdAt);
+    for (const a of present) {
+      const sid = this.bound.get(a.id)!;
+      if (!holder.has(sid)) holder.set(sid, a.id);
+      else this.bound.delete(a.id);
+    }
+
+    const unbound = real
+      .filter((a) => !this.bound.has(a.id) && a.cwd && (a.status !== 'offline' || a.lastActivityAt >= this.file.recordingSince))
+      .sort((x, y) => x.createdAt - y.createdAt || x.id.localeCompare(y.id));
+    for (const a of unbound) this.tryBind(a, all);
+
+    const nextPresent = new Map<string, AgentId>();
+    for (const a of real) {
+      const sid = this.bound.get(a.id);
+      if (sid) {
+        const s = findStaff(this.file, sid);
+        this.registry.setIdentity(a.id, s ? this.identityOf(s) : undefined);
+        if (s && a.status !== 'offline') nextPresent.set(sid, a.id);
+      } else if (a.identity) {
+        this.registry.setIdentity(a.id, undefined);
+      }
+    }
+    if (!sameMap(nextPresent, this.presentMap)) {
+      this.presentMap = nextPresent;
+      this.changed();
+    }
+  }
+
+  setLocale(): void {
+    this.reconcile();
+    this.changed();
+  }
+
+  /** Write pending changes now. */
+  flush(): Promise<void> {
+    return this.store.flush();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    if (this.emitTimer) clearTimeout(this.emitTimer);
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    this.emitTimer = undefined;
+    this.reconcileTimer = undefined;
+    this.listeners.clear();
+    await this.store.dispose();
+  }
+
+  /* ------------------------------------------------------------ directory / IPC */
+
+  directory(): StaffDirectory {
+    const locale = this.opts.locale();
+    const real = toDirectory(this.file, locale, this.presentMap);
+    const demo = this.demoDirectory();
+    if (!demo) return real;
+    const held = new Set(real.departments.map((d) => d.area).filter((a): a is number => a !== undefined && a < PERMANENT_AREAS));
+    const departments = demo.departments.map((d) => (d.area !== undefined && held.has(d.area) ? { ...d, area: TEMP_AREA } : d));
+    return { departments: [...real.departments, ...departments], staff: [...real.staff, ...demo.staff], recordingSince: real.recordingSince };
+  }
+
+  onChange(cb: (dir: StaffDirectory) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  /** `staff:edit` */
+  edit(staffId: unknown, patch: unknown): StaffInfo {
+    const id = requireId(staffId, 'staffId');
+    if (id.startsWith(DEMO_PREFIX)) return this.editDemoStaff(id, patch);
+    const s = editStaff(this.file, id, patch);
+    this.store.changed();
+    this.reconcile();
+    this.changed();
+    return toStaffInfo(this.file, s, this.opts.locale(), this.presentMap.get(s.id));
+  }
+
+  /** `departments:edit` */
+  editDepartment(departmentId: unknown, patch: unknown): StaffDirectory {
+    const id = requireId(departmentId, 'departmentId');
+    if (id.startsWith(DEMO_PREFIX)) this.editDemoDepartment(id, patch);
+    else {
+      editDepartment(this.file, id, patch, this.clock());
+      this.store.changed();
+    }
+    this.changed();
+    return this.directory();
+  }
+
+  /** `agents:rename`: the agent's person gets the name (null / '' = back to the generated one). */
+  renameAgent(agentId: AgentId, name: string | null): void {
+    const sid = this.bound.get(agentId) ?? this.demo?.result.byAgent[agentId]?.staffId;
+    if (!sid) throw new Error('NOT_FOUND: this agent has no staff identity yet');
+    this.edit(sid, { name: name && name.trim() ? name : null });
+  }
+
+  /** `staff:preview(cwd)`: who would take a dispatched task there. No side effects on disk. */
+  async preview(cwd: unknown): Promise<StaffPreview> {
+    if (typeof cwd !== 'string' || !cwd.trim() || cwd.length > MAX_PATH) throw new Error('INVALID_ARGS: invalid cwd');
+    const key = await this.resolveKey(cwd);
+    const d = departmentByKey(this.file, key.projectKey);
+    if (!d) return { departmentName: key.folderName };
+    const occupied = new Set(this.presentMap.keys());
+    const s = nextFreeStaff(this.file, d.id, occupied);
+    return s ? { departmentName: departmentName(d), staffName: staffName(s, this.opts.locale()) } : { departmentName: departmentName(d) };
+  }
+
+  /** the verified files of a person's recent deliveries (delivery:open) */
+  history(staffId: string): { items: DeliveryItem[]; demo: boolean } | undefined {
+    if (staffId.startsWith(DEMO_PREFIX)) {
+      const s = this.demo?.result.directory.staff.find((x) => x.id === staffId);
+      return s ? { items: s.recent.flatMap((r) => r.items ?? []), demo: true } : undefined;
+    }
+    const s = findStaff(this.file, staffId);
+    return s ? { items: s.recent.flatMap((r) => r.items ?? []), demo: false } : undefined;
+  }
+
+  /** the person an agent is bound to (tests, rename) */
+  staffOf(agentId: AgentId): string | undefined {
+    return this.bound.get(agentId) ?? this.demo?.result.byAgent[agentId]?.staffId;
+  }
+
+  /* ------------------------------------------------------------ binding */
+
+  private tryBind(a: AgentPresence, all: readonly AgentPresence[]): AgentIdentity | undefined {
+    const now = this.clock();
+    if (!a.cwd) return undefined;
+    if (a.kind === 'subagent' && !a.role && a.status !== 'offline' && now - a.createdAt < INTERN_TYPE_WAIT_MS) {
+      this.scheduleReconcile(INTERN_TYPE_WAIT_MS);
+      return undefined;
+    }
+    const key = this.keyNow(a.cwd);
+    if (!key) return undefined;
+    const { dept } = ensureDepartment(this.file, key, now);
+    if (this.file.cwdKeys[a.cwd] !== key.projectKey) this.file.cwdKeys[a.cwd] = key.projectKey;
+    const { staff } = bindStaff(
+      this.file,
+      {
+        agentId: a.id,
+        departmentId: dept.id,
+        kind: a.kind === 'subagent' ? 'intern' : 'staff',
+        ...(a.kind === 'subagent' && a.role ? { internType: a.role } : {}),
+        seed: a.avatarSeed
+      },
+      this.occupiedFor(a, all),
+      now
+    );
+    assignArea(this.file, dept, now);
+    refreshAutoTheme(this.file, dept);
+    this.bound.set(a.id, staff.id);
+    this.flushPending(a.id, staff.id);
+    this.store.changed();
+    this.changed();
+    return this.identityOf(staff);
+  }
+
+  /** people bound to other agents whose time in the office overlaps this agent's */
+  private occupiedFor(a: AgentPresence, all: readonly AgentPresence[]): Set<string> {
+    const end = (x: AgentPresence): number => (x.status === 'offline' ? x.lastActivityAt : Number.POSITIVE_INFINITY);
+    const out = new Set<string>();
+    for (const y of all) {
+      if (y.id === a.id) continue;
+      const sid = this.bound.get(y.id);
+      if (sid && y.createdAt <= end(a) && a.createdAt <= end(y)) out.add(sid);
+    }
+    return out;
+  }
+
+  private identityOf(s: StoredStaff): AgentIdentity {
+    return { staffId: s.id, departmentId: s.departmentId, name: staffName(s, this.opts.locale()), seed: s.seed };
+  }
+
+  private flushPending(agentId: AgentId, staffId: string): void {
+    const days = this.pendingDays.get(agentId);
+    this.pendingDays.delete(agentId);
+    for (const at of days?.values() ?? []) this.recordAct(staffId, at);
+    const turns = this.pendingTurns.get(agentId);
+    this.pendingTurns.delete(agentId);
+    for (const t of turns ?? []) this.applyTurn(staffId, t);
+  }
+
+  private recordAct(staffId: string, at: number): void {
+    const r = recordActivity(this.file, staffId, at);
+    if (!r.day && !r.time) return;
+    const last = this.activitySavedAt.get(staffId) ?? Number.NEGATIVE_INFINITY;
+    if (r.day || at - last >= ACTIVITY_SAVE_MS) {
+      this.activitySavedAt.set(staffId, at);
+      this.store.changed();
+      this.changed();
+    }
+  }
+
+  private applyTurn(staffId: string, o: TurnOutcome): void {
+    const rec = { endedAt: o.endedAt, kind: o.deliveryKind, ...(o.summary ? { summary: o.summary } : {}), ...(o.items ? { items: o.items } : {}) };
+    const done = o.revision ? reviseTurn(this.file, staffId, o.agentId, rec) : recordTurn(this.file, staffId, o.agentId, rec);
+    if (!done) return;
+    const s = findStaff(this.file, staffId);
+    const d = s ? findDepartment(this.file, s.departmentId) : undefined;
+    if (d) refreshAutoTheme(this.file, d);
+    this.store.changed();
+    this.changed();
+  }
+
+  /* ------------------------------------------------------------ migration */
+
+  private migrate(all: readonly AgentPresence[]): void {
+    const now = this.clock();
+    this.file.recordingSince = now; // "记录始于": the migration moment, nothing earlier is counted
+    const nick = this.opts.nicknames();
+    const list: MigrationAgent[] = [];
+    for (const a of all) {
+      if (a.kind !== 'main' || a.status === 'offline') continue;
+      const key = this.keys.get(a.cwd);
+      if (!key) continue;
+      const { dept } = ensureDepartment(this.file, key, now);
+      this.file.cwdKeys[a.cwd] = key.projectKey;
+      const nickname = typeof nick[a.id] === 'string' && nick[a.id]!.trim() ? nick[a.id]!.trim() : undefined;
+      list.push({ agentId: a.id, departmentId: dept.id, createdAt: a.createdAt, displayName: a.displayName, avatarSeed: a.avatarSeed, ...(nickname ? { nickname } : {}) });
+    }
+    const map = migrate(this.file, list, this.opts.locale(), now);
+    // departments get their areas in the order their first person arrived
+    const seen = new Set<string>();
+    for (const m of [...list].sort((x, y) => x.createdAt - y.createdAt)) {
+      if (seen.has(m.departmentId)) continue;
+      seen.add(m.departmentId);
+      const d = findDepartment(this.file, m.departmentId);
+      if (d) {
+        assignArea(this.file, d, now);
+        refreshAutoTheme(this.file, d);
+      }
+    }
+    for (const [agentId, staffId] of map) {
+      this.bound.set(agentId, staffId);
+      this.pendingDays.delete(agentId); // before recordingSince: nothing to count
+      this.pendingTurns.delete(agentId);
+    }
+    this.store.changed();
+    (this.opts.log ?? ((m: string) => console.log(`[staff] ${m}`)))(`first run: ${map.size} people hired for the sessions in the office`);
+  }
+
+  /* ------------------------------------------------------------ department keys */
+
+  /** the key of a folder if known right now; otherwise resolve it and reconcile later */
+  private keyNow(cwd: string): DepartmentKey | undefined {
+    const k = this.keys.get(cwd);
+    if (k) return k;
+    void this.resolveKey(cwd)
+      .then(() => this.scheduleReconcile(0))
+      .catch(() => undefined);
+    const pk = this.file.cwdKeys[cwd];
+    const d = pk ? departmentByKey(this.file, pk) : undefined;
+    return d ? { projectKey: d.projectKey, root: d.cwd, folderName: d.folderName, temporary: d.temporary } : undefined;
+  }
+
+  private resolveKey(cwd: string): Promise<DepartmentKey> {
+    const k = this.keys.get(cwd);
+    if (k) return Promise.resolve(k);
+    let p = this.inflight.get(cwd);
+    if (!p) {
+      p = findDepartmentKey(cwd, this.opts.env, this.hasGit).then((key) => {
+        this.keys.set(cwd, key);
+        this.inflight.delete(cwd);
+        return key;
+      });
+      this.inflight.set(cwd, p);
+    }
+    return p;
+  }
+
+  private scheduleReconcile(ms: number): void {
+    if (this.reconcileTimer || this.disposed) return;
+    this.reconcileTimer = setTimeout(() => {
+      this.reconcileTimer = undefined;
+      this.reconcile();
+    }, ms + 10);
+    this.reconcileTimer.unref?.();
+  }
+
+  /* ------------------------------------------------------------ push (<= 2 Hz) */
+
+  private changed(): void {
+    if (this.disposed || this.emitTimer) return;
+    const interval = this.opts.emitIntervalMs ?? 500;
+    const delay = Math.max(0, interval - (this.clock() - this.lastEmitAt));
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = undefined;
+      this.lastEmitAt = this.clock();
+      if (this.listeners.size === 0) return;
+      const dir = this.directory();
+      for (const cb of [...this.listeners]) {
+        try {
+          cb(dir);
+        } catch (err) {
+          console.warn('[staff] listener failed', err);
+        }
+      }
+    }, delay);
+    this.emitTimer.unref?.();
+  }
+
+  /* ------------------------------------------------------------ demo (memory only) */
+
+  private reconcileDemo(all: readonly AgentPresence[]): void {
+    if (!this.registry) return;
+    const locale = this.opts.locale();
+    const hasDemo = all.some((a) => a.origin === 'demo' && a.status !== 'offline');
+    if (!hasDemo) {
+      if (this.demo) {
+        this.demo = undefined;
+        this.demoEpoch = undefined;
+        this.demoStaffEdits.clear();
+        this.demoDeptEdits.clear();
+        this.changed();
+      }
+      return;
+    }
+    const agents = this.registry.list().filter((a) => a.origin === 'demo' && a.status !== 'offline');
+    const sig = JSON.stringify([
+      locale,
+      agents.map((a) => [a.id, a.kind, a.role ?? '', a.project.cwd, a.createdAt, a.delivery?.at ?? 0, a.avatarSeed])
+    ]);
+    if (this.demo?.sig !== sig) {
+      this.demoEpoch ??= this.clock();
+      // names the demo agents had before any identity (renames are re-applied below)
+      const result = buildDemoDirectory(agents, this.demoEpoch, locale);
+      this.demo = { result, sig };
+      this.changed();
+    }
+    const dir = this.demoDirectory()!;
+    for (const a of agents) {
+      const b = this.demo.result.byAgent[a.id];
+      const s = b ? dir.staff.find((x) => x.id === b.staffId) : undefined;
+      this.registry.setIdentity(a.id, s && b ? { staffId: s.id, departmentId: b.departmentId, name: s.name, seed: s.seed } : undefined);
+    }
+  }
+
+  /** the demo directory with the in-memory edits applied */
+  private demoDirectory(): StaffDirectory | undefined {
+    if (!this.demo) return undefined;
+    const base = this.demo.result.directory;
+    const departments = base.departments.map((d) => ({ ...d, ...(this.demoDeptEdits.get(d.id) ?? {}) }));
+    const staff = base.staff.map((s) => {
+      const e = this.demoStaffEdits.get(s.id);
+      if (!e) return s;
+      const out: StaffInfo = { ...s };
+      if (e.name !== undefined) {
+        out.name = e.name;
+        out.customName = true;
+      }
+      if (e.title !== undefined) {
+        out.title = e.title;
+        out.titleSource = 'user';
+      }
+      if (e.appearance !== undefined) out.appearance = e.appearance;
+      if (e.resetAppearance) delete out.appearance;
+      return out;
+    });
+    return { departments, staff, recordingSince: base.recordingSince };
+  }
+
+  /** validate a demo edit with the real rules on a scratch file, keep the result in memory */
+  private editDemoStaff(id: string, patch: unknown): StaffInfo {
+    const dir = this.demoDirectory();
+    const cur = dir?.staff.find((s) => s.id === id);
+    if (!dir || !cur) throw new Error('NOT_FOUND: no such staff member');
+    const scratch = emptyStaffFile(1);
+    scratch.departments.push({ id: cur.departmentId, folderName: 'demo', projectKey: 'demo', cwd: 'demo', theme: 'general', themeSource: 'auto', pinned: false, temporary: true, createdAt: 1, lastActiveAt: 1 });
+    const stored: StoredStaff = {
+      id,
+      departmentId: cur.departmentId,
+      kind: cur.kind,
+      slot: cur.slot,
+      names: { 'zh-CN': cur.name, en: cur.name },
+      seed: cur.seed,
+      hiredAt: cur.hiredAt,
+      days: [],
+      tasksDone: 0,
+      kindCounts: {},
+      recent: []
+    };
+    scratch.staff.push(stored);
+    editStaff(scratch, id, patch);
+    const p = patch as { name?: unknown; title?: unknown; appearance?: unknown };
+    const e = { ...(this.demoStaffEdits.get(id) ?? {}) };
+    if (p.name !== undefined) {
+      if (stored.customName !== undefined) e.name = stored.customName;
+      else delete e.name;
+    }
+    if (p.title !== undefined) {
+      if (stored.title !== undefined) e.title = stored.title;
+      else delete e.title;
+    }
+    if (p.appearance !== undefined) {
+      if (stored.appearance) {
+        e.appearance = stored.appearance;
+        delete e.resetAppearance;
+      } else {
+        delete e.appearance;
+        e.resetAppearance = true;
+      }
+    }
+    this.demoStaffEdits.set(id, e);
+    if (this.registry) this.reconcileDemo(this.registry.presence());
+    this.changed();
+    return this.demoDirectory()!.staff.find((s) => s.id === id)!;
+  }
+
+  private editDemoDepartment(id: string, patch: unknown): void {
+    const dir = this.demoDirectory();
+    if (!dir || !dir.departments.some((d) => d.id === id)) throw new Error('NOT_FOUND: no such department');
+    const scratch = emptyStaffFile(1);
+    for (const d of dir.departments) {
+      const sd: StoredDepartment = {
+        id: d.id,
+        folderName: d.folderName,
+        projectKey: d.projectKey,
+        cwd: d.cwd,
+        theme: d.theme,
+        themeSource: d.themeSource,
+        pinned: d.pinned,
+        temporary: d.temporary,
+        createdAt: d.createdAt,
+        lastActiveAt: d.lastActiveAt
+      };
+      if (d.name !== d.folderName) sd.customName = d.name;
+      if (d.area !== undefined) sd.area = d.area;
+      scratch.departments.push(sd);
+    }
+    editDepartment(scratch, id, patch, this.clock());
+    for (const sd of scratch.departments) {
+      const before = dir.departments.find((d) => d.id === sd.id)!;
+      const after: Partial<DepartmentInfo> = { name: departmentName(sd), theme: sd.theme, themeSource: sd.themeSource, pinned: sd.pinned, area: sd.area };
+      if (after.name !== before.name || after.theme !== before.theme || after.area !== before.area || after.pinned !== before.pinned || after.themeSource !== before.themeSource) {
+        this.demoDeptEdits.set(sd.id, { ...(this.demoDeptEdits.get(sd.id) ?? {}), ...after });
+      }
+    }
+  }
+}
+
+function requireId(v: unknown, what: string): string {
+  if (typeof v !== 'string' || !v || v.length > MAX_ID) throw new Error(`INVALID_ARGS: invalid ${what}`);
+  return v;
+}
+
+function sameMap<K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k) !== v) return false;
+  return true;
+}

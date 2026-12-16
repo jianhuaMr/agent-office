@@ -1,0 +1,303 @@
+/**
+ * (WP12) The staff directory wired to a real registry: synthetic transcripts replayed across
+ * "restarts" keep the same people; migration; live binding before the arrival feed; honest
+ * stats; interns; locale; demo directory in memory. Temp dirs and synthetic events only.
+ */
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
+import type { DeliveryItem } from '@shared/delivery';
+import type { FeedItem, Locale } from '@shared/types';
+import { AgentRegistry } from '../../../../src/main/core/model/registry';
+import { STAFF_FILE, parseStaffFile } from '../../../../src/main/core/staff/file';
+import { StaffService } from '../../../../src/main/core/staff/service';
+import { StaffStore } from '../../../../src/main/core/staff/store';
+import { FakeClock, tempDir, waitFor } from '../helpers';
+import { readFileSync } from 'node:fs';
+
+const T0 = Date.parse('2026-12-17T09:00:00.000Z');
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const REPOS = ['/work/demo-finance', '/work/demo-docs'];
+
+const dirs: string[] = [];
+const services: StaffService[] = [];
+afterEach(async () => {
+  for (const s of services.splice(0)) await s.dispose();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+interface Boot {
+  reg: AgentRegistry;
+  staff: StaffService;
+  clock: FakeClock;
+  feed: FeedItem[];
+  send: (body: NormalizedEventBody, o?: { session?: string; sub?: string; at?: number; historical?: boolean; source?: NormalizedEvent['source'] }) => void;
+  locale: { value: Locale };
+}
+
+async function boot(
+  userData: string,
+  at: number,
+  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void } = {}
+): Promise<Boot> {
+  const clock = new FakeClock(at);
+  const locale = { value: 'zh-CN' as Locale };
+  const store = await StaffStore.open({ filePath: join(userData, STAFF_FILE), now: clock.now, debounceMs: 5, log: () => {} });
+  const staff = new StaffService({
+    store,
+    locale: () => locale.value,
+    nicknames: () => opts.nicknames ?? {},
+    env: { homeDir: '/home/u', tmpDirs: [], platform: 'linux' },
+    now: clock.now,
+    emitIntervalMs: 0,
+    hasGitEntry: async (d) => REPOS.includes(d),
+    log: () => {}
+  });
+  services.push(staff);
+  const reg = new AgentRegistry({
+    now: clock.now,
+    locale: 'zh-CN',
+    timers: { setTimeout: () => 0, clearTimeout: () => {} },
+    staff,
+    verifyDelivery: async (req) => (opts.verify ? opts.verify(req.candidates.map((c) => c.path)) : [])
+  });
+  staff.attach(reg);
+  const feed: FeedItem[] = [];
+  reg.onFeed((f) => feed.push(f));
+  const send: Boot['send'] = (body, o = {}) => {
+    const ref: AgentRef = { sessionId: o.session ?? 's1', ...(o.sub ? { subagentId: o.sub } : {}) };
+    const e = { ...body, ref, at: o.at ?? clock.t, source: o.source ?? 'transcript' } as NormalizedEvent;
+    if (o.historical) e.historical = true;
+    reg.ingest(e);
+  };
+  const b: Boot = { reg, staff, clock, feed, send, locale };
+  opts.replay?.(b);
+  reg.finishInitialLoad(clock.t);
+  await staff.afterInitialLoad();
+  await reg.whenSettled();
+  return b;
+}
+
+/** synthetic history: two sessions in the finance repo (both still in the office), one long gone */
+function history(b: Boot, base: number): void {
+  const h = { historical: true };
+  b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { ...h, session: 'sess-a', at: base - 3 * HOUR });
+  b.send({ type: 'user.prompt', text: 'reconcile' }, { ...h, session: 'sess-a', at: base - 3 * HOUR });
+  b.send({ type: 'assistant.text', text: 'Done.' }, { ...h, session: 'sess-a', at: base - 2 * MIN });
+  b.send({ type: 'turn.end', reason: 'end_turn' }, { ...h, session: 'sess-a', at: base - 2 * MIN });
+  b.send({ type: 'session.meta', cwd: '/work/demo-finance/reports' }, { ...h, session: 'sess-b', at: base - HOUR });
+  b.send({ type: 'user.prompt', text: 'summarize' }, { ...h, session: 'sess-b', at: base - MIN });
+  b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { ...h, session: 'sess-old', at: base - 10 * HOUR });
+  b.send({ type: 'user.prompt', text: 'old' }, { ...h, session: 'sess-old', at: base - 10 * HOUR });
+}
+
+/** the first session in a folder this run has not seen yet is bound once its department is found */
+async function bound(b: Boot, id: string): Promise<string> {
+  await waitFor(() => !!b.reg.get(id)?.staffId);
+  return b.reg.get(id)!.staffId!;
+}
+
+function userData(): string {
+  const d = tempDir('ao-staffsvc-');
+  dirs.push(d);
+  return d;
+}
+
+describe('StaffService with the registry', () => {
+  it('first run: hires the sessions in the office (names and looks kept, nicknames as custom names), records from now on', async () => {
+    const ud = userData();
+    const b = await boot(ud, T0, { nicknames: { 'sess-b': '花花' }, replay: (x) => history(x, T0) });
+    const a = b.reg.get('sess-a')!;
+    const bb = b.reg.get('sess-b')!;
+    expect(b.reg.get('sess-old')?.status).toBe('offline');
+    expect(b.reg.get('sess-old')?.staffId).toBeUndefined(); // gone before the recording: nobody hired
+    const dir = b.staff.directory();
+    expect(dir.recordingSince).toBe(T0);
+    expect(dir.departments).toHaveLength(1);
+    expect(dir.departments[0]).toMatchObject({ name: 'demo-finance', projectKey: '/work/demo-finance', area: 0, theme: 'finance', temporary: false });
+    const pa = dir.staff.find((s) => s.id === a.staffId)!;
+    const pb = dir.staff.find((s) => s.id === bb.staffId)!;
+    expect(pa).toMatchObject({ slot: 0, customName: false, seed: a.avatarSeed, presentAgentId: 'sess-a', workDays: 0, tasksDone: 0 });
+    expect(pb).toMatchObject({ slot: 1, name: '花花', customName: true, presentAgentId: 'sess-b' });
+    expect(bb.displayName).toBe('花花');
+    expect(a.departmentId).toBe(dir.departments[0]!.id);
+    // the turn before the migration is not backfilled
+    expect(pa.recent).toEqual([]);
+    await b.staff.flush();
+    const saved = parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'))!;
+    expect(saved.bindings['sess-a']?.staffId).toBe(pa.id);
+  });
+
+  it('after a restart the same sessions are the same people; tomorrow the first seat takes the new session', async () => {
+    const ud = userData();
+    const first = await boot(ud, T0, { replay: (x) => history(x, T0) });
+    const ids = { a: first.reg.get('sess-a')!.staffId, b: first.reg.get('sess-b')!.staffId };
+    const nameA = first.reg.get('sess-a')!.displayName;
+    await first.staff.flush();
+
+    const second = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0) });
+    expect(second.reg.get('sess-a')!.staffId).toBe(ids.a);
+    expect(second.reg.get('sess-b')!.staffId).toBe(ids.b);
+    await second.staff.flush();
+
+    // next day: yesterday's sessions are gone; a new session in a folder seen before binds at once
+    const third = await boot(ud, T0 + 20 * HOUR, { replay: (x) => history(x, T0) });
+    expect(third.reg.get('sess-a')?.status).toBe('offline');
+    third.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'sess-new' });
+    third.send({ type: 'user.prompt', text: 'today' }, { session: 'sess-new' });
+    const n = third.reg.get('sess-new')!;
+    expect(n.staffId).toBe(ids.a);
+    expect(n.displayName).toBe(nameA);
+    // bound before arriving: the feed already says who it is
+    expect(third.feed.find((f) => f.kind === 'arrived' && f.agentId === 'sess-new')?.agentName).toBe(nameA);
+    // a concurrent second session (in a sub-folder never seen: bound once its repo is found) is the
+    // second person
+    third.send({ type: 'session.meta', cwd: '/work/demo-finance/reports/2026' }, { session: 'sess-new2' });
+    third.send({ type: 'user.prompt', text: 'also' }, { session: 'sess-new2' });
+    expect(await bound(third, 'sess-new2')).toBe(ids.b);
+    // a third one: a new hire, seat 2
+    third.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'sess-new3' });
+    third.send({ type: 'user.prompt', text: 'more' }, { session: 'sess-new3' });
+    const p3 = third.staff.directory().staff.find((s) => s.id === third.reg.get('sess-new3')!.staffId)!;
+    expect(p3.slot).toBe(2);
+  });
+
+  it('a session in an unknown folder is bound once its department is found', async () => {
+    const b = await boot(userData(), T0);
+    b.send({ type: 'session.meta', cwd: '/work/demo-docs/chapters' }, { session: 'x' });
+    b.send({ type: 'user.prompt', text: 'write' }, { session: 'x' });
+    await waitFor(() => !!b.reg.get('x')?.staffId);
+    const dir = b.staff.directory();
+    expect(dir.departments.map((d) => [d.name, d.theme, d.area])).toEqual([['demo-docs', 'docs', 0]]);
+  });
+
+  it('stats: verified turns count once, kinds and recent files; replay after a restart does not count again', async () => {
+    const ud = userData();
+    const out = '/work/demo-finance/12月对账表.xlsx';
+    const verify = (files: string[]): DeliveryItem[] => (files.includes(out) ? [{ path: out, name: '12月对账表.xlsx', kind: 'sheet' }] : []);
+    const live = (b: Boot, at: number, historical = false): void => {
+      const o = { session: 'live', historical };
+      b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { ...o, at });
+      b.send({ type: 'user.prompt', text: 'make the table' }, { ...o, at });
+      b.send({ type: 'tool.start', toolUseId: 'w1', name: 'Write', input: { file_path: out } }, { ...o, at: at + 1000 });
+      b.send({ type: 'tool.end', toolUseId: 'w1', isError: false }, { ...o, at: at + 2000 });
+      b.send({ type: 'assistant.text', text: '已生成对账表。' }, { ...o, at: at + 3000 });
+      b.send({ type: 'turn.end', reason: 'end_turn' }, { ...o, at: at + 3000 });
+      b.send({ type: 'user.prompt', text: 'and a note' }, { ...o, at: at + 4000 });
+      b.send({ type: 'assistant.text', text: '好的。' }, { ...o, at: at + 5000 });
+      b.send({ type: 'turn.end', reason: 'end_turn' }, { ...o, at: at + 5000 });
+    };
+    const b = await boot(ud, T0, { verify });
+    b.clock.advance(MIN);
+    live(b, b.clock.t);
+    await b.reg.whenSettled();
+    const sid = await bound(b, 'live');
+    const p = () => b.staff.directory().staff.find((s) => s.id === sid)!;
+    expect(p()).toMatchObject({ tasksDone: 2, workDays: 1, kindCounts: { sheet: 1, note: 1 } });
+    expect(p().recent.map((r) => r.kind)).toEqual(['note', 'sheet']);
+    expect(p().recent[1]?.items).toEqual([{ path: out, name: '12月对账表.xlsx', kind: 'sheet' }]);
+    expect(b.staff.history(sid)?.items.map((i) => i.path)).toEqual([out]);
+    await b.staff.flush();
+
+    // restart: the same history replayed
+    const again = await boot(ud, T0 + 10 * MIN, { verify, replay: (x) => live(x, T0 + MIN, true) });
+    const q = again.staff.directory().staff.find((s) => s.id === sid)!;
+    expect(again.reg.get('live')!.staffId).toBe(sid);
+    expect(q).toMatchObject({ tasksDone: 2, workDays: 1, kindCounts: { sheet: 1, note: 1 } });
+  });
+
+  it('interns: per type, fixed; their profile counts handed-in reports', async () => {
+    const b = await boot(userData(), T0);
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p' });
+    b.send({ type: 'user.prompt', text: 'look around' }, { session: 'p' });
+    b.send({ type: 'tool.start', toolUseId: 'ag', name: 'Agent', input: { description: 'scan', subagent_type: 'Explore' } }, { session: 'p' });
+    b.send({ type: 'subagent.meta', subagentType: 'Explore', parentToolUseId: 'ag' }, { session: 'p', sub: 'k1' });
+    b.send({ type: 'assistant.text', text: 'found it' }, { session: 'p', sub: 'k1' });
+    b.send({ type: 'turn.end', reason: 'end_turn' }, { session: 'p', sub: 'k1' });
+    await bound(b, 'p/k1');
+    const intern = b.reg.get('p/k1')!;
+    const info = b.staff.directory().staff.find((s) => s.id === intern.staffId)!;
+    expect(info).toMatchObject({ kind: 'intern', internType: 'Explore', slot: 0, title: '实习生（Explore）', tasksDone: 1, recent: [] });
+    expect(intern.delivery).toBeUndefined();
+  });
+
+  it('names follow the language; renaming an agent renames its person', async () => {
+    const b = await boot(userData(), T0);
+    const pushes: string[] = [];
+    b.staff.onChange((d) => pushes.push(d.staff[0]?.name ?? ''));
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'z' });
+    b.send({ type: 'user.prompt', text: 'hi' }, { session: 'z' });
+    await bound(b, 'z');
+    const zh = b.reg.get('z')!.displayName;
+    b.locale.value = 'en';
+    b.staff.setLocale();
+    const en = b.reg.get('z')!.displayName;
+    expect(en).not.toBe(zh);
+    expect(/^[A-Za-z]/.test(en)).toBe(true);
+    await waitFor(() => pushes.includes(en));
+    b.staff.renameAgent('z', '小午');
+    expect(b.reg.get('z')!.displayName).toBe('小午');
+    b.locale.value = 'zh-CN';
+    b.staff.setLocale();
+    expect(b.reg.get('z')!.displayName).toBe('小午');
+    b.staff.renameAgent('z', null);
+    expect(b.reg.get('z')!.displayName).toBe(zh);
+    expect(() => b.staff.renameAgent('nobody', 'x')).toThrow(/NOT_FOUND/);
+  });
+
+  it('preview: who takes a dispatched task, without writing anything', async () => {
+    const ud = userData();
+    const b = await boot(ud, T0);
+    expect(await b.staff.preview('/work/demo-finance/sub')).toEqual({ departmentName: 'demo-finance' });
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'z' });
+    b.send({ type: 'user.prompt', text: 'hi' }, { session: 'z' });
+    await bound(b, 'z');
+    const name = b.reg.get('z')!.displayName;
+    // z is in the office: the next session would be a new hire
+    expect(await b.staff.preview('/work/demo-finance')).toEqual({ departmentName: 'demo-finance' });
+    b.staff.editDepartment(b.reg.get('z')!.departmentId, { name: '财务部' });
+    b.send({ type: 'session.end' }, { session: 'z' });
+    b.staff.reconcile();
+    expect(await b.staff.preview('/work/demo-finance/x')).toEqual({ departmentName: '财务部', staffName: name });
+    await expect(b.staff.preview(42)).rejects.toThrow(/INVALID_ARGS/);
+  });
+
+  it('demo agents get an in-memory directory; edits stay in memory', async () => {
+    const ud = userData();
+    const b = await boot(ud, T0);
+    const o = { session: 'demo-1', source: 'demo' as const };
+    b.send({ type: 'session.meta', cwd: '/work/finance-reports', displayName: '阿青' }, o);
+    b.send({ type: 'user.prompt', text: 'demo work' }, o);
+    b.staff.reconcile();
+    const a = b.reg.get('demo-1')!;
+    expect(a.staffId).toMatch(/^demo-s-/);
+    expect(a.departmentId).toMatch(/^demo-d-/);
+    const dir = b.staff.directory();
+    expect(dir.departments.filter((d) => d.id.startsWith('demo-')).map((d) => d.area)).toEqual([0, 1, 2, 3]);
+    const info = b.staff.edit(a.staffId, { name: '演示名' });
+    expect(info).toMatchObject({ name: '演示名', customName: true });
+    expect(b.reg.get('demo-1')!.displayName).toBe('演示名');
+    b.staff.editDepartment(a.departmentId, { area: 3 });
+    const areas = b.staff.directory().departments.filter((d) => d.id.startsWith('demo-')).map((d) => d.area);
+    expect(areas).toEqual([3, 1, 2, 0]);
+    expect(b.staff.history(a.staffId!)?.demo).toBe(true);
+    await b.staff.flush();
+    const saved = parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'));
+    expect(saved?.staff ?? []).toEqual([]); // nothing of the demo is persisted
+  });
+
+  it('demo departments yield their area to real departments', async () => {
+    const b = await boot(userData(), T0);
+    b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'r' });
+    b.send({ type: 'user.prompt', text: 'x' }, { session: 'r' });
+    await bound(b, 'r');
+    b.send({ type: 'session.meta', cwd: '/work/finance-reports' }, { session: 'demo-1', source: 'demo' });
+    b.send({ type: 'user.prompt', text: 'demo work' }, { session: 'demo-1', source: 'demo' });
+    b.staff.reconcile();
+    const deps = b.staff.directory().departments;
+    expect(deps.filter((d) => d.area === 0).map((d) => d.name)).toEqual(['demo-docs']);
+  });
+});
