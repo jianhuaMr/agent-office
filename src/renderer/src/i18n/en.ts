@@ -732,6 +732,7 @@ export const en: Record<MessageKey, string> = {
   'dept.tempSources': 'Conversations in your home folder, Desktop, Downloads and temp folders',
   'dept.areaHintNoSpot': 'It has no spot yet: click a spot to move there; the department there goes to the temporary group.',
   'dept.bumpHint': '{name} will go to the temporary group',
+  'dept.realHolds': '{name} is a real department; a demo department can\'t take its spot',
   'dept.movedBump': 'Moved to {area}; {name} went to the temporary group',
   'dept.theme': 'Theme',
   'dept.themeAuto': 'Auto',

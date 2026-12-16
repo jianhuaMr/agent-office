@@ -734,6 +734,7 @@ export const zhCN = {
   'dept.tempSources': '家目录、桌面、下载和临时文件夹里的对话',
   'dept.areaHintNoSpot': '它现在没有固定位置：点一个格子搬过去，那里的部门会去临时项目组。',
   'dept.bumpHint': '{name} 会去临时项目组',
+  'dept.realHolds': '{name} 是真实部门，演示部门不能换到这里',
   'dept.movedBump': '已换到{area}，{name} 去了临时项目组',
   'dept.theme': '主题',
   'dept.themeAuto': '自动',

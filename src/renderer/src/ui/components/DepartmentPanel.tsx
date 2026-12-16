@@ -17,6 +17,20 @@ import { Icon } from './Icon';
 import { Modal } from './Modal';
 import { areaText, StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
 
+/** (WP12) a demo department lives in memory only (main: ids start with 'demo-', DEMO_PREFIX) */
+export function isDemoDepartment(d: Pick<DepartmentInfo, 'id'>): boolean {
+  return d.id.startsWith('demo-');
+}
+
+/**
+ * (WP12) A demo department never takes a spot a real department holds (main refuses that with
+ * staff:demo-area), so that cell is closed; a spot held by another demo department or free stays
+ * open.
+ */
+export function demoCellBlocked(d: Pick<DepartmentInfo, 'id'>, holder: Pick<DepartmentInfo, 'id'> | undefined): boolean {
+  return isDemoDepartment(d) && holder !== undefined && holder.id !== d.id && !isDemoDepartment(holder);
+}
+
 /** The patch for the fields that changed (area is applied on click, not here). */
 export function departmentPatch(
   d: Pick<DepartmentInfo, 'name' | 'folderName' | 'theme' | 'themeSource' | 'pinned'>,
@@ -198,14 +212,21 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
                 {Array.from({ length: PERMANENT_AREAS }, (_, area) => {
                   const holder = holderOf(area);
                   const here = holder?.id === d.id;
+                  const realHolds = demoCellBlocked(d, holder);
                   return (
                     <button
                       key={area}
                       type="button"
                       className={`ao-dept-cell${here ? ' is-here' : ''}${holder ? '' : ' is-free'}${holder?.pinned && !here ? ' is-pinned' : ''}`}
-                      disabled={busy || here || (holder?.pinned === true && !here)}
+                      disabled={busy || here || realHolds || (holder?.pinned === true && !here)}
                       onClick={() => void moveTo(area)}
-                      title={noSpot && holder && !here ? t('dept.bumpHint', { name: holder.name }) : areaText(t, area)}
+                      title={
+                        realHolds && holder
+                          ? t('dept.realHolds', { name: holder.name })
+                          : noSpot && holder && !here
+                            ? t('dept.bumpHint', { name: holder.name })
+                            : areaText(t, area)
+                      }
                       data-testid={`dept-cell-${area}`}
                     >
                       <span className="ao-dept-cell-area">{areaText(t, area)}</span>

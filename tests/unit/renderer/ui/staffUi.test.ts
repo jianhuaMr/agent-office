@@ -22,7 +22,7 @@ import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
 import { localizeError, localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
 import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
-import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
+import { demoCellBlocked, departmentPatch, isDemoDepartment } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { habitsLine } from '../../../../src/renderer/src/ui/components/ProfilePanel';
 import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
 import { translate } from '../../../../src/renderer/src/i18n';
@@ -220,6 +220,22 @@ describe('wardrobe', () => {
 });
 
 describe('department settings', () => {
+  it('a demo department cannot pick a spot a real department holds; demo-held and free spots stay open (main-staff-4)', () => {
+    const demo = buildDemoDirectory([agent('a')], NOW, 'zh-CN').directory.departments;
+    expect(demo.length).toBeGreaterThan(0);
+    expect(demo.every(isDemoDepartment)).toBe(true);
+    const mine = demo[0]!;
+    const real = { id: 'd-7f3k' };
+    expect(isDemoDepartment(real)).toBe(false);
+    expect(demoCellBlocked(mine, real)).toBe(true);
+    expect(demoCellBlocked(mine, { id: 'demo-d-other' })).toBe(false);
+    expect(demoCellBlocked(mine, undefined)).toBe(false);
+    expect(demoCellBlocked(mine, mine)).toBe(false);
+    // a real department may take any spot
+    expect(demoCellBlocked(real, mine)).toBe(false);
+    expect(translate('zh-CN', 'dept.realHolds', { name: '财务部' })).toBe('财务部 是真实部门，演示部门不能换到这里');
+  });
+
   const d = { name: '财务部', folderName: 'finance-reports', theme: 'finance' as const, themeSource: 'user' as const, pinned: false };
   it('sends only what changed; an empty name means the folder name', () => {
     expect(departmentPatch(d, { name: '财务部', theme: 'finance', pinned: false })).toEqual({});
