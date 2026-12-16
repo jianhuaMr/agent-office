@@ -1,0 +1,108 @@
+{
+ "title": "A 9-minute Bash with no transcript growth stays working; unconfirmed at minute 11; tool.end brings it back",
+ "session": "scn-07",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 2,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_07a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_07",
+       "name": "Bash",
+       "input": {
+        "command": "npm test"
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 2,
+   "hook": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_use_id": "toolu_07",
+    "tool_input": {
+     "command": "npm test"
+    }
+   }
+  },
+  {
+   "t": 540,
+   "expect": {
+    "agent": "scn-07",
+    "status": "working",
+    "level": "working",
+    "pose": "type"
+   },
+   "note": "minute 9"
+  },
+  {
+   "t": 660,
+   "expect": {
+    "agent": "scn-07",
+    "status": "working",
+    "level": "unconfirmed",
+    "pose": "still",
+    "lineLacks": [
+     "正在"
+    ]
+   },
+   "note": "minute 11"
+  },
+  {
+   "t": 690,
+   "hook": {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_use_id": "toolu_07",
+    "tool_input": {
+     "command": "npm test"
+    },
+    "tool_response": {
+     "stdout": "ok"
+    }
+   }
+  },
+  {
+   "t": 691,
+   "expect": {
+    "agent": "scn-07",
+    "status": "working",
+    "level": "working"
+   }
+  }
+ ]
+}

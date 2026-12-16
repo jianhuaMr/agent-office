@@ -1,0 +1,165 @@
+{
+ "title": "Edit denied: never '修改了'; denied; not in the delivery; today's edits unchanged",
+ "session": "scn-02",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 2,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_02a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_02",
+       "name": "Edit",
+       "input": {
+        "file_path": "/w/demo/src/a.ts",
+        "old_string": "one",
+        "new_string": "two"
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 2,
+   "hook": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_02",
+    "tool_input": {
+     "file_path": "/w/demo/src/a.ts",
+     "old_string": "one",
+     "new_string": "two"
+    }
+   }
+  },
+  {
+   "t": 3,
+   "hook": {
+    "hook_event_name": "Notification",
+    "notification_type": "permission_prompt",
+    "message": "Claude needs your permission to use Edit"
+   }
+  },
+  {
+   "t": 5,
+   "expect": {
+    "agent": "scn-02",
+    "level": "waiting",
+    "feedLacks": [
+     "修改了"
+    ]
+   }
+  },
+  {
+   "t": 20,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_02",
+       "content": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+       "is_error": true
+      }
+     ]
+    }
+   }
+  },
+  {
+   "t": 21,
+   "expect": {
+    "agent": "scn-02",
+    "feedLacks": [
+     "修改了"
+    ],
+    "todayEdits": 0,
+    "tool": {
+     "id": "toolu_02",
+     "denied": true,
+     "isError": true,
+     "ended": true
+    }
+   }
+  },
+  {
+   "t": 22,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_02b",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "text",
+       "text": "Placeholder: understood, not editing."
+      }
+     ],
+     "stop_reason": "end_turn",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 22,
+   "hook": {
+    "hook_event_name": "Stop"
+   }
+  },
+  {
+   "t": 23,
+   "expect": {
+    "agent": "scn-02",
+    "level": "delivered",
+    "feedLacks": [
+     "修改了"
+    ],
+    "todayEdits": 0,
+    "deliveryLacks": [
+     "a.ts",
+     "src/a.ts",
+     "/w/demo/src/a.ts"
+    ]
+   }
+  }
+ ]
+}

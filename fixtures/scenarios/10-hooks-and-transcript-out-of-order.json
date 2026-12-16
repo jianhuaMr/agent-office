@@ -1,0 +1,171 @@
+{
+ "title": "Hooks and transcript both present, PostToolUse before PreToolUse: same result as one source",
+ "session": "scn-10",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 2,
+   "hook": {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_10",
+    "tool_input": {
+     "file_path": "/w/demo/src/b.ts",
+     "old_string": "x",
+     "new_string": "y"
+    },
+    "tool_response": {
+     "filePath": "/w/demo/src/b.ts"
+    }
+   },
+   "note": "async hooks: the end overtakes the start"
+  },
+  {
+   "t": 2,
+   "hook": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_10",
+    "tool_input": {
+     "file_path": "/w/demo/src/b.ts",
+     "old_string": "x",
+     "new_string": "y"
+    }
+   }
+  },
+  {
+   "t": 3,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_10a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_10",
+       "name": "Edit",
+       "input": {
+        "file_path": "/w/demo/src/b.ts",
+        "old_string": "x",
+        "new_string": "y"
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 3,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_10",
+       "content": "The file /w/demo/src/b.ts has been updated.",
+       "is_error": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "t": 4,
+   "expect": {
+    "agent": "scn-10",
+    "status": "working",
+    "level": "working",
+    "feedCount": {
+     "修改了 b.ts": 1
+    },
+    "todayEdits": 1,
+    "tool": {
+     "id": "toolu_10",
+     "isError": false,
+     "ended": true
+    }
+   }
+  },
+  {
+   "t": 30,
+   "expect": {
+    "agent": "scn-10",
+    "level": "working",
+    "feedCount": {
+     "修改了 b.ts": 1
+    }
+   },
+   "note": "no tool stays open: no guessed wait"
+  },
+  {
+   "t": 31,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_10b",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "text",
+       "text": "Placeholder summary."
+      }
+     ],
+     "stop_reason": "end_turn",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 31,
+   "hook": {
+    "hook_event_name": "Stop"
+   }
+  },
+  {
+   "t": 32,
+   "expect": {
+    "agent": "scn-10",
+    "level": "delivered",
+    "todayEdits": 1,
+    "feedCount": {
+     "修改了 b.ts": 1
+    }
+   }
+  }
+ ]
+}

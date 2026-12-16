@@ -135,6 +135,8 @@ export function localizeFeed(item: FeedItem, locale: Locale): string {
     case 'waiting': {
       const reason = param(item, 'reason');
       const tool = param(item, 'tool');
+      // (WP9) a guessed wait says it is a guess (TRUST.md §2.4)
+      if (numParam(item, 'certain') === 0) return tool ? t('feed.maybeWaitingPermission', { tool }) : t('feed.maybeWaiting');
       switch (reason) {
         case 'permission':
           return tool ? t('feed.waitingPermission', { tool }) : t('feed.waitingPermissionNoTool');

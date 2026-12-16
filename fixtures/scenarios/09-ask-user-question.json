@@ -1,0 +1,81 @@
+{
+ "title": "AskUserQuestion is a certain wait, not a guess",
+ "session": "scn-09",
+ "steps": [
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 2,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_09a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_09",
+       "name": "AskUserQuestion",
+       "input": {
+        "questions": [
+         {
+          "question": "Placeholder question?",
+          "header": "Q",
+          "options": [
+           {
+            "label": "A",
+            "description": "a"
+           },
+           {
+            "label": "B",
+            "description": "b"
+           }
+          ],
+          "multiSelect": false
+         }
+        ]
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 3,
+   "expect": {
+    "agent": "scn-09",
+    "status": "waiting",
+    "level": "waiting",
+    "waitingCertain": true,
+    "pose": "raiseHand",
+    "pill": "1 人等你"
+   }
+  },
+  {
+   "t": 300,
+   "expect": {
+    "agent": "scn-09",
+    "level": "waiting",
+    "waitingCertain": true
+   },
+   "note": "a question keeps waiting, it is not reclassified"
+  }
+ ]
+}

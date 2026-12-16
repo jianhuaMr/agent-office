@@ -1,0 +1,81 @@
+{
+ "title": "Notification idle_prompt ~60 s after the turn ended is not a wait",
+ "session": "scn-11",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 5,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_11a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "text",
+       "text": "Placeholder summary."
+      }
+     ],
+     "stop_reason": "end_turn",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 5,
+   "hook": {
+    "hook_event_name": "Stop"
+   }
+  },
+  {
+   "t": 6,
+   "expect": {
+    "agent": "scn-11",
+    "level": "delivered"
+   }
+  },
+  {
+   "t": 65,
+   "hook": {
+    "hook_event_name": "Notification",
+    "notification_type": "idle_prompt",
+    "message": "Claude is waiting for your input"
+   }
+  },
+  {
+   "t": 66,
+   "expect": {
+    "agent": "scn-11",
+    "level": "delivered",
+    "feedLacks": [
+     "授权",
+     "等你的下一步"
+    ],
+    "pill": "1 份交付"
+   }
+  }
+ ]
+}

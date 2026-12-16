@@ -1,0 +1,162 @@
+{
+ "title": "--resume and /clear: the continued / new agent is right, the old one goes offline by the rules",
+ "session": "scn-12",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+   }
+  },
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 5,
+   "hook": {
+    "hook_event_name": "Stop"
+   }
+  },
+  {
+   "t": 60,
+   "hook": {
+    "hook_event_name": "SessionEnd",
+    "reason": "prompt_input_exit"
+   }
+  },
+  {
+   "t": 61,
+   "expect": {
+    "agent": "scn-12",
+    "status": "offline"
+   }
+  },
+  {
+   "t": 62,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_12a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "text",
+       "text": "Placeholder late line."
+      }
+     ],
+     "stop_reason": "end_turn",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   },
+   "note": "a late line of the ended session"
+  },
+  {
+   "t": 63,
+   "expect": {
+    "agent": "scn-12",
+    "status": "offline"
+   }
+  },
+  {
+   "t": 120,
+   "hook": {
+    "hook_event_name": "SessionStart",
+    "source": "resume"
+   },
+   "note": "claude --resume"
+  },
+  {
+   "t": 121,
+   "expect": {
+    "agent": "scn-12",
+    "status": "idle"
+   }
+  },
+  {
+   "t": 125,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder follow-up"
+   }
+  },
+  {
+   "t": 126,
+   "expect": {
+    "agent": "scn-12",
+    "status": "working",
+    "level": "working"
+   }
+  },
+  {
+   "t": 130,
+   "hook": {
+    "hook_event_name": "Stop"
+   }
+  },
+  {
+   "t": 180,
+   "hook": {
+    "hook_event_name": "SessionEnd",
+    "reason": "clear"
+   },
+   "note": "/clear ends this session …"
+  },
+  {
+   "t": 180,
+   "hook": {
+    "hook_event_name": "SessionStart",
+    "source": "clear",
+    "session_id": "scn-12-cleared"
+   },
+   "note": "… and starts a new one"
+  },
+  {
+   "t": 181,
+   "expect": {
+    "agent": "scn-12",
+    "status": "offline"
+   }
+  },
+  {
+   "t": 181,
+   "expect": {
+    "agent": "scn-12-cleared",
+    "status": "idle"
+   }
+  },
+  {
+   "t": 185,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder new task",
+    "session_id": "scn-12-cleared"
+   }
+  },
+  {
+   "t": 186,
+   "expect": {
+    "agent": "scn-12-cleared",
+    "status": "working"
+   }
+  },
+  {
+   "t": 187,
+   "expect": {
+    "agent": "scn-12",
+    "status": "offline"
+   }
+  }
+ ]
+}

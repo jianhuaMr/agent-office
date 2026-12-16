@@ -218,6 +218,8 @@ export const en: Record<MessageKey, string> = {
   'feed.waitingQuestion': '{name} has a question for you',
   'feed.waitingInput': '{name} is waiting for your next instruction',
   'feed.waitingUnknown': '{name} needs your attention',
+  'feed.maybeWaitingPermission': '{name} may be waiting for your approval of {tool}',
+  'feed.maybeWaiting': '{name} may be waiting for you',
   'feed.error': '{name} hit an error: {message}',
   'feed.errorNoMessage': '{name} hit an error',
   'feed.subagent': '{name} brought in intern {child}: {description}',

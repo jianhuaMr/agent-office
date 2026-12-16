@@ -1,0 +1,96 @@
+{
+ "title": "An already-allowed long command is guessed as maybe waiting: words and counts say 'maybe'",
+ "session": "scn-13",
+ "steps": [
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 2,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_13a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_13",
+       "name": "Bash",
+       "input": {
+        "command": "npm run build"
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 5,
+   "expect": {
+    "agent": "scn-13",
+    "status": "working",
+    "level": "working"
+   }
+  },
+  {
+   "t": 12,
+   "expect": {
+    "agent": "scn-13",
+    "status": "waiting",
+    "level": "maybeWaiting",
+    "waitingCertain": false,
+    "pose": "raiseHalf",
+    "feedHas": [
+     "可能在等你授权 Bash"
+    ],
+    "feedLacks": [
+     "需要你授权"
+    ],
+    "pill": "1 人可能在等你"
+   }
+  },
+  {
+   "t": 60,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_13",
+       "content": "Placeholder build output",
+       "is_error": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "t": 61,
+   "expect": {
+    "agent": "scn-13",
+    "status": "working",
+    "level": "working",
+    "pill": "1 人工作中"
+   }
+  }
+ ]
+}

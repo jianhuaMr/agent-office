@@ -220,6 +220,8 @@ export const zhCN = {
   'feed.waitingQuestion': '{name} 有问题想问你',
   'feed.waitingInput': '{name} 在等你的下一步指示',
   'feed.waitingUnknown': '{name} 需要你处理',
+  'feed.maybeWaitingPermission': '{name} 可能在等你授权 {tool}',
+  'feed.maybeWaiting': '{name} 可能在等你',
   'feed.error': '{name} 出错了：{message}',
   'feed.errorNoMessage': '{name} 出错了',
   'feed.subagent': '{name} 叫来了实习生 {child}：{description}',

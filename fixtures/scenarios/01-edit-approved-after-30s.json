@@ -1,0 +1,196 @@
+{
+ "title": "Edit needs approval, approved after 30 s: no '修改了' while waiting",
+ "session": "scn-01",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 0,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder task"
+    }
+   }
+  },
+  {
+   "t": 2,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_01a",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_01",
+       "name": "Edit",
+       "input": {
+        "file_path": "/w/demo/src/a.ts",
+        "old_string": "one",
+        "new_string": "two"
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 2,
+   "hook": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_01",
+    "tool_input": {
+     "file_path": "/w/demo/src/a.ts",
+     "old_string": "one",
+     "new_string": "two"
+    }
+   }
+  },
+  {
+   "t": 3,
+   "hook": {
+    "hook_event_name": "Notification",
+    "notification_type": "permission_prompt",
+    "message": "Claude needs your permission to use Edit"
+   }
+  },
+  {
+   "t": 10,
+   "expect": {
+    "agent": "scn-01",
+    "status": "waiting",
+    "level": "waiting",
+    "waitingCertain": true,
+    "pose": "raiseHand",
+    "feedHas": [
+     "需要你授权"
+    ],
+    "feedLacks": [
+     "修改了"
+    ],
+    "todayEdits": 0
+   }
+  },
+  {
+   "t": 32,
+   "expect": {
+    "agent": "scn-01",
+    "level": "waiting",
+    "feedLacks": [
+     "修改了"
+    ],
+    "todayEdits": 0
+   },
+   "note": "30 s later, still undecided"
+  },
+  {
+   "t": 33,
+   "hook": {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_01",
+    "tool_input": {
+     "file_path": "/w/demo/src/a.ts",
+     "old_string": "one",
+     "new_string": "two"
+    },
+    "tool_response": {
+     "filePath": "/w/demo/src/a.ts"
+    }
+   }
+  },
+  {
+   "t": 33,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_01",
+       "content": "The file /w/demo/src/a.ts has been updated.",
+       "is_error": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "t": 34,
+   "expect": {
+    "agent": "scn-01",
+    "status": "working",
+    "level": "working",
+    "feedCount": {
+     "修改了 a.ts": 1
+    },
+    "todayEdits": 1,
+    "tool": {
+     "id": "toolu_01",
+     "denied": false,
+     "isError": false,
+     "ended": true
+    }
+   }
+  },
+  {
+   "t": 36,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_01b",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "text",
+       "text": "Placeholder summary."
+      }
+     ],
+     "stop_reason": "end_turn",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 36,
+   "hook": {
+    "hook_event_name": "Stop"
+   }
+  },
+  {
+   "t": 37,
+   "expect": {
+    "agent": "scn-01",
+    "level": "delivered",
+    "feedCount": {
+     "修改了 a.ts": 1
+    }
+   }
+  }
+ ]
+}
