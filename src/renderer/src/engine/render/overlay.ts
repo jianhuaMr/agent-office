@@ -7,7 +7,7 @@
 import type { AgentStatus } from '../../../../shared/types';
 import { LEGEND_COLOR, LEGEND_INK } from '../../../../shared/legend';
 import { PAL } from '../core/palette';
-import type { BoardTone, MeetingBoardView } from '../sim/meeting';
+import { foldBoard, type BoardRow, type BoardTone, type MeetingBoardView } from '../sim/meeting';
 
 export const FONT_STACK = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';
 
@@ -401,12 +401,50 @@ const BOARD_TONE: Record<BoardTone, readonly [string | null, string]> = {
   error: [LEGEND_COLOR.error, LEGEND_INK.error]
 };
 
+/** smallest board type (device px per dpr) and the type-to-line ratio */
+const BOARD_MIN_PX = 8;
+const BOARD_MAX_PX = 13.5;
+const BOARD_TYPE = 0.74;
+
+export interface MeetingBoardLayout {
+  /** the title line (dropped only when the board has room for one line) */
+  title: boolean;
+  rows: BoardRow[];
+  more: string | null;
+  away: string | null;
+  lines: number;
+  /** line height and type size, device px */
+  lh: number;
+  px: number;
+  padY: number;
+}
+
+/**
+ * (WP11b) What fits on the whiteboard at height `h` (device px): lines never get smaller than the
+ * minimum type, so rows fold ("还有 N 位") or go before anything overprints. The phase line
+ * always stays; then the title; then "+N 在工位"; then the rows, most urgent first.
+ */
+export function meetingBoardLayout(v: MeetingBoardView, h: number, d: number): MeetingBoardLayout {
+  const padY = Math.max(3 * d, h * 0.05);
+  const avail = Math.max(0, h - padY * 2);
+  const minLine = (BOARD_MIN_PX * d) / BOARD_TYPE;
+  const maxLines = Math.max(1, Math.floor(avail / minLine + 1e-9));
+  const title = maxLines >= 2;
+  const away = v.away && maxLines >= 3 ? v.away : null;
+  const fixed = 1 + (title ? 1 : 0) + (away ? 1 : 0);
+  const fold = foldBoard(v, Math.min(4, maxLines - fixed));
+  const lines = fixed + fold.rows.length + (fold.more ? 1 : 0);
+  const lh = Math.min(avail / lines, (BOARD_MAX_PX * d) / BOARD_TYPE * 1.6);
+  const px = Math.max(BOARD_MIN_PX * d, Math.min(BOARD_MAX_PX * d, lh * BOARD_TYPE));
+  return { title, rows: fold.rows, more: fold.more, away, lines, lh, px: Math.min(px, lh), padY };
+}
+
 /**
  * (WP11b, docs/OFFICE.md §4) The meeting room's whiteboard in screen space, over the pixel board
  * (x, y, w, h device px): the title with how many take part, one row per intern (name, what it
- * was asked to do, ✓ handed in / … / a raised hand in amber), and the phase at the bottom. The
- * font shrinks with the number of lines so it stays inside the board; readable at the fitted
- * (1×) office scale.
+ * was asked to do, ✓ handed in / … / a raised hand in amber), "+N 在工位", and the phase at the
+ * bottom. Readable at the fitted (1×) office scale; at smaller scales rows fold (see
+ * `meetingBoardLayout`), they never overprint.
  */
 export function drawMeetingBoard(ctx: CanvasRenderingContext2D, v: MeetingBoardView, x: number, y: number, w: number, h: number, d: number): void {
   x = Math.round(x);
@@ -415,26 +453,26 @@ export function drawMeetingBoard(ctx: CanvasRenderingContext2D, v: MeetingBoardV
   h = Math.round(h);
   const u = Math.max(1, Math.round(d));
   pixelBox(ctx, x, y, w, h, u, '#5d5a6e', '#f7f6ee', false);
-  const lines = 2 + v.rows.length + (v.more ? 1 : 0);
+  const L = meetingBoardLayout(v, h, d);
+  const { lh, px } = L;
   const padX = Math.max(5 * d, w * 0.035);
-  const padY = Math.max(3 * d, h * 0.05);
-  const lh = (h - padY * 2) / lines;
-  const px = Math.max(8 * d, Math.min(13.5 * d, lh * 0.74));
   const inner = w - padX * 2;
-  let cy = y + padY;
-  // title · "N 位员工参与"
-  const fc = font(px * 0.88, false);
-  // a little slack: fitText measures at its own rounding and would clip a word that just fits
-  const cw = textWidth(ctx, fc, v.count) + 2 * d;
-  drawLabel(ctx, v.title, x + padX, cy, inner - cw - 8 * d, lh, px, '#26325a', true, 'left');
-  drawLabel(ctx, v.count, x + w - padX - cw, cy, cw, lh, px * 0.88, '#6b6880', false, 'left');
-  cy += lh;
-  ctx.fillStyle = '#c9c6d6';
-  ctx.fillRect(x + padX, Math.round(cy - lh * 0.08), Math.round(inner), Math.max(1, Math.round(d)));
+  let cy = y + L.padY;
+  if (L.title) {
+    // title · "N 位员工参与"
+    const fc = font(px * 0.88, false);
+    // a little slack: fitText measures at its own rounding and would clip a word that just fits
+    const cw = textWidth(ctx, fc, v.count) + 2 * d;
+    drawLabel(ctx, v.title, x + padX, cy, inner - cw - 8 * d, lh, px, '#26325a', true, 'left');
+    drawLabel(ctx, v.count, x + w - padX - cw, cy, cw, lh, px * 0.88, '#6b6880', false, 'left');
+    cy += lh;
+    ctx.fillStyle = '#c9c6d6';
+    ctx.fillRect(x + padX, Math.round(cy - lh * 0.08), Math.round(inner), Math.max(1, Math.round(d)));
+  }
   // rows: name · task · state
   const fn = font(px, true);
   const fm = font(px * 0.9, true);
-  for (const r of v.rows) {
+  for (const r of L.rows) {
     const [chip, ink] = BOARD_TONE[r.tone];
     const mw = textWidth(ctx, fm, r.mark) + (chip ? 8 * d : 2 * d);
     const nameW = Math.min(textWidth(ctx, fn, r.name) + 2 * d, inner * 0.32);
@@ -450,8 +488,12 @@ export function drawMeetingBoard(ctx: CanvasRenderingContext2D, v: MeetingBoardV
     } else drawLabel(ctx, r.mark, mx, cy, mw, lh, px * 0.9, ink, true, 'left');
     cy += lh;
   }
-  if (v.more) {
-    drawLabel(ctx, v.more, x + padX, cy, inner, lh, px * 0.88, '#77748a', false, 'left');
+  if (L.more) {
+    drawLabel(ctx, L.more, x + padX, cy, inner, lh, px * 0.88, '#77748a', false, 'left');
+    cy += lh;
+  }
+  if (L.away) {
+    drawLabel(ctx, L.away, x + padX, cy, inner, lh, px * 0.88, '#77748a', false, 'left');
     cy += lh;
   }
   // phase

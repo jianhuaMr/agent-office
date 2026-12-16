@@ -22,7 +22,7 @@ import { clipUnits } from '../text';
 import { WIDGET_LOUNGE_SPOTS } from '../world/widgetMap';
 import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose, type Ritual } from './director';
 import { GESTURE_MS, nextGesture, pickBreakSpot, preferredSpots, WALK_POSE, WALK_SPEED_MUL, type Gesture } from './life';
-import { collaborating, collaboratingTeams, leadBusy, MeetingWatch, meetingBoard, rowState, type MeetingBoardView, type MeetingRow } from './meeting';
+import { collaborating, collaboratingTeams, leadBusy, MeetingWatch, meetingBoard, rowState, stillAtWork, type MeetingBoardView, type MeetingReport, type MeetingRow } from './meeting';
 import { Seating } from './seating';
 import { planWidgetSeats, type SeatCandidate, type SeatState } from './widgetSeats';
 
@@ -139,6 +139,8 @@ export interface Actor {
   dismissed: boolean;
   /** (WP11b) putting the report on the meeting table until this sim time (0 = not) */
   handInUntil: number;
+  /** the last status before going offline (a hand-over needs a real turn end) */
+  lastLive: AgentStatus;
   /** (WP8) widget: walking out to the elevator because it was folded into "+N" */
   folding: boolean;
   /** (WP8) widget: on a coffee walk until this sim time (0 = none) */
@@ -163,13 +165,28 @@ export interface SimOptions {
 /** (WP11b) the meeting in the meeting room (at most one) */
 export interface Meeting {
   lead: AgentId;
-  /** the participants in order of joining (they keep their row after leaving: "✓ 已交回") */
+  /**
+   * every intern of the lead in this meeting, in order of joining (with or without a chair; they
+   * keep their row after leaving: "✓ 已交回", "× 遇到困难", "? 已离开")
+   */
   rows: MeetingRow[];
+  /** interns of the lead that had finished before the meeting began (not part of it) */
+  skip: Set<AgentId>;
   /** the lead's title for the turn (else the board uses the first delegation) */
   title: string | undefined;
   startedAt: number;
-  /** meeting seats where a report lies on the table */
-  reports: string[];
+  /** reports on the table, one per intern that handed in (a reused chair gets a second sheet) */
+  reports: MeetingReport[];
+}
+
+/** (WP11b) a meeting participant that walks to a chair: working or waiting (not unconfirmed, not stuck) */
+function wantsChair(row: MeetingRow): boolean {
+  return row.state === 'working' || row.state === 'waiting' || row.state === 'maybe';
+}
+
+/** the turn ended normally (an intern that ends like this has a report to hand over) */
+function turnEnded(st: AgentStatus): boolean {
+  return st === 'done' || st === 'idle' || st === 'resting';
 }
 
 /** idle people (nothing unseen, or a deliverable on the desk): the only ones with a life */
@@ -223,6 +240,8 @@ export class OfficeSim {
   private readonly chatSpots: readonly SpotDef[];
   private boardCache: MeetingBoardView | null = null;
   private boardKey = '';
+  /** (WP11b) next time interns without a chair look for a free one */
+  private chairCheckAt = 0;
   private seatPlan = new Map<AgentId, SeatState>();
   private lastPlanAt = 0;
   /** (WP8) widget: the one idle gesture / coffee walk allowed at a time ends at this sim time */
@@ -307,6 +326,7 @@ export class OfficeSim {
           if (this.dismissedIds.has(snap.id)) {
             if (!collaborating(level)) continue;
             this.dismissedIds.delete(snap.id);
+            this.takeReport(snap.id);
           }
           this.addActor(snap, nowMs, level, ownLevelSince(snap, level), snap);
         }
@@ -331,6 +351,14 @@ export class OfficeSim {
     if (!this.widget && !this.meeting && this.leadSpot) {
       const due = this.watch.due(this.time);
       if (due) this.startMeeting(due);
+    }
+    if (this.meeting && this.time >= this.chairCheckAt) {
+      // (WP11b) a chair freed up: interns working at a desk outside take it
+      this.chairCheckAt = this.time + 1000;
+      for (const row of this.meeting.rows) {
+        const a = this.actors.get(row.id);
+        if (a && !a.dismissed && !a.leaving && this.seating.tempOf(a.id)?.kind !== 'meeting' && wantsChair(row)) a.dirty = true;
+      }
     }
     let doorWanted = false;
     for (let i = 0; i < this.list.length; i++) {
@@ -433,6 +461,7 @@ export class OfficeSim {
       gestureUntil: 0,
       dismissed: false,
       handInUntil: 0,
+      lastLive: snap.status === 'offline' ? 'working' : snap.status,
       folding: false,
       wanderUntil: 0,
       nextLifeAt: 0,
@@ -516,7 +545,10 @@ export class OfficeSim {
         a.wanderUntil = 0;
         a.gesture = 'none';
       }
+      // (WP11b) a dismissed intern works or waits again: back to its chair
+      if (a.dismissed && collaborating(level) && !a.removed) this.recall(a);
     }
+    if (snap.status !== 'offline') a.lastLive = snap.status;
     this.syncDelivery(a, snap, false);
     if (a.removed && snap.status !== 'offline') {
       // came back before despawning
@@ -594,7 +626,8 @@ export class OfficeSim {
       habit: a.traits.restHabit
     });
     if (a.leaving) {
-      if (!a.reported && !a.dismissed && snap.kind === 'subagent' && !this.widget) {
+      // (WP11b) an intern hands its report over only after a real turn end (not an error, not a cut-off run)
+      if (!a.reported && !a.dismissed && snap.kind === 'subagent' && !this.widget && turnEnded(a.lastLive)) {
         const r = this.reportSpot(a);
         if (r) return r;
         a.reported = true;
@@ -613,9 +646,15 @@ export class OfficeSim {
         this.seating.releaseTemp(a.id);
         return this.leadSpot;
       }
-      if (m.rows.some((r) => r.id === a.id)) {
-        const seat = this.seating.reserveTemp(a.id, ['meeting'], (free) => free[0]);
-        if (seat) return seat;
+      const row = m.rows.find((r) => r.id === a.id);
+      if (row) {
+        // a chair for whoever works or waits; an unconfirmed or stuck intern stays where it is
+        const cur = this.seating.tempOf(a.id);
+        if (cur?.kind === 'meeting') return cur;
+        if (wantsChair(row)) {
+          const seat = this.seating.reserveTemp(a.id, ['meeting'], (free) => free[0]);
+          if (seat) return seat;
+        }
       }
     }
     const home = this.seating.homeOf(a.id) ?? this.seat(a);
@@ -1014,7 +1053,8 @@ export class OfficeSim {
         case 'still':
           return b.pose;
         default:
-          return m.rows.length > 0 && m.rows.every((r) => r.state === 'returned') ? 'read' : 'chat';
+          // explaining while anyone still works; once nobody does, reading what came back
+          return stillAtWork(m.rows) ? 'chat' : 'read';
       }
     }
     if (calmLevel(a.level) && this.onBreak(a) && spot) {
@@ -1141,12 +1181,16 @@ export class OfficeSim {
       m.title = lead!.title;
       changed = true;
     }
-    // interns that join later, while there are chairs
-    const seats = this.seating.spots('meeting').length;
+    // every intern of the lead takes part, chairs or not (joins are not capped)
     for (const s of list) {
-      if (s.kind !== 'subagent' || s.parentId !== m.lead || m.rows.length >= seats) continue;
-      if (m.rows.some((r) => r.id === s.id) || !collaborating(attentionOf(s)) || !this.actors.has(s.id)) continue;
-      m.rows.push({ id: s.id, name: s.displayName, desc: s.title ?? '', state: rowState(s, 'working') });
+      if (s.kind !== 'subagent' || s.parentId !== m.lead || s.status === 'offline') continue;
+      if (!this.actors.has(s.id) || m.rows.some((r) => r.id === s.id)) continue;
+      // finished before the meeting began: part of it only once it works on something again
+      if (m.skip.has(s.id)) {
+        if (!collaborating(attentionOf(s))) continue;
+        m.skip.delete(s.id);
+      }
+      m.rows.push({ id: s.id, name: s.displayName, desc: s.title ?? '', state: rowState(s, 'working'), chair: false });
       this.actors.get(s.id)!.dirty = true;
       changed = true;
     }
@@ -1161,9 +1205,10 @@ export class OfficeSim {
         r.state = st;
         changed = true;
       }
-      if (st === 'returned' || (st === 'error' && (!s || s.status === 'offline'))) {
+      // a real turn end: the report goes on the table, then out (an error or a cut-off run just leaves)
+      if (st === 'returned') {
         const a = this.actors.get(r.id);
-        if (a && !a.dismissed) this.dismiss(a);
+        if (a && !a.dismissed && !a.leaving) this.dismiss(a);
       }
     }
     if (changed) this.meetingVersion++;
@@ -1172,17 +1217,23 @@ export class OfficeSim {
   private startMeeting(leadId: AgentId): void {
     const lead = this.actors.get(leadId);
     if (!lead || lead.leaving || lead.removed || !leadBusy(lead.snap)) return;
-    const seats = this.seating.spots('meeting').length;
     const rows: MeetingRow[] = [];
+    const skip = new Set<AgentId>();
+    let collab = 0;
     for (const a of this.list) {
-      if (rows.length >= seats) break;
       const s = a.snap;
-      if (s.kind !== 'subagent' || s.parentId !== leadId || a.leaving || a.dismissed || !collaborating(a.level)) continue;
-      rows.push({ id: a.id, name: s.displayName, desc: s.title ?? '', state: rowState(s, 'working') });
+      if (s.kind !== 'subagent' || s.parentId !== leadId || a.leaving || a.removed) continue;
+      // finished before the meeting: not part of it
+      if (a.dismissed || calmLevel(a.level)) {
+        skip.add(a.id);
+        continue;
+      }
+      if (collaborating(a.level)) collab++;
+      rows.push({ id: a.id, name: s.displayName, desc: s.title ?? '', state: rowState(s, 'working'), chair: false });
       a.dirty = true;
     }
-    if (rows.length < 2) return;
-    this.meeting = { lead: leadId, rows, title: lead.snap.title, startedAt: this.time, reports: [] };
+    if (collab < 2) return;
+    this.meeting = { lead: leadId, rows, skip, title: lead.snap.title, startedAt: this.time, reports: [] };
     this.meetingVersion++;
     lead.dirty = true;
     lead.gesture = 'none';
@@ -1213,12 +1264,38 @@ export class OfficeSim {
     a.dirty = true;
   }
 
-  /** (WP11b) the intern's report lies on the meeting table at its seat (`meeting.reports`) */
+  /**
+   * (WP11b) a dismissed intern works or waits again before it is gone: it turns round and goes
+   * back to its chair; its report comes off the table
+   */
+  private recall(a: Actor): void {
+    a.dismissed = false;
+    this.dismissedIds.delete(a.id);
+    a.handInUntil = 0;
+    this.takeReport(a.id);
+    if (a.phase === 'exiting') {
+      a.phase = 'walking';
+      a.spot = null;
+      a.atSpot = false;
+    }
+    a.dirty = true;
+  }
+
+  /** (WP11b) the intern's report comes off the meeting table (it works on it again) */
+  private takeReport(id: AgentId): void {
+    const m = this.meeting;
+    const k = m ? m.reports.findIndex((r) => r.intern === id) : -1;
+    if (k < 0) return;
+    m!.reports.splice(k, 1);
+    this.meetingVersion++;
+  }
+
+  /** (WP11b) the intern's report lies on the meeting table at its chair (`meeting.reports`) */
   private fileReport(a: Actor): void {
     a.handInUntil = 0;
     const m = this.meeting;
-    if (!m || !a.atSpot || a.spot?.kind !== 'meeting' || m.reports.includes(a.spot.id)) return;
-    m.reports.push(a.spot.id);
+    if (!m || !a.atSpot || a.spot?.kind !== 'meeting' || m.reports.some((r) => r.intern === a.id)) return;
+    m.reports.push({ intern: a.id, seat: a.spot.id });
     this.meetingVersion++;
   }
 
@@ -1226,13 +1303,20 @@ export class OfficeSim {
   meetingBoardView(locale: Locale): MeetingBoardView | null {
     const m = this.meeting;
     if (!m) return null;
-    const key = `${this.meetingVersion}|${locale}`;
+    // who has a chair right now (reserved, or on the way to it)
+    let chairs = 0;
+    for (const r of m.rows) {
+      r.chair = this.seating.tempOf(r.id)?.kind === 'meeting';
+      if (r.chair) chairs++;
+    }
+    const key = `${this.meetingVersion}|${locale}|${chairs}`;
     if (key !== this.boardKey || !this.boardCache) {
       this.boardKey = key;
       this.boardCache = meetingBoard(m.title, m.rows, locale);
     }
     return this.boardCache;
   }
+
 
   // ---------------------------------------------------------------- widget allocation
 

@@ -133,6 +133,8 @@ describe('simulation lifecycle', () => {
     sim.setAgents([snap('p'), snap('i', { kind: 'subagent', parentId: 'p' })], NOW);
     const intern = sim.actors.get('i')!;
     expect(intern.spot?.kind).toBe('stool');
+    // a finished turn first: only an intern that got to the end has a report to hand over
+    sim.setAgents([snap('p'), snap('i', { kind: 'subagent', parentId: 'p', status: 'done', activity: 'none', statusSince: NOW + 500 })], NOW + 500);
     sim.setAgents([snap('p')], NOW + 1000);
     let reported = false;
     for (let k = 0; k < 900 && sim.actors.has('i'); k++) {

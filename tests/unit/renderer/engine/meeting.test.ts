@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
-import { collaboratingTeams, MEETING_AFTER_MS, meetingBoard, MeetingWatch, rowState, type MeetingRow } from '../../../../src/renderer/src/engine/sim/meeting';
+import { collaboratingTeams, foldBoard, MEETING_AFTER_MS, meetingBoard, MeetingWatch, rowState, type MeetingRow } from '../../../../src/renderer/src/engine/sim/meeting';
+import { meetingBoardLayout } from '../../../../src/renderer/src/engine/render/overlay';
 import { OfficeSim } from '../../../../src/renderer/src/engine/sim/sim';
 import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMap';
 
@@ -70,9 +71,15 @@ describe('collaboratingTeams / MeetingWatch', () => {
     expect(w.due(4000 + MEETING_AFTER_MS)).toBe('lead');
   });
 
-  it('row states: finished or gone = handed in, an error that left stays an error', () => {
+  it('row states: a turn end = handed in, an error that left stays an error, anything else that left = left', () => {
     expect(rowState(intern('i', 'l', 'x', { status: 'done' }), 'working')).toBe('returned');
-    expect(rowState(undefined, 'working')).toBe('returned');
+    expect(rowState(intern('i', 'l', 'x', { status: 'idle' }), 'working')).toBe('returned');
+    // only a real turn end counts as handed in: gone from working / unconfirmed is "left"
+    expect(rowState(undefined, 'returned')).toBe('returned');
+    expect(rowState(intern('i', 'l', 'x', { status: 'offline' }), 'returned')).toBe('returned');
+    expect(rowState(undefined, 'working')).toBe('left');
+    expect(rowState(intern('i', 'l', 'x', { status: 'offline' }), 'unknown')).toBe('left');
+    expect(rowState(intern('i', 'l', 'x', { status: 'offline' }), 'waiting')).toBe('left');
     expect(rowState(undefined, 'error')).toBe('error');
     expect(rowState(intern('i', 'l', 'x', { status: 'waiting', waiting: { reason: 'question', certain: false } }), 'working')).toBe('maybe');
     expect(rowState(intern('i', 'l', 'x', { unconfirmedSince: NOW }), 'working')).toBe('unknown');
@@ -80,13 +87,13 @@ describe('collaboratingTeams / MeetingWatch', () => {
 });
 
 describe('the whiteboard text', () => {
-  const rows = (states: MeetingRow['state'][]): MeetingRow[] => states.map((state, i) => ({ id: `i${i}`, name: `实习生${i}`, desc: `任务${i}`, state }));
+  const rows = (states: MeetingRow['state'][], chair = true): MeetingRow[] => states.map((state, i) => ({ id: `i${i}`, name: `实习生${i}`, desc: `任务${i}`, state, chair }));
 
   it('title, participants, one row per intern, the phase', () => {
     const v = meetingBoard('整理季度对账', rows(['returned', 'returned', 'working']), 'zh-CN');
     expect(v.title).toBe('整理季度对账');
     expect(v.count).toBe('3 位员工参与');
-    expect(v.rows.map((r) => r.mark)).toEqual(['✓ 已交回', '✓ 已交回', '…']);
+    expect(v.rows.map((r) => r.mark)).toEqual(['…', '✓ 已交回', '✓ 已交回']);
     expect(v.phase).toBe('分头处理中 · 2/3 份已交回');
     expect(v.summing).toBe(false);
     const all = meetingBoard('整理季度对账', rows(['returned', 'returned', 'returned']), 'zh-CN');
@@ -104,11 +111,44 @@ describe('the whiteboard text', () => {
     expect(en.phase).toBe('In parallel · 1/2 handed in');
   });
 
-  it('long titles are clipped; more than four rows fold into "还有 N 位"', () => {
+  it('long titles are clipped; more rows than fit fold into "还有 N 位"', () => {
     const v = meetingBoard('这是一个非常非常长的会议标题需要被截断才能放进白板里', rows(['working', 'working', 'working', 'working', 'working', 'working']), 'zh-CN');
     expect(v.title.endsWith('…')).toBe(true);
-    expect(v.rows).toHaveLength(3);
-    expect(v.more).toBe('还有 3 位');
+    expect(v.rows).toHaveLength(6);
+    const f = foldBoard(v, 4);
+    expect(f.rows).toHaveLength(3);
+    expect(f.more).toBe('还有 3 位');
+    expect(foldBoard(v, 6).more).toBe(null);
+  });
+
+  it('the most urgent rows come first, then fold: a raised hand is never folded away', () => {
+    const v = meetingBoard('t', rows(['returned', 'returned', 'working', 'left', 'unknown', 'maybe', 'error', 'waiting']), 'zh-CN');
+    expect(v.rows.map((r) => r.tone)).toEqual(['wait', 'error', 'maybe', 'muted', 'muted', 'muted', 'ok', 'ok']);
+    expect(v.rows.map((r) => r.mark)).toEqual(['举手', '× 遇到困难', '举手？', '? 无法确认', '…', '? 已离开', '✓ 已交回', '✓ 已交回']);
+    expect(foldBoard(v, 2).rows[0]!.mark).toBe('举手');
+  });
+
+  it('the phase: split while anyone still works or waits; then 汇总中, with who is stuck or left', () => {
+    expect(meetingBoard('t', rows(['returned', 'unknown']), 'zh-CN').phase).toBe('分头处理中 · 1/2 份已交回');
+    expect(meetingBoard('t', rows(['returned', 'maybe']), 'zh-CN').summing).toBe(false);
+    const e = meetingBoard('t', rows(['returned', 'error']), 'zh-CN');
+    expect(e.phase).toBe('汇总中 · 1 位遇到困难');
+    expect(e.summing).toBe(true);
+    const l = meetingBoard('t', rows(['returned', 'left', 'left', 'error']), 'zh-CN');
+    expect(l.phase).toBe('汇总中 · 1 位遇到困难 · 2 位已离开');
+    expect(meetingBoard('t', rows(['left']), 'en').phase).toBe('Summing up · 1 left');
+  });
+
+  it('interns without a chair are one line, "+N 在工位"', () => {
+    const v = meetingBoard('t', [...rows(['working', 'working']), ...rows(['working', 'working', 'working'], false).map((r, i) => ({ ...r, id: `d${i}` }))], 'zh-CN');
+    expect(v.count).toBe('5 位员工参与');
+    expect(v.rows).toHaveLength(2);
+    expect(v.away).toBe('+3 在工位');
+    expect(v.phase).toBe('分头处理中 · 0/5 份已交回');
+    // a raised hand at a desk is still listed
+    const w = meetingBoard('t', [...rows(['working']), { id: 'd', name: 'D', desc: 'x', state: 'waiting', chair: false }], 'zh-CN');
+    expect(w.rows.map((r) => r.mark)).toEqual(['举手', '…']);
+    expect(w.away).toBe(null);
   });
 });
 
@@ -174,10 +214,13 @@ describe('the meeting in the office', () => {
     expect(handIn).toBe(true);
     expect(sim.meetingBoardView('zh-CN')!.phase).toBe('分头处理中 · 2/3 份已交回');
     run(sim, 30_000);
-    expect(sim.meeting!.reports.length).toBe(2);
-    expect(sim.actors.get('i1')?.spot?.kind ?? 'gone').not.toBe('meeting');
-    // they do not come back while gone
-    expect(sim.actors.get('i1')?.dismissed ?? true).toBe(true);
+    expect(sim.meeting!.reports.map((r) => r.intern).sort()).toEqual(['i1', 'i2']);
+    expect(sim.actors.has('i1')).toBe(false);
+    // still listed as finished: they do not walk back in
+    sim.setAgents([snap('lead', { title: '整理季度对账' }), done('i1', '核对银行流水'), done('i2', '汇总发票'), intern('i3', 'lead', '检查报销单')], t + 30_000);
+    run(sim, 5000);
+    expect(sim.actors.has('i1')).toBe(false);
+    expect(sim.actors.has('i2')).toBe(false);
     t += 31_000;
     sim.setAgents([snap('lead', { title: '整理季度对账' }), done('i3', '检查报销单')], t);
     run(sim, 500);
@@ -212,5 +255,211 @@ describe('the meeting in the office', () => {
     expect(sim.actors.get('i1')!.pose).toBe('raiseHand');
     expect(sim.actors.get('lead')!.pose).toBe('raiseHand');
     expect(sim.meetingBoardView('zh-CN')!.rows[0]!.mark).toBe('举手');
+  });
+});
+
+describe('the meeting board stays true to the data (review findings)', () => {
+  const W = { status: 'waiting' as const, waiting: { reason: 'permission' as const, certain: true } };
+  const lead = (patch: Partial<AgentSnapshot> = {}) => snap('lead', { title: '整理季度对账', ...patch });
+
+  it('an intern that finished before the meeting is not part of it, until it works again', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    const early = intern('i0', 'lead', '早', { status: 'idle', activity: 'none', statusSince: NOW - 60_000 });
+    sim.setAgents([lead(), early, intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
+    run(sim, 40_000);
+    expect(sim.meetingBoardView('zh-CN')!.count).toBe('2 位员工参与');
+    sim.setAgents([lead(), intern('i0', 'lead', '早', { statusSince: NOW + 40_000 }), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW + 40_000);
+    run(sim, 1000);
+    const v = sim.meetingBoardView('zh-CN')!;
+    expect(v.count).toBe('3 位员工参与');
+    expect(v.phase).toBe('分头处理中 · 0/3 份已交回');
+  });
+
+  it('more interns than chairs (and later batches): all counted, "+N 在工位", never 汇总中 while one works', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    const many = Array.from({ length: 8 }, (_, i) => intern(`a${i}`, 'lead', `任务${i}`));
+    sim.setAgents([lead(), ...many], NOW);
+    run(sim, 40_000);
+    let v = sim.meetingBoardView('zh-CN')!;
+    expect(v.count).toBe('8 位员工参与');
+    expect(v.away).toBe('+2 在工位');
+    // batch a finishes, batch b starts: the freed chairs are used again
+    let t = NOW + 40_000;
+    sim.setAgents([lead(), ...many.map((m) => ({ ...m, status: 'done' as const, statusSince: t }))], t);
+    run(sim, 30_000);
+    t += 30_000;
+    const b = Array.from({ length: 3 }, (_, i) => intern(`b${i}`, 'lead', `第二批${i}`, { statusSince: t }));
+    sim.setAgents([lead(), ...b], t);
+    run(sim, 30_000);
+    v = sim.meetingBoardView('zh-CN')!;
+    expect(v.count).toBe('11 位员工参与');
+    expect(v.summing).toBe(false);
+    expect(v.phase).toBe('分头处理中 · 8/11 份已交回');
+    for (const id of ['b0', 'b1', 'b2']) expect(sim.actors.get(id)!.spot?.kind).toBe('meeting');
+    expect(sim.actors.get('lead')!.pose).toBe('chat');
+  });
+
+  it('an unconfirmed intern is counted from the start (and keeps the split phase)', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y'), intern('i3', 'lead', 'z', { unconfirmedSince: NOW - 2000 })], NOW);
+    run(sim, 40_000);
+    const t = NOW + 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'done', statusSince: t }), intern('i2', 'lead', 'y', { status: 'done', statusSince: t }), intern('i3', 'lead', 'z', { unconfirmedSince: NOW - 2000 })], t);
+    run(sim, 1000);
+    const v = sim.meetingBoardView('zh-CN')!;
+    expect(v.count).toBe('3 位员工参与');
+    expect(v.phase).toBe('分头处理中 · 2/3 份已交回');
+  });
+
+  it('gone straight from working: "? 已离开", not handed in, no report; then 汇总中 · 1 位已离开', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
+    run(sim, 40_000);
+    let t = NOW + 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'offline', statusSince: t }), intern('i2', 'lead', 'y')], t);
+    run(sim, 2000);
+    let v = sim.meetingBoardView('zh-CN')!;
+    expect(v.rows.map((r) => r.mark)).toEqual(['…', '? 已离开']);
+    expect(v.phase).toBe('分头处理中 · 0/2 份已交回');
+    t += 2000;
+    sim.setAgents([lead(), intern('i2', 'lead', 'y', { status: 'done', statusSince: t })], t);
+    run(sim, 30_000);
+    v = sim.meetingBoardView('zh-CN')!;
+    expect(v.phase).toBe('汇总中 · 1 位已离开');
+    expect(sim.meeting!.reports.map((r) => r.intern)).toEqual(['i2']);
+    expect(sim.actors.get('lead')!.pose).toBe('read');
+  });
+
+  it('an intern stuck in an error that leaves: still "× 遇到困难"; once nobody works the lead reads, not explains', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
+    run(sim, 40_000);
+    let t = NOW + 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'error', statusSince: t, lastError: 'boom' }), intern('i2', 'lead', 'y', { status: 'done', statusSince: t })], t);
+    run(sim, 15_000);
+    t += 15_000;
+    sim.setAgents([lead()], t);
+    run(sim, 30_000);
+    const v = sim.meetingBoardView('zh-CN')!;
+    expect(v.rows.map((r) => r.mark)).toEqual(['× 遇到困难', '✓ 已交回']);
+    expect(v.phase).toBe('汇总中 · 1 位遇到困难');
+    expect(sim.actors.get('lead')!.pose).toBe('read');
+    expect(sim.meeting!.reports.map((r) => r.intern)).toEqual(['i2']);
+  });
+
+  it('a finished intern that starts again turns round and goes back to its chair; its report is taken back', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
+    run(sim, 40_000);
+    const i1 = sim.actors.get('i1')!;
+    const chair = i1.spot!.id;
+    let t = NOW + 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'done', statusSince: t }), intern('i2', 'lead', 'y')], t);
+    run(sim, 2500);
+    expect(sim.meeting!.reports.map((r) => r.intern)).toEqual(['i1']);
+    t += 2500;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { ...W, statusSince: t }), intern('i2', 'lead', 'y')], t);
+    run(sim, 20_000);
+    expect(sim.actors.get('i1')).toBe(i1);
+    expect(i1.spot?.kind).toBe('meeting');
+    expect(i1.atSpot).toBe(true);
+    expect(i1.pose).toBe('raiseHand');
+    expect(i1.spot?.id).toBe(chair);
+    expect(sim.meeting!.reports).toEqual([]);
+    expect(sim.meetingBoardView('zh-CN')!.rows[0]!.mark).toBe('举手');
+  });
+
+  it('a dismissed intern that is gone comes back when it works again', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
+    run(sim, 40_000);
+    let t = NOW + 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'done', statusSince: t }), intern('i2', 'lead', 'y')], t);
+    run(sim, 40_000);
+    expect(sim.actors.has('i1')).toBe(false);
+    t += 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'done', statusSince: t - 40_000 }), intern('i2', 'lead', 'y')], t);
+    run(sim, 1000);
+    expect(sim.actors.has('i1')).toBe(false);
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { statusSince: t }), intern('i2', 'lead', 'y')], t + 1000);
+    expect(sim.actors.has('i1')).toBe(true);
+  });
+
+  it('reports are per intern: a reused chair gets a second sheet', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([lead(), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
+    run(sim, 40_000);
+    const chair = sim.actors.get('i1')!.spot!.id;
+    let t = NOW + 40_000;
+    sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'done', statusSince: t }), intern('i2', 'lead', 'y')], t);
+    run(sim, 40_000);
+    t += 40_000;
+    sim.setAgents([lead(), intern('i2', 'lead', 'y'), intern('i3', 'lead', 'z', { statusSince: t })], t);
+    run(sim, 30_000);
+    expect(sim.actors.get('i3')!.spot?.id).toBe(chair);
+    t += 30_000;
+    sim.setAgents([lead(), intern('i2', 'lead', 'y'), intern('i3', 'lead', 'z', { status: 'done', statusSince: t })], t);
+    run(sim, 3000);
+    expect(sim.meeting!.reports).toEqual([
+      { intern: 'i1', seat: chair },
+      { intern: 'i3', seat: chair }
+    ]);
+    expect(sim.meetingBoardView('zh-CN')!.phase).toBe('分头处理中 · 2/3 份已交回');
+  });
+});
+
+describe('the whiteboard never overprints (small fitted scales)', () => {
+  const many = (n: number): MeetingRow[] => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, name: `实习生${i}`, desc: `任务${i}`, state: 'working' as const, chair: true }));
+  it('lines fit the board at the minimum font, else rows fold or go', () => {
+    for (const n of [1, 2, 3, 4, 6, 9]) {
+      const v = meetingBoard('标题', many(n), 'zh-CN');
+      for (const K of [0.5, 0.8, 1, 1.05, 1.3, 2, 3]) {
+        for (const d of [1, 2]) {
+          const h = 42 * K * d;
+          const L = meetingBoardLayout(v, h, d);
+          expect(L.px).toBeLessThanOrEqual(L.lh);
+          expect(L.px).toBeGreaterThanOrEqual(8 * d - 1e-9);
+          expect(L.lines * L.lh).toBeLessThanOrEqual(h + 1e-6);
+        }
+      }
+    }
+  });
+});
+
+describe('an intern that did not finish does not play the hand-over', () => {
+  it('error at the desk, then offline: straight to the elevator', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 2 });
+    sim.setAgents([snap('p'), intern('i', 'p', 'x')], NOW);
+    run(sim, 2000);
+    sim.setAgents([snap('p'), intern('i', 'p', 'x', { status: 'error', lastError: 'boom', statusSince: NOW + 2000 })], NOW + 2000);
+    run(sim, 2000);
+    sim.setAgents([snap('p'), intern('i', 'p', 'x', { status: 'offline', lastError: 'boom', statusSince: NOW + 4000 })], NOW + 4000);
+    const poses = new Set<string>();
+    for (let k = 0; k < 1200 && sim.actors.has('i'); k++) {
+      sim.update(STEP);
+      const a = sim.actors.get('i');
+      if (a) poses.add(a.pose);
+    }
+    expect(poses.has('handOver')).toBe(false);
+    expect(sim.actors.has('i')).toBe(false);
+  });
+
+  it('working, then gone: no hand-over either; a finished one still reports', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 2 });
+    sim.setAgents([snap('p'), intern('i', 'p', 'x'), intern('j', 'p', 'y')], NOW);
+    run(sim, 2000);
+    sim.setAgents([snap('p'), intern('j', 'p', 'y', { status: 'done', statusSince: NOW + 2000 })], NOW + 2000);
+    run(sim, 500);
+    sim.setAgents([snap('p')], NOW + 2500);
+    const seen = new Map<string, Set<string>>([['i', new Set()], ['j', new Set()]]);
+    for (let k = 0; k < 1500 && (sim.actors.has('i') || sim.actors.has('j')); k++) {
+      sim.update(STEP);
+      for (const id of ['i', 'j']) {
+        const a = sim.actors.get(id);
+        if (a) seen.get(id)!.add(a.pose);
+      }
+    }
+    expect(seen.get('i')!.has('handOver')).toBe(false);
+    expect(seen.get('j')!.has('handOver')).toBe(true);
   });
 });

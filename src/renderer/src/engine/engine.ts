@@ -984,7 +984,8 @@ export class Engine implements OfficeEngine {
     this.meetingSeen = this.sim.meetingVersion;
     const on = this.sim.meeting !== null;
     // the reports handed in lie on the table at their seats while the meeting lasts
-    this.frame.meetingReports = this.sim.meeting ? [...this.sim.meeting.reports] : [];
+    // (one entry per intern: a chair reused by a second intern repeats its seat id, a second sheet)
+    this.frame.meetingReports = this.sim.meeting ? this.sim.meeting.reports.map((r) => r.seat) : [];
     if (was === 0 && !on) return;
     if (on !== this.meetingLights) this.setMeetingLights(on);
     this.refreshBoard();
