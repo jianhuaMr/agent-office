@@ -75,7 +75,9 @@ export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pic
       if (agent.currentTool?.summary) detail += ` ${agent.currentTool.summary}`;
       break;
     default:
-      detail = statusLabel(agent.status, locale);
+      // calm: resting, or idle — never "just finished" (an acknowledged or empty turn is idle on
+      // every other surface, TRUST.md §2.6)
+      detail = statusLabel(agent.status === 'resting' || agent.status === 'offline' ? agent.status : 'idle', locale);
   }
   if (entry?.urgentChild) detail = `${entry.urgentChild.displayName}: ${detail}`;
   // '&' starts a mnemonic in Windows/Linux menus

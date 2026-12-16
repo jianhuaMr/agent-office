@@ -89,6 +89,19 @@ describe('tray menu model', () => {
     expect(agents).toEqual([{ kind: 'agent', agentId: kid.id, label: '! 小橙 — 豆芽: Needs you · Bash' }]);
   });
 
+  it('(WP9) calm agents read idle or resting, never "just finished"; an unseen delivery reads 交付待看', () => {
+    const done = agent('done', { displayName: '小橙' });
+    const resting = agent('resting', { displayName: '小蓝' });
+    const idle = agent('idle', { displayName: '小绿' });
+    expect(agentMenuLabel(done, 'zh-CN')).toBe('○ 小橙 — 空闲');
+    expect(agentMenuLabel(done, 'en')).toBe('○ 小橙 — Idle');
+    expect(agentMenuLabel(resting, 'zh-CN')).toBe('○ 小蓝 — 休息中');
+    expect(agentMenuLabel(idle, 'zh-CN')).toBe('○ 小绿 — 空闲');
+    const delivered = agent('done', { displayName: '小橙', delivery: { at: 1, durationSec: 60, edits: 1, commands: 0 } });
+    expect(agentMenuLabel(delivered, 'zh-CN')).toMatch(/交付待看$/);
+    expect(agentMenuLabel(delivered, 'en')).toMatch(/To review$/);
+  });
+
   it(`caps the list at ${MAX_TRAY_AGENTS} with a "more" entry`, () => {
     const many = Array.from({ length: MAX_TRAY_AGENTS + 3 }, () => agent('idle'));
     const items = buildTrayMenuModel({ agents: many, stats: stats(), locale: 'en', widgetEnabled: false });
