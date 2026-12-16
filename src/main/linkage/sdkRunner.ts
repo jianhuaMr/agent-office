@@ -98,6 +98,11 @@ export interface OfficeAgentRunnerDeps {
   resolveLaunch: (hooks: { onStderr: (chunk: string) => void }) => Promise<LaunchOptions>;
   /** is `agentId` known to the office (registry)? used for NOT_OFFICE_AGENT vs NOT_FOUND */
   isKnownAgent?: (agentId: AgentId) => boolean;
+  /**
+   * (WP9) does the office (registry) see an open turn for `agentId`? A turn the CLI starts by
+   * itself is only known there; when the process ends, such a turn is closed as an error too.
+   */
+  turnOpen?: (agentId: AgentId) => boolean;
   now?: () => number;
   randomUUID?: () => string;
   isDirectory?: (path: string) => Promise<boolean>;
@@ -116,6 +121,15 @@ export const APPROVAL_INPUT_MAX_BYTES = 4096;
 const PERMISSION_MODES: readonly DispatchPermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]@/-]{0,79}$/;
 const STDERR_KEEP = 4000;
+/** (WP9) mapped events that only happen inside a turn (heartbeats, meta and usage do not open one) */
+const TURN_ACTIVITY: ReadonlySet<NormalizedEvent['type']> = new Set([
+  'user.prompt',
+  'assistant.thinking',
+  'assistant.text',
+  'tool.start',
+  'tool.end',
+  'waiting'
+] as NormalizedEvent['type'][]);
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -349,7 +363,7 @@ export class OfficeAgentRunner {
   async stop(agentId: unknown): Promise<void> {
     const session = this.require(agentId);
     if (session.stopped && session.query === null) return;
-    const turnOpen = session.turnActive;
+    const turnOpen = this.turnOpen(session);
     session.stopped = true;
     session.turnActive = false;
     this.teardown(session);
@@ -574,7 +588,7 @@ export class OfficeAgentRunner {
     if (session.generation !== gen) return;
     // The query ended on its own (process exit, error, or input closed).
     this.clearInitTimer(session);
-    const hadTurn = session.turnActive;
+    const hadTurn = this.turnOpen(session);
     this.teardown(session);
     if (failure !== undefined || hadTurn) {
       const tail = session.stderrTail.trim();
@@ -598,6 +612,11 @@ export class OfficeAgentRunner {
     }
     if (m.type === 'result') session.turnActive = false;
     const events = mapSdkMessage(msg, session.mapCtx);
+    // (WP9) a turn the CLI starts by itself (no prompt from this office) is a turn too
+    for (const e of events) {
+      if (e.type === 'turn.end') session.turnActive = false;
+      else if (TURN_ACTIVITY.has(e.type)) session.turnActive = true;
+    }
     // (WP9) a tool this office refused never ran, whatever message the denial carried
     for (const e of events) {
       if (e.type === 'tool.end' && session.deniedToolIds.delete(e.toolUseId)) {
@@ -606,6 +625,16 @@ export class OfficeAgentRunner {
       }
     }
     if (events.length) this.deps.sink.emitMany(events);
+  }
+
+  /** a turn is open: one this runner started or saw starting, or one the registry still sees */
+  private turnOpen(session: OfficeSession): boolean {
+    if (session.turnActive) return true;
+    try {
+      return this.deps.turnOpen?.(session.agentId) === true;
+    } catch {
+      return false;
+    }
   }
 
   /**

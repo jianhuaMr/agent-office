@@ -639,6 +639,44 @@ describe('follow-ups, interrupt, stop, resume', () => {
     expect(events).toEqual([]);
   });
 
+  it('(WP9) a turn the CLI started by itself is closed as an error when the process exits', async () => {
+    const runner = makeRunner();
+    await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
+    last().emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await tick();
+    // no prompt from the office: the CLI continues on its own (e.g. a background task finished)
+    last().emit({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: AGENT });
+    last().emit({ type: 'assistant', session_id: AGENT, message: { id: 'm9', role: 'assistant', model: 'm', content: [{ type: 'text', text: 'continuing' }] } });
+    await tick();
+    events.length = 0;
+    last().end();
+    await tick();
+    expect(events).toEqual([expect.objectContaining({ type: 'turn.end', reason: 'error', error: 'Claude Code exited before finishing the turn.' })]);
+  });
+
+  it('(WP9) a process exit closes a turn the registry still sees as open', async () => {
+    const open = new Set<string>();
+    const runner = makeRunner({ turnOpen: (id) => open.has(id) });
+    await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
+    last().emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await tick();
+    open.add(AGENT); // e.g. a hook event opened a turn the runner never saw
+    events.length = 0;
+    last().end();
+    await tick();
+    expect(events).toEqual([expect.objectContaining({ type: 'turn.end', reason: 'error' })]);
+
+    // the registry sees nothing open: a quiet exit is not an error
+    open.clear();
+    await runner.send(AGENT, 'again');
+    last().emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await tick();
+    events.length = 0;
+    last().end();
+    await tick();
+    expect(events).toEqual([]);
+  });
+
   it('iteration errors become turn.end errors including the stderr tail', async () => {
     let onStderr: ((s: string) => void) | undefined;
     const runner = makeRunner({

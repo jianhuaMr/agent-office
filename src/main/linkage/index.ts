@@ -263,6 +263,11 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     loadSdk,
     resolveLaunch,
     isKnownAgent: (id) => core.registry.get(id) !== undefined,
+    // (WP9) the registry's view of the turn: a process exit closes it as an error (TRUST §2.2)
+    turnOpen: (id) => {
+      const st = core.registry.get(id)?.status;
+      return st === 'working' || st === 'waiting';
+    },
     log
   });
 
