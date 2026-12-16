@@ -9,7 +9,7 @@ import { buildGroups, firstAtLevel, officeRoster, toneLabel, toneOf } from '../.
 import { awaitingToolEntry, statusLineKey, toolRowNote, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
-import { moreLine, rosterLayout } from '../../../../src/renderer/src/ui/widget/model';
+import { hotLevel, moreLine, rosterLayout } from '../../../../src/renderer/src/ui/widget/model';
 import { buildRoster, countAttention } from '@shared/attention';
 
 const NOW = 1_800_000_000_000;
@@ -200,5 +200,28 @@ describe('widget "+N" card (WP9)', () => {
       1
     ).more;
     expect(moreLine(errorsHidden!, 'zh-CN')).toBe('1 人出错');
+  });
+
+  it('with nobody needing the user, names the deliveries and silent people hidden in it', () => {
+    const cast = [
+      agent('x0', { status: 'working' }),
+      agent('x1', { status: 'working' }),
+      agent('x2', { status: 'idle', delivery }),
+      agent('x3', { status: 'idle', delivery: { ...delivery, at: NOW - 9_000 } }),
+      agent('x4', { status: 'working', unconfirmedSince: NOW - 60_000 })
+    ];
+    // the two deliveries take the shown cards first; one more delivery stays hidden with the others
+    const more = rosterLayout(buildRoster([...cast, agent('x5', { status: 'idle', delivery: { ...delivery, at: NOW - 20_000 } })]), 2).more;
+    expect(more?.needsMe).toBe(0);
+    expect(moreLine(more!, 'zh-CN')).toBe('2 人工作中 · 含 1 份交付 · 1 人无动静');
+  });
+});
+
+describe('widget colour (TRUST.md §2.6)', () => {
+  it('follows the most urgent level: certain wait amber > error red > only guesses pale amber', () => {
+    expect(hotLevel({ waiting: 1, error: 2, maybeWaiting: 3 })).toBe('waiting');
+    expect(hotLevel({ waiting: 0, error: 1, maybeWaiting: 3 })).toBe('error');
+    expect(hotLevel({ waiting: 0, error: 0, maybeWaiting: 1 })).toBe('maybeWaiting');
+    expect(hotLevel({ waiting: 0, error: 0, maybeWaiting: 0 })).toBeNull();
   });
 });

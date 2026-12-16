@@ -10,7 +10,7 @@ import type { TFunction } from '../../i18n';
 import { KindIcon } from '../components/KindIcon';
 import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
-import { animatesInFocus, CARD, cardLine, deliveredKindOf, moreLine, pillHeads, pillText, poseFor, rosterLayout, statusLine, timeLabel, type MoreCard } from './model';
+import { animatesInFocus, CARD, cardLine, deliveredKindOf, hotLevel, moreLine, pillHeads, pillText, poseFor, rosterLayout, statusLine, timeLabel, type MoreCard } from './model';
 
 interface FormProps {
   entries: RosterEntry[];
@@ -54,11 +54,11 @@ function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entr
 }
 
 function MoreTile({ more, locale }: { more: MoreCard; locale: Locale }): React.JSX.Element {
-  const hot = more.needsMe > 0;
-  // (WP9) certain waits, errors and guessed waits are worded apart
+  const hot = more.needsMe > 0 ? hotLevel(more.counts) : null;
+  // (WP9) certain waits, errors and guessed waits are worded apart; coloured by the most urgent
   const sub = moreLine(more, locale);
   return (
-    <div className={`ao-wrc ao-wmore${hot ? ' is-hot' : ''}`} data-blank="" data-testid="widget-more" data-hot={hot || undefined}>
+    <div className={`ao-wrc ao-wmore${hot ? ` is-hot hot-${hot}` : ''}`} data-blank="" data-testid="widget-more" data-hot={hot ?? undefined}>
       <b className="ao-wmore-n">+{more.count}</b>
       <span className="ao-wmore-sub">{sub}</span>
     </div>
@@ -111,15 +111,17 @@ function PillTextWithKind({ text, phrase, kind }: { text: string; phrase: string
 export function PillBody(p: FormProps & { open: boolean }): React.JSX.Element {
   const { t } = p;
   const text = pillText(p.counts, p.locale);
+  // the capsule takes the colour of the most urgent level (WIDGET.md §2.3)
+  const hot = text.hot ? hotLevel(p.counts) : null;
   const heads = pillHeads(p.entries);
   const deliveredKind = p.counts.delivered > 0 ? deliveredKindOf(p.entries) : undefined;
   return (
     <div
-      className={`ao-wpill${text.hot ? ' is-hot' : ''}${p.open ? ' is-open' : ''}`}
+      className={`ao-wpill${hot ? ` is-hot hot-${hot}` : ''}${p.open ? ' is-open' : ''}`}
       data-blank=""
       data-hit=""
       data-testid="widget-pill"
-      data-hot={text.hot || undefined}
+      data-hot={hot ?? undefined}
     >
       {text.hot ? (
         <span className="ao-wpill-heads">

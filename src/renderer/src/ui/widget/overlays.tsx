@@ -12,6 +12,7 @@ import { departmentById } from '../../store/staff';
 import { isDemoPath } from '../../store/delivery';
 import { useOffice } from '../../store/store';
 import { DeliveryFiles } from '../components/DeliveryFiles';
+import { KindIcon } from '../components/KindIcon';
 import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
 import {
@@ -89,8 +90,8 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
   );
 }
 
-/** Body lines shared by the hover and the quick card. */
-function Details(p: Common & { entry: RosterEntry; delivery?: Delivery }): React.JSX.Element {
+/** Body lines shared by the hover and the quick card (`hover`: names only, nothing to click). */
+function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: boolean }): React.JSX.Element {
   const { entry, delivery, t, locale, now } = p;
   const a = entry.agent;
   const ref = refAgent(entry);
@@ -103,7 +104,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery }): React
         <p className="ao-wline is-strong">{a.title ? t('wdg.doneTitle', { title: a.title }) : t('phrase.doneNoTitle')}</p>
         {d ? <p className="ao-wline is-muted">{[...deliveryFacts(d, locale), formatRelativeTime(d.at, now, locale)].join(' · ')}</p> : null}
         {summary ? <p className="ao-wline ao-wclamp2">{summary}</p> : null}
-        {d?.items?.length ? <WidgetFiles agent={a} delivery={d} /> : null}
+        {d?.items?.length ? p.hover ? <HoverFiles delivery={d} t={t} /> : <WidgetFiles agent={a} delivery={d} /> : null}
       </>
     );
   }
@@ -156,7 +157,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery }): React
   );
 }
 
-/** (WP10, OFFICE.md §2.6) the delivered files: kind icon, name, [Open] [Show in folder] */
+/** (WP10, OFFICE.md §2.6) the delivered files in the quick and away cards: kind icon, name, [Open] [Show in folder] */
 function WidgetFiles({ agent: a, delivery: d, max = 3, hint = true }: { agent: AgentSnapshot; delivery: Delivery; max?: number; hint?: boolean }): React.JSX.Element {
   const staff = useStaffOf(a);
   const items = d.items ?? [];
@@ -173,11 +174,38 @@ function WidgetFiles({ agent: a, delivery: d, max = 3, hint = true }: { agent: A
   );
 }
 
+/**
+ * (OFFICE.md §2.6) The hover card takes no clicks (the widget window is click-through over it):
+ * the files by kind icon and name only, and "click to view" — the quick card has the buttons.
+ */
+function HoverFiles({ delivery: d, t, max = 3 }: { delivery: Delivery; t: TFunction; max?: number }): React.JSX.Element {
+  const items = d.items ?? [];
+  const rest = items.length - max;
+  return (
+    <div className="ao-dfiles is-compact is-names" data-testid="widget-hover-files">
+      <ul>
+        {items.slice(0, max).map((i) => (
+          <li key={i.path} className="ao-dfile">
+            <KindIcon kind={i.kind} size={16} />
+            <span className="ao-dfile-text">
+              <span className="ao-dfile-name">{i.name}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="ao-wline is-muted">
+        {rest > 0 ? `${t('wdg.hover.moreFiles', { n: rest })} · ` : ''}
+        {t('wdg.hover.clickToView')}
+      </p>
+    </div>
+  );
+}
+
 export function HoverCard(p: Common & { entry: RosterEntry }): React.JSX.Element {
   return (
     <div className="ao-woverlay ao-whover" data-testid="widget-hover" role="tooltip">
       <CardHead entry={p.entry} t={p.t} still={p.still} />
-      <Details {...p} />
+      <Details {...p} hover />
     </div>
   );
 }

@@ -101,8 +101,25 @@ export function moreLine(more: MoreCard, locale: Locale): string {
   }
   if (c.working === more.count) return translate(locale, 'wdg.more.working', { n: more.count });
   if (c.calm === more.count) return translate(locale, 'wdg.more.calm', { n: more.count });
-  if (c.working > 0) return translate(locale, 'wdg.more.working', { n: c.working });
-  return translate(locale, 'wdg.more.mixed', { n: more.count });
+  // nobody needs the user: say what else is hidden in there — deliveries and silent people (WIDGET.md §1)
+  const parts: string[] = [];
+  if (c.working > 0) parts.push(translate(locale, 'wdg.more.working', { n: c.working }));
+  if (c.delivered > 0) parts.push(translate(locale, 'wdg.more.delivered', { n: c.delivered }));
+  if (c.unconfirmed > 0) parts.push(translate(locale, 'wdg.more.unconfirmed', { n: c.unconfirmed }));
+  return parts.length > 0 ? parts.join(' · ') : translate(locale, 'wdg.more.mixed', { n: more.count });
+}
+
+/**
+ * The colour of the pill and of a hot "+N": the most urgent level among them (TRUST.md §2.6) —
+ * a certain wait is amber; else an error is red; only guessed waits are pale amber. Null = calm.
+ */
+export type HotLevel = 'waiting' | 'error' | 'maybeWaiting';
+
+export function hotLevel(c: Pick<AttentionCounts, 'waiting' | 'error' | 'maybeWaiting'>): HotLevel | null {
+  if (c.waiting > 0) return 'waiting';
+  if (c.error > 0) return 'error';
+  if (c.maybeWaiting > 0) return 'maybeWaiting';
+  return null;
 }
 
 /**

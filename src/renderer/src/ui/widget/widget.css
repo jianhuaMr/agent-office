@@ -251,6 +251,19 @@ body {
   --ink: var(--amber-ink);
   --sub: #4a3606;
 }
+/* the most urgent hidden level: an error (no certain wait) is red, only guesses pale amber */
+.ao-wmore.hot-error {
+  --bg: var(--red);
+  --edge: #ffb3b5;
+  --ink: #fff;
+  --sub: #ffe3e4;
+}
+.ao-wmore.hot-maybeWaiting {
+  --bg: var(--amber-pale);
+  --edge: #fff6dc;
+  --ink: var(--amber-ink);
+  --sub: #5a4a1e;
+}
 
 .ao-wsolo {
   box-sizing: border-box;
@@ -348,6 +361,17 @@ body {
   font-size: 14px;
   font-weight: 800;
   animation: ao-w-breathe 2s ease-in-out infinite;
+}
+/* the capsule follows the most urgent level: errors red, only guessed waits pale amber */
+.ao-wpill.hot-error {
+  background: var(--red);
+  box-shadow: inset 0 0 0 2px #ffb3b5;
+  color: #fff;
+}
+.ao-wpill.hot-maybeWaiting {
+  background: var(--amber-pale);
+  box-shadow: inset 0 0 0 2px #fff6dc;
+  color: var(--amber-ink);
 }
 .ao-wpill-heads {
   display: inline-flex;
