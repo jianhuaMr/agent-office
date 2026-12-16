@@ -83,6 +83,34 @@ describe('replay, acknowledgements and the staff directory', () => {
     expect(b.staff.directory().staff).toEqual([]);
   });
 
+  it('(WP10) a session that ended with an unseen delivery stays ended after a restart', async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const first = await boot(ud, clock);
+    const log = finished('s1', T0 + MIN);
+    for (const e of log) first.send(...e);
+    clock.t = T0 + MIN;
+    await first.reg.whenSettled();
+    const d = first.reg.get('s1')!.delivery!;
+    expect(d).toBeDefined();
+    clock.t = T0 + 2 * MIN;
+    first.reg.ingest({ type: 'session.end', ref: { sessionId: 's1' }, at: clock.t, source: 'hook' } as NormalizedEvent);
+    expect(first.reg.get('s1')).toMatchObject({ status: 'offline' });
+    expect(first.reg.get('s1')!.delivery).toBeUndefined();
+    expect(first.acks.ackAt('s1')).toBe(d.at); // the dropped delivery is recorded as finished
+    await first.acks.flush();
+    await first.staff.flush();
+
+    // transcripts carry no session end: the replay must not bring its delivery back, nor keep it
+    // in the office for 12 hours on that delivery's account (only the usual inactivity rule)
+    clock.t = T0 + 12 * MIN;
+    const again = await boot(ud, clock, log);
+    expect(again.reg.get('s1')!.delivery).toBeUndefined();
+    again.reg.tick(clock.t + HOUR);
+    expect(again.reg.get('s1')).toMatchObject({ status: 'offline' });
+    expect(again.reg.get('s1')!.delivery).toBeUndefined();
+  });
+
   it('restart: an acknowledged old session does not take its person back from the session using it now', async () => {
     const ud = userData();
     const clock = new FakeClock(T0);

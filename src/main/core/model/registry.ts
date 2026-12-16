@@ -646,13 +646,7 @@ export class AgentRegistry {
       if (seenAt !== undefined && d.at > seenAt) continue;
       a.delivery = undefined;
       this.seenDeliveries.set(a.id, { at: d.at, seenAt: now, items: d.items ? [...d.items] : [], demo: a.origin === 'demo' });
-      if (this.acks && a.origin !== 'demo') {
-        try {
-          this.acks.record(a.ref.sessionId, seenAt !== undefined ? d.at : Math.max(now, d.at));
-        } catch (err) {
-          console.warn('[registry] cannot record acknowledgement', err);
-        }
-      }
+      this.recordAck(a, seenAt !== undefined ? d.at : Math.max(now, d.at));
       this.markDirty(a);
       out.push(a.id);
     }
@@ -1383,6 +1377,16 @@ export class AgentRegistry {
     this.publishWork(a, w, false);
   }
 
+  /** (WP8) persist "turns of `a` ending at or before `at` are seen / finished" (not for demo agents) */
+  private recordAck(a: AgentState, at: number): void {
+    if (!this.acks || a.origin === 'demo') return;
+    try {
+      this.acks.record(a.ref.sessionId, at);
+    } catch (err) {
+      console.warn('[registry] cannot record acknowledgement', err);
+    }
+  }
+
   /** (WP8) the user already saw this turn (acks.json, or it ended before the first run) */
   private isAcked(a: AgentState, at: number): boolean {
     if (a.origin === 'demo' || !this.acks) return false;
@@ -1618,8 +1622,13 @@ export class AgentRegistry {
       return;
     }
     a.lastSemantic = 'session.end';
+    // the agent takes its unseen delivery (or one still being verified) with it: record it as
+    // finished, so the replay after a restart (transcripts have no session end) does not bring the
+    // session and its delivery back ("ended means ended", TRUST.md §2.2)
+    const dropped = Math.max(a.delivery?.at ?? Number.NEGATIVE_INFINITY, a.pendingDeliveryAt ?? Number.NEGATIVE_INFINITY);
     this.goOffline(a, e.at, live);
     this.markEnded(a, e.at);
+    if (Number.isFinite(dropped)) this.recordAck(a, dropped);
   }
 
   /** (WP9) the session ended: the agent and its subagents stay gone (see `endedAt`) */
