@@ -373,8 +373,11 @@ export function drawAt(g: CanvasRenderingContext2D, sp: Sp, anchor: readonly [nu
   g.drawImage(sp.c, Math.round(anchor[0] - sp.w / 2), anchor[1] - sp.h);
 }
 
-/** a deliverable's click / keep-clear box around its bottom-centre anchor (world px) */
-export const DELIVERY_BOX = { halfW: 9, up: 16, down: 3 } as const;
+/**
+ * A deliverable's click box around its bottom-centre anchor (world px): the sprite itself and no
+ * more, since a top-row deliverable lies just in front of its sitter (clicks on them select them).
+ */
+export const DELIVERY_BOX = { halfW: 7, up: 13, down: 1 } as const;
 
 export interface DeliveryLook {
   /** the office desk size (front-centre, with its tray of light); else the small widget one */

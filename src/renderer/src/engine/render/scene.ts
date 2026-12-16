@@ -558,7 +558,8 @@ export class SceneRenderer {
     for (const [spot, v] of f.desks) {
       if (!v.delivery) continue;
       const a = deliveryAnchor(this.world, spot, f.occ.has(spot));
-      if (a) clear.push(a[0] - DELIVERY_BOX.halfW, a[1] - DELIVERY_BOX.up, a[0] + DELIVERY_BOX.halfW, a[1] + DELIVERY_BOX.down);
+      // (+ the "×N" badge above and to the right)
+      if (a) clear.push(a[0] - DELIVERY_BOX.halfW, a[1] - DELIVERY_BOX.up - 4, a[0] + DELIVERY_BOX.halfW + 6, a[1] + DELIVERY_BOX.down);
     }
     this.keepClear = Float32Array.from(clear);
     let key = '';
