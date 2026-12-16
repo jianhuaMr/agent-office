@@ -32,7 +32,8 @@ import type { InitialState } from '@shared/ipc';
 import type { StaffDirectory } from '@shared/staff';
 import type { AgentsUpdate } from '@shared/types';
 import type { CoreHandle } from '../../../src/main/contracts';
-import { startCore } from '../../../src/main/core/index';
+import { STARTUP_SETTLE_MS, startCore } from '../../../src/main/core/index';
+import { StaffStore } from '../../../src/main/core/staff/store';
 import { createSettingsStore } from '../../../src/main/core/settingsStore';
 import { tempDir, waitFor } from './helpers';
 
@@ -316,6 +317,23 @@ describe('startCore', () => {
     expect(dir.staff).toHaveLength(1);
     expect(dir.staff[0]).toMatchObject({ id: staffId, tasksDone: 1, title: 'Ledger keeper' });
   });
+
+  it('(WP12) a hanging .git probe delays names, never the office: flush and demo start within the deadline', async () => {
+    const releases: ((v: boolean) => void)[] = [];
+    const spy = vi.spyOn(StaffStore.prototype, 'hasGitEntry').mockImplementation(() => new Promise<boolean>((r) => releases.push(r)));
+    cleanups.push(() => spy.mockRestore());
+    const t0 = Date.now();
+    const { core } = await boot({ demoMode: 'on' });
+    await waitFor(() => core.registry.list().some((a) => a.origin === 'demo'), STARTUP_SETTLE_MS + 3000);
+    expect(Date.now() - t0).toBeLessThan(STARTUP_SETTLE_MS + 3000);
+    expect(core.registry.get(SID)?.staffId).toBeUndefined(); // its folder is still being looked at
+    // the probe answers at last: the session gets its person
+    for (const r of releases.splice(0)) r(false);
+    await waitFor(() => {
+      for (const r of releases.splice(0)) r(false);
+      return !!core.registry.get(SID)?.staffId;
+    }, 5000);
+  }, 15_000);
 
   it("shows demo agents in 'auto' mode when the office is empty", async () => {
     const { core, settings } = await boot({ demoMode: 'auto', withSession: false });

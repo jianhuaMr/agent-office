@@ -30,6 +30,8 @@ const TICK_MS = 1000;
 const INITIAL_LOAD_WAIT_MS = 4000;
 const MAX_ID = 512;
 const MAX_NAME = 64;
+/** the office is shown at most this long after the history replay, settled or not */
+export const STARTUP_SETTLE_MS = 2_000;
 /** E2E mode never launches external programs (delivery:open is validated, then only logged) */
 const E2E_NO_EXTERNAL = process.env.AGENT_OFFICE_E2E === '1' && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
 
@@ -178,9 +180,22 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       if (disposed) return;
       registry.finishInitialLoad(now());
       // bind the replayed sessions to their people and let the replayed deliveries be verified
-      // before the windows show the office (verification is bounded: 1 s per agent chain)
-      await staff.afterInitialLoad().catch((err: unknown) => console.warn('[core] staff directory load failed', err));
-      await registry.whenSettled();
+      // before the windows show the office — but never longer than STARTUP_SETTLE_MS: a slow
+      // disk or network mount only means names / deliveries arrive a little later
+      const settled = staff
+        .afterInitialLoad()
+        .catch((err: unknown) => console.warn('[core] staff directory load failed', err))
+        .then(() => registry.whenSettled());
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = await Promise.race([
+        settled.then(() => false),
+        new Promise<boolean>((r) => {
+          timer = setTimeout(() => r(true), STARTUP_SETTLE_MS);
+          timer.unref?.();
+        })
+      ]);
+      if (timer) clearTimeout(timer);
+      if (late) console.warn(`[core] staff directory / deliveries not settled after ${STARTUP_SETTLE_MS} ms; showing the office now`);
       if (disposed) return;
       registry.flushUpdates();
       demo.start(settings.get().demoMode);
