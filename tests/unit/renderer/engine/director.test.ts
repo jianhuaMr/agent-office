@@ -21,7 +21,7 @@ describe('director: status × activity → behaviour (DESIGN §4.3)', () => {
 
   it('working: every activity stays at the desk (tool switches never walk)', () => {
     const expected: Record<string, [string, string | null, string]> = {
-      thinking: ['think', null, 'dim'],
+      thinking: ['think', 'bulb', 'dim'],
       writing: ['typeFast', 'pencil', 'code'],
       reading: ['read', 'book', 'doc'],
       searching: ['type', 'magnifier', 'search'],
@@ -39,7 +39,8 @@ describe('director: status × activity → behaviour (DESIGN §4.3)', () => {
       expect(b.toolIcon, activity).toBe(tool);
       expect(b.screen, activity).toBe(screen);
     }
-    expect(behaviourFor({ status: 'working', activity: 'thinking' }).headIcon).toBe('dots');
+    // (WP8) thinking never shows a "…" bubble: the live thought is shown as text instead
+    expect(behaviourFor({ status: 'working', activity: 'thinking' }).headIcon).toBeNull();
   });
 
   it('maps the other statuses', () => {
@@ -159,15 +160,17 @@ describe('simulation lifecycle', () => {
     expect(a.atSpot).toBe(true);
   });
 
-  it('widget: at most 6 visible agents, extras counted as hidden', () => {
+  it('widget: 6 desks + 3 lounge spots visible, the rest folded and counted; needs-me always at a desk', () => {
     const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 1 });
-    const list = Array.from({ length: 9 }, (_, i) => snap(`w${i}`, { status: i === 8 ? 'waiting' : 'working' }));
+    const list = Array.from({ length: 12 }, (_, i) => snap(`w${i}`, { status: i === 11 ? 'waiting' : 'working', statusSince: NOW - 60_000 - i }));
     list.push(snap('off', { status: 'offline' }));
     sim.setAgents(list, NOW);
     const visible = sim.list.filter((a) => !a.hidden);
-    expect(visible).toHaveLength(6);
+    expect(visible).toHaveLength(9);
+    expect(visible.filter((a) => a.spot?.kind === 'desk')).toHaveLength(6);
     expect(sim.hiddenCount).toBe(3);
-    expect(visible.some((a) => a.id === 'w8')).toBe(true);
+    expect(sim.hiddenNeedsMe).toBe(0);
+    expect(sim.actors.get('w11')!.spot?.kind).toBe('desk');
     expect(sim.actors.has('off')).toBe(false);
   });
 });

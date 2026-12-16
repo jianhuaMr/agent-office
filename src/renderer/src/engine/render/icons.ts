@@ -168,8 +168,8 @@ export const MARKER_H = 9;
 const MARKER_BOX: Map2 = [0, ['.ooooo.', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', '.ooooo.']];
 const MARKER_GLYPH: Record<Exclude<FigureMarker, 'zz'>, Map2> = {
   exclaim: [2, ['...x...', '...x...', '...x...', '.......', '...x...']],
-  question: [1, ['..xxx..', '.x...x.', '....x..', '...x...', '.......', '...x...']],
-  cross: [2, ['.x...x.', '..x.x..', '...x...', '..x.x..', '.x...x.']],
+  question: [2, ['..xxx..', '.x...x.', '....x..', '...x...', '.......', '...x...']],
+  cross: [2, ['.xx.xx.', '..xxx..', '...x...', '..xxx..', '.xx.xx.']],
   file: [1, ['.wwww..', '.wXXww.', '.wwwww.', '.wXXXw.', '.wwwww.', '.wwwww.']]
 };
 const MARKER_FILL: Record<Exclude<FigureMarker, 'zz'>, [string, string]> = {

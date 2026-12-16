@@ -408,7 +408,7 @@ const style = document.createElement('style');
 style.textContent = `
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1820; color: #f2e9dc;
     font: 12px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; }
-  body.is-clear, body.is-clear.is-widget { background: transparent !important; }
+  body.is-clear, body.is-clear.is-widget, html:has(> body.is-clear) { background: transparent !important; }
   #pg-figures { position: fixed; inset: 0; overflow: auto; padding: 12px; }
   #pg-figures table { border-collapse: collapse; }
   #pg-figures td, #pg-figures th { padding: 2px 6px; font-weight: 400; color: #8b7d93; text-align: left; font-size: 12px; }
