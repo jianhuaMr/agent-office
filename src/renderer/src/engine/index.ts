@@ -4,7 +4,7 @@
  *   renderAvatarDataUrl — head-and-shoulders portrait PNG for UI lists
  */
 import type { AgentKind } from '../../../shared/types';
-import type { CreateOfficeEngine, RenderAvatar } from './api';
+import type { CreateOfficeEngine, RenderAvatar, RenderFigure } from './api';
 import { appearanceFromSeed } from './core/appearance';
 import { ACCENTS } from './core/palette';
 import { Engine } from './engine';
@@ -38,4 +38,34 @@ export const renderAvatarDataUrl: RenderAvatar = (seed, opts = {}) => {
   return url;
 };
 
+/** (WP8) native size of a `renderFigure` box in world px. Placeholder until WP8b. */
+export const FIGURE_SIZE = { width: 18, height: 22 } as const;
+
+const figureCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * (WP8) Placeholder: draws the portrait without a pose so the roster / pill UI can be built in
+ * parallel. WP8b replaces it with the posed, animated figure (contract: api.ts `RenderFigure`).
+ */
+export const renderFigure: RenderFigure = (ctx, seed, x, y, scale, opts) => {
+  try {
+    const kind: AgentKind = opts.kind ?? 'main';
+    const key = `${seed >>> 0}|${kind}|${opts.colorHint ?? ''}`;
+    let src = figureCache.get(key);
+    if (!src) {
+      const app = appearanceFromSeed(seed >>> 0, kind, opts.colorHint);
+      const accent = (opts.colorHint ?? seed >>> 0) % ACCENTS.length;
+      src = composePortrait(app, accent).toCanvas();
+      if (figureCache.size > 200) figureCache.clear();
+      figureCache.set(key, src);
+    }
+    const s = Math.max(1, Math.round(scale));
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, CROP.x, CROP.y, CROP.w, CROP.h, x + 1 * s, y + 2 * s, CROP.w * s, CROP.h * s);
+  } catch {
+    /* never throws */
+  }
+};
+
+export type { FigurePose, FigureOptions, RenderFigure } from './api';
 export type { OfficeEngine, EngineOptions, EngineEvents, CreateOfficeEngine, RenderAvatar, SceneKind } from './api';
