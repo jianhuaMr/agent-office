@@ -812,7 +812,7 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
         for (const id of f.meetingReports) {
           if (id === REPORT_STACK) {
             // interns that worked without a chair: their sheets pile up at the lead's (left) end
-            g.drawImage(reportSprite(), X0 + 3 + pile, Y0 + 3 - pile);
+            g.drawImage(reportSprite(), X0 + 3 + pile * 2, Y0 + 3 - pile * 2);
             pile++;
             continue;
           }
