@@ -31,6 +31,11 @@ export interface EngineOptions {
   now?: () => number;
   /** deterministic RNG seed for idle behaviours (tests/screenshots) */
   seed?: number;
+  /**
+   * (WP8) focus mode: ambient life stops (no wandering, no idle gestures, no celebration hop,
+   * typing at a slow 2-frame rate); only "needs me" agents (docs/WIDGET.md §6) keep moving.
+   */
+  focusMode?: boolean;
 }
 
 export interface EngineEvents {
@@ -55,7 +60,7 @@ export interface OfficeEngine {
   /** follow the agent with the camera until user pans */
   follow(id: AgentId | null): void;
   setLocale(locale: Locale): void;
-  setOptions(opts: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale'>>): void;
+  setOptions(opts: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void;
   /** call when the canvas' CSS size or devicePixelRatio changes */
   resize(): void;
   /** pause rendering (window hidden) / resume */
@@ -88,8 +93,40 @@ export type RenderAvatar = (
   opts?: { kind?: import('../../../shared/types').AgentKind; scale?: number; colorHint?: number }
 ) => string;
 
+/**
+ * (WP8) Poses of a standalone figure, as the roster / pill widget forms draw them. They match the
+ * office: the same character art, and the same pose for the same attention level
+ * (`src/shared/attention.ts`): waiting / maybeWaiting -> 'raiseHand', error -> 'error',
+ * delivered -> 'holdFile', working -> 'work' (or 'think' while the activity is thinking),
+ * calm -> 'idle' (or 'sleep' while resting).
+ */
+export type FigurePose = 'work' | 'think' | 'raiseHand' | 'holdFile' | 'error' | 'idle' | 'sleep';
+
+export interface FigureOptions {
+  pose: FigurePose;
+  /** animation clock in ms (the caller drives it; poses loop on their own period) */
+  t: number;
+  kind?: import('../../../shared/types').AgentKind;
+  colorHint?: number;
+  /** draw the pose's head marker ("!" / "?" / "×" / document / "zZ"); default true */
+  marker?: boolean;
+  /** 'maybeWaiting' draws "?" instead of "!" on 'raiseHand' */
+  uncertain?: boolean;
+  /** focus mode / reduced motion: hold a still frame except for 'raiseHand' */
+  still?: boolean;
+}
+
+/**
+ * Draw a figure (seated-at-a-tiny-desk bust: head, torso, arms, desk edge) into a 2D context at
+ * device-pixel position (x, y) = top-left, upscaled by the integer `scale`, nearest neighbour.
+ * Native size = `FIGURE_SIZE` world px (scaled box = FIGURE_SIZE × scale). Never throws.
+ */
+export type RenderFigure = (ctx: CanvasRenderingContext2D, seed: number, x: number, y: number, scale: number, opts: FigureOptions) => void;
+
 /*
  * `./index.ts` must export:
  *   export const createOfficeEngine: CreateOfficeEngine
  *   export const renderAvatarDataUrl: RenderAvatar
+ *   export const renderFigure: RenderFigure                       (WP8)
+ *   export const FIGURE_SIZE: { width: number; height: number }   (WP8, native world px)
  */

@@ -47,6 +47,7 @@ const api: OfficeAPI = {
   getInitialState: () => invoke('office:getInitialState'),
   getTimeline: (agentId) => invoke('agents:timeline', agentId),
   renameAgent: (agentId, name) => invoke('agents:rename', agentId, name),
+  acknowledge: (agentId) => invoke('agents:acknowledge', agentId),
 
   getSettings: () => invoke('settings:get'),
   updateSettings: (patch) => invoke('settings:update', patch),
@@ -71,8 +72,10 @@ const api: OfficeAPI = {
   showMainWindow: (focusAgentId) => invoke('shell:showMain', focusAgentId),
   setWidgetEnabled: (enabled) => invoke('shell:setWidgetEnabled', enabled),
   setWidgetInteractive: (interactive) => send('shell:widgetInteractive', interactive),
-  showWidgetMenu: () => send('shell:widgetMenu'),
+  showWidgetMenu: (agentId) => (agentId === undefined ? send('shell:widgetMenu') : send('shell:widgetMenu', agentId)),
   dragWidget: (dx, dy) => send('shell:widgetDrag', dx, dy),
+  endWidgetDrag: () => send('shell:widgetDragEnd'),
+  resizeWidget: (width, height) => send('shell:widgetResize', width, height),
 
   getUpdateStatus: () => invoke('update:status'),
   checkForUpdates: () => invoke('update:check'),
@@ -84,7 +87,9 @@ const api: OfficeAPI = {
   onEnv: (cb) => subscribe('env:changed', cb),
   onFocusAgent: (cb) => subscribe('ui:focusAgent', cb),
   onOpenDispatch: (cb) => subscribe('ui:openDispatch', () => cb()),
-  onUpdateStatus: (cb) => subscribe('update:status', cb)
+  onUpdateStatus: (cb) => subscribe('update:status', cb),
+  onReturned: (cb) => subscribe('ui:returned', cb),
+  onWidgetAnchor: (cb) => subscribe('widget:anchor', cb)
 };
 
 if (process.contextIsolated) {

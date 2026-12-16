@@ -240,6 +240,10 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       console.info('[mock] showWidgetMenu');
     },
     dragWidget: () => {},
+    endWidgetDrag: () => {},
+    resizeWidget: () => {},
+    // (WP8) the data package replaces this stub with a real acknowledge in the simulation
+    acknowledge: async () => {},
 
     // a browser can't self-update: pretend a check finds nothing new
     getUpdateStatus: async () => updateStatus,
@@ -261,7 +265,9 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onEnv: (cb) => on('env:changed', cb),
     onFocusAgent: (cb) => on('ui:focusAgent', cb),
     onOpenDispatch: (cb) => on('ui:openDispatch', () => cb()),
-    onUpdateStatus: (cb) => on('update:status', cb)
+    onUpdateStatus: (cb) => on('update:status', cb),
+    onReturned: (cb) => on('ui:returned', cb),
+    onWidgetAnchor: (cb) => on('widget:anchor', cb)
   };
 }
 

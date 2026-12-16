@@ -50,6 +50,8 @@ export interface IpcInvoke {
   'office:getInitialState': { args: []; ret: InitialState };
   'agents:timeline': { args: [agentId: AgentId]; ret: TimelineEntry[] };
   'agents:rename': { args: [agentId: AgentId, name: string | null]; ret: void };
+  /** (WP8) the user has seen this agent's delivery ('all' = every agent's); clears `delivery` */
+  'agents:acknowledge': { args: [agentId: AgentId | 'all']; ret: void };
   'settings:get': { args: []; ret: Settings };
   'settings:update': { args: [patch: DeepPartial<Settings>]; ret: Settings };
   'env:get': { args: [refresh?: boolean]; ret: ClaudeEnvInfo };
@@ -80,10 +82,18 @@ export interface IpcInvoke {
 export interface IpcSend {
   /** widget: toggle click-through (true = mouse is over opaque content) */
   'shell:widgetInteractive': [interactive: boolean];
-  /** widget: show native context menu at cursor */
-  'shell:widgetMenu': [];
+  /** widget: show native context menu at cursor; (WP8) agentId = agent under the cursor */
+  'shell:widgetMenu': [agentId?: AgentId];
   /** widget: user dragged the widget by delta (px) */
   'shell:widgetDrag': [dx: number, dy: number];
+  /** (WP8) widget: user released a drag (main snaps to edges and stores the placement) */
+  'shell:widgetDragEnd': [];
+  /**
+   * (WP8) widget: the CSS size its content needs (roster / pill grow with content, the quick
+   * card and the away card need room). Main resizes the window keeping the anchored corner fixed,
+   * clamped to the work area. Debounced by the renderer; main ignores no-op sizes.
+   */
+  'shell:widgetResize': [width: number, height: number];
 }
 
 /** main -> renderer push */
@@ -97,6 +107,10 @@ export interface IpcEvents {
   /** tray asked to open the dispatch dialog */
   'ui:openDispatch': null;
   'update:status': UpdateStatus;
+  /** (WP8) the user came back after >= 5 min of system idle (sent to the widget) */
+  'ui:returned': { awayMs: number; since: number };
+  /** (WP8) widget: where it is anchored now (the renderer lays content out from that corner) */
+  'widget:anchor': import('./types').WidgetAnchor;
 }
 
 export type InvokeChannel = keyof IpcInvoke;
@@ -107,6 +121,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'office:getInitialState',
   'agents:timeline',
   'agents:rename',
+  'agents:acknowledge',
   'settings:get',
   'settings:update',
   'env:get',
@@ -130,7 +145,13 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'update:check',
   'update:install'
 ];
-export const SEND_CHANNELS: SendChannel[] = ['shell:widgetInteractive', 'shell:widgetMenu', 'shell:widgetDrag'];
+export const SEND_CHANNELS: SendChannel[] = [
+  'shell:widgetInteractive',
+  'shell:widgetMenu',
+  'shell:widgetDrag',
+  'shell:widgetDragEnd',
+  'shell:widgetResize'
+];
 export const EVENT_CHANNELS: EventChannel[] = [
   'agents:update',
   'feed:item',
@@ -138,7 +159,9 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'env:changed',
   'ui:focusAgent',
   'ui:openDispatch',
-  'update:status'
+  'update:status',
+  'ui:returned',
+  'widget:anchor'
 ];
 
 export type Unsubscribe = () => void;
@@ -151,6 +174,8 @@ export interface OfficeAPI {
   getInitialState(): Promise<InitialState>;
   getTimeline(agentId: AgentId): Promise<TimelineEntry[]>;
   renameAgent(agentId: AgentId, name: string | null): Promise<void>;
+  /** (WP8) */
+  acknowledge(agentId: AgentId | 'all'): Promise<void>;
 
   getSettings(): Promise<Settings>;
   updateSettings(patch: DeepPartial<Settings>): Promise<Settings>;
@@ -175,8 +200,12 @@ export interface OfficeAPI {
   showMainWindow(focusAgentId?: AgentId): Promise<void>;
   setWidgetEnabled(enabled: boolean): Promise<boolean>;
   setWidgetInteractive(interactive: boolean): void;
-  showWidgetMenu(): void;
+  showWidgetMenu(agentId?: AgentId): void;
   dragWidget(dx: number, dy: number): void;
+  /** (WP8) */
+  endWidgetDrag(): void;
+  /** (WP8) */
+  resizeWidget(width: number, height: number): void;
 
   getUpdateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
@@ -189,6 +218,10 @@ export interface OfficeAPI {
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
   onOpenDispatch(cb: () => void): Unsubscribe;
   onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;
+  /** (WP8) */
+  onReturned(cb: (r: { awayMs: number; since: number }) => void): Unsubscribe;
+  /** (WP8) */
+  onWidgetAnchor(cb: (a: import('./types').WidgetAnchor) => void): Unsubscribe;
 }
 
 declare global {

@@ -137,6 +137,21 @@ export interface AgentSnapshot {
   waiting?: WaitingInfo;
   /** last error message (API error / failed turn), cleared on the next activity; <= 300 chars */
   lastError?: string;
+  /**
+   * (WP8) What the agent is thinking / saying right now, for the widget and the office bubble:
+   * the latest non-empty `thinking` block or assistant `text` of the current turn (whitespace
+   * collapsed, <= 240 chars). Cleared when a new turn starts. Absent when the transcript holds no
+   * readable text (e.g. redacted / omitted thinking): the UI then shows the tool / activity
+   * phrase with its elapsed time — never a bare "…".
+   */
+  liveText?: LiveText;
+  /**
+   * (WP8) A finished turn the user has not looked at yet ("holds a document"). Set when a turn
+   * ends normally (not interrupted by the user, not an error); cleared by
+   * `agents:acknowledge`, or when the next user prompt starts a new turn. While set, the agent
+   * does not go offline before `DELIVERY_KEEP_HOURS` (the user may be away).
+   */
+  delivery?: Delivery;
   todos?: TodoItem[];
   usage: TokenUsage;
   counters: AgentCounters;
@@ -151,6 +166,30 @@ export interface AgentSnapshot {
   /** source config dir this agent was discovered in (for multi-config setups) */
   configDir?: string;
 }
+
+export interface LiveText {
+  text: string;
+  kind: 'thinking' | 'text';
+  /** epoch ms of the transcript line / stream event it came from */
+  at: number;
+}
+
+export interface Delivery {
+  /** epoch ms the turn ended */
+  at: number;
+  /** turn duration in seconds */
+  durationSec: number;
+  /** the final assistant message, first lines, whitespace collapsed, <= 200 chars */
+  summary?: string;
+  /** edits / commands made during this turn */
+  edits: number;
+  commands: number;
+  /** basenames of distinct files edited during this turn, most recent first, <= 5 */
+  files?: string[];
+}
+
+/** hours an unacknowledged delivery keeps its agent in the office (see `AgentSnapshot.delivery`) */
+export const DELIVERY_KEEP_HOURS = 12;
 
 export type TimelineKind = 'prompt' | 'text' | 'tool' | 'status' | 'subagent' | 'error' | 'approval';
 
@@ -314,13 +353,46 @@ export interface ClaudeEnvInfo {
 export type LocaleSetting = 'auto' | 'zh-CN' | 'en';
 export type Locale = 'zh-CN' | 'en';
 
+/**
+ * (WP8) The widget's three forms (docs/WIDGET.md §2):
+ * - 'office' — the mini office island: watch the team work, live thoughts in bubbles
+ * - 'roster' — a row of employee cards for a screen corner: everyone at a glance
+ * - 'pill'   — a minimal status capsule: only "does anyone need me?"
+ */
+export type WidgetForm = 'office' | 'roster' | 'pill';
+
+/** Screen corner the widget is anchored to: it grows / shrinks away from that corner. */
+export type WidgetAnchor = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export interface WidgetPlacement {
+  /** Electron display id the widget was last placed on (restored when that display returns) */
+  displayId?: number;
+  anchor: WidgetAnchor;
+  /** CSS px from the anchored corner of that display's work area to the widget's same corner */
+  offsetX: number;
+  offsetY: number;
+}
+
 export interface WidgetSettings {
   enabled: boolean;
   alwaysOnTop: boolean;
   clickThrough: boolean;
   /** 1..3 integer pixel scale */
   scale: number;
+  /** legacy (<= 0.1.5) absolute bounds; migrated to `placement` on first use */
   bounds?: { x: number; y: number; width: number; height: number };
+  /** (WP8) current form; default 'office' (first enable picks by display count, see WIDGET.md §8) */
+  form: WidgetForm;
+  /** (WP8) false until the user (or the first-enable default) chose a form / position */
+  placed: boolean;
+  /** (WP8) where the widget sits; the window size comes from the form + content */
+  placement?: WidgetPlacement;
+  /** (WP8) roster form: max cards before the "+N" card (3..12, default 8) */
+  rosterMax: number;
+  /** (WP8) focus mode until this epoch ms: ambient animation stops, only "needs me" moves */
+  focusUntil?: number;
+  /** (WP8) show the "while you were away" card when the user comes back after >= 5 min idle */
+  awayDigest: boolean;
 }
 
 export interface Settings {

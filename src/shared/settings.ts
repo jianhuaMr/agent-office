@@ -18,7 +18,7 @@ export function defaultSettings(): Settings {
     notifications: { waiting: true, finished: true },
     sound: false,
     reducedMotion: false,
-    widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2 },
+    widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2, form: 'office', placed: false, rosterMax: 8, awayDigest: true },
     hooks: { enabled: false, port: DEFAULT_HOOK_PORT, token: '', transport: 'auto' },
     launchAtLogin: false,
     dispatch: { model: 'default', permissionMode: 'default', recentCwds: [], roleId: 'fullstack' },
@@ -53,6 +53,20 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     w.bounds && typeof w.bounds === 'object' && ['x', 'y', 'width', 'height'].every((k) => typeof w.bounds[k] === 'number')
       ? { x: w.bounds.x, y: w.bounds.y, width: w.bounds.width, height: w.bounds.height }
       : d.widget.bounds;
+  const anchors = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+  const pl = w.placement as Record<string, any> | undefined;
+  const placement =
+    pl && typeof pl === 'object' && anchors.includes(pl.anchor) && typeof pl.offsetX === 'number' && typeof pl.offsetY === 'number'
+      ? {
+          displayId: typeof pl.displayId === 'number' && Number.isFinite(pl.displayId) ? pl.displayId : undefined,
+          anchor: pl.anchor,
+          offsetX: num(pl.offsetX, 0, -100000, 100000),
+          offsetY: num(pl.offsetY, 0, -100000, 100000)
+        }
+      : d.widget.placement;
+  const form = w.form === 'office' || w.form === 'roster' || w.form === 'pill' ? w.form : d.widget.form;
+  const focusUntil =
+    'focusUntil' in w ? (typeof w.focusUntil === 'number' && Number.isFinite(w.focusUntil) ? w.focusUntil : undefined) : d.widget.focusUntil;
   const nick: Record<string, string> = { ...d.nicknames };
   if (i.nicknames && typeof i.nicknames === 'object') {
     for (const [k, v] of Object.entries(i.nicknames)) {
@@ -82,7 +96,13 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
       alwaysOnTop: bool(w.alwaysOnTop, d.widget.alwaysOnTop),
       clickThrough: bool(w.clickThrough, d.widget.clickThrough),
       scale: Math.round(num(w.scale, d.widget.scale, 1, 3)),
-      bounds
+      bounds,
+      form,
+      placed: bool(w.placed, d.widget.placed),
+      placement,
+      rosterMax: Math.round(num(w.rosterMax, d.widget.rosterMax, 3, 12)),
+      focusUntil,
+      awayDigest: bool(w.awayDigest, d.widget.awayDigest)
     },
     hooks: {
       enabled: bool(h.enabled, d.hooks.enabled),
