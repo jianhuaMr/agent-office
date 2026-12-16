@@ -669,7 +669,7 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
   });
 
   it('real fixture: historical ingest builds a plausible snapshot', () => {
-    const REAL = '1b366522-8a1d-504b-ab48-f51b608c9475';
+    const REAL = '33333333-3333-4333-8333-333333333333';
     const { events } = parseFixture('real-2.1.347-main.jsonl', { sessionId: REAL }, { historical: true });
     const last = Math.max(...events.map((e) => e.at));
     const s = setup(last + 10 * SEC);
@@ -681,7 +681,7 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
     expect(a.usage.output).toBeGreaterThan(1000);
     expect(a.title).toBeTruthy();
     expect(a.model).toBe('claude-opus-5-5');
-    expect(a.entrypoint).toBe('remote_mobile');
+    expect(a.entrypoint).toBe('cli');
     expect(a.project.cwd.startsWith('/home/dev/demo-project')).toBe(true);
   });
 });

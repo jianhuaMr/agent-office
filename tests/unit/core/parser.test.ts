@@ -12,7 +12,7 @@ import { fixtureLines, ofType, parseAll, parseFixture } from './helpers';
 
 const S1 = '11111111-1111-4111-8111-111111111111';
 const S2 = '22222222-2222-4222-8222-222222222222';
-const REAL = '1b366522-8a1d-504b-ab48-f51b608c9475';
+const REAL = '33333333-3333-4333-8333-333333333333';
 
 const line = (o: Record<string, unknown>): string => JSON.stringify(o);
 const asst = (id: string, block: Record<string, unknown>, stop: string | null, extra: Record<string, unknown> = {}): string =>
@@ -181,12 +181,12 @@ describe('parser: real sanitized 2.1.347 transcripts', () => {
     expect(prompts.length).toBeLessThan(10); // meta / peer / task notifications are filtered
     expect(ofType(events, 'turn.end').length).toBeGreaterThanOrEqual(2);
     expect(ofType(events, 'session.meta').some((m) => m.title)).toBe(true);
-    expect(ofType(events, 'session.meta').find((m) => m.entrypoint)?.entrypoint).toBe('remote_mobile');
+    expect(ofType(events, 'session.meta').find((m) => m.entrypoint)?.entrypoint).toBe('cli');
   });
 
   it('parses the real subagent transcript and detects its hand-back turn end', () => {
-    const ref = { sessionId: REAL, subagentId: 'a7f05bce440310e61' };
-    const { events, ctx } = parseFixture('real-2.1.347-main/subagents/agent-a7f05bce440310e61.jsonl', ref);
+    const ref = { sessionId: REAL, subagentId: 'a0000000000000001' };
+    const { events, ctx } = parseFixture('real-2.1.347-main/subagents/agent-a0000000000000001.jsonl', ref);
     expect(ctx.malformed).toBe(0);
     expect(ofType(events, 'user.prompt')).toHaveLength(1);
     expect(ofType(events, 'tool.start').length).toBeGreaterThan(100);
