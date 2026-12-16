@@ -704,6 +704,7 @@ export const en: Record<MessageKey, string> = {
   'top.teamHint': 'Everyone, including who is not here today',
   'team.title': 'Team',
   'team.subtitle': '{depts} departments · {people} people · {present} in the office',
+  'team.subInterns': '{n} interns',
   'team.onDuty': 'On duty',
   'team.resting': 'Resting',
   'team.left': 'Left for today',

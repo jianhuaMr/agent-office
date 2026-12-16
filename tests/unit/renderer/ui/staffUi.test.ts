@@ -119,6 +119,16 @@ describe('demo directory', () => {
     expect(fin?.staff.map((m) => m.presence)).toContain('onDuty');
     expect(fin?.staff.some((m) => m.presence === 'left' || m.presence === 'absent')).toBe(true);
   });
+
+  it('a department counts only its staff as present; interns are listed apart', () => {
+    const lead = agent('a', { status: 'working', displayName: '小午' });
+    const kid = agent('k', { status: 'working', kind: 'subagent', parentId: 'a', displayName: 'Explore' });
+    const { directory } = buildDemoDirectory([lead, kid], NOW, 'zh-CN');
+    const fin = teamGroups(directory, { a: lead, k: kid }, NOW).find((g) => g.department.cwd === FIN);
+    expect(fin?.interns.length).toBeGreaterThan(0);
+    expect(fin?.present).toBe(fin?.staff.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length);
+    expect(translate('zh-CN', 'team.subInterns', { n: 2 })).toBe('2 位实习生');
+  });
 });
 
 describe('wardrobe', () => {

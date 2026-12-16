@@ -97,7 +97,8 @@ export function teamGroups(dir: StaffDirectory | null, agents: Record<AgentId, A
       });
       const staff = members.filter((m) => m.staff.kind === 'staff');
       const interns = members.filter((m) => m.staff.kind === 'intern');
-      const present = members.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length;
+      // counted like the people beside it: staff only (interns are listed and counted apart)
+      const present = staff.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length;
       return { department, staff, interns, present };
     })
     .filter((g) => g.staff.length + g.interns.length > 0);

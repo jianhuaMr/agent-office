@@ -706,6 +706,7 @@ export const zhCN = {
   'top.teamHint': '所有员工，包括今天不在的',
   'team.title': '团队',
   'team.subtitle': '{depts} 个部门 · {people} 位员工 · {present} 人在办公室',
+  'team.subInterns': '{n} 位实习生',
   'team.onDuty': '在岗',
   'team.resting': '休息',
   'team.left': '已下班',

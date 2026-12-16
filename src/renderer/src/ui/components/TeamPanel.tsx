@@ -36,11 +36,14 @@ export function TeamPanel({ level }: { level: 1 | 2 }): React.JSX.Element {
   const groups = teamGroups(dir, agents, now);
   const people = groups.reduce((n, g) => n + g.staff.length, 0);
   const present = groups.reduce((n, g) => n + g.present, 0);
+  const interns = groups.reduce((n, g) => n + g.interns.length, 0);
+  // both numbers count staff only; interns get their own count
+  const subtitle = dir && groups.length ? [t('team.subtitle', { depts: groups.length, people, present }), interns > 0 ? t('team.subInterns', { n: interns }) : null].filter(Boolean).join(' · ') : undefined;
 
   return (
     <Modal
       title={t('team.title')}
-      subtitle={dir && groups.length ? t('team.subtitle', { depts: groups.length, people, present }) : undefined}
+      subtitle={subtitle}
       icon="team"
       onClose={() => officeActions().closePanel()}
       width={640}
