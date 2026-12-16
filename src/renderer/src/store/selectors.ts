@@ -1,8 +1,10 @@
 /**
  * Derived data for the agent list (pure; unit-tested).
  */
-import { attentionOf } from '@shared/attention';
+import { attentionOf, type AttentionLevel } from '@shared/attention';
+import { statusLabel } from '@shared/tools';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
+import { translate } from '../i18n';
 import { agentPhrase } from '../i18n/agentText';
 
 export const OFFLINE_GROUP = '__offline__';
@@ -21,8 +23,14 @@ export interface ListGroup {
   cwd: string;
   offline: boolean;
   rows: ListRow[];
+  /** (WP9) by attention level (TRUST.md §2.4): working for real (not "unconfirmed") */
   working: number;
+  /** certain waits only */
   waiting: number;
+  /** guessed waits, counted apart (light amber) */
+  maybe: number;
+  /** working by the last evidence, but silent for minutes (grey; never counted as working) */
+  unconfirmed: number;
 }
 
 export function matchesQuery(a: AgentSnapshot, query: string, locale: Locale): boolean {
@@ -56,12 +64,12 @@ export function buildGroups(
   const visibleIds = new Set(visible.map((a) => a.id));
 
   const groups = new Map<string, ListGroup>();
-  const offline: ListGroup = { key: OFFLINE_GROUP, name: '', cwd: '', offline: true, rows: [], working: 0, waiting: 0 };
+  const offline: ListGroup = { key: OFFLINE_GROUP, name: '', cwd: '', offline: true, rows: [], working: 0, waiting: 0, maybe: 0, unconfirmed: 0 };
   const groupOf = (a: AgentSnapshot): ListGroup => {
     if (a.status === 'offline') return offline;
     let g = groups.get(a.project.key);
     if (!g) {
-      g = { key: a.project.key, name: a.project.name, cwd: a.project.cwd, offline: false, rows: [], working: 0, waiting: 0 };
+      g = { key: a.project.key, name: a.project.name, cwd: a.project.cwd, offline: false, rows: [], working: 0, waiting: 0, maybe: 0, unconfirmed: 0 };
       groups.set(a.project.key, g);
     }
     return g;
@@ -90,8 +98,22 @@ export function buildGroups(
   const result = [...groups.values()].filter((g) => g.rows.length > 0);
   for (const g of result) {
     for (const r of g.rows) {
-      if (r.agent.status === 'working') g.working += 1;
-      else if (r.agent.status === 'waiting') g.waiting += 1;
+      switch (attentionOf(r.agent)) {
+        case 'working':
+          g.working += 1;
+          break;
+        case 'waiting':
+          g.waiting += 1;
+          break;
+        case 'maybeWaiting':
+          g.maybe += 1;
+          break;
+        case 'unconfirmed':
+          g.unconfirmed += 1;
+          break;
+        default:
+          break;
+      }
     }
   }
   if (offline.rows.length > 0) result.push(offline);
@@ -158,11 +180,28 @@ export function levelCounters(agents: Record<AgentId, AgentSnapshot>): LevelCoun
 }
 
 /**
- * (WP9) CSS tone of an agent in the office (`st-…`): its status, except the two looks that only
- * exist as attention levels — a guessed wait ('maybeWaiting') and 'unconfirmed'.
+ * (WP9) The legend look of an agent in the office (`st-…` class): its attention level, the same
+ * one the widget draws (TRUST.md §2.6) — a guessed wait is light amber, "unconfirmed" grey, an
+ * unseen delivery blue (also when the agent is idle or resting), and a finished turn the user has
+ * already seen is calm, not "just finished".
  */
-export function toneOf(a: AgentSnapshot): AgentSnapshot['status'] | 'maybeWaiting' | 'unconfirmed' {
-  if (a.status === 'waiting' && a.waiting && !a.waiting.certain) return 'maybeWaiting';
-  if (a.status === 'working' && a.unconfirmedSince !== undefined) return 'unconfirmed';
-  return a.status;
+export type LegendTone = AttentionLevel;
+
+export function toneOf(a: AgentSnapshot): LegendTone {
+  return attentionOf(a);
+}
+
+/** The status word for that look: "可能在等你" / "暂时无法确认" / "交付待看" / "休息中" / "空闲" … */
+export function toneLabel(a: AgentSnapshot, locale: Locale): string {
+  const level = attentionOf(a);
+  switch (level) {
+    case 'maybeWaiting':
+    case 'unconfirmed':
+    case 'delivered':
+      return translate(locale, `wdg.level.${level}`);
+    case 'calm':
+      return a.status === 'resting' ? statusLabel('resting', locale) : translate(locale, 'wdg.level.calm');
+    default:
+      return statusLabel(a.status, locale);
+  }
 }

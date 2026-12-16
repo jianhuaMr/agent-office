@@ -1,9 +1,10 @@
 /** Shared presentational components: avatar, status pill, badges, switch, segmented control. */
 import { memo, useId, type ReactNode } from 'react';
 import type { AppearanceOverride } from '@shared/staff';
-import type { AgentKind, AgentOrigin, AgentStatus, Locale } from '@shared/types';
-import { statusLabel } from '@shared/tools';
+import type { AttentionLevel } from '@shared/attention';
+import type { AgentKind, AgentOrigin, AgentSnapshot, AgentStatus, Locale } from '@shared/types';
 import { renderAvatarDataUrl } from '../../engine';
+import { toneLabel, toneOf } from '../../store/selectors';
 import { useStaffOf, useT } from '../hooks';
 import { Icon, type IconName } from './Icon';
 
@@ -42,8 +43,8 @@ export const Avatar = memo(function Avatar({
   colorHint?: number;
   /** (WP12) the person's wardrobe override */
   appearance?: AppearanceOverride;
-  /** draws a small status dot at the bottom-right */
-  status?: AgentStatus;
+  /** draws a small dot at the bottom-right: (WP9) pass the attention level (toneOf), not the raw status */
+  status?: DotTone;
   className?: string;
 }): React.JSX.Element {
   const scale = Math.max(1, Math.round(size / 16));
@@ -69,7 +70,7 @@ export function AgentAvatar({
 }: {
   agent: Pick<import('@shared/types').AgentSnapshot, 'id' | 'staffId' | 'avatarSeed' | 'kind'>;
   size?: number;
-  status?: AgentStatus;
+  status?: DotTone;
   className?: string;
 }): React.JSX.Element {
   const staff = useStaffOf(agent);
@@ -78,30 +79,25 @@ export function AgentAvatar({
 
 /* ------------------------------------------------------------------ status */
 
-/** (WP9) `status` may also be a level-only tone ('maybeWaiting' / 'unconfirmed', see toneOf) */
-export function StatusDot({ status, pulse }: { status: AgentStatus | 'maybeWaiting' | 'unconfirmed'; pulse?: boolean }): React.JSX.Element {
+/** (WP9) a status or, preferably, an attention level (toneOf): the legend colour of `legend.ts` */
+export type DotTone = AgentStatus | AttentionLevel;
+
+export function StatusDot({ status, pulse }: { status: DotTone; pulse?: boolean }): React.JSX.Element {
   return <span className={`ao-dot st-${status}${pulse ? ' is-pulsing' : ''}`} aria-hidden="true" />;
 }
 
-export function StatusPill({
-  status,
-  locale,
-  suffix,
-  uncertain,
-  tone
-}: {
-  status: AgentStatus;
-  locale: Locale;
-  suffix?: string;
-  uncertain?: boolean;
-  /** (WP9) 'unconfirmed': grey, "暂时无法确认" instead of the status label */
-  tone?: 'unconfirmed';
-}): React.JSX.Element {
-  const t = useT();
+/**
+ * (WP9) The status pill of an agent: colour, dot and word all follow its attention level (TRUST.md
+ * §2.6) — an unseen delivery is blue 交付待看 (also when the agent is idle or resting), a finished turn
+ * already seen is calm, a guessed wait pale amber with "?", silence grey 暂时无法确认.
+ */
+export function StatusPill({ agent, locale, suffix }: { agent: AgentSnapshot; locale: Locale; suffix?: string }): React.JSX.Element {
+  const tone = toneOf(agent);
+  const uncertain = tone === 'maybeWaiting' || tone === 'unconfirmed';
   return (
-    <span className={`ao-pill st-${tone ?? (status === 'waiting' && uncertain ? 'maybeWaiting' : status)}`}>
-      <StatusDot status={tone ?? status} pulse={status === 'waiting' && !uncertain} />
-      <span>{tone === 'unconfirmed' ? t('wdg.level.unconfirmed') : statusLabel(status, locale)}</span>
+    <span className={`ao-pill st-${tone}`} data-level={tone}>
+      <StatusDot status={tone} pulse={tone === 'waiting'} />
+      <span>{toneLabel(agent, locale)}</span>
       {uncertain ? <span className="ao-pill-q">?</span> : null}
       {suffix ? <span className="ao-pill-suffix">{suffix}</span> : null}
     </span>

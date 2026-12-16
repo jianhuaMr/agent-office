@@ -10,6 +10,7 @@ import { agentPhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatClock, formatCount, formatDateTime, formatDuration, formatTokens } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
+import { toneOf } from '../../store/selectors';
 import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { modEnter, resumeCommand } from '../lib/platform';
@@ -179,22 +180,18 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
           ) : null}
         </div>
         <div className="ao-detail-badges">
-          {a.status === 'working' && a.unconfirmedSince !== undefined ? (
-            // (WP9) the label already says we cannot confirm; the time is how long it has been silent
-            <StatusPill
-              status={a.status}
-              locale={locale}
-              tone="unconfirmed"
-              suffix={t('wdg.silent', { time: formatDuration(now - a.lastActivityAt, locale) })}
-            />
-          ) : (
-            <StatusPill
-              status={a.status}
-              locale={locale}
-              uncertain={a.status === 'waiting' && a.waiting?.certain === false}
-              suffix={a.status === 'offline' ? undefined : t('detail.statusFor', { duration: formatDuration(now - a.statusSince, locale) })}
-            />
-          )}
+          <StatusPill
+            agent={a}
+            locale={locale}
+            suffix={
+              a.status === 'working' && a.unconfirmedSince !== undefined
+                ? // (WP9) the label already says we cannot confirm; the time is how long it has been silent
+                  t('wdg.silent', { time: formatDuration(now - a.lastActivityAt, locale) })
+                : a.status === 'offline'
+                  ? undefined
+                  : t('detail.statusFor', { duration: formatDuration(now - a.statusSince, locale) })
+            }
+          />
           {a.kind === 'subagent' ? <Badge tone="violet">{t('kind.subagent')}</Badge> : <OriginBadge origin={a.origin} />}
           {permLabel ? (
             <Badge tone={a.permissionMode === 'bypassPermissions' ? 'danger' : 'neutral'} icon="shield" title={t('detail.permission')}>
@@ -733,7 +730,7 @@ function InternsCard({ agent, locale }: { agent: AgentSnapshot; locale: Locale }
         {kids.map((k) => (
           <li key={k.id}>
             <button type="button" className="ao-intern" onClick={() => officeActions().select(k.id, { focus: true })}>
-              <AgentAvatar agent={k} size={24} status={k.status} />
+              <AgentAvatar agent={k} size={24} status={toneOf(k)} />
               <span className="ao-intern-name">{k.displayName}</span>
               <span className="ao-intern-phrase">{agentPhrase(k, locale)}</span>
             </button>

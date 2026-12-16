@@ -1,10 +1,9 @@
 /** Agent list: search, project groups (collapsible, counts), subagents nested, offline group. */
 import { memo, useEffect, useMemo, useRef } from 'react';
 import type { AgentSnapshot, Locale } from '@shared/types';
-import { statusLabel } from '@shared/tools';
 import { agentPhrase } from '../../i18n/agentText';
 import { formatRelativeTime } from '../../i18n/format';
-import { buildGroups, toneOf, type ListGroup } from '../../store/selectors';
+import { buildGroups, toneLabel, toneOf, type ListGroup } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { AgentAvatar, OriginBadge, StatusDot } from './common';
@@ -122,8 +121,27 @@ function Group({
         <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} className="ao-group-chevron" />
         <Icon name={group.offline ? 'door' : 'folder'} size={14} className="ao-group-icon" />
         <span className="ao-group-name">{title}</span>
-        {group.waiting > 0 ? <span className="ao-group-badge st-waiting">{group.waiting}</span> : null}
-        {group.working > 0 ? <span className="ao-group-badge st-working">{group.working}</span> : null}
+        {/* (WP9) counted by attention level: certain waits, guessed waits (pale amber), working; never "unconfirmed" as working */}
+        {group.waiting > 0 ? (
+          <span className="ao-group-badge st-waiting" title={t('wdg.level.waiting')} data-testid="group-badge-waiting">
+            {group.waiting}
+          </span>
+        ) : null}
+        {group.maybe > 0 ? (
+          <span className="ao-group-badge st-maybeWaiting" title={t('wdg.level.maybeWaiting')} data-testid="group-badge-maybe">
+            {group.maybe}
+          </span>
+        ) : null}
+        {group.working > 0 ? (
+          <span className="ao-group-badge st-working" title={t('wdg.level.working')} data-testid="group-badge-working">
+            {group.working}
+          </span>
+        ) : null}
+        {group.unconfirmed > 0 ? (
+          <span className="ao-group-badge st-unconfirmed" title={t('wdg.level.unconfirmed')} data-testid="group-badge-unconfirmed">
+            {group.unconfirmed}
+          </span>
+        ) : null}
         <span className="ao-group-count">{group.rows.length}</span>
       </button>
       {collapsed ? null : (
@@ -180,7 +198,7 @@ const AgentRow = memo(function AgentRow({
       }}
     >
       {depth ? <span className="ao-row-branch" aria-hidden="true" /> : null}
-      <AgentAvatar agent={a} size={compact ? 24 : 32} status={a.status} />
+      <AgentAvatar agent={a} size={compact ? 24 : 32} status={tone} />
       <div className="ao-row-main">
         <div className="ao-row-top">
           <span className="ao-row-name">{a.displayName}</span>
@@ -194,8 +212,8 @@ const AgentRow = memo(function AgentRow({
           <div className="ao-row-bottom">
             <span className={`ao-pill sm st-${tone}`}>
               <StatusDot status={tone} pulse={tone === 'waiting'} />
-              {tone === 'unconfirmed' ? t('wdg.level.unconfirmed') : tone === 'maybeWaiting' ? t('wdg.level.maybeWaiting') : statusLabel(a.status, locale)}
-              {a.status === 'waiting' && a.waiting ? (a.waiting.certain ? '!' : '?') : tone === 'unconfirmed' ? '?' : ''}
+              {toneLabel(a, locale)}
+              {tone === 'waiting' ? '!' : tone === 'maybeWaiting' || tone === 'unconfirmed' ? '?' : ''}
             </span>
             <span className="ao-row-phrase">{phrase}</span>
           </div>

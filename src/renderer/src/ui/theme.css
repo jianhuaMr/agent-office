@@ -51,6 +51,8 @@
   --st-offline: #5c5468;
   --st-maybeWaiting: var(--lg-maybeWaiting);
   --st-unconfirmed: var(--lg-unconfirmed);
+  --st-delivered: var(--lg-delivered);
+  --st-calm: var(--lg-calm);
 
   /* spacing scale (4/8) */
   --sp-1: 4px;
@@ -218,6 +220,13 @@ code,
 }
 .st-unconfirmed {
   --c: var(--st-unconfirmed);
+}
+/* (WP9) attention levels with no status of their own: an unseen delivery (blue) and calm */
+.st-delivered {
+  --c: var(--st-delivered);
+}
+.st-calm {
+  --c: var(--st-calm);
 }
 .ao-dot.is-pulsing {
   animation: ao-pulse 1.2s steps(2, jump-none) infinite;
