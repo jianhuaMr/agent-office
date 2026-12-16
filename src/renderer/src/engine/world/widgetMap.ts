@@ -53,7 +53,10 @@ function buildWidget(): WorldDef {
     pods: [],
     doorSpot: 'door',
     doorX: 11 * TILE + 8,
-    doorY: 2
+    doorY: 2,
+    areas: [],
+    breakSpots: { sofa: ['sofa:0', 'sofa:1'], window: [], coffee: ['idle:coffee'], books: [], water: [] },
+    meetingRoom: null
   };
 }
 

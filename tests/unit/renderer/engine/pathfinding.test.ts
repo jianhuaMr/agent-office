@@ -3,7 +3,7 @@ import { buildGrid, findPath, isWalkable, reachableFrom } from '../../../../src/
 import type { FurnitureDef, WorldDef } from '../../../../src/renderer/src/engine/world/types';
 
 function world(rows: string[], furniture: FurnitureDef[] = []): WorldDef {
-  return { name: 'office', cols: rows[0]!.length, rows: rows.length, tiles: rows, furniture, spots: [], pods: [], doorSpot: 'door', doorX: 8, doorY: 8 };
+  return { name: 'office', cols: rows[0]!.length, rows: rows.length, tiles: rows, furniture, spots: [], pods: [], doorSpot: 'door', doorX: 8, doorY: 8, areas: [], breakSpots: { sofa: [], window: [], coffee: [], books: [], water: [] }, meetingRoom: null };
 }
 
 const idx = (w: WorldDef, x: number, y: number): number => y * w.cols + x;

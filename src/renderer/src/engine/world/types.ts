@@ -1,4 +1,5 @@
 /** World (map) data model — pure data, no DOM. */
+import type { BreakSpot } from '../../../../shared/staff';
 
 export const TILE = 16;
 
@@ -8,10 +9,11 @@ export type SpotKind =
   | 'door' // elevator / entrance (spawn + despawn)
   | 'desk' // main work seat (pods)
   | 'stool' // intern stool next to a desk
-  | 'laptop' // overflow seat (meeting table, counter stools, beanbags)
-  | 'stand' // overflow standing spot
+  | 'laptop' // (WP11) overflow work seat: the hot desk beside the temporary project group
+  | 'stand' // overflow standing spot (synthetic, when everything else is full)
   | 'idle' // lounge hang-out spot (coffee, water, books, window…)
-  | 'sofa'; // resting seat
+  | 'sofa' // resting seat
+  | 'meeting'; // (WP11) meeting-room chair: only for real collaboration (WP11b), never overflow
 
 /** how a character is drawn when it occupies the spot */
 export type SeatKind =
@@ -71,6 +73,46 @@ export interface FurnitureDef {
   data?: string;
 }
 
+export interface TileRect {
+  tx: number;
+  ty: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * (WP11) A department's theme props stand in fixed slots at the area's outer edge (never in an
+ * aisle); each theme draws its own things into them. Slot footprints are fixed, so the walk grid
+ * does not depend on the theme.
+ *   tall  : 2×1, a tall piece (shelf, chart screen, easel, cabinets) at the far edge
+ *   table : 2×1, a side table with small things on it
+ *   small : 1×1, one small thing on the floor
+ */
+export type PropRole = 'tall' | 'table' | 'small';
+export interface PropSlot extends TileRect {
+  role: PropRole;
+}
+
+/**
+ * (WP11) A department area (docs/OFFICE.md §3.3–§3.4): 0 top-left, 1 top-right, 2 bottom-left,
+ * 3 bottom-right (permanent), 4 the temporary project group. `DepartmentInfo.area` indexes it.
+ */
+export interface AreaDef extends TileRect {
+  index: number;
+  /** pods[pod] holds the 4 desks */
+  pod: number;
+  /** desk spot ids by desk index 0..3 (0 TL, 1 TR, 2 BL, 3 BR); a person's desk = desks[slot] */
+  desks: readonly string[];
+  /** name plate centre x / top y (world px) */
+  plateX: number;
+  plateY: number;
+  /** theme prop slots (empty for the temporary group, which has its rolling whiteboard) */
+  props: readonly PropSlot[];
+  rug: TileRect;
+  /** which side the area's outer edge (props) is on */
+  outer: 'left' | 'right';
+}
+
 export interface WorldDef {
   name: 'office' | 'widget';
   cols: number;
@@ -85,6 +127,12 @@ export interface WorldDef {
   /** world px of the elevator door centre (where characters fade in/out) */
   doorX: number;
   doorY: number;
+  /** (WP11) department areas by area index (office: 4 permanent + the temporary group) */
+  areas: readonly AreaDef[];
+  /** (WP11) idle / sofa spot ids by break preference (`StaffTraits.breakSpot`) */
+  breakSpots: Readonly<Record<BreakSpot, readonly string[]>>;
+  /** (WP11) the meeting room (its lights follow `setMeetingLights`), or null */
+  meetingRoom: TileRect | null;
 }
 
 /** tile characters: walkable floors and blocking walls */

@@ -1,17 +1,36 @@
 /**
- * The office map (DESIGN §4.2) as data: tile strings + furniture list + named spots.
+ * The office map (docs/OFFICE.md §3.2–§3.3) as data: tile strings + furniture list + named spots
+ * + department areas. 38 × 22 tiles (was 44 × 26): every area kept, the dead floor removed, so
+ * the auto-fit scale — and with it the people — grows by ~16–18 %.
  *
- *  ┌ entrance/elevator ┬──── open workspace (4 pods × 4 desks) ────┬ meeting room (glass) ┐
- *  │                   │                                           ├──────────────────────┤
- *  ├ server corner     │                                           │ lounge (sofa, coffee)│
- *  └───────────────────┴───────────────────────────────────────────┴──────────────────────┘
+ *     0         8        16 17       25 26        37
+ *   0 ┌──────────────── back wall: elevator · windows · info screen ─────────┐
+ *   3 │ elevator │ area 0      │ area 1      │ meeting room (glass)         │
+ *     │ lobby    │ top-left    │ top-right   │  (lights off when unused)    │
+ *  10 │          ├──── main aisle ───────────┤                              │
+ *  12 │ temporary│ area 2      │ area 3      ├────── glass ─────────────────┤
+ *     │ project  │ bottom-left │ bottom-right│ lounge: shelf · water ·      │
+ *     │ group    │             │             │ coffee · sofa · window corner│
+ *  19 │ servers · hot desk     │             │                              │
+ *  21 └──────────────────────────────────────────────────────────────────────┘
+ *
+ * Areas 0–3 are the permanent department areas (`DepartmentInfo.area`), area 4 the temporary
+ * project group. Each has a pod of 4 desks (+ 4 intern stools), a name plate, a rug and (0–3)
+ * three theme prop slots at its outer edge.
  */
-import { TILE, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from './types';
+import { TILE, type AreaDef, type FurnitureDef, type PodDef, type PropSlot, type SpotDef, type WorldDef } from './types';
 
-const COLS = 44;
-const ROWS = 26;
+export const OFFICE_COLS = 38;
+export const OFFICE_ROWS = 22;
+const COLS = OFFICE_COLS;
+const ROWS = OFFICE_ROWS;
 
 const rep = (c: string, n: number): string => c.repeat(n);
+
+/** meeting room: floor cols 27..36, rows 3..10; west glass at col 26 (door rows 9..10); glass row 11 */
+const MEET = { x0: 27, x1: 36, y0: 3, y1: 10 } as const;
+/** server closet floor (cols 1..3, rows 19..20) */
+const SERVER = { x0: 1, x1: 3, y0: 19, y1: 20 } as const;
 
 function buildTiles(): string[] {
   const rows: string[] = [];
@@ -20,34 +39,89 @@ function buildTiles(): string[] {
       rows.push(rep('W', COLS));
       continue;
     }
-    let left: string;
-    if (y === 17) left = rep('h', 6) + rep('.', 21);
-    else if (y >= 18) left = rep('t', 6) + rep('.', 21);
-    else if (y <= 4) left = '.' + 'ddd' + rep('.', 23);
-    else left = rep('.', 27);
-    let right: string;
-    if (y <= 11) right = (y === 9 || y === 10 ? '.' : 'G') + rep('m', 14);
-    else if (y === 12) right = rep('G', 15);
-    else right = rep('l', 15);
-    rows.push('W' + left + right + 'W');
+    let row = 'W';
+    for (let x = 1; x < COLS - 1; x++) {
+      let t = '.';
+      if (x >= SERVER.x0 && x <= SERVER.x1 && y >= SERVER.y0 && y <= SERVER.y1) t = 't';
+      else if (y <= 4 && x >= 2 && x <= 4) t = 'd';
+      else if (x === 26 && y >= 3 && y <= 8) t = 'G';
+      else if (x >= 26 && y === 11) t = 'G';
+      else if (x >= MEET.x0 && y >= MEET.y0 && y <= MEET.y1) t = 'm';
+      else if (x >= 26 && y >= 12) t = 'l';
+      row += t;
+    }
+    rows.push(row + 'W');
   }
   return rows;
 }
 
-/** pod desk blocks: footprint top-left (tx, ty), 4×2 tiles */
-const POD_ORIGINS: readonly [number, number][] = [
-  [10, 7],
-  [19, 7],
-  [10, 17],
-  [19, 17]
+interface AreaSpec {
+  /** pod top-left tile (4 × 2 desk block) */
+  L: number;
+  T: number;
+  rect: [number, number, number, number];
+  outer: 'left' | 'right';
+  /** prop slots, far edge first */
+  props: PropSlot[];
+}
+
+/** area index → layout. Top areas put their tall prop against the back wall, bottom areas against the front. */
+const AREAS: readonly AreaSpec[] = [
+  {
+    L: 11,
+    T: 6,
+    rect: [8, 3, 9, 7],
+    outer: 'left',
+    props: [
+      { role: 'tall', tx: 8, ty: 4, w: 2, h: 1 },
+      { role: 'table', tx: 8, ty: 6, w: 2, h: 1 },
+      { role: 'small', tx: 8, ty: 8, w: 1, h: 1 }
+    ]
+  },
+  {
+    L: 19,
+    T: 6,
+    rect: [17, 3, 9, 7],
+    outer: 'right',
+    props: [
+      { role: 'tall', tx: 24, ty: 4, w: 2, h: 1 },
+      { role: 'table', tx: 24, ty: 6, w: 2, h: 1 },
+      { role: 'small', tx: 25, ty: 8, w: 1, h: 1 }
+    ]
+  },
+  {
+    L: 11,
+    T: 15,
+    rect: [8, 12, 9, 8],
+    outer: 'left',
+    props: [
+      { role: 'tall', tx: 8, ty: 18, w: 2, h: 1 },
+      { role: 'table', tx: 8, ty: 16, w: 2, h: 1 },
+      { role: 'small', tx: 8, ty: 14, w: 1, h: 1 }
+    ]
+  },
+  {
+    L: 19,
+    T: 15,
+    rect: [17, 12, 9, 8],
+    outer: 'right',
+    props: [
+      { role: 'tall', tx: 24, ty: 18, w: 2, h: 1 },
+      { role: 'table', tx: 24, ty: 16, w: 2, h: 1 },
+      { role: 'small', tx: 25, ty: 14, w: 1, h: 1 }
+    ]
+  },
+  // temporary project group (bottom-left, where the server room was): rolling whiteboard instead of theme props
+  { L: 2, T: 15, rect: [1, 12, 7, 7], outer: 'left', props: [] }
 ];
 
-function buildPods(spots: SpotDef[], furniture: FurnitureDef[]): PodDef[] {
+function buildAreas(spots: SpotDef[], furniture: FurnitureDef[]): { pods: PodDef[]; areas: AreaDef[] } {
   const pods: PodDef[] = [];
-  POD_ORIGINS.forEach(([L, T], p) => {
+  const areas: AreaDef[] = [];
+  AREAS.forEach((spec, p) => {
+    const { L, T } = spec;
     const desks: string[] = [];
     const stools: string[] = [];
-    furniture.push({ kind: 'rug', tx: L - 1, ty: T - 1, w: 6, h: 4, block: false, variant: p });
     furniture.push({ kind: 'podDesk', tx: L, ty: T, w: 4, h: 2, variant: p });
     for (let d = 0; d < 4; d++) {
       const top = d < 2;
@@ -59,7 +133,7 @@ function buildPods(spots: SpotDef[], furniture: FurnitureDef[]): PodDef[] {
       const id = `desk:${p * 4 + d}`;
       desks.push(id);
       spots.push({ id, kind: 'desk', tx: approachX, ty: approachY, x: seatX, y: seatY, facing: top ? 'down' : 'up', seat: top ? 'deskBehind' : 'deskFront', pod: p, desk: d });
-      furniture.push({ kind: 'chair', tx: approachX, ty: approachY, w: 1, h: 1, block: false, facing: top ? 'down' : 'up', data: `${seatX},${seatY}` });
+      furniture.push({ kind: 'chair', tx: approachX, ty: approachY, w: 1, h: 1, block: false, facing: top ? 'down' : 'up', data: `${seatX},${seatY}`, variant: p * 4 + d });
       const stoolTx = right ? L + 4 : L - 1;
       const sid = `stool:${p * 4 + d}`;
       stools.push(sid);
@@ -76,139 +150,131 @@ function buildPods(spots: SpotDef[], furniture: FurnitureDef[]): PodDef[] {
         desk: d
       });
     }
-    pods.push({ index: p, tx: L, ty: T, desks, stools, plateX: (L + 2) * TILE, plateY: (T - 1) * TILE - 27 });
+    const plateX = (L + 2) * TILE;
+    const plateY = (T - 1) * TILE - 27;
+    pods.push({ index: p, tx: L, ty: T, desks, stools, plateX, plateY });
+    for (const slot of spec.props) furniture.push({ kind: 'areaProp', tx: slot.tx, ty: slot.ty, w: slot.w, h: slot.h, variant: p, data: slot.role });
+    const [rx, ry, rw, rh] = spec.rect;
+    areas.push({
+      index: p,
+      tx: rx,
+      ty: ry,
+      w: rw,
+      h: rh,
+      pod: p,
+      desks,
+      plateX,
+      plateY,
+      props: spec.props,
+      rug: { tx: L - 1, ty: T - 1, w: 6, h: 4 },
+      outer: spec.outer
+    });
   });
-  return pods;
+  return { pods, areas };
 }
 
 function buildOffice(): WorldDef {
   const spots: SpotDef[] = [];
   const furniture: FurnitureDef[] = [];
 
-  // ---- back wall decor (rows 0..2 are wall) ----
+  // ---- back wall (rows 0..2): elevator, exit sign, clock, windows, the info screen, the meeting whiteboard
   furniture.push(
+    { kind: 'exitSign', tx: 1, ty: 0, w: 1, h: 3, block: false },
     { kind: 'elevator', tx: 2, ty: 0, w: 3, h: 3, block: false },
-    { kind: 'clock', tx: 6, ty: 0, w: 1, h: 3, block: false },
-    { kind: 'window', tx: 7, ty: 0, w: 2, h: 3, block: false, variant: 0 },
-    { kind: 'window', tx: 11, ty: 0, w: 2, h: 3, block: false, variant: 1 },
-    { kind: 'tv', tx: 15, ty: 0, w: 3, h: 3, block: false },
-    { kind: 'window', tx: 20, ty: 0, w: 2, h: 3, block: false, variant: 2 },
-    { kind: 'window', tx: 24, ty: 0, w: 2, h: 3, block: false, variant: 3 },
-    { kind: 'whiteboard', tx: 31, ty: 0, w: 6, h: 3, block: false },
-    { kind: 'picture', tx: 39, ty: 0, w: 2, h: 3, block: false }
+    { kind: 'clock', tx: 5, ty: 0, w: 1, h: 3, block: false },
+    { kind: 'window', tx: 6, ty: 0, w: 2, h: 3, block: false, variant: 0 },
+    { kind: 'window', tx: 10, ty: 0, w: 2, h: 3, block: false, variant: 1 },
+    { kind: 'window', tx: 12, ty: 0, w: 2, h: 3, block: false, variant: 2 },
+    { kind: 'infoScreen', tx: 14, ty: 0, w: 6, h: 3, block: false },
+    { kind: 'window', tx: 20, ty: 0, w: 2, h: 3, block: false, variant: 3 },
+    { kind: 'window', tx: 22, ty: 0, w: 2, h: 3, block: false, variant: 4 },
+    { kind: 'whiteboard', tx: 28, ty: 0, w: 7, h: 3, block: false },
+    { kind: 'picture', tx: 35, ty: 0, w: 2, h: 3, block: false },
+    // the lounge's window corner looks out of the east wall
+    { kind: 'sideWindow', tx: 37, ty: 14, w: 1, h: 4, block: false }
   );
 
-  // ---- entrance ----
+  // ---- lobby
   furniture.push(
     { kind: 'plantTall', tx: 1, ty: 3, w: 1, h: 1 },
     { kind: 'plantBush', tx: 5, ty: 3, w: 1, h: 1 },
-    { kind: 'coatRack', tx: 1, ty: 8, w: 1, h: 1 },
-    { kind: 'bench', tx: 1, ty: 11, w: 2, h: 1 }
+    { kind: 'coatRack', tx: 1, ty: 6, w: 1, h: 1 },
+    { kind: 'bench', tx: 1, ty: 9, w: 2, h: 1 }
   );
 
-  // ---- pods ----
-  const pods = buildPods(spots, furniture);
+  // ---- department areas + the temporary project group
+  const { pods, areas } = buildAreas(spots, furniture);
 
-  // ---- workspace decor ----
+  // temporary group: rolling whiteboard (lists the departments working here), hot desk, server closet
+  furniture.push({ kind: 'rollingBoard', tx: 6, ty: 12, w: 2, h: 1 });
+  furniture.push({ kind: 'hotDesk', tx: 4, ty: 19, w: 4, h: 1 });
+  for (let i = 0; i < 4; i++) {
+    const tx = 4 + i;
+    const x = tx * TILE + 8;
+    const y = 20 * TILE + 6;
+    spots.push({ id: `laptop:${i}`, kind: 'laptop', tx, ty: 20, x, y, facing: 'up', seat: 'deskFront' });
+    furniture.push({ kind: 'barStool', tx, ty: 20, w: 1, h: 1, block: false, data: `${x},${y}` });
+  }
+  for (let i = 0; i < 3; i++) furniture.push({ kind: 'serverRack', tx: SERVER.x0 + i, ty: SERVER.y0, w: 1, h: 1, variant: i });
+
+  // shared bits in the aisles' corners (never in the way)
+  furniture.push({ kind: 'plantSmall', tx: 16, ty: 20, w: 1, h: 1 }, { kind: 'trash', tx: 17, ty: 20, w: 1, h: 1 });
+
+  // ---- meeting room (WP11b meetings only: its chairs are never overflow seats)
   furniture.push(
-    { kind: 'plantBush', tx: 8, ty: 13, w: 1, h: 1 },
-    { kind: 'plantTall', tx: 26, ty: 3, w: 1, h: 1 },
-    { kind: 'printer', tx: 15, ty: 23, w: 2, h: 1 },
-    { kind: 'cabinet', tx: 17, ty: 23, w: 1, h: 1 },
-    { kind: 'cabinet', tx: 18, ty: 23, w: 1, h: 1 },
-    { kind: 'plantSmall', tx: 8, ty: 23, w: 1, h: 1 },
-    { kind: 'plantTall', tx: 27, ty: 23, w: 1, h: 1 },
-    { kind: 'trash', tx: 14, ty: 23, w: 1, h: 1 },
-    { kind: 'plantSmall', tx: 16, ty: 13, w: 1, h: 1 },
-    { kind: 'trash', tx: 17, ty: 13, w: 1, h: 1 }
+    { kind: 'meetingTable', tx: 29, ty: 6, w: 7, h: 2 },
+    { kind: 'plantTall', tx: 36, ty: 3, w: 1, h: 1 },
+    { kind: 'plantSmall', tx: 27, ty: 3, w: 1, h: 1 }
   );
-
-  // ---- server corner ----
-  furniture.push(
-    { kind: 'serverRack', tx: 1, ty: 18, w: 1, h: 1, variant: 0 },
-    { kind: 'serverRack', tx: 2, ty: 18, w: 1, h: 1, variant: 1 },
-    { kind: 'serverRack', tx: 3, ty: 18, w: 1, h: 1, variant: 2 },
-    { kind: 'serverRack', tx: 4, ty: 18, w: 1, h: 1, variant: 3 },
-    { kind: 'crate', tx: 6, ty: 18, w: 1, h: 1 },
-    { kind: 'cables', tx: 1, ty: 19, w: 5, h: 2, block: false },
-    { kind: 'fan', tx: 1, ty: 23, w: 1, h: 1 }
-  );
-
-  // ---- meeting room ----
-  furniture.push(
-    { kind: 'meetingTable', tx: 32, ty: 6, w: 7, h: 2 },
-    { kind: 'plantTall', tx: 42, ty: 3, w: 1, h: 1 },
-    { kind: 'plantSmall', tx: 29, ty: 3, w: 1, h: 1 }
-  );
-  const meetX = [33, 35, 37];
+  const meetX = [30, 32, 34];
   meetX.forEach((tx, i) => {
     const x = tx * TILE + 8;
-    spots.push({ id: `laptop:${i}`, kind: 'laptop', tx, ty: 5, x, y: 6 * TILE - 2, facing: 'down', seat: 'deskBehind' });
+    spots.push({ id: `meeting:${i}`, kind: 'meeting', tx, ty: 5, x, y: 6 * TILE - 2, facing: 'down', seat: 'deskBehind' });
     furniture.push({ kind: 'chair', tx, ty: 5, w: 1, h: 1, block: false, facing: 'down', data: `${x},${6 * TILE - 2}` });
   });
   meetX.forEach((tx, i) => {
     const x = tx * TILE + 8;
-    spots.push({ id: `laptop:${3 + i}`, kind: 'laptop', tx, ty: 8, x, y: 8 * TILE + 6, facing: 'up', seat: 'deskFront' });
+    spots.push({ id: `meeting:${3 + i}`, kind: 'meeting', tx, ty: 8, x, y: 8 * TILE + 6, facing: 'up', seat: 'deskFront' });
     furniture.push({ kind: 'chair', tx, ty: 8, w: 1, h: 1, block: false, facing: 'up', data: `${x},${8 * TILE + 6}` });
   });
 
-  // ---- lounge ----
+  // ---- lounge
   furniture.push(
-    { kind: 'bookshelf', tx: 29, ty: 13, w: 2, h: 1 },
-    { kind: 'plantBush', tx: 31, ty: 13, w: 1, h: 1 },
-    { kind: 'waterCooler', tx: 35, ty: 13, w: 1, h: 1 },
-    { kind: 'counter', tx: 37, ty: 13, w: 6, h: 1 },
-    { kind: 'rug', tx: 31, ty: 17, w: 7, h: 6, block: false, variant: 9 },
-    { kind: 'rug', tx: 5, ty: 13, w: 22, h: 2, block: false, variant: 10 },
-    { kind: 'sofa', tx: 33, ty: 19, w: 4, h: 1 },
-    { kind: 'coffeeTable', tx: 34, ty: 21, w: 2, h: 1 },
-    { kind: 'floorLamp', tx: 32, ty: 19, w: 1, h: 1 },
-    { kind: 'plantTall', tx: 37, ty: 19, w: 1, h: 1 },
-    { kind: 'beanbag', tx: 40, ty: 19, w: 1, h: 1, block: false, variant: 0 },
-    { kind: 'beanbag', tx: 41, ty: 22, w: 1, h: 1, block: false, variant: 1 },
-    { kind: 'plantBush', tx: 42, ty: 17, w: 1, h: 1 },
-    { kind: 'plantSmall', tx: 29, ty: 24, w: 1, h: 1 },
-    { kind: 'plantTall', tx: 42, ty: 24, w: 1, h: 1 }
+    { kind: 'bookshelf', tx: 27, ty: 12, w: 2, h: 1 },
+    { kind: 'waterCooler', tx: 30, ty: 12, w: 1, h: 1 },
+    { kind: 'counter', tx: 32, ty: 12, w: 5, h: 1 },
+    { kind: 'rug', tx: 27, ty: 16, w: 6, h: 5, block: false, variant: 9 },
+    { kind: 'sofa', tx: 28, ty: 17, w: 4, h: 1 },
+    { kind: 'coffeeTable', tx: 29, ty: 19, w: 2, h: 1 },
+    { kind: 'floorLamp', tx: 27, ty: 17, w: 1, h: 1 },
+    { kind: 'beanbag', tx: 33, ty: 19, w: 1, h: 1, block: false, variant: 0 },
+    { kind: 'highTable', tx: 35, ty: 16, w: 1, h: 1 },
+    { kind: 'plantBush', tx: 36, ty: 19, w: 1, h: 1 },
+    { kind: 'plantSmall', tx: 36, ty: 18, w: 1, h: 1 }
   );
-  for (let ty = 15; ty <= 20; ty++) furniture.push({ kind: 'planter', tx: 28, ty, w: 1, h: 1, variant: ty });
+  for (let ty = 14; ty <= 17; ty++) furniture.push({ kind: 'planter', tx: 26, ty, w: 1, h: 1, variant: ty });
 
-  spots.push(
-    { id: 'laptop:6', kind: 'laptop', tx: 38, ty: 14, x: 38 * TILE + 8, y: 14 * TILE + 6, facing: 'up', seat: 'deskFront' },
-    { id: 'laptop:7', kind: 'laptop', tx: 39, ty: 14, x: 39 * TILE + 8, y: 14 * TILE + 6, facing: 'up', seat: 'deskFront' },
-    { id: 'laptop:8', kind: 'laptop', tx: 40, ty: 19, x: 40 * TILE + 8, y: 19 * TILE + 12, facing: 'down', seat: 'beanbag' },
-    { id: 'laptop:9', kind: 'laptop', tx: 41, ty: 22, x: 41 * TILE + 8, y: 22 * TILE + 12, facing: 'down', seat: 'beanbag' }
-  );
-  furniture.push(
-    { kind: 'barStool', tx: 38, ty: 14, w: 1, h: 1, block: false, data: `${38 * TILE + 8},${14 * TILE + 6}` },
-    { kind: 'barStool', tx: 39, ty: 14, w: 1, h: 1, block: false, data: `${39 * TILE + 8},${14 * TILE + 6}` }
-  );
-
-  // sofa: 3 seats, facing the viewer
-  const sofaX0 = 33 * TILE + 2;
+  // sofa: 3 seats facing the viewer, + the beanbag
+  const sofaX0 = 28 * TILE + 2;
   for (let i = 0; i < 3; i++) {
-    spots.push({ id: `sofa:${i}`, kind: 'sofa', tx: 33 + i, ty: 20, x: sofaX0 + 6 + 8 + i * 16, y: 19 * TILE + 12, facing: 'down', seat: 'sofa' });
+    spots.push({ id: `sofa:${i}`, kind: 'sofa', tx: 28 + i, ty: 18, x: sofaX0 + 6 + 8 + i * 16, y: 17 * TILE + 12, facing: 'down', seat: 'sofa' });
   }
+  spots.push({ id: 'sofa:3', kind: 'sofa', tx: 33, ty: 19, x: 33 * TILE + 8, y: 19 * TILE + 12, facing: 'down', seat: 'beanbag' });
 
   // idle hang-out spots
   spots.push(
-    { id: 'idle:coffee', kind: 'idle', tx: 41, ty: 14, x: 41 * TILE + 8, y: 14 * TILE + 8, facing: 'up', seat: 'stand', prop: 'coffee' },
-    { id: 'idle:water', kind: 'idle', tx: 35, ty: 14, x: 35 * TILE + 8, y: 14 * TILE + 8, facing: 'up', seat: 'stand', prop: 'water' },
-    { id: 'idle:books', kind: 'idle', tx: 30, ty: 14, x: 30 * TILE + 2, y: 14 * TILE + 8, facing: 'up', seat: 'stand', prop: 'books' },
-    { id: 'idle:window0', kind: 'idle', tx: 8, ty: 3, x: 8 * TILE, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
-    { id: 'idle:window1', kind: 'idle', tx: 21, ty: 3, x: 21 * TILE, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
-    { id: 'idle:window2', kind: 'idle', tx: 25, ty: 3, x: 25 * TILE, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
-    { id: 'idle:chat0', kind: 'idle', tx: 38, ty: 17, x: 38 * TILE + 10, y: 17 * TILE + 8, facing: 'right', seat: 'stand', prop: 'chat' },
-    { id: 'idle:chat1', kind: 'idle', tx: 39, ty: 17, x: 39 * TILE + 6, y: 17 * TILE + 8, facing: 'left', seat: 'stand', prop: 'chat' }
+    { id: 'idle:coffee', kind: 'idle', tx: 36, ty: 13, x: 36 * TILE + 6, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'coffee' },
+    { id: 'idle:water', kind: 'idle', tx: 30, ty: 13, x: 30 * TILE + 8, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'water' },
+    { id: 'idle:books', kind: 'idle', tx: 28, ty: 13, x: 28 * TILE + 2, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'books' },
+    // window corner (east wall) + the back-wall windows
+    { id: 'idle:window0', kind: 'idle', tx: 36, ty: 16, x: 36 * TILE + 9, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'window' },
+    { id: 'idle:window1', kind: 'idle', tx: 36, ty: 15, x: 36 * TILE + 9, y: 15 * TILE + 6, facing: 'right', seat: 'stand', prop: 'window' },
+    { id: 'idle:window2', kind: 'idle', tx: 7, ty: 3, x: 7 * TILE, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
+    { id: 'idle:window3', kind: 'idle', tx: 10, ty: 3, x: 10 * TILE + 8, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
+    { id: 'idle:window4', kind: 'idle', tx: 23, ty: 3, x: 23 * TILE + 4, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
+    { id: 'idle:chat0', kind: 'idle', tx: 34, ty: 16, x: 34 * TILE + 10, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'chat' },
+    { id: 'idle:chat1', kind: 'idle', tx: 35, ty: 17, x: 35 * TILE + 8, y: 17 * TILE + 6, facing: 'up', seat: 'stand', prop: 'chat' }
   );
-
-  // overflow standing spots (beyond desks + laptop seats)
-  const standCols = [9, 12, 15, 18, 21, 24];
-  standCols.forEach((tx, i) => {
-    spots.push({ id: `stand:${i}`, kind: 'stand', tx, ty: 12, x: tx * TILE + 8, y: 12 * TILE + 10, facing: 'down', seat: 'stand' });
-  });
-  standCols.forEach((tx, i) => {
-    spots.push({ id: `stand:${6 + i}`, kind: 'stand', tx, ty: 21, x: tx * TILE + 8, y: 21 * TILE + 12, facing: 'down', seat: 'stand' });
-  });
 
   spots.push({ id: 'door', kind: 'door', tx: 3, ty: 3, x: 3 * TILE + 8, y: 3 * TILE + 4, facing: 'down', seat: 'stand' });
 
@@ -222,7 +288,16 @@ function buildOffice(): WorldDef {
     pods,
     doorSpot: 'door',
     doorX: 3 * TILE + 8,
-    doorY: 3 * TILE - 3
+    doorY: 3 * TILE - 3,
+    areas,
+    breakSpots: {
+      sofa: ['sofa:0', 'sofa:1', 'sofa:2', 'sofa:3'],
+      window: ['idle:window0', 'idle:window1', 'idle:window2', 'idle:window3', 'idle:window4'],
+      coffee: ['idle:coffee'],
+      books: ['idle:books'],
+      water: ['idle:water']
+    },
+    meetingRoom: { tx: MEET.x0, ty: MEET.y0, w: MEET.x1 - MEET.x0 + 1, h: MEET.y1 - MEET.y0 + 1 }
   };
 }
 

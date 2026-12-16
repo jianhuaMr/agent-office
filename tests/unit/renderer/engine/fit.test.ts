@@ -13,14 +13,34 @@ import {
 import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMap';
 import { TILE } from '../../../../src/renderer/src/engine/world/types';
 
-const W = OFFICE_WORLD.cols * TILE;
-const H = OFFICE_WORLD.rows * TILE;
+/**
+ * The fit policy is independent of the map size; its cases below are written for the v0.1
+ * office (704 × 416 native px). The real office size and what it buys are checked separately.
+ */
+const W = 704;
+const H = 416;
 
-describe('office auto-fit (FOLLOWUPS 23)', () => {
-  it('the office is 704x416 native pixels', () => {
-    expect([W, H]).toEqual([704, 416]);
+describe('office size (WP11: tightened map, larger people)', () => {
+  const OW = OFFICE_WORLD.cols * TILE;
+  const OH = OFFICE_WORLD.rows * TILE;
+
+  it('the office is 608x352 native pixels (38 × 22 tiles)', () => {
+    expect([OW, OH]).toEqual([608, 352]);
   });
 
+  it.each([
+    // 1440 × 900 at DPR 1: the playground's full window, and the app's office canvas beside the side panel
+    ['full 1440x900 window', 1440, 900, 2, 1440 / OW],
+    ['app office canvas at 1440x900', 1060, 812, 1060 / 704, 1060 / OW]
+  ])('auto fit grows at least 12%%: %s', (_label, cssW, cssH, before, after) => {
+    expect(autoFitK(cssW, cssH, W, H, 1)).toBeCloseTo(before, 6);
+    const k = autoFitK(cssW, cssH, OW, OH, 1);
+    expect(k).toBeCloseTo(after, 6);
+    expect(k / before).toBeGreaterThanOrEqual(1.12);
+  });
+});
+
+describe('office auto-fit (FOLLOWUPS 23)', () => {
   it.each([
     // [label, css canvas w, h, dpr, expected K (device px per native px)]
     ['1440x900 window, DPR 1 → fractional fill', 1108, 812, 1, 1108 / 704],

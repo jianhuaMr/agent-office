@@ -49,11 +49,14 @@ describe('desk assignment', () => {
     const tiles = got.map((x) => `${x.tx},${x.ty}`);
     expect(new Set(tiles).size).toBe(tiles.length);
     const kinds = got.map((x) => x.kind);
-    expect(kinds.slice(0, 16).every((k) => k === 'desk')).toBe(true);
+    const desks = OFFICE_WORLD.spots.filter((x) => x.kind === 'desk').length;
+    expect(kinds.slice(0, desks).every((k) => k === 'desk')).toBe(true);
     const firstLaptop = kinds.indexOf('laptop');
     const firstStand = kinds.indexOf('stand');
-    expect(firstLaptop).toBe(16);
+    expect(firstLaptop).toBe(desks);
     expect(firstStand).toBeGreaterThan(firstLaptop);
-    expect(kinds.filter((k) => k === 'laptop').length).toBeGreaterThanOrEqual(8);
+    expect(kinds.filter((k) => k === 'laptop').length).toBe(OFFICE_WORLD.spots.filter((x) => x.kind === 'laptop').length);
+    // (WP11) the meeting room is never an overflow seat
+    expect(kinds).not.toContain('meeting');
   });
 });

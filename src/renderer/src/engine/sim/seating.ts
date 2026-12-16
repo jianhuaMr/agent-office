@@ -2,6 +2,16 @@
  * Desk / spot assignment (pure). Stable for the lifetime of the engine: an agent keeps its
  * home spot until it leaves; others coming or going never move it.
  *
+ * (WP11) With a staff directory (`setStaff`), people sit at their own desks (docs/OFFICE.md §3.4):
+ * - a staff member's desk = desk `slot` of the area of their department (slot < 4, area 0..3);
+ *   the desk is theirs while they are present, also while they rest in the lounge;
+ * - otherwise (temporary group, no area yet, slot >= 4): the first free desk of the temporary
+ *   project group → the hot desk next to it (laptop seats) → a standing spot;
+ * - interns: the stool beside their supervisor's desk (unchanged);
+ * - agents without a staff binding: the project grouping below, never on a desk that belongs
+ *   to someone (present or not). The meeting room is never an overflow seat.
+ * Without a directory everything works as before (project grouping over all desks).
+ *
  * - main agents: pods are grouped by `project.key` (join a pod of the same project with a
  *   free desk → else claim an empty pod → else any free desk) → overflow laptop seats →
  *   standing spots → synthetic standing spot on any free floor tile (office only).
@@ -10,6 +20,7 @@
  * - temporary reservations (lounge idle spots, sofa) are exclusive too: no two agents
  *   ever share a spot.
  */
+import { deskIndexOf, PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '../../../../shared/staff';
 import type { AgentId, AgentKind } from '../../../../shared/types';
 import { isWalkable, type Grid } from '../world/pathfinding';
 import { TILE, type SpotDef, type SpotKind, type WorldDef } from '../world/types';
@@ -20,6 +31,8 @@ export interface SeatRequest {
   projectName?: string;
   kind: AgentKind;
   parentId?: AgentId;
+  /** (WP11) the person this agent is (`AgentSnapshot.staffId`); also learnt via `bindAgents` / `presentAgentId` */
+  staffId?: string;
 }
 
 interface Member {
@@ -40,6 +53,17 @@ export class Seating {
   private readonly usedTiles = new Set<number>();
   private order = 0;
   private synthetic = 0;
+  // (WP11) staff directory
+  private dir: StaffDirectory | null = null;
+  private readonly staffById = new Map<string, StaffInfo>();
+  private readonly deptById = new Map<string, DepartmentInfo>();
+  /** agent → staff id: snapshots (`bindAgents`) first, then the directory's `presentAgentId` */
+  private readonly agentStaff = new Map<AgentId, string>();
+  private readonly hinted = new Map<AgentId, string>();
+  /** desk spot id → the staff member it belongs to (present or not) */
+  private readonly deskOwner = new Map<string, StaffInfo>();
+  private readonly ownDesk = new Map<string, SpotDef>();
+  private readonly tempDesks = new Set<string>();
 
   constructor(
     readonly world: WorldDef,
@@ -54,6 +78,130 @@ export class Seating {
       this.spotsByKind.set(s.kind, list);
       this.usedTiles.add(s.ty * world.cols + s.tx);
     }
+    const temp = world.areas[TEMP_AREA];
+    if (temp) for (const d of temp.desks) this.tempDesks.add(d);
+  }
+
+  // ------------------------------------------------------------------ (WP11) staff
+
+  /**
+   * The staff directory changed: desks follow their owners. Returns the present agents whose home
+   * spot changed (their owner moved area, they just got bound, or someone unbound had to make
+   * room); the caller re-targets them.
+   */
+  setStaff(dir: StaffDirectory | null): AgentId[] {
+    this.dir = dir;
+    this.staffById.clear();
+    this.deptById.clear();
+    this.deskOwner.clear();
+    this.ownDesk.clear();
+    if (dir) {
+      for (const d of dir.departments) this.deptById.set(d.id, d);
+      for (const s of dir.staff) this.staffById.set(s.id, s);
+      for (const s of dir.staff) {
+        const desk = this.permanentDeskOf(s);
+        if (!desk || this.deskOwner.has(desk.id)) continue;
+        this.deskOwner.set(desk.id, s);
+        this.ownDesk.set(s.id, desk);
+      }
+    }
+    return this.rebind();
+  }
+
+  /** agent → staff bindings from the snapshots (`AgentSnapshot.staffId`); returns re-homed agents */
+  bindAgents(map: ReadonlyMap<AgentId, string>): AgentId[] {
+    let same = map.size === this.hinted.size;
+    if (same) for (const [k, v] of map) if (this.hinted.get(k) !== v) same = false;
+    if (same) return [];
+    this.hinted.clear();
+    for (const [k, v] of map) this.hinted.set(k, v);
+    return this.rebind();
+  }
+
+  /** the staff member an agent is bound to */
+  staffOf(id: AgentId): StaffInfo | undefined {
+    const sid = this.agentStaff.get(id);
+    return sid ? this.staffById.get(sid) : undefined;
+  }
+
+  /** the person a desk belongs to (present or not) */
+  ownerOfDesk(spotId: string): StaffInfo | undefined {
+    return this.deskOwner.get(spotId);
+  }
+
+  /** every owned desk: spot id → owner */
+  ownedDesks(): ReadonlyMap<string, StaffInfo> {
+    return this.deskOwner;
+  }
+
+  get directory(): StaffDirectory | null {
+    return this.dir;
+  }
+
+  department(id: string | undefined): DepartmentInfo | undefined {
+    return id ? this.deptById.get(id) : undefined;
+  }
+
+  private permanentDeskOf(s: StaffInfo): SpotDef | null {
+    if (s.kind !== 'staff') return null;
+    const d = this.deptById.get(s.departmentId);
+    if (!d || d.area === undefined || d.area < 0 || d.area >= PERMANENT_AREAS) return null;
+    const idx = deskIndexOf(s.slot);
+    const id = idx === undefined ? undefined : this.world.areas[d.area]?.desks[idx];
+    return id ? (this.spotById.get(id) ?? null) : null;
+  }
+
+  private rebind(): AgentId[] {
+    this.agentStaff.clear();
+    if (this.dir) {
+      for (const s of this.dir.staff) if (s.presentAgentId) this.agentStaff.set(s.presentAgentId, s.id);
+      for (const [k, v] of this.hinted) if (this.staffById.has(v)) this.agentStaff.set(k, v);
+    }
+    const moved: AgentId[] = [];
+    // 1) people whose own desk is elsewhere move there (whoever unbound sits there makes room)
+    for (const [id, home] of [...this.home]) {
+      const s = this.staffOf(id);
+      if (!s) continue;
+      const own = this.ownDesk.get(s.id);
+      if (!own || own.id === home.id) continue;
+      const other = this.occupant.get(own.id);
+      if (other && other !== id) {
+        const os = this.staffOf(other);
+        if (os && this.ownDesk.get(os.id)?.id === own.id) continue; // a data clash: first come keeps it
+        this.release(other, true);
+        moved.push(other);
+      }
+      if (this.occupant.get(home.id) === id) this.occupant.delete(home.id);
+      this.home.set(id, own);
+      this.occupant.set(own.id, id);
+      this.lastHome.set(id, own.id);
+      moved.push(id);
+    }
+    // 2) unbound agents never keep a desk that belongs to someone; staff without an own desk leave
+    //    the permanent areas for the temporary group
+    for (const [id, home] of [...this.home]) {
+      if (home.kind !== 'desk') continue;
+      const s = this.staffOf(id);
+      const owner = this.deskOwner.get(home.id);
+      const mine = s && owner && owner.id === s.id;
+      const misplaced = owner ? !mine : !!s && s.kind === 'staff' && !this.ownDesk.has(s.id) && !this.tempDesks.has(home.id) && !!this.dir;
+      if (!misplaced) continue;
+      this.release(id, true);
+      moved.push(id);
+    }
+    // 3) whoever was displaced gets a new home now
+    for (const id of moved) {
+      if (!this.home.has(id) && this.members.has(id)) {
+        const m = this.members.get(id)!;
+        const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind });
+        if (spot) {
+          this.home.set(id, spot);
+          this.occupant.set(spot.id, id);
+          this.lastHome.set(id, spot.id);
+        }
+      }
+    }
+    return [...new Set(moved)];
   }
 
   spots(kind: SpotKind): readonly SpotDef[] {
@@ -85,6 +233,7 @@ export class Seating {
   assign(req: SeatRequest): SpotDef | null {
     const existing = this.home.get(req.id);
     if (existing) return existing;
+    if (req.staffId && this.staffById.has(req.staffId) && !this.agentStaff.has(req.id)) this.agentStaff.set(req.id, req.staffId);
     this.members.set(req.id, { projectKey: req.projectKey, projectName: req.projectName ?? '', kind: req.kind, order: this.order++ });
     const spot = this.pick(req);
     if (!spot) {
@@ -115,13 +264,14 @@ export class Seating {
     return this.lastHome.get(id);
   }
 
-  /** Release everything the agent holds (home + temp). */
-  release(id: AgentId): void {
+  /** Release everything the agent holds (home + temp). `keepMember`: only the home (re-seat next). */
+  release(id: AgentId, keepMember = false): void {
     const h = this.home.get(id);
     if (h) {
       if (this.occupant.get(h.id) === id) this.occupant.delete(h.id);
       this.home.delete(id);
     }
+    if (keepMember) return;
     this.releaseTemp(id);
     this.members.delete(id);
   }
@@ -179,8 +329,24 @@ export class Seating {
   // ------------------------------------------------------------------------------------
 
   private pick(req: SeatRequest): SpotDef | null {
+    const staff = this.staffOf(req.id);
+    if (staff && staff.kind === 'staff' && req.kind !== 'subagent') {
+      const own = this.ownDesk.get(staff.id);
+      if (own) {
+        const who = this.occupant.get(own.id);
+        if (!who) return own;
+        // somebody unbound sits there: they make room
+        if (!this.staffOf(who) || this.ownDesk.get(this.staffOf(who)!.id)?.id !== own.id) {
+          this.release(who, true);
+          this.pendingMoves.push(who);
+          return own;
+        }
+      }
+      // no permanent desk: the temporary project group, then the hot desk, then standing
+      return this.firstFreeOf(this.tempDesks) ?? this.firstFree('laptop') ?? this.firstFree('stand') ?? this.syntheticSpot();
+    }
     const remembered = this.lastHome.get(req.id);
-    if (remembered && !this.occupant.has(remembered)) {
+    if (remembered && !this.occupant.has(remembered) && !this.deskOwner.has(remembered)) {
       const s = this.spotById.get(remembered);
       if (s) return s;
     }
@@ -197,7 +363,35 @@ export class Seating {
   }
 
   private freeDesks(): SpotDef[] {
-    return this.spots('desk').filter((s) => !this.occupant.has(s.id));
+    return this.spots('desk').filter((s) => !this.occupant.has(s.id) && !this.deskOwner.has(s.id));
+  }
+
+  private firstFreeOf(ids: ReadonlySet<string>): SpotDef | null {
+    for (const id of ids) if (!this.occupant.has(id)) return this.spotById.get(id) ?? null;
+    return null;
+  }
+
+  /**
+   * (WP11) agents that lost their home to its owner inside `assign` (re-seat them: the caller
+   * marks them for a new walk). Drained by `takeMoves`.
+   */
+  private readonly pendingMoves: AgentId[] = [];
+
+  takeMoves(): AgentId[] {
+    const out: AgentId[] = [];
+    while (this.pendingMoves.length) {
+      const id = this.pendingMoves.shift()!;
+      if (this.home.has(id) || !this.members.has(id)) continue;
+      const m = this.members.get(id)!;
+      const spot = this.pick({ id, projectKey: m.projectKey, projectName: m.projectName, kind: m.kind });
+      if (spot) {
+        this.home.set(id, spot);
+        this.occupant.set(spot.id, id);
+        this.lastHome.set(id, spot.id);
+      }
+      out.push(id);
+    }
+    return out;
   }
 
   private firstFree(kind: SpotKind): SpotDef | null {
@@ -205,7 +399,12 @@ export class Seating {
   }
 
   private pickDesk(req: SeatRequest): SpotDef | null {
-    const desks = this.spots('desk');
+    // (WP11) with a directory, unbound agents start in the temporary project group
+    if (this.dir) {
+      const t = this.firstFreeOf(this.tempDesks);
+      if (t) return t;
+    }
+    const desks = this.spots('desk').filter((s) => !this.deskOwner.has(s.id));
     if (desks.length === 0) return null;
     const pods = new Map<number, { free: SpotDef[]; same: number; total: number }>();
     for (const s of desks) {
