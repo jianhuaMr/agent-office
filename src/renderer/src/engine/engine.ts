@@ -2,17 +2,20 @@
  * The pixel office engine: owns the simulation, the scene renderer, the camera, input and the
  * frame loop. Implements the `OfficeEngine` contract from ./api.ts.
  */
-import { attentionOf, countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
+import { attentionOf, buildRoster, countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
 import { LEGEND_COLOR } from '../../../shared/legend';
-import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../shared/types';
-import type { StaffDirectory } from '../../../shared/staff';
+import { deliveryKind, type AgentId, type AgentSnapshot, type Locale, type OfficeStats } from '../../../shared/types';
+import { deskItemsOf, TEMP_AREA, type StaffDirectory, type StaffInfo } from '../../../shared/staff';
 import { activityLabel, statusLabel } from '../../../shared/tools';
 import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
+import { appearanceFor, overrideKey } from './core/appearance';
 import { lightingAt, localHour } from './core/daynight';
 import { autoFitK, manualK, maxZoomK, minZoomK, wheelZoomFactor, zoomScale } from './core/fit';
 import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
-import type { FrameInfo } from './render/frame';
+import type { DeskView, FrameInfo } from './render/frame';
+import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText } from './render/furniture';
+import { spaceStrings } from './render/spaceText';
 import {
   drawBadge,
   drawChip,
@@ -20,9 +23,12 @@ import {
   drawNameTag,
   drawSpeech,
   drawStrip,
+  fitText,
+  font,
   HUD_STYLE,
   measureHudBubble,
   paintHudBubble,
+  textWidth,
   type BubbleBox,
   type HudStyle,
   type TagText
@@ -231,7 +237,12 @@ export class Engine implements OfficeEngine {
       board: null,
       doorOpen: 0,
       podNames: world.pods.map(() => null),
-      podAccents: world.pods.map(() => 0)
+      podAccents: world.pods.map(() => 0),
+      desks: new Map(),
+      areas: world.areas.map(() => null),
+      meetingLights: false,
+      info: { waiting: 0, maybe: 0, working: 0, today: null, latest: null },
+      spaceVersion: 0
     };
     this.camX = this.renderer.layout.W / 2;
     this.camY = this.renderer.layout.H / 2;
@@ -246,22 +257,94 @@ export class Engine implements OfficeEngine {
   setAgents(agents: AgentSnapshot[]): void {
     if (this.destroyed) return;
     this.latest = agents;
+    const office = this.scene === 'office';
+    if (office) {
+      // (WP11) agents bound to a person sit at that person's desk
+      const map = this.bindMap;
+      map.clear();
+      for (const a of agents) if (a.staffId && a.status !== 'offline') map.set(a.id, a.staffId);
+      this.markMoved(this.sim.seating.bindAgents(map));
+    }
     this.sim.setAgents(agents, this.now());
+    if (office) this.markMoved(this.sim.seating.takeMoves());
+    this.roster = buildRoster(agents);
+    this.applyAppearance();
     this.refreshPods();
     this.refreshBoard();
+    this.refreshSpace();
     if (this.followId && !this.sim.actors.has(this.followId)) this.followId = null;
   }
 
   /** (WP11/WP12) latest staff directory; the space lane renders areas, plates and desks from it */
   private staff: StaffDirectory | null = null;
+  private readonly staffById = new Map<string, StaffInfo>();
+  private readonly bindMap = new Map<AgentId, string>();
+  private roster: ReturnType<typeof buildRoster> = [];
+  /** agent → appearance key applied (seed | kind | wardrobe override) */
+  private readonly looks = new Map<AgentId, string>();
+  /** (WP11) the meeting room's lights (WP11b switches them for meetings) */
+  private meetingLights = false;
 
   setStaff(dir: StaffDirectory): void {
+    if (this.destroyed) return;
     this.staff = dir;
+    this.staffById.clear();
+    for (const s of dir.staff) this.staffById.set(s.id, s);
+    if (this.scene === 'office') {
+      this.markMoved(this.sim.seating.setStaff(dir));
+      this.markMoved(this.sim.seating.takeMoves());
+    }
+    this.applyAppearance();
+    this.refreshPods();
+    this.refreshSpace();
+  }
+
+  /**
+   * (WP11, for the people lane WP11b) switch the meeting room's lights: on while a meeting is
+   * held there, off (dim room, glass reflections kept) while unused.
+   */
+  setMeetingLights(on: boolean): void {
+    this.meetingLights = on;
+    this.frame.meetingLights = on;
+  }
+
+  get meetingLightsOn(): boolean {
+    return this.meetingLights;
   }
 
   setStats(stats: OfficeStats): void {
     this.stats = stats;
     this.frame.stats = stats;
+    this.refreshInfo();
+  }
+
+  private markMoved(ids: readonly AgentId[]): void {
+    for (const id of ids) {
+      const a = this.sim.actors.get(id);
+      if (a) a.dirty = true;
+    }
+  }
+
+  /** (WP12) the person's wardrobe override (and seed) dresses the character */
+  private applyAppearance(): void {
+    for (const a of this.sim.list) {
+      const s = a.snap;
+      const st = s.staffId ? this.staffById.get(s.staffId) : undefined;
+      const ov = st?.appearance;
+      const key = `${s.avatarSeed}|${s.kind}|${overrideKey(ov)}`;
+      const prev = this.looks.get(a.id);
+      if (prev === undefined && !ov) {
+        // the sim dressed it from the seed already
+        this.looks.set(a.id, key);
+        continue;
+      }
+      if (prev === key) continue;
+      a.app = appearanceFor(s.avatarSeed, s.kind, ov);
+      this.looks.set(a.id, key);
+    }
+    if (this.looks.size > this.sim.list.length + 50) {
+      for (const k of this.looks.keys()) if (!this.sim.actors.has(k)) this.looks.delete(k);
+    }
   }
 
   select(id: AgentId | null): void {
@@ -621,10 +704,83 @@ export class Engine implements OfficeEngine {
       this.canvas.style.cursor = '';
       return;
     }
-    const id = this.hitAt(e.clientX, e.clientY);
+    const p = this.toDevice(e.clientX, e.clientY);
+    // (WP11) the deliverable on a desk comes first: it opens the delivery card
+    const del = this.deliveryAt(p.x, p.y);
+    if (del) {
+      this.emit('openDelivery', del);
+      return;
+    }
+    const id = this.hitDevice(p.x, p.y);
+    if (!id && this.scene === 'office') {
+      const dept = this.plateAt(p.x, p.y);
+      if (dept) {
+        this.emit('openDepartment', dept);
+        return;
+      }
+      const staff = this.absentDeskAt(p.x, p.y);
+      if (staff) {
+        this.emit('openStaff', staff);
+        return;
+      }
+    }
     if (this.scene === 'office') this.selected = id;
     this.refreshBoard();
     this.emit('select', id);
+  }
+
+  // ------------------------------------------------------------------ (WP11) space hit testing
+
+  private toWorld(dx: number, dy: number): [number, number] {
+    const { ox, oy } = this.renderer.layout;
+    return [(dx - this.offX()) / this.K - ox, (dy - this.offY()) / this.K - oy];
+  }
+
+  private readonly anchors = new Map<string, [number, number] | null>();
+
+  private anchorOf(spotId: string): [number, number] | null {
+    let a = this.anchors.get(spotId);
+    if (a === undefined) {
+      a = deliveryAnchor(this.sim.world, spotId);
+      this.anchors.set(spotId, a);
+    }
+    return a;
+  }
+
+  /** the agent whose deliverable lies under a device point */
+  private deliveryAt(dx: number, dy: number): AgentId | null {
+    const [wx, wy] = this.toWorld(dx, dy);
+    for (const [spotId, v] of this.frame.desks) {
+      if (!v.delivery) continue;
+      const a = this.anchorOf(spotId);
+      if (!a) continue;
+      if (wx >= a[0] - 7 && wx < a[0] + 7 && wy >= a[1] - 11 && wy < a[1] + 2) return v.delivery.agentId;
+    }
+    return null;
+  }
+
+  /** the department whose name plate lies under a device point */
+  private plateAt(dx: number, dy: number): string | null {
+    const [wx, wy] = this.toWorld(dx, dy);
+    const areas = this.frame.areas;
+    for (let i = 0; i < areas.length; i++) {
+      const v = areas[i];
+      if (!v || !v.departmentId) continue;
+      const r = this.renderer.plateRect(i);
+      if (r && wx >= r[0] && wx < r[2] && wy >= r[1] - 2 && wy < r[3]) return v.departmentId;
+    }
+    return null;
+  }
+
+  /** the person whose desk (they are not in) lies under a device point */
+  private absentDeskAt(dx: number, dy: number): string | null {
+    const [wx, wy] = this.toWorld(dx, dy);
+    for (const [spotId, v] of this.frame.desks) {
+      if (!v.staffId || v.present) continue;
+      const r = deskRect(this.sim.world, spotId);
+      if (r && wx >= r[0] && wx < r[0] + r[2] && wy >= r[1] && wy < r[1] + r[3]) return v.staffId;
+    }
+    return null;
   }
 
   private onLeave(): void {
@@ -657,10 +813,12 @@ export class Engine implements OfficeEngine {
 
   private updateHover(p: { x: number; y: number }): void {
     const id = this.hitDevice(p.x, p.y);
-    if (id !== this.hovered) {
+    const space = id === null && !this.down && (this.deliveryAt(p.x, p.y) !== null || (this.scene === 'office' && (this.plateAt(p.x, p.y) !== null || this.absentDeskAt(p.x, p.y) !== null)));
+    if (id !== this.hovered || space !== this.spaceHover) {
+      if (id !== this.hovered) this.emit('hover', id);
       this.hovered = id;
-      this.emit('hover', id);
-      this.canvas.style.cursor = id ? 'pointer' : '';
+      this.spaceHover = space;
+      this.canvas.style.cursor = id || space ? 'pointer' : '';
     }
     if (this.scene === 'widget') {
       const over = id !== null || this.contentAt(p.x, p.y);
@@ -670,6 +828,8 @@ export class Engine implements OfficeEngine {
       }
     }
   }
+
+  private spaceHover = false;
 
   private hitAt(clientX: number, clientY: number): AgentId | null {
     const p = this.toDevice(clientX, clientY);
@@ -806,6 +966,125 @@ export class Engine implements OfficeEngine {
     }
   }
 
+  /**
+   * (WP11) What the space shows: each desk (owner, things, present or not, the deliverable on
+   * it), the department in each area, the info screen. Recomputed on every agents / staff
+   * change and once a second (seats change as people come and go).
+   */
+  private refreshSpace(): void {
+    const f = this.frame;
+    const sim = this.sim;
+    const seat = sim.seating;
+    const world = sim.world;
+    const desks = f.desks;
+    desks.clear();
+    // who is in: a person is present while an agent bound to them is in the office
+    const present = this.presentStaff;
+    present.clear();
+    for (const a of sim.list) {
+      const st = seat.staffOf(a.id) ?? (a.snap.staffId ? this.staffById.get(a.snap.staffId) : undefined);
+      if (st && !a.leaving) present.add(st.id);
+    }
+    if (this.scene === 'office') {
+      for (const [spotId, st] of seat.ownedDesks()) {
+        desks.set(spotId, { staffId: st.id, items: deskItemsOf(st), present: present.has(st.id), accent: null, delivery: null });
+      }
+    }
+    for (const a of sim.list) {
+      const home = seat.homeOf(a.id);
+      if (!home || (home.kind !== 'desk' && home.kind !== 'laptop')) continue;
+      let v: DeskView | undefined = desks.get(home.id);
+      if (!v) {
+        const bound = seat.staffOf(a.id) ?? (a.snap.staffId ? this.staffById.get(a.snap.staffId) : undefined);
+        v = { staffId: null, items: [], present: true, accent: bound || this.scene === 'widget' ? null : a.accent, delivery: null };
+        desks.set(home.id, v);
+      }
+      const d = a.snap.delivery;
+      if (d && a.snap.kind !== 'subagent') v.delivery = { agentId: a.id, kind: deliveryKind(d), count: d.items?.length ?? 0 };
+    }
+    // departments in the areas
+    const areas = f.areas;
+    for (let i = 0; i < areas.length; i++) areas[i] = null;
+    if (this.scene === 'office') {
+      const dir = this.staff;
+      if (dir && dir.departments.length > 0) {
+        const temp: string[] = [];
+        for (const d of dir.departments) {
+          if (d.area === undefined) continue;
+          if (d.area === TEMP_AREA) {
+            temp.push(d.name);
+            continue;
+          }
+          if (d.area >= 0 && d.area < areas.length) areas[d.area] = { departmentId: d.id, name: d.name, theme: d.theme, temp: false, members: [] };
+        }
+        // the temporary group: its plate while someone works there
+        const tempArea = world.areas[TEMP_AREA];
+        let busy = false;
+        if (tempArea) for (const id of tempArea.desks) if (f.homes.has(id) || seat.occupantOf(id)) busy = true;
+        for (const sp of seat.spots('laptop')) if (seat.occupantOf(sp.id)) busy = true;
+        if (tempArea && (busy || temp.length > 0)) {
+          const names = [...new Set([...temp, ...this.tempMembers()])];
+          areas[TEMP_AREA] = { departmentId: '', name: '', theme: 'general', temp: true, members: names };
+        }
+      } else {
+        // no directory (older producers): the project groups of the pods, a neutral theme
+        for (let p = 0; p < areas.length; p++) {
+          const pp = seat.podProject(p);
+          if (pp) areas[p] = { departmentId: '', name: pp.name, theme: 'general', temp: false, members: [] };
+        }
+      }
+    }
+    f.spaceVersion++;
+    this.refreshInfo();
+  }
+
+  private readonly presentStaff = new Set<string>();
+
+  /** departments / projects of the people working at the temporary group's desks right now */
+  private tempMembers(): string[] {
+    const seat = this.sim.seating;
+    const tempArea = this.sim.world.areas[TEMP_AREA];
+    const out: string[] = [];
+    for (const a of this.sim.list) {
+      const home = seat.homeOf(a.id);
+      if (!home) continue;
+      const inTemp = home.kind === 'laptop' || (tempArea !== undefined && tempArea.desks.includes(home.id));
+      if (!inTemp || a.snap.kind === 'subagent') continue;
+      const dept = seat.department(a.snap.departmentId) ?? seat.department(seat.staffOf(a.id)?.departmentId);
+      out.push(dept ? dept.name : a.snap.project.name);
+    }
+    return out;
+  }
+
+  /** (WP11) the wall info screen: counts from the shared attention levels, today's deliveries */
+  private refreshInfo(): void {
+    const info = this.frame.info;
+    const c = countAttention(this.roster);
+    info.waiting = c.waiting + c.error;
+    info.maybe = c.maybeWaiting;
+    info.working = c.working;
+    info.today = this.stats?.today.deliveries ?? null;
+    // the newest deliverable: on a desk right now, or in a person's record
+    let at = 0;
+    let line: string | null = null;
+    const S = spaceStrings(this.locale);
+    for (const a of this.latest) {
+      const d = a.delivery;
+      if (!d || a.kind === 'subagent' || d.at <= at) continue;
+      at = d.at;
+      line = `${a.displayName} · ${d.items?.[0]?.name ?? S.note}`;
+    }
+    if (this.staff) {
+      for (const st of this.staff.staff) {
+        const r = st.recent[0];
+        if (!r || r.at <= at) continue;
+        at = r.at;
+        line = `${st.name} · ${r.items?.[0]?.name ?? S.note}`;
+      }
+    }
+    info.latest = line;
+  }
+
   private refreshBoard(): void {
     let best: AgentSnapshot | null = null;
     const sel = this.selected ? this.sim.actors.get(this.selected) : undefined;
@@ -831,6 +1110,7 @@ export class Engine implements OfficeEngine {
     if (sec !== this.lastSecond) {
       this.lastSecond = sec;
       f.hour = localHour(now);
+      this.refreshSpace();
       const minute = Math.floor(now / 60000);
       if (minute !== this.lastMinute) {
         this.lastMinute = minute;
@@ -898,7 +1178,7 @@ export class Engine implements OfficeEngine {
     const K = this.K;
     const n = Math.ceil(K);
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = 'low';
     if (n <= 1) {
       // zoomed out below one device px per native px: a smoothed downscale
       ctx.drawImage(src, sx, sy, sw, sh, offX + sx * K, offY + sy * K, sw * K, sh * K);
@@ -974,19 +1254,7 @@ export class Engine implements OfficeEngine {
     this.oy0 = this.renderer.layout.oy * K + offY;
     const f = this.frame;
     if (this.scene === 'office') {
-      // pod name plates
-      const pods = this.sim.world.pods;
-      for (let p = 0; p < pods.length; p++) {
-        const name = f.podNames[p];
-        if (!name) continue;
-        const pod = pods[p]!;
-        const x = this.sx(pod.plateX - 30 + 5);
-        const y = this.sy(pod.plateY - 2 + 2);
-        const w = 54 * K;
-        const h = 10 * K;
-        if (x > this.cw || y > this.ch || x + w < 0 || y + h < 0) continue;
-        drawLabel(ctx, name, x, y, w - 2 * K, h, Math.max(9 * d, Math.min(6.2 * K, 15 * d)), '#2b1d2b', true);
-      }
+      this.drawSpaceText(ctx, d);
       // whiteboard text when zoomed in
       const b = f.board;
       if (b && this.zoom >= 3) {
@@ -1023,9 +1291,13 @@ export class Engine implements OfficeEngine {
       if (bubble) {
         const left = a.bubbleUntil - this.sim.time;
         const alpha = this.reduced ? 1 : Math.max(0, Math.min(1, left / 400));
+        // (WP11) a bubble never covers a name plate: it rises above the plate instead
+        ctx.font = font(12 * d, false);
+        const bw = textWidth(ctx, ctx.font, fitText(ctx, ctx.font, bubble, 230 * d)) + 14 * d;
+        top = this.clearOfPlates(cx - bw / 2, cx + bw / 2, top, 26 * d);
         top = drawSpeech(ctx, cx, top, bubble, d, alpha);
       }
-      if (showTag) drawNameTag(ctx, cx, top, this.tagFor(a), d);
+      if (showTag) drawNameTag(ctx, cx, this.clearOfPlates(cx - 90 * d, cx + 90 * d, top, 40 * d), this.tagFor(a), d);
     }
     if (this.scene === 'widget') this.drawHud(ctx);
     if (this.lastPointer && !this.down) {
@@ -1033,6 +1305,114 @@ export class Engine implements OfficeEngine {
       this.updateHover(this.lastPointer);
     }
   }
+
+  /** screen rects (x0, y0, x1, y1) of the plates shown in the last overlay pass */
+  private readonly plateBoxes: number[] = [];
+
+  /**
+   * (WP11) bottom y for a box of height h spanning [x0, x1] that sits at `bottom` unless it would
+   * cover a name plate — then it goes just above that plate
+   */
+  private clearOfPlates(x0: number, x1: number, bottom: number, h: number): number {
+    const P = this.plateBoxes;
+    let b = bottom;
+    for (let k = 0; k < 3; k++) {
+      let moved = false;
+      for (let i = 0; i < P.length; i += 4) {
+        if (x0 < P[i + 2]! && x1 > P[i]! && b - h < P[i + 3]! && b > P[i + 1]!) {
+          b = P[i + 1]! - 2;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    return b;
+  }
+
+  /** (WP11) the space's words: name plates, the info screen, the temporary group's board */
+  private drawSpaceText(ctx: CanvasRenderingContext2D, d: number): void {
+    const K = this.K;
+    const f = this.frame;
+    const S = spaceStrings(this.locale);
+    const P = this.plateBoxes;
+    P.length = 0;
+    // name plates: the department's name beside its theme icon
+    for (let i = 0; i < f.areas.length; i++) {
+      const v = f.areas[i];
+      if (!v) continue;
+      const r = this.renderer.plateRect(i);
+      if (!r) continue;
+      const x0 = this.sx(r[0]);
+      const y0 = this.sy(r[1]);
+      const x1 = this.sx(r[2]);
+      const y1 = this.sy(r[3]);
+      P.push(x0, y0, x1, y1);
+      if (x0 > this.cw || y0 > this.ch || x1 < 0 || y1 < 0) continue;
+      const px = Math.max(9 * d, Math.min(6.6 * K, 15 * d));
+      drawLabel(ctx, v.temp ? S.tempGroup : v.name, this.sx(r[0] + PLATE.textX), y0, PLATE.textW * K, (r[3] - r[1]) * K, px, '#2b1d2b', true);
+    }
+    // the info screen: "等你 N · 工作中 N · 今日交付 N", "可能 N" apart, the newest deliverable
+    const ir = this.infoRect;
+    if (ir) {
+      const x0 = this.sx(ir.x);
+      const y0 = this.sy(ir.y);
+      const w = ir.w * K;
+      const h = ir.h * K;
+      if (x0 < this.cw && y0 < this.ch && x0 + w > 0 && y0 + h > 0) {
+        const info = f.info;
+        const px = Math.max(8 * d, Math.min(5.4 * K, 16 * d));
+        const fb = font(px, true);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        const segs: [string, string][] = [
+          [`${S.waiting} ${info.waiting}`, info.waiting > 0 ? LEGEND_COLOR.waiting : '#c9c6d8'],
+          [`${S.working} ${info.working}`, '#c9c6d8'],
+          [`${S.today} ${info.today ?? '–'}`, '#c9c6d8']
+        ];
+        if (info.maybe > 0) segs.splice(1, 0, [`${S.maybe} ${info.maybe}`, LEGEND_COLOR.maybeWaiting]);
+        ctx.font = fb;
+        const sep = ' · ';
+        // measured live (4 short strings): a cached width taken before the UI font loaded
+        // would leave the separators off-centre
+        const mw = (t: string): number => ctx.measureText(t).width;
+        let total = 0;
+        for (const [t] of segs) total += mw(t);
+        total += mw(sep) * (segs.length - 1);
+        const pad = 4 * K;
+        let x = x0 + Math.max(pad, (w - total) / 2);
+        const y = y0 + h * 0.3;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x0, y0, w, h);
+        ctx.clip();
+        segs.forEach(([t, c], k) => {
+          if (k > 0) {
+            ctx.fillStyle = '#6f6d84';
+            ctx.fillText(sep, x, y);
+            x += mw(sep);
+          }
+          ctx.fillStyle = c;
+          ctx.fillText(t, x, y);
+          x += mw(t);
+        });
+        drawLabel(ctx, info.latest ?? S.nothingYet, x0 + pad, y0 + h * 0.52, w - 2 * pad, h * 0.4, px * 0.92, info.latest ? LEGEND_COLOR.delivered : '#8a8796', false);
+        ctx.restore();
+      }
+    }
+    // the temporary group's rolling whiteboard: the departments working there
+    const tb = this.boardRect;
+    const tv = f.areas[TEMP_AREA];
+    if (tb && tv && tv.members.length > 0 && K >= 2) {
+      const px = Math.max(7 * d, Math.min(3.6 * K, 13 * d));
+      const n = Math.min(3, tv.members.length);
+      for (let i = 0; i < n; i++) {
+        drawLabel(ctx, tv.members[i]!, this.sx(tb.x + 4), this.sy(tb.y + i * 5 - 1), (tb.w - 4) * K, 5 * K, px, '#3d4a6a', false, 'left');
+      }
+    }
+  }
+
+  private readonly infoRect = infoScreenRect(OFFICE_WORLD);
+  private readonly boardRect = rollingBoardText(OFFICE_WORLD);
 
   // ------------------------------------------------------------------ (WP8) widget HUD
 
