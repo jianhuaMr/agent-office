@@ -571,6 +571,7 @@ export const zhCN = {
   'dlv.demoHint': '演示数据，没有真实的文件',
   'dlv.err.gone': '文件已不在原处',
   'dlv.err.notAllowed': '这个文件不能从这里打开',
+  'dlv.err.openFailed': '文件还在，但没有能打开这种文件的应用。可以点【在文件夹中显示】',
   'dlv.err.other': '没能打开：{message}',
   'dlv.filesN': '改了 {n} 个文件',
   'dlv.file1': '改了 1 个文件',
@@ -736,7 +737,8 @@ export const zhCN = {
   'dispatch.preview.hire': '将招聘一位新员工（{dept}）',
   'dispatch.preview.loading': '正在看谁有空…',
   'detail.openProfile': '查看档案',
-  'detail.renameStaff': '改名（档案里的名字）'
+  'detail.renameStaff': '改名（档案里的名字）',
+  'detail.renameNoStaff': '这位员工还没有档案，暂时不能改名'
 } as const satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;

@@ -117,12 +117,14 @@ export function previewLines(text: string, n: number): { lines: string; more: bo
 }
 
 /** Which kind of user-facing message a `delivery:open` rejection maps to. */
-export type OpenFailure = 'gone' | 'notAllowed' | 'demo' | 'other';
+/** 'openFailed': the file is still there, but nothing on this computer could open it */
+export type OpenFailure = 'gone' | 'notAllowed' | 'demo' | 'openFailed' | 'other';
 
 export function openFailureOf(err: unknown): OpenFailure {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   if (msg.includes('delivery:not-found')) return 'gone';
   if (msg.includes('delivery:not-allowed')) return 'notAllowed';
   if (msg.includes('delivery:demo')) return 'demo';
+  if (msg.includes('delivery:open-failed')) return 'openFailed';
   return 'other';
 }

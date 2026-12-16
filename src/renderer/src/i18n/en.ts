@@ -569,6 +569,7 @@ export const en: Record<MessageKey, string> = {
   'dlv.demoHint': 'Demo data: there is no real file',
   'dlv.err.gone': 'The file is no longer there',
   'dlv.err.notAllowed': 'This file cannot be opened from here',
+  'dlv.err.openFailed': 'The file is still there, but no app could open it. Try Show in folder',
   'dlv.err.other': 'Couldn\'t open it: {message}',
   'dlv.filesN': '{n} files changed',
   'dlv.file1': '1 file changed',
@@ -697,7 +698,7 @@ export const en: Record<MessageKey, string> = {
   'team.interns': 'Interns · {n}',
   'team.settings': 'Department settings',
   'team.empty': 'No one yet. People appear here once a session starts working.',
-  'team.tasks': '{n} tasks',
+  'team.tasks': '{n} done',
   'team.loading': 'Loading the staff list…',
   'area.0': 'Top left',
   'area.1': 'Top right',
@@ -734,5 +735,6 @@ export const en: Record<MessageKey, string> = {
   'dispatch.preview.hire': 'A new person will be hired ({dept})',
   'dispatch.preview.loading': 'Checking who is free…',
   'detail.openProfile': 'Open profile',
-  'detail.renameStaff': 'Rename (the name in the profile)'
+  'detail.renameStaff': 'Rename (the name in the profile)',
+  'detail.renameNoStaff': 'This person has no profile yet, so the name cannot change now'
 };
