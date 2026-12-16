@@ -12,6 +12,7 @@
  *     │ project  │ bottom-left │ bottom-right│ lounge: shelf · water ·      │
  *     │ group    │             │             │ coffee · sofa · window corner│
  *  19 │ servers · hot desk     │             │                              │
+ *       (two more hot desks in the lobby, rows 6 and 9)
  *  21 └──────────────────────────────────────────────────────────────────────┘
  *
  * Areas 0–3 are the permanent department areas (`DepartmentInfo.area`), area 4 the temporary
@@ -198,8 +199,7 @@ function buildOffice(): WorldDef {
   furniture.push(
     { kind: 'plantTall', tx: 1, ty: 3, w: 1, h: 1 },
     { kind: 'plantBush', tx: 5, ty: 3, w: 1, h: 1 },
-    { kind: 'coatRack', tx: 1, ty: 6, w: 1, h: 1 },
-    { kind: 'bench', tx: 1, ty: 9, w: 2, h: 1 }
+    { kind: 'coatRack', tx: 1, ty: 4, w: 1, h: 1 }
   );
 
   // ---- department areas + the temporary project group
@@ -207,13 +207,23 @@ function buildOffice(): WorldDef {
 
   // temporary group: rolling whiteboard (lists the departments working here), hot desk, server closet
   furniture.push({ kind: 'rollingBoard', tx: 6, ty: 12, w: 2, h: 1 });
-  furniture.push({ kind: 'hotDesk', tx: 4, ty: 19, w: 4, h: 1 });
-  for (let i = 0; i < 4; i++) {
-    const tx = 4 + i;
-    const x = tx * TILE + 8;
-    const y = 20 * TILE + 6;
-    spots.push({ id: `laptop:${i}`, kind: 'laptop', tx, ty: 20, x, y, facing: 'up', seat: 'deskFront' });
-    furniture.push({ kind: 'barStool', tx, ty: 20, w: 1, h: 1, block: false, data: `${x},${y}` });
+  // hot desks for people without a desk of their own: one by the temporary group, two more in the
+  // lobby (laptop:4..11), so ~16 people work at a table before anyone needs a standing desk
+  const HOT: readonly [number, number][] = [
+    [4, 19],
+    [2, 6],
+    [2, 9]
+  ];
+  let laptop = 0;
+  for (const [hx, hy] of HOT) {
+    furniture.push({ kind: 'hotDesk', tx: hx, ty: hy, w: 4, h: 1 });
+    for (let i = 0; i < 4; i++) {
+      const tx = hx + i;
+      const x = tx * TILE + 8;
+      const y = (hy + 1) * TILE + 6;
+      spots.push({ id: `laptop:${laptop++}`, kind: 'laptop', tx, ty: hy + 1, x, y, facing: 'up', seat: 'deskFront' });
+      furniture.push({ kind: 'barStool', tx, ty: hy + 1, w: 1, h: 1, block: false, data: `${x},${y}` });
+    }
   }
   for (let i = 0; i < 3; i++) furniture.push({ kind: 'serverRack', tx: SERVER.x0 + i, ty: SERVER.y0, w: 1, h: 1, variant: i });
 

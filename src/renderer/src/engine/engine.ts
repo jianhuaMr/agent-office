@@ -753,7 +753,7 @@ export class Engine implements OfficeEngine {
     const key = seated ? `${spotId}|s` : spotId;
     let a = this.anchors.get(key);
     if (a === undefined) {
-      a = deliveryAnchor(this.sim.world, spotId, seated);
+      a = deliveryAnchor(this.sim.world, spotId, seated, this.frame.desks.get(spotId)?.stand);
       this.anchors.set(key, a);
     }
     return a;
@@ -1021,11 +1021,14 @@ export class Engine implements OfficeEngine {
     }
     for (const a of sim.list) {
       const home = seat.homeOf(a.id);
-      if (!home || (home.kind !== 'desk' && home.kind !== 'laptop')) continue;
+      // (WP11) every work place: desks, hot-desk stools and the overflow standing desks
+      const standing = home?.id.startsWith('extra:') ?? false;
+      if (!home || (home.kind !== 'desk' && home.kind !== 'laptop' && !standing)) continue;
       let v: DeskView | undefined = desks.get(home.id);
       if (!v) {
         const bound = seat.staffOf(a.id) ?? (a.snap.staffId ? this.staffById.get(a.snap.staffId) : undefined);
         v = { staffId: null, items: [], present: true, accent: bound || this.scene === 'widget' ? null : a.accent, delivery: null };
+        if (standing) v.stand = { x: home.x, y: home.y };
         desks.set(home.id, v);
       }
       const d = a.snap.delivery;

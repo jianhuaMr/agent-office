@@ -60,6 +60,8 @@ export interface DeskView {
   /** no directory: the desk of an agent without a person (keeps the old accent mug) */
   accent: number | null;
   delivery: DeskDelivery | null;
+  /** an overflow standing desk (Seating's `extra:` places, not in the map): where its person stands */
+  stand?: { x: number; y: number };
 }
 
 /** (WP11) the department working in an area */

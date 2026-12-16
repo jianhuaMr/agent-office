@@ -796,6 +796,57 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
   ];
 }
 
+/** (WP11) the standing desk of an overflow place (`extra:` homes): where its deliverable lies */
+export function standDeskAnchor(x: number, y: number): [number, number] {
+  return [x + 9, y - 5];
+}
+
+/**
+ * (WP11) A standing desk for someone with no desk, stool or standing place left (Seating's
+ * synthetic `extra:` homes): a narrow high table in front of them with a laptop, and their
+ * deliverable at its right end — small while they stand there, the full size once they are away.
+ * Drawn just after its person (y + 1): the table is in front of them.
+ */
+export function standDeskDrawable(spotId: string, x: number, y: number): Drawable {
+  const X = Math.round(x);
+  const Y = Math.round(y);
+  return {
+    y: Y + 1,
+    draw(g, f) {
+      const s = sprites();
+      g.drawImage(standDeskSprite(), X - 13, Y - 12);
+      const here = f.occ.get(spotId);
+      if (here) {
+        g.drawImage(s.laptopBack, X - 6, Y - 19);
+      }
+      const dv = f.desks.get(spotId)?.delivery;
+      if (dv) drawDelivery(g, dv.kind, dv.count, standDeskAnchor(X, Y), { big: !here, badgeLeft: !!here });
+    },
+    lights(l, f) {
+      const a = f.occ.get(spotId);
+      const glow = a ? SCREEN_GLOW[a.beh.screen] : null;
+      if (glow) l.add(X, Y - 14, 16, glow, 0.7);
+      if (f.desks.get(spotId)?.delivery) {
+        const [ax, ay] = standDeskAnchor(X, Y);
+        l.add(ax, ay - 4, 13, '#9cc2ff', 0.55);
+      }
+    }
+  };
+}
+
+let standDeskImg: HTMLCanvasElement | null = null;
+function standDeskSprite(): HTMLCanvasElement {
+  // 26 × 14: a light-oak top (3 rows) and its front edge, two slim legs
+  if (!standDeskImg) {
+    standDeskImg = bake(26, 14, (p) => {
+      p.r(0, 0, 26, 5, O).r(1, 1, 24, 2, DESK.top).hl(1, 1, 24, DESK.hi).hl(1, 3, 24, DESK.face);
+      p.r(3, 5, 2, 9, O).r(21, 5, 2, 9, O).vl(3, 5, 8, PAL.grey2).vl(21, 5, 8, PAL.grey2);
+      p.r(5, 12, 16, 1, 'rgba(43,29,43,0.18)');
+    });
+  }
+  return standDeskImg;
+}
+
 /** (WP11) the temporary group's hot desk: a long bar table, a laptop per occupied stool */
 function hotDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
   const W = fd.w * TILE;
@@ -1691,7 +1742,7 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
   // its lights are on (meetings)
   for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 });
   if (world.name === 'office') {
-    const hot = world.spots.filter((sp) => sp.kind === 'laptop').map((sp) => sp.id);
+    const hot = world.spots.filter((sp) => sp.kind === 'laptop' && sp.ty === 20).map((sp) => sp.id);
     ceiling.push(
       { x: 3.5 * TILE, y: 6 * TILE, r: 46, a: 0.45, spots: null },
       { x: 5.5 * TILE, y: 19 * TILE, r: 40, a: 0.5, spots: hot, idle: 0 },
@@ -1855,8 +1906,10 @@ export function deskRect(world: WorldDef, spotId: string): [number, number, numb
 }
 
 /** bottom-centre anchor of the deliverable on a desk / hot-desk place / widget island desk
- * (`seated`: its owner sits at it; on a bottom-row desk their back covers it: null) */
-export function deliveryAnchor(world: WorldDef, spotId: string, seated = false): [number, number] | null {
+ * (`seated`: its owner sits at it; on a bottom-row desk their back covers it: null; `stand`: an
+ * overflow standing desk's place) */
+export function deliveryAnchor(world: WorldDef, spotId: string, seated = false, stand?: { x: number; y: number }): [number, number] | null {
+  if (stand) return standDeskAnchor(stand.x, stand.y);
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
     if (i < 0) continue;

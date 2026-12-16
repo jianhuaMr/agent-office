@@ -19,7 +19,7 @@ import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
 import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
 import { LightPool, type AreaView, type Drawable, type FrameInfo } from './frame';
 import { DELIVERY_BOX, DELIVERY_SLOT } from './deskItems';
-import { buildFurniture, deliveryAnchor, PLATE, smallSprites, type BuiltFurniture } from './furniture';
+import { buildFurniture, deliveryAnchor, PLATE, smallSprites, standDeskDrawable, type BuiltFurniture } from './furniture';
 import { LightLayer, type BeamSource } from './lighting';
 import { BUBBLE_H, headIconCanvas, ringCanvas, sweatCanvas, toolBadgeCanvas, zCanvases } from './icons';
 import { bake } from './paint';
@@ -483,6 +483,9 @@ export class SceneRenderer {
   private readonly plates: Float32Array;
   private keepClear = new Float32Array(0);
   private spaceVersion = -1;
+  private standKey = '';
+  /** the furniture's drawables + the standing desks in use, sorted by y */
+  private drawList: readonly Drawable[];
   private areaKey = '';
 
   constructor(readonly world: WorldDef) {
@@ -494,6 +497,7 @@ export class SceneRenderer {
     this.staticLayer = this.widget ? bakeWidgetStatic(this.layout) : bakeOfficeStatic(world, this.layout, []);
     this.mask = this.widget ? makeCanvas(W, H) : null;
     this.built = buildFurniture(world);
+    this.drawList = this.built.drawables;
     this.sil = makeCanvas(16, 26);
     this.silg = ctxOf(this.sil);
     this.rings = [0, 1].map((k) =>
@@ -557,11 +561,21 @@ export class SceneRenderer {
     const clear: number[] = [];
     for (const [spot, v] of f.desks) {
       if (!v.delivery) continue;
-      const a = deliveryAnchor(this.world, spot, f.occ.has(spot));
+      const a = deliveryAnchor(this.world, spot, f.occ.has(spot), v.stand);
       // (with the "×N" badge on its top edge)
       if (a) clear.push(a[0] - DELIVERY_SLOT.w / 2, a[1] - DELIVERY_SLOT.h, a[0] + DELIVERY_SLOT.w / 2, a[1] + DELIVERY_BOX.down);
     }
     this.keepClear = Float32Array.from(clear);
+    // overflow standing desks come and go with their people: merged into the sorted drawables
+    let stand = '';
+    for (const [spot, v] of f.desks) if (v.stand) stand += `${spot},`;
+    if (stand !== this.standKey) {
+      this.standKey = stand;
+      const D = [...this.built.drawables];
+      for (const [spot, v] of f.desks) if (v.stand) D.push(standDeskDrawable(spot, v.stand.x, v.stand.y));
+      // a stable sort keeps the built order of equal y
+      this.drawList = D.sort((a, b) => a.y - b.y);
+    }
     let key = '';
     for (const v of f.areas) key += v ? `${v.temp ? 'temp' : v.theme},` : '-,';
     if (key === this.areaKey) return;
@@ -598,7 +612,7 @@ export class SceneRenderer {
       }
       arr[j] = a;
     }
-    const D = this.built.drawables;
+    const D = this.drawList;
     let i = 0;
     let j = 0;
     while (i < D.length || j < arr.length) {
@@ -788,7 +802,7 @@ export class SceneRenderer {
         if (k > 0) pool.add(c.x, c.y, c.r, '#ffd9a0', c.a * L.ceiling * k);
       }
     }
-    const D = this.built.drawables;
+    const D = this.drawList;
     for (let i = 0; i < D.length; i++) D[i]!.lights?.(pool, f);
     if (L.darkness > 0.05) {
       for (const w of this.built.wall) w.lights?.(pool, f);

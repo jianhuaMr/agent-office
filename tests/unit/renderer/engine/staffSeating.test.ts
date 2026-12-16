@@ -67,6 +67,29 @@ describe('seating by staff (WP11)', () => {
     expect(got.some((x) => x.kind === 'meeting')).toBe(false);
   });
 
+  it('gives about 16 people without a desk of their own a table, then each one a standing desk of their own', () => {
+    const s = newSeating();
+    const staff: StaffInfo[] = [];
+    for (let i = 0; i < 24; i++) staff.push(person(`t${i}`, 'tmp', i, `ag-t${i}`));
+    s.setStaff(directory([dept('tmp', 4)], staff));
+    const got = staff.map((p) => s.assign({ id: p.presentAgentId!, projectKey: '/p', kind: 'main' })!);
+    // 4 temporary desks + 12 hot-desk stools
+    expect(got.slice(0, 4).map((x) => x.id)).toEqual([...area(4)]);
+    expect(got.slice(4, 16).every((x) => x.kind === 'laptop')).toBe(true);
+    // then standing desks: first along the front wall, never a bare corridor tile next to another
+    const extra = got.slice(16);
+    expect(extra.every((x) => x.id.startsWith('extra:') && x.kind === 'stand')).toBe(true);
+    expect(extra.slice(0, 7).every((x) => x.ty === OFFICE_WORLD.rows - 2)).toBe(true);
+    expect(new Set(got.map((x) => x.id)).size).toBe(got.length);
+    for (let a = 0; a < extra.length; a++) {
+      for (let b = a + 1; b < extra.length; b++) {
+        // each standing desk is 26 px wide: two never touch
+        const near = Math.abs(extra[a]!.tx - extra[b]!.tx) < 2 && extra[a]!.ty === extra[b]!.ty;
+        expect(near, `${extra[a]!.id} × ${extra[b]!.id}`).toBe(false);
+      }
+    }
+  });
+
   it('keeps the desk while its owner is away on a break, and never gives an absent person’s desk to someone unbound', () => {
     const s = newSeating();
     s.setStaff(directory([dept('fin', 0)], [person('a', 'fin', 0, 'ag-a'), person('b', 'fin', 1)]));

@@ -14,7 +14,7 @@
  *
  * - main agents: pods are grouped by `project.key` (join a pod of the same project with a
  *   free desk → else claim an empty pod → else any free desk) → overflow laptop seats →
- *   standing spots → synthetic standing spot on any free floor tile (office only).
+ *   standing spots → a synthetic standing desk (front wall first, then any free floor tile; office only).
  * - subagents: the stool beside the parent's desk → a free desk in the parent's pod →
  *   anywhere free (same rules as main agents).
  * - temporary reservations (lounge idle spots, sofa) are exclusive too: no two agents
@@ -482,24 +482,40 @@ export class Seating {
     return roomy ? roomy.free[0]! : null;
   }
 
+  /**
+   * When every desk, hot-desk stool and standing spot is taken: a standing desk of its own (the
+   * scene draws one at every `extra:` home), first along the front wall under the bottom areas,
+   * then on any free floor tile scanned from the middle of the map.
+   */
   private syntheticSpot(): SpotDef | null {
     if (!this.allowSynthetic || !this.grid) return null;
     const { cols, rows } = this.world;
     const held = new Set<number>();
     for (const s of this.home.values()) held.add(s.ty * cols + s.tx);
     for (const s of this.temp.values()) held.add(s.ty * cols + s.tx);
+    const free = (x: number, y: number): boolean => {
+      const i = y * cols + x;
+      return isWalkable(this.grid!, x, y) && !this.usedTiles.has(i) && !held.has(i);
+    };
+    const make = (x: number, y: number): SpotDef => {
+      const s: SpotDef = { id: `extra:${this.synthetic++}`, kind: 'stand', tx: x, ty: y, x: x * TILE + 8, y: y * TILE + 10, facing: 'down', seat: 'stand' };
+      this.spotById.set(s.id, s);
+      return s;
+    };
+    for (const [x, y] of STANDING_ROW) if (free(x, y)) return make(x, y);
     // scan from the middle of the map outwards for a deterministic, central placement
     for (let y = Math.floor(rows / 2); y < rows; y++) {
       for (let x = 2; x < cols - 2; x++) {
-        const i = y * cols + x;
-        if (!isWalkable(this.grid, x, y) || this.usedTiles.has(i) || held.has(i)) continue;
         // keep a free tile around so people do not form a wall
-        if ((x + y) % 2 === 1) continue;
-        const s: SpotDef = { id: `extra:${this.synthetic++}`, kind: 'stand', tx: x, ty: y, x: x * TILE + 8, y: y * TILE + 10, facing: 'down', seat: 'stand' };
-        this.spotById.set(s.id, s);
-        return s;
+        // and the desk in front of them needs the floor below it (not a board or a shelf's top),
+        // and nobody's seat right behind them
+        if ((x + y) % 2 === 1 || !free(x, y) || (y + 1 < rows && !isWalkable(this.grid, x, y + 1)) || this.usedTiles.has((y - 1) * cols + x)) continue;
+        return make(x, y);
       }
     }
     return null;
   }
 }
+
+/** the standing desks' first places: along the front wall, below the bottom areas (office) */
+const STANDING_ROW: readonly [number, number][] = [9, 11, 13, 15, 19, 21, 23].map((x) => [x, 20] as [number, number]);
