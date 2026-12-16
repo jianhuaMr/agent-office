@@ -1,9 +1,15 @@
 /**
- * Desktop widget: the top-bar toggle opens a second window (windowKind 'widget') that renders
- * the mini office, and closes it again.
+ * Desktop widget (docs/WIDGET.md, WP8c):
+ *  - the top-bar toggle opens the widget window (windowKind 'widget'); the first enable on a
+ *    single display picks the roster form; toggling off closes it again
+ *  - switching forms (through the right-click menu's form actions) resizes the window to the
+ *    form's content while the anchored corner stays where it was
+ *  - the right-click menu has the form switch, focus and the agent items
+ *  - clicking an employee with a delivery acknowledges it (demo agents)
+ *  - coming back after being away shows the away digest
  */
-import { expect, test } from '@playwright/test';
-import { collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { agentsOf, collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -12,7 +18,45 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-test('widget window toggles from the top bar', async () => {
+interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+type MainGlobals = {
+  __aoLastWidgetMenu?: string[];
+  __aoWidgetMenuAction?: (a: unknown) => void;
+  __aoSimulateReturn?: (awayMs: number) => void;
+};
+
+function widgetBounds(electronApp: ElectronApplication): Promise<Bounds | null> {
+  return electronApp.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'));
+    return w ? w.getBounds() : null;
+  });
+}
+
+async function widgetPage(electronApp: ElectronApplication): Promise<Page> {
+  await expect
+    .poll(() => electronApp.windows().some((p) => p.url().includes('widget')), { timeout: 15_000 })
+    .toBe(true);
+  const page = electronApp.windows().find((p) => p.url().includes('widget'))!;
+  await page.waitForLoadState('domcontentloaded');
+  await expect(page.getByTestId('widget')).toBeVisible();
+  return page;
+}
+
+function menuAction(electronApp: ElectronApplication, action: unknown): Promise<void> {
+  return electronApp.evaluate((_e, a) => {
+    const g = globalThis as unknown as MainGlobals;
+    if (!g.__aoWidgetMenuAction) throw new Error('no widget menu has been built yet');
+    g.__aoWidgetMenuAction(a);
+  }, action);
+}
+
+test('widget window toggles from the top bar; first enable on one display is the roster', async () => {
   app = await launchApp();
   const electronApp = app.electronApp;
   const page = await app.mainWindow();
@@ -32,10 +76,15 @@ test('widget window toggles from the top bar', async () => {
 
   expect(await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.windowKind)).toBe('widget');
   await expect(widget.getByTestId('widget')).toBeVisible();
-  await expect(widget.locator('canvas')).toHaveCount(1);
+  await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'roster');
+  await expect(widget.getByTestId('widget')).toHaveAttribute('data-anchor', 'bottom-right');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   expect(await windowCount()).toBe(2);
-  expect((await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getSettings())).widget.enabled).toBe(true);
+  const settings = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getSettings());
+  expect(settings.widget.enabled).toBe(true);
+  expect(settings.widget.placed).toBe(true);
+  expect(settings.widget.form).toBe('roster');
+  expect(settings.widget.placement?.anchor).toBe('bottom-right');
 
   // toggle off → the widget window is closed
   await toggle.click();
@@ -44,5 +93,127 @@ test('widget window toggles from the top bar', async () => {
   await expect.poll(() => widget.isClosed()).toBe(true);
 
   expect(pageErrors).toEqual([]);
+  expect(widgetErrors).toEqual([]);
+});
+
+test('form switch: content-sized window, anchored corner unchanged; the menu has the form switch', async () => {
+  app = await launchApp({
+    settings: {
+      demoMode: 'on',
+      widget: {
+        enabled: true,
+        alwaysOnTop: true,
+        clickThrough: true,
+        scale: 2,
+        form: 'roster',
+        placed: true,
+        placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
+        rosterMax: 8,
+        awayDigest: true
+      }
+    }
+  });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const widget = await widgetPage(electronApp);
+  const widgetErrors = collectPageErrors(widget);
+  await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'roster');
+  await expect(widget.getByTestId('widget-card').first()).toBeVisible({ timeout: 15_000 });
+
+  // the right-click menu (outline recorded in E2E mode; the native popup is skipped)
+  await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.showWidgetMenu());
+  await expect
+    .poll(() => electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []))
+    .toContain('形态 >');
+  const outline = await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []);
+  expect(outline).toEqual(expect.arrayContaining(['  [ ] 迷你办公室', '  [x] 员工横排', '  [ ] 极简状态条', '专注 >', '全部已阅', '打开办公室']));
+
+  // an agent's menu starts with its own items
+  const agentId = await widget.getByTestId('widget-card').first().getAttribute('data-agent-id');
+  expect(agentId).toBeTruthy();
+  await widget.evaluate((id) => (globalThis as unknown as OfficeWindow).office.showWidgetMenu(id!), agentId);
+  await expect
+    .poll(async () => (await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? [])).includes('打开详情'))
+    .toBe(true);
+
+  // the roster window hugs its content: wait until it settles, then remember the anchored corner
+  let roster: Bounds | null = null;
+  await expect
+    .poll(async () => {
+      roster = await widgetBounds(electronApp);
+      return roster ? roster.height < 200 && roster.width > 200 : false;
+    })
+    .toBe(true);
+  const corner = (b: Bounds): [number, number] => [b.x + b.width, b.y + b.height];
+  const anchorCorner = corner(roster!);
+
+  // → office: 210×124 × scale 2, same bottom-right corner
+  await menuAction(electronApp, { type: 'form', form: 'office' });
+  await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'office');
+  await expect.poll(async () => (await widgetBounds(electronApp))?.width).toBe(420);
+  expect((await widgetBounds(electronApp))?.height).toBe(248);
+  expect(corner((await widgetBounds(electronApp))!)).toEqual(anchorCorner);
+
+  // → pill: 36 px tall capsule, same corner
+  await menuAction(electronApp, { type: 'form', form: 'pill' });
+  await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'pill');
+  await expect.poll(async () => (await widgetBounds(electronApp))?.height).toBe(36);
+  expect(corner((await widgetBounds(electronApp))!)).toEqual(anchorCorner);
+  const settings = await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.getSettings());
+  expect(settings.widget.form).toBe('pill');
+  expect(settings.widget.placement?.anchor).toBe('bottom-right');
+
+  // the menu reflects the new form
+  await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.showWidgetMenu());
+  await expect
+    .poll(() => electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []))
+    .toContain('  [x] 极简状态条');
+
+  expect(widgetErrors).toEqual([]);
+});
+
+test('clicking an employee with a delivery acknowledges it; the away digest shows on return', async () => {
+  app = await launchApp({
+    settings: {
+      demoMode: 'on',
+      widget: {
+        enabled: true,
+        alwaysOnTop: true,
+        clickThrough: true,
+        scale: 2,
+        form: 'roster',
+        placed: true,
+        placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
+        rosterMax: 12,
+        awayDigest: true
+      }
+    }
+  });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const widget = await widgetPage(electronApp);
+  const widgetErrors = collectPageErrors(widget);
+
+  const delivered = widget.locator('[data-testid="widget-card"][data-level="delivered"]').first();
+  await expect(delivered).toBeVisible({ timeout: 20_000 });
+  const id = await delivered.getAttribute('data-agent-id');
+  expect(id).toBeTruthy();
+  expect((await agentsOf(main)).find((a) => a.id === id)?.delivery).toBeTruthy();
+
+  await delivered.click();
+  await expect(widget.getByTestId('widget-quick')).toHaveAttribute('data-agent', id!);
+  await expect.poll(async () => (await agentsOf(main)).find((a) => a.id === id)?.delivery ?? null).toBeNull();
+  // Escape closes the quick card; the employee is no longer "delivered"
+  await widget.keyboard.press('Escape');
+  await expect(widget.getByTestId('widget-quick')).toHaveCount(0);
+  await expect(widget.locator(`[data-testid="widget-card"][data-agent-id="${id}"]`)).not.toHaveAttribute('data-level', 'delivered');
+
+  // back after 32 minutes away → the away digest card
+  await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoSimulateReturn?.(32 * 60_000));
+  await expect(widget.getByTestId('widget-away')).toBeVisible();
+  await expect(widget.getByTestId('widget-away')).toContainText('32');
+
   expect(widgetErrors).toEqual([]);
 });

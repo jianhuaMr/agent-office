@@ -382,7 +382,12 @@ export class WindowManager {
     const win = this.widgetWindow;
     if (!win || win.webContents !== sender) return;
     const template = this.deps.widgetMenu(agentId);
-    if (E2E) console.log(`[shell] widget menu${agentId ? ` (${agentId})` : ''}`);
+    if (E2E) {
+      // E2E reads the menu outline instead (globalThis.__aoLastWidgetMenu): a native popup left
+      // open under xvfb would swallow the next synthetic input
+      console.log(`[shell] widget menu${agentId ? ` (${agentId})` : ''}`);
+      if (process.env.AGENT_OFFICE_E2E_REAL_MENU !== '1') return;
+    }
     Menu.buildFromTemplate(template).popup({ window: win });
   }
 

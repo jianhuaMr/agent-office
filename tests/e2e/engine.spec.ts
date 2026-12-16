@@ -210,7 +210,23 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
 });
 
 test('widget engine: island over transparent corners, click-through follows the pointer', async () => {
-  app = await launchApp({ settings: { demoMode: 'on' } });
+  // the mini-office form (a first enable on one display would pick the roster form)
+  app = await launchApp({
+    settings: {
+      demoMode: 'on',
+      widget: {
+        enabled: false,
+        alwaysOnTop: true,
+        clickThrough: true,
+        scale: 2,
+        form: 'office',
+        placed: true,
+        placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
+        rosterMax: 8,
+        awayDigest: true
+      }
+    }
+  });
   const page = await app.mainWindow();
   await waitForUi(page);
   const opened = app.electronApp.waitForEvent('window');
