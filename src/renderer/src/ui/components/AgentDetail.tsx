@@ -816,7 +816,11 @@ function TimelineCard({
   const t = useT();
   const [showAll, setShowAll] = useState(false);
   const now = useNow(1000);
-  const sorted = useMemo(() => (entries ? [...entries].sort((a, b) => b.at - a.at) : []), [entries]);
+  // newest first; entries recorded in the same millisecond keep their real order (the later one on top)
+  const sorted = useMemo(
+    () => (entries ? entries.map((e, i) => ({ e, i })).sort((a, b) => b.e.at - a.e.at || b.i - a.i).map(({ e }) => e) : []),
+    [entries]
+  );
   const visible = showAll ? sorted : sorted.slice(0, 40);
 
   return (
