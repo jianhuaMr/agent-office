@@ -2,7 +2,7 @@
  * startCore wiring: config dir resolution, initial load, IPC handlers (validation and the
  * trusted-sender check), settings reactions, sink injection and dispose.
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -153,6 +153,77 @@ describe('startCore', () => {
     await invoke('settings:update', { extraConfigDirs: [] });
     await waitFor(() => core.registry.get(sid2) === undefined);
     expect(core.registry.get(SID)).toBeDefined();
+  });
+
+  it('agents:acknowledge validates its argument and clears deliveries (one / all)', async () => {
+    const { core } = await boot({ withSession: false });
+    // (in-memory settings -> in-memory acks, first run: only turns ending after the start deliver)
+    const t = Date.now() + 1000;
+    for (const sid of ['ack-1', 'ack-2']) {
+      core.sink.emitMany([
+        { type: 'user.prompt', text: 'task', ref: { sessionId: sid }, at: t, source: 'hook' },
+        { type: 'turn.end', reason: 'stop_hook', ref: { sessionId: sid }, at: t + 4000, source: 'hook' }
+      ]);
+    }
+    expect(core.registry.get('ack-1')?.delivery).toMatchObject({ durationSec: 4 });
+    await expect(invoke('agents:acknowledge', 42)).rejects.toThrow(/agentId/);
+    await expect(invoke('agents:acknowledge', '')).rejects.toThrow(/agentId/);
+    await expect(invokeAs(untrusted, 'agents:acknowledge', 'all')).rejects.toThrow(/untrusted/);
+    expect(await invoke('agents:acknowledge', 'ack-1')).toBeUndefined();
+    expect(core.registry.get('ack-1')?.delivery).toBeUndefined();
+    expect(core.registry.get('ack-2')?.delivery).toBeDefined();
+    await invoke('agents:acknowledge', 'all');
+    expect(core.registry.get('ack-2')?.delivery).toBeUndefined();
+    expect(core.registry.stats().today.deliveries).toBe(2);
+  });
+
+  it('persists acknowledgements in acks.json next to settings.json across restarts', async () => {
+    const home = tempDir('ao-core-home-');
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const userData = join(home, 'userData');
+    const project = join(home, '.claude', 'projects', '-home-dev-proj');
+    mkdirSync(project, { recursive: true });
+    const file = join(project, `${SID}.jsonl`);
+    const line = (rec: Record<string, unknown>, at: number): string =>
+      JSON.stringify({ sessionId: SID, cwd: '/home/dev/proj', version: '2.1.347', timestamp: new Date(at).toISOString(), ...rec }) + '\n';
+    const finishedTurn = (at: number, n: number): string =>
+      line({ type: 'user', uuid: `u${n}`, message: { role: 'user', content: `placeholder task ${n}` } }, at - 4000) +
+      line(
+        { type: 'assistant', uuid: `a${n}`, message: { id: `m${n}`, role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: `placeholder result ${n}` }] } },
+        at
+      );
+    const start = async () => {
+      const settings = await createSettingsStore({ filePath: join(userData, 'settings.json'), systemLocale: () => 'en-US', log: () => {}, debounceMs: 5 });
+      settings.update({ demoMode: 'off' });
+      return startCore({ settings, homeDir: home, env: {} });
+    };
+    const acksPath = join(userData, 'acks.json');
+
+    // 1st run: no acks.json -> the turn that ended before the app started counts as seen
+    writeFileSync(file, finishedTurn(Date.now() - 60_000, 1));
+    let core = await start();
+    expect(core.registry.get(SID)?.status).toBeDefined();
+    expect(core.registry.get(SID)?.delivery).toBeUndefined();
+    expect(core.registry.stats().today.deliveries).toBe(1);
+    await core.dispose();
+    const first = JSON.parse(readFileSync(acksPath, 'utf8')) as { version: number; firstRunAt: number; acks: object };
+    expect(first).toMatchObject({ version: 1, acks: {} });
+
+    // a turn finished while the app was closed -> restored as a delivery on the next start
+    appendFileSync(file, finishedTurn(Math.max(Date.now(), first.firstRunAt + 1), 2));
+    core = await start();
+    expect(core.registry.get(SID)?.delivery).toMatchObject({ summary: 'placeholder result 2', durationSec: 4 });
+    await invoke('agents:acknowledge', SID);
+    expect(core.registry.get(SID)?.delivery).toBeUndefined();
+    await core.dispose();
+    const second = JSON.parse(readFileSync(acksPath, 'utf8')) as { firstRunAt: number; acks: Record<string, number> };
+    expect(second.firstRunAt).toBe(first.firstRunAt);
+    expect(second.acks[SID]).toBeGreaterThan(0);
+
+    // acknowledged -> not restored again
+    core = await start();
+    cleanups.push(() => core.dispose());
+    expect(core.registry.get(SID)?.delivery).toBeUndefined();
   });
 
   it("shows demo agents in 'auto' mode when the office is empty", async () => {

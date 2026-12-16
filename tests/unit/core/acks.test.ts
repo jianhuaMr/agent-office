@@ -1,0 +1,115 @@
+/** (WP8) acks.json: first run, restore after restart, 48 h pruning, corrupt files. */
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ACK_RETENTION_MS, ACKS_FILE, AckStore, parseAcksFile } from '../../../src/main/core/acks';
+import { FakeClock, tempDir } from './helpers';
+
+const T0 = Date.parse('2026-12-14T10:00:00.000Z');
+const HOUR = 3_600_000;
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+function file(): string {
+  const d = tempDir('ao-acks-');
+  dirs.push(d);
+  return join(d, ACKS_FILE);
+}
+const read = (p: string): unknown => JSON.parse(readFileSync(p, 'utf8'));
+
+describe('AckStore', () => {
+  it('first run: no file -> firstRunAt = now, earlier turns count as seen, file written', async () => {
+    const p = file();
+    const store = await AckStore.open({ filePath: p, now: () => T0, debounceMs: 5 });
+    expect(store.firstRun).toBe(true);
+    expect(store.firstRunAt).toBe(T0);
+    expect(store.isAcked('s1', T0 - 1)).toBe(true);
+    expect(store.isAcked('s1', T0)).toBe(false);
+    await store.flush();
+    expect(read(p)).toEqual({ version: 1, firstRunAt: T0, acks: {} });
+  });
+
+  it('records acks (monotonic per session) and restores them after a restart', async () => {
+    const p = file();
+    const clock = new FakeClock(T0);
+    const a = await AckStore.open({ filePath: p, now: clock.now, debounceMs: 5 });
+    a.record('s1', T0 + 1000);
+    a.record('s1', T0 + 500); // older: ignored
+    a.record('s2', T0 + 2000);
+    a.record('', T0); // invalid: ignored
+    a.record('s3', Number.NaN);
+    expect(a.isAcked('s1', T0 + 1000)).toBe(true);
+    expect(a.isAcked('s1', T0 + 1001)).toBe(false);
+    await a.flush();
+    expect(read(p)).toEqual({ version: 1, firstRunAt: T0, acks: { s1: T0 + 1000, s2: T0 + 2000 } });
+
+    clock.t = T0 + HOUR;
+    const b = await AckStore.open({ filePath: p, now: clock.now, debounceMs: 5 });
+    expect(b.firstRun).toBe(false);
+    expect(b.firstRunAt).toBe(T0);
+    expect(b.ackAt('s1')).toBe(T0 + 1000);
+    expect(b.isAcked('s2', T0 + 1500)).toBe(true);
+    expect(b.isAcked('s2', T0 + 2500)).toBe(false);
+    expect(b.isAcked('other', T0 + 10)).toBe(false); // after the first run, never acked
+  });
+
+  it('debounces writes (several records -> one file write after the delay)', async () => {
+    const p = file();
+    const a = await AckStore.open({ filePath: p, now: () => T0, debounceMs: 30 });
+    await a.flush(); // first-run file
+    a.record('s1', T0 + 1);
+    a.record('s2', T0 + 2);
+    expect((read(p) as { acks: object }).acks).toEqual({});
+    await new Promise((r) => setTimeout(r, 80));
+    expect((read(p) as { acks: object }).acks).toEqual({ s1: T0 + 1, s2: T0 + 2 });
+  });
+
+  it('drops acks older than 48 h on open and on prune()', async () => {
+    const p = file();
+    writeFileSync(
+      p,
+      JSON.stringify({ version: 1, firstRunAt: T0 - 100 * HOUR, acks: { old: T0 - ACK_RETENTION_MS, keep: T0 - ACK_RETENTION_MS + 1 } })
+    );
+    const clock = new FakeClock(T0);
+    const store = await AckStore.open({ filePath: p, now: clock.now, debounceMs: 5 });
+    expect(store.toJSON().acks).toEqual({ keep: T0 - ACK_RETENTION_MS + 1 });
+    await store.flush();
+    expect((read(p) as { acks: object }).acks).toEqual({ keep: T0 - ACK_RETENTION_MS + 1 });
+    clock.t += 10;
+    expect(store.prune()).toBe(true);
+    expect(store.toJSON().acks).toEqual({});
+    expect(store.prune()).toBe(false);
+    expect(store.firstRunAt).toBe(T0 - 100 * HOUR); // never pruned
+  });
+
+  it('corrupt / foreign files do not crash: treated as a first run and rewritten', async () => {
+    for (const bad of ['{not json', '[]', 'null', JSON.stringify({ version: 2, firstRunAt: T0 }), JSON.stringify({ version: 1 })]) {
+      const p = file();
+      writeFileSync(p, bad);
+      const logs: string[] = [];
+      const store = await AckStore.open({ filePath: p, now: () => T0, debounceMs: 5, log: (m) => logs.push(m) });
+      expect(store.firstRun, bad).toBe(true);
+      expect(store.firstRunAt).toBe(T0);
+      expect(logs.some((l) => /corrupt/.test(l))).toBe(true);
+      await store.flush();
+      expect(read(p)).toEqual({ version: 1, firstRunAt: T0, acks: {} });
+    }
+  });
+
+  it('parseAcksFile keeps only valid entries', () => {
+    expect(
+      parseAcksFile(JSON.stringify({ version: 1, firstRunAt: T0, acks: { ok: T0, neg: -1, str: 'x', nan: null, ['x'.repeat(600)]: T0 } }))
+    ).toEqual({ version: 1, firstRunAt: T0, acks: { ok: T0 } });
+    expect(parseAcksFile(JSON.stringify({ version: 1, firstRunAt: T0, acks: [] }))).toEqual({ version: 1, firstRunAt: T0, acks: {} });
+  });
+
+  it("filePath '' keeps everything in memory", async () => {
+    const store = await AckStore.open({ filePath: '', now: () => T0 });
+    store.record('s1', T0 + 5);
+    await store.flush();
+    expect(store.isAcked('s1', T0 + 5)).toBe(true);
+    expect(existsSync(ACKS_FILE)).toBe(false);
+  });
+});

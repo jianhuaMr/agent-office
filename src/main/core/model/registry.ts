@@ -19,8 +19,10 @@ import type {
   AgentsUpdate,
   AgentSnapshot,
   AgentStatus,
+  Delivery,
   FeedItem,
   FeedKind,
+  LiveText,
   Locale,
   OfficeStats,
   ProjectInfo,
@@ -32,6 +34,7 @@ import type {
   WaitingInfo,
   WaitingReason
 } from '@shared/types';
+import { DELIVERY_KEEP_HOURS } from '@shared/types';
 import { hash32, uniqueDisplayName } from './names';
 
 /* ------------------------------------------------------------------------------------ */
@@ -101,7 +104,27 @@ export interface AgentRegistryOptions {
   timers?: TimerFns;
   /** timeline ring buffer size per agent (default 300) */
   timelineLimit?: number;
+  /**
+   * (WP8) persisted acknowledgements (`acks.json`): turns already seen don't become deliveries
+   * again when history is replayed, and `acknowledge()` records what the user saw. Not
+   * consulted for demo agents.
+   */
+  acks?: DeliveryAcks;
 }
+
+/** (WP8) What the registry needs from the acknowledgement store (see core/acks.ts). */
+export interface DeliveryAcks {
+  /** a turn of `sessionId` that ended at `endedAt` was already seen by the user */
+  isAcked(sessionId: string, endedAt: number): boolean;
+  /** the user saw `sessionId`'s turns up to `at` */
+  record(sessionId: string, at: number): void;
+}
+
+/** (WP8) limits of the widget data fields */
+export const LIVE_TEXT_MAX = 240;
+export const DELIVERY_SUMMARY_MAX = 200;
+export const DELIVERY_FILES_MAX = 5;
+export const DELIVERY_KEEP_MS = DELIVERY_KEEP_HOURS * 3_600_000;
 
 /* ------------------------------------------------------------------------------------ */
 /* small helpers                                                                        */
@@ -118,6 +141,34 @@ function clip(s: string, n: number): string {
 
 function clipLine(s: string, n: number): string {
   return clip(s.replace(/\s+/g, ' '), n);
+}
+
+/** Basename of a file path (either separator). */
+function baseName(p: string): string {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? p;
+}
+
+/** File a writing tool touches (Edit / Write / MultiEdit: file_path, NotebookEdit: notebook_path). */
+function editedFile(name: string, input: unknown): string | undefined {
+  if (!EDIT_TOOLS.has(name) || !input || typeof input !== 'object') return undefined;
+  const r = input as Record<string, unknown>;
+  const p = str(r.file_path) ?? str(r.notebook_path) ?? str(r.path);
+  return p ? baseName(p.trim()) : undefined;
+}
+
+/** Non-empty lines of an assistant text without markdown line markers (headings, bullets, fences). */
+function plainLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*)/, '').trim())
+    .filter((l) => l.length > 0 && !/^(?:```.*|~~~.*|---+|\*\*\*+)$/.test(l));
+}
+
+/** The first lines of the final assistant message, as one line (<= DELIVERY_SUMMARY_MAX). */
+export function deliverySummary(text: string): string | undefined {
+  const one = plainLines(text).slice(0, 3).join(' ').replace(/\s+/g, ' ').trim();
+  return one ? clip(one, DELIVERY_SUMMARY_MAX) : undefined;
 }
 
 function zeroUsage(): TokenUsage {
@@ -191,6 +242,21 @@ interface Delegation {
   childId?: AgentId;
 }
 
+/** (WP8) What happened since the last user prompt (the unit of work a delivery reports). */
+interface TurnWork {
+  /** epoch ms the work started (the prompt, or the first activity of a turn without one) */
+  startAt: number;
+  edits: number;
+  commands: number;
+  /** basenames, most recent first, distinct, <= DELIVERY_FILES_MAX */
+  files: string[];
+  /** latest assistant text of this work */
+  text?: string;
+  textAt?: number;
+  /** a delivery (and today's count) was produced for this work already */
+  delivered: boolean;
+}
+
 interface AgentState {
   id: AgentId;
   ref: AgentRef;
@@ -229,6 +295,12 @@ interface AgentState {
   claudeVersion?: string;
   entrypoint?: string;
   configDir?: string;
+  /** (WP8) see AgentSnapshot.liveText */
+  liveText?: LiveText;
+  /** (WP8) see AgentSnapshot.delivery */
+  delivery?: Delivery;
+  /** (WP8) current unit of work (since the last prompt) */
+  work?: TurnWork;
 
   /* bookkeeping */
   tools: Map<string, ToolCall>;
@@ -268,6 +340,7 @@ export class AgentRegistry {
   private readonly updateIntervalMs: number;
   private readonly timers: TimerFns;
   private readonly timelineLimit: number;
+  private readonly acks?: DeliveryAcks;
 
   private locale: Locale;
   private thresholds: RegistryThresholds;
@@ -299,6 +372,7 @@ export class AgentRegistry {
     toolCalls: 0,
     edits: 0,
     commands: 0,
+    deliveries: 0,
     sessions: new Set<string>()
   };
 
@@ -311,6 +385,7 @@ export class AgentRegistry {
       clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>)
     };
     this.timelineLimit = opts.timelineLimit ?? 300;
+    if (opts.acks) this.acks = opts.acks;
     this.locale = opts.locale ?? 'zh-CN';
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...(opts.thresholds ?? {}) };
     this.nicknames = { ...(opts.nicknames ?? {}) };
@@ -389,7 +464,8 @@ export class AgentRegistry {
         toolCalls: this.today.toolCalls,
         sessions: this.today.sessions.size,
         edits: this.today.edits,
-        commands: this.today.commands
+        commands: this.today.commands,
+        deliveries: this.today.deliveries
       }
     };
     for (const a of this.agents.values()) {
@@ -469,6 +545,31 @@ export class AgentRegistry {
     for (const a of this.agents.values()) {
       if (prev[a.id] !== this.nicknames[a.id]) this.markDirty(a);
     }
+  }
+
+  /**
+   * (WP8) The user has seen `id`'s delivery ('all' = every agent's): clear it and remember the
+   * acknowledgement (persisted for non-demo agents). Returns the ids whose delivery was cleared.
+   */
+  acknowledge(id: AgentId | 'all'): AgentId[] {
+    const now = this.clock();
+    const targets = id === 'all' ? [...this.agents.values()] : [this.agents.get(id)].filter((a): a is AgentState => !!a);
+    const out: AgentId[] = [];
+    for (const a of targets) {
+      const d = a.delivery;
+      if (!d) continue;
+      a.delivery = undefined;
+      if (this.acks && a.origin !== 'demo') {
+        try {
+          this.acks.record(a.ref.sessionId, Math.max(now, d.at));
+        } catch (err) {
+          console.warn('[registry] cannot record acknowledgement', err);
+        }
+      }
+      this.markDirty(a);
+      out.push(a.id);
+    }
+    return out;
   }
 
   /** Remove agents matching a predicate (e.g. a config dir was removed from settings). */
@@ -713,6 +814,10 @@ export class AgentRegistry {
     a.lastPrompt = clip(text, 500);
     a.lastPromptText = text;
     a.lastPromptAt = e.at;
+    // a new prompt starts a new unit of work: the user has seen the previous result (in the terminal)
+    a.work = newWork(e.at);
+    a.liveText = undefined;
+    a.delivery = undefined;
     if (!a.firstPrompt) a.firstPrompt = clip(text, 500);
     this.setStatus(a, 'working', e.at, live);
     a.activity = 'thinking';
@@ -736,9 +841,11 @@ export class AgentRegistry {
       this.clearWaiting(a, e, false);
       this.openTurnIfClosed(a, e.at);
     }
+    this.updateLiveText(a, e);
     if (e.type === 'assistant.text') {
       const text = typeof e.text === 'string' ? e.text.trim() : '';
       if (text) {
+        this.updateWorkText(a, text, e.at);
         a.lastText = clip(text, 500);
         const prev = a.lastTimelineText;
         if (!prev || prev.text !== text || Math.abs(prev.at - e.at) > REGISTRY_TIMING.promptDedupeMs) {
@@ -781,6 +888,7 @@ export class AgentRegistry {
     a.counters.toolCalls++;
     if (activity === 'writing') a.counters.edits++;
     if (activity === 'running') a.counters.commands++;
+    this.addToolToWork(a, name, activity, e.input);
     if (e.at >= this.day.start) {
       this.today.toolCalls++;
       if (activity === 'writing') this.today.edits++;
@@ -879,6 +987,97 @@ export class AgentRegistry {
         });
       }
     }
+    if (!isError && e.reason !== 'interrupted') this.deliver(a, e.at);
+  }
+
+  /**
+   * (WP8) A turn of a main agent ended normally: it now "holds a document" until the user has
+   * seen it. Subagents never deliver (their report belongs to the parent's turn). Turns the user
+   * already saw (acks.json / before the first run) or older than DELIVERY_KEEP_HOURS still count
+   * for today's total but produce no delivery.
+   */
+  private deliver(a: AgentState, at: number): void {
+    if (a.kind !== 'main') return;
+    const w = a.work ?? (a.work = newWork(a.turnStartedAt ?? at));
+    if (!w.delivered) {
+      w.delivered = true;
+      if (at >= this.day.start) {
+        this.today.deliveries++;
+        this.statsDirty = true;
+      }
+    }
+    if (this.clock() - at >= DELIVERY_KEEP_MS) return;
+    if (a.origin !== 'demo' && this.acks) {
+      let seen = false;
+      try {
+        seen = this.acks.isAcked(a.ref.sessionId, at);
+      } catch (err) {
+        console.warn('[registry] cannot read acknowledgements', err);
+      }
+      if (seen) return;
+    }
+    const d: Delivery = {
+      at,
+      durationSec: Math.max(0, Math.round((at - w.startAt) / 1000)),
+      edits: w.edits,
+      commands: w.commands
+    };
+    const summary = w.text ? deliverySummary(w.text) : undefined;
+    if (summary) d.summary = summary;
+    if (w.files.length) d.files = [...w.files];
+    a.delivery = d;
+  }
+
+  /** (WP8) latest non-empty thinking / text of the current work -> liveText (one line, <= 240). */
+  private updateLiveText(
+    a: AgentState,
+    e: Extract<NormalizedEvent, { type: 'assistant.thinking' } | { type: 'assistant.text' }>
+  ): void {
+    const raw = typeof e.text === 'string' ? e.text : '';
+    const text = plainLines(raw).join(' ').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if (e.type === 'assistant.thinking' && /^[.…·\s]+$/.test(text)) return;
+    if (a.work && e.at < a.work.startAt) return; // older than the current prompt (lagging source)
+    if (a.liveText && e.at < a.liveText.at) return;
+    a.liveText = { text: clip(text, LIVE_TEXT_MAX), kind: e.type === 'assistant.thinking' ? 'thinking' : 'text', at: e.at };
+  }
+
+  /**
+   * (WP8) Remember the latest assistant text of the current work (the delivery summary). A text
+   * that arrives after its turn already ended (transcript lagging behind the Stop hook) updates
+   * the delivery that turn produced.
+   */
+  private updateWorkText(a: AgentState, text: string, at: number): void {
+    const w = a.work;
+    if (!w || at < w.startAt) return;
+    if (w.textAt !== undefined && at < w.textAt) return;
+    w.text = text;
+    w.textAt = at;
+    if (a.delivery && !a.turnOpen && at <= a.delivery.at) {
+      const summary = deliverySummary(text);
+      if (summary) a.delivery = { ...a.delivery, summary };
+    }
+  }
+
+  /** (WP8) Count a tool call into the current work (and the parent's, for a subagent). */
+  private addToolToWork(a: AgentState, name: string, activity: AgentActivity, input: unknown): void {
+    const file = editedFile(name, input);
+    const add = (w: TurnWork | undefined): void => {
+      if (!w) return;
+      if (activity === 'writing') w.edits++;
+      if (activity === 'running') w.commands++;
+      if (file) {
+        const i = w.files.indexOf(file);
+        if (i >= 0) w.files.splice(i, 1);
+        w.files.unshift(file);
+        if (w.files.length > DELIVERY_FILES_MAX) w.files.length = DELIVERY_FILES_MAX;
+      }
+    };
+    add(a.work);
+    if (a.kind === 'subagent' && a.parentId) {
+      const parent = this.agents.get(a.parentId);
+      if (parent && parent.turnOpen) add(parent.work);
+    }
   }
 
   private onWaiting(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting' }>, live: Live): void {
@@ -965,6 +1164,8 @@ export class AgentRegistry {
     if (a.turnOpen) return;
     a.turnOpen = true;
     a.turnStartedAt = at;
+    // a turn without a prompt continues the current unit of work (late block, auto-continuation)
+    if (!a.work) a.work = newWork(at);
   }
 
   private closeOpenTools(a: AgentState): void {
@@ -1062,6 +1263,7 @@ export class AgentRegistry {
     a.turnClosedAt = Math.max(a.turnClosedAt ?? at, at);
     this.closeOpenTools(a);
     a.waiting = undefined;
+    a.delivery = undefined; // an agent that leaves takes its unseen delivery with it
     this.setStatus(a, 'offline', at, live);
     a.activity = 'none';
     this.markDirty(a);
@@ -1166,11 +1368,21 @@ export class AgentRegistry {
         continue;
       }
 
-      // offline without activity (a certain wait keeps its seat longer: the user may be away)
+      // an unseen delivery expires after DELIVERY_KEEP_HOURS
+      const keepUntil = a.delivery ? a.delivery.at + DELIVERY_KEEP_MS : undefined;
+      if (a.delivery && now - a.delivery.at >= DELIVERY_KEEP_MS) {
+        a.delivery = undefined;
+        this.markDirty(a);
+      }
+
+      // offline without activity (a certain wait keeps its seat longer: the user may be away;
+      // so does an unseen delivery, until it expires)
       const offlineMs =
         a.status === 'waiting' && a.waiting?.certain ? Math.max(REGISTRY_TIMING.certainWaitOfflineMinMs, activeMs * 4) : activeMs;
-      if (idleFor >= offlineMs) {
-        const crossing = Math.min(now, a.lastActivityAt + offlineMs);
+      let offlineAt = a.lastActivityAt + offlineMs;
+      if (keepUntil !== undefined) offlineAt = Math.max(offlineAt, keepUntil);
+      if (now >= offlineAt) {
+        const crossing = Math.min(now, offlineAt);
         this.goOffline(a, crossing, liveAt(crossing));
         if (idleFor >= historyMs) this.removeAgent(a.id);
         continue;
@@ -1245,7 +1457,7 @@ export class AgentRegistry {
 
   private resetDay(now: number): void {
     this.day = { start: localMidnight(now), next: nextLocalMidnight(now) };
-    this.today = { usage: zeroUsage(), toolCalls: 0, edits: 0, commands: 0, sessions: new Set() };
+    this.today = { usage: zeroUsage(), toolCalls: 0, edits: 0, commands: 0, deliveries: 0, sessions: new Set() };
   }
 
   private ensureDay(now: number): void {
@@ -1392,12 +1604,18 @@ export class AgentRegistry {
     if (a.claudeVersion) s.claudeVersion = a.claudeVersion;
     if (a.entrypoint) s.entrypoint = a.entrypoint;
     if (a.configDir) s.configDir = a.configDir;
+    if (a.liveText) s.liveText = { ...a.liveText };
+    if (a.delivery) s.delivery = { ...a.delivery, ...(a.delivery.files ? { files: [...a.delivery.files] } : {}) };
     a.snapCache = s;
     return s;
   }
 }
 
 /* ------------------------------------------------------------------------------------ */
+
+function newWork(startAt: number): TurnWork {
+  return { startAt, edits: 0, commands: 0, files: [], delivered: false };
+}
 
 function createsAgent(type: NormalizedEventType): boolean {
   switch (type) {

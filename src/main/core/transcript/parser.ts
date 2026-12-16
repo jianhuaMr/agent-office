@@ -110,6 +110,21 @@ function oneLine(s: string, n: number): string {
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
 }
 
+/** max chars of thinking text carried by an `assistant.thinking` event */
+export const THINKING_TEXT_MAX = 1000;
+
+/**
+ * Readable text of a `thinking` content block (`block.thinking`), whitespace collapsed,
+ * <= THINKING_TEXT_MAX chars. `undefined` for redacted / omitted / empty thinking, and for
+ * placeholder content made only of dots / ellipses (never show a bare "…" as a thought).
+ */
+export function thinkingText(block: unknown): string | undefined {
+  if (!isRec(block) || block.type !== 'thinking' || typeof block.thinking !== 'string') return undefined;
+  const t = block.thinking.replace(/\s+/g, ' ').trim();
+  if (!t || /^[.…·\s]+$/.test(t)) return undefined;
+  return oneLine(t, THINKING_TEXT_MAX);
+}
+
 /** Text the user typed (as opposed to harness-generated content). */
 export function isRealPromptText(text: string): boolean {
   const t = text.trimStart();
@@ -440,10 +455,12 @@ function parseAssistant(rec: Rec, ctx: ParseContext, em: Emitter, at: number): v
     if (!isRec(b)) continue;
     switch (b.type) {
       case 'thinking':
-      case 'redacted_thinking':
+      case 'redacted_thinking': {
         sawThinking = true;
-        em.push({ type: 'assistant.thinking' });
+        const text = thinkingText(b);
+        em.push(text ? { type: 'assistant.thinking', text } : { type: 'assistant.thinking' });
         break;
+      }
       case 'text': {
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (text) {

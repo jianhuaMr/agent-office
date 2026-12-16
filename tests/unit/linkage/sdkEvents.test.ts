@@ -61,6 +61,34 @@ describe('mapSdkMessage', () => {
     expect(types(mapSdkMessage(msg, c))).not.toContain('usage');
   });
 
+  it('(WP8) thinking blocks carry their text; empty / placeholder / redacted thinking carries none', () => {
+    const evs = mapSdkMessage(
+      {
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: {
+          id: 'msg_t',
+          content: [
+            { type: 'thinking', thinking: '  Check the   error branch\n first ' },
+            { type: 'thinking', thinking: '' },
+            { type: 'thinking', thinking: '…' },
+            { type: 'redacted_thinking', data: 'opaque' }
+          ]
+        }
+      },
+      ctx()
+    );
+    expect(types(evs)).toEqual(['assistant.thinking', 'assistant.thinking', 'assistant.thinking', 'assistant.thinking']);
+    expect(evs[0]).toMatchObject({ text: 'Check the error branch first' });
+    for (const e of evs.slice(1)) expect('text' in e).toBe(false);
+    // subagent thinking is attributed to the subagent
+    const sub = mapSdkMessage(
+      { type: 'assistant', parent_tool_use_id: 'tu', agent_id: 'k1', message: { id: 'm2', content: [{ type: 'thinking', thinking: 'scan src' }] } },
+      ctx()
+    );
+    expect(sub[0]).toMatchObject({ type: 'assistant.thinking', text: 'scan src', ref: { sessionId: 'sess-1', subagentId: 'k1' } });
+  });
+
   it('subagent attribution; unattributable subagent traffic is skipped; replays ignored', () => {
     const sub = mapSdkMessage(
       { type: 'assistant', parent_tool_use_id: 'task1', agent_id: 'a77', message: { content: [{ type: 'text', text: 'sub' }] } },

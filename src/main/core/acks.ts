@@ -1,0 +1,209 @@
+/**
+ * Acknowledged deliveries (`<userData>/acks.json`, docs/WIDGET.md §1.1).
+ *
+ *   { "version": 1, "firstRunAt": <epoch ms>, "acks": { "<sessionId>": <ackAt epoch ms> } }
+ *
+ * - A finished turn of a session counts as seen when it ended at or before that session's ackAt.
+ * - `firstRunAt` is set the first time the file is created (or when it is unreadable / corrupt):
+ *   every turn that ended before it counts as seen, so the very first launch does not greet the
+ *   user with a document in every hand.
+ * - acks older than `ACK_RETENTION_MS` (48 h) are dropped: by then every turn they cover is far
+ *   outside the `DELIVERY_KEEP_HOURS` restore window anyway.
+ * - Writes are debounced and atomic (tmp file + rename). `filePath: ''` keeps everything in memory
+ *   (unit tests, settings store without a userData dir).
+ *
+ * No Electron imports.
+ */
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+export const ACKS_FILE = 'acks.json';
+export const ACK_RETENTION_MS = 48 * 3_600_000;
+const DEBOUNCE_MS = 500;
+const MAX_ACKS = 5000;
+const MAX_ID = 512;
+
+export interface AcksFileShape {
+  version: 1;
+  firstRunAt: number;
+  acks: Record<string, number>;
+}
+
+export interface AckStoreOptions {
+  /** absolute path of acks.json; '' = in memory only */
+  filePath: string;
+  now?: () => number;
+  debounceMs?: number;
+  log?: (msg: string) => void;
+}
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function isTime(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0;
+}
+
+/** Parse the file content; `undefined` when it is not a usable v1 file. */
+export function parseAcksFile(text: string): AcksFileShape | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (r.version !== 1 || !isTime(r.firstRunAt)) return undefined;
+  const acks: Record<string, number> = {};
+  if (r.acks && typeof r.acks === 'object' && !Array.isArray(r.acks)) {
+    for (const [k, v] of Object.entries(r.acks as Record<string, unknown>)) {
+      if (k.length > 0 && k.length <= MAX_ID && isTime(v)) acks[k] = v;
+    }
+  }
+  return { version: 1, firstRunAt: r.firstRunAt, acks };
+}
+
+export class AckStore {
+  readonly filePath: string;
+  private readonly clock: () => number;
+  private readonly debounceMs: number;
+  private readonly log: (msg: string) => void;
+  private data: AcksFileShape;
+  /** true when the file did not exist (or was unusable) at load: the first run */
+  readonly firstRun: boolean;
+
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private pending = false;
+  private writing: Promise<void> = Promise.resolve();
+
+  private constructor(opts: AckStoreOptions, data: AcksFileShape, firstRun: boolean) {
+    this.filePath = opts.filePath;
+    this.clock = opts.now ?? (() => Date.now());
+    this.debounceMs = opts.debounceMs ?? DEBOUNCE_MS;
+    this.log = opts.log ?? ((m: string) => console.warn(`[acks] ${m}`));
+    this.data = data;
+    this.firstRun = firstRun;
+  }
+
+  /** Load (or create) the store. Never throws: unreadable / corrupt files start a fresh store. */
+  static async open(opts: AckStoreOptions): Promise<AckStore> {
+    const now = (opts.now ?? (() => Date.now()))();
+    const log = opts.log ?? ((m: string) => console.warn(`[acks] ${m}`));
+    let data: AcksFileShape | undefined;
+    if (opts.filePath) {
+      let text: string | undefined;
+      try {
+        text = await readFile(opts.filePath, 'utf8');
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'ENOENT') log(`cannot read ${opts.filePath}: ${errMsg(err)}`);
+      }
+      if (text !== undefined) {
+        data = parseAcksFile(text);
+        if (!data) log('corrupt acks file, starting fresh (earlier turns count as seen)');
+      }
+    }
+    const firstRun = !data;
+    const store = new AckStore(opts, data ?? { version: 1, firstRunAt: now, acks: {} }, firstRun);
+    store.prune(now); // schedules a write when something was dropped
+    if (firstRun) store.schedule();
+    return store;
+  }
+
+  get firstRunAt(): number {
+    return this.data.firstRunAt;
+  }
+
+  /** ackAt of a session, if any. */
+  ackAt(sessionId: string): number | undefined {
+    return this.data.acks[sessionId];
+  }
+
+  /** A turn of `sessionId` that ended at `endedAt` has been seen (acknowledged / before first run). */
+  isAcked(sessionId: string, endedAt: number): boolean {
+    if (endedAt < this.data.firstRunAt) return true;
+    const ack = this.data.acks[sessionId];
+    return ack !== undefined && endedAt <= ack;
+  }
+
+  /** Remember that the user saw `sessionId`'s turns up to `at`. */
+  record(sessionId: string, at: number): void {
+    if (!sessionId || sessionId.length > MAX_ID || !isTime(at)) return;
+    const prev = this.data.acks[sessionId];
+    if (prev !== undefined && prev >= at) return;
+    this.data.acks[sessionId] = at;
+    const ids = Object.keys(this.data.acks);
+    if (ids.length > MAX_ACKS) {
+      // keep the newest
+      ids.sort((x, y) => (this.data.acks[x] ?? 0) - (this.data.acks[y] ?? 0));
+      for (const id of ids.slice(0, ids.length - MAX_ACKS)) delete this.data.acks[id];
+    }
+    this.schedule();
+  }
+
+  /** Drop acks older than 48 h. Returns true when something was removed. */
+  prune(now: number = this.clock()): boolean {
+    let changed = false;
+    for (const [id, at] of Object.entries(this.data.acks)) {
+      if (now - at >= ACK_RETENTION_MS) {
+        delete this.data.acks[id];
+        changed = true;
+      }
+    }
+    if (changed) this.schedule();
+    return changed;
+  }
+
+  /** Current content (copy). */
+  toJSON(): AcksFileShape {
+    return { version: 1, firstRunAt: this.data.firstRunAt, acks: { ...this.data.acks } };
+  }
+
+  /** Write pending changes now. */
+  flush(): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    if (!this.pending) return this.writing;
+    this.pending = false;
+    this.writing = this.writing.then(() => this.writeNow());
+    return this.writing;
+  }
+
+  /** Cancel the debounce timer (pending changes are written by a final `flush()`). */
+  dispose(): Promise<void> {
+    return this.flush();
+  }
+
+  private schedule(): void {
+    if (!this.filePath) return;
+    this.pending = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.flush();
+    }, this.debounceMs);
+    this.timer.unref?.();
+  }
+
+  private async writeNow(): Promise<void> {
+    if (!this.filePath) return;
+    const text = JSON.stringify(this.toJSON(), null, 2) + '\n';
+    const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+    try {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      await writeFile(tmp, text, 'utf8');
+      await rename(tmp, this.filePath);
+    } catch (err) {
+      this.log(`cannot write ${this.filePath}: ${errMsg(err)}`);
+      try {
+        await unlink(tmp);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}

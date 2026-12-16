@@ -81,6 +81,9 @@ describe('AgentRegistry: lifecycle', () => {
     expect(get().status).toBe('idle');
     tick(5 * MIN - 20 * SEC);
     expect(get().status).toBe('resting');
+    // an unseen delivery would keep the agent in the office: the user looks at it
+    expect(get().delivery).toBeDefined();
+    expect(reg.acknowledge('s1')).toEqual(['s1']);
     tick(25 * MIN - 1 * SEC);
     expect(get().status).toBe('resting');
     tick(1 * SEC);
@@ -474,9 +477,12 @@ describe('AgentRegistry: historical load', () => {
     const now = clock.t;
     const h = (sessionId: string, body: NormalizedEventBody, at: number): void =>
       reg.ingest({ ...body, ref: { sessionId }, at, source: 'transcript', historical: true } as NormalizedEvent);
-    // ended 2 hours ago
+    // interrupted 2 hours ago
     h('old', { type: 'user.prompt', text: 'a' }, now - 2 * 3_600_000 - MIN);
-    h('old', { type: 'turn.end', reason: 'end_turn' }, now - 2 * 3_600_000);
+    h('old', { type: 'turn.end', reason: 'interrupted' }, now - 2 * 3_600_000);
+    // finished normally 2 hours ago: the unseen delivery keeps it in the office
+    h('held', { type: 'user.prompt', text: 'a2' }, now - 2 * 3_600_000 - MIN);
+    h('held', { type: 'turn.end', reason: 'end_turn' }, now - 2 * 3_600_000);
     // done 1 minute ago
     h('recent', { type: 'user.prompt', text: 'b' }, now - 2 * MIN);
     h('recent', { type: 'turn.end', reason: 'end_turn' }, now - MIN);
@@ -496,6 +502,8 @@ describe('AgentRegistry: historical load', () => {
     reg.finishInitialLoad();
     const st = (id: string): string | undefined => reg.get(id)?.status;
     expect(st('old')).toBe('offline');
+    expect(st('held')).toBe('resting');
+    expect(reg.get('held')?.delivery).toMatchObject({ at: now - 2 * 3_600_000, durationSec: 60 });
     expect(st('recent')).toBe('idle');
     expect(st('nap')).toBe('error');
     expect(st('busy')).toBe('working');
@@ -529,10 +537,10 @@ describe('AgentRegistry: stats', () => {
     s.send({ type: 'turn.end', reason: 'end_turn' }, { session: 's2' });
     let st = s.reg.stats();
     expect(st).toMatchObject({ working: 2, waiting: 0, idle: 1, offline: 0, total: 3 }); // 'y' is still mid-turn
-    expect(st.today).toEqual({ usage: u, toolCalls: 3, sessions: 2, edits: 1, commands: 1 });
+    expect(st.today).toEqual({ usage: u, toolCalls: 3, sessions: 2, edits: 1, commands: 1, deliveries: 1 });
     s.tick(6 * MIN); // past midnight
     st = s.reg.stats();
-    expect(st.today).toEqual({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, toolCalls: 0, sessions: 0, edits: 0, commands: 0 });
+    expect(st.today).toEqual({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, toolCalls: 0, sessions: 0, edits: 0, commands: 0, deliveries: 0 });
     s.send({ type: 'tool.start', toolUseId: 'e2', name: 'Write', input: {} });
     expect(s.reg.stats().today).toMatchObject({ toolCalls: 1, edits: 1, sessions: 1 });
   });
@@ -587,7 +595,7 @@ describe('AgentRegistry: updates', () => {
     const s = setup();
     s.reg.setThresholds({ doneHoldSeconds: 5, activeWindowMinutes: 1 });
     s.send({ type: 'user.prompt', text: 'x' });
-    s.send({ type: 'turn.end', reason: 'end_turn' });
+    s.send({ type: 'turn.end', reason: 'interrupted' });
     s.tick(5 * SEC);
     expect(s.get().status).toBe('idle');
     s.tick(55 * SEC);

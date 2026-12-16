@@ -3,7 +3,7 @@
  * `source: 'sdk'`. Parsed defensively from `unknown` so CLI/SDK version drift never throws.
  *
  *   system/init                   → session.meta (origin 'office', role, displayName, cwd, model, permissionMode, version)
- *   assistant content blocks      → assistant.thinking / assistant.text / tool.start (+ todos for TodoWrite)
+ *   assistant content blocks      → assistant.thinking (+ thinking text) / assistant.text / tool.start (+ todos for TodoWrite)
  *   assistant message usage       → usage (deduped by message id)
  *   user tool_result blocks       → tool.end
  *   result                        → turn.end ('result' | 'interrupted' | 'error' with message)
@@ -13,6 +13,7 @@
  */
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import type { TodoItem, TokenUsage } from '@shared/types';
+import { thinkingText } from '../core/transcript/parser';
 
 export interface SdkMapContext {
   /** office agent session id (= AgentId of the main agent) */
@@ -114,9 +115,11 @@ function mapAssistant(msg: Obj, ctx: SdkMapContext): NormalizedEvent[] {
     if (!isObj(block)) continue;
     switch (block.type) {
       case 'thinking':
-      case 'redacted_thinking':
-        push({ type: 'assistant.thinking' });
+      case 'redacted_thinking': {
+        const text = thinkingText(block);
+        push(text ? { type: 'assistant.thinking', text } : { type: 'assistant.thinking' });
         break;
+      }
       case 'text': {
         const text = (str(block.text) ?? '').trim();
         if (text) push({ type: 'assistant.text', text });

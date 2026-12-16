@@ -248,6 +248,8 @@ export interface OfficeStats {
     sessions: number;
     edits: number;
     commands: number;
+    /** (WP8) deliveries produced today (normal turn ends of main agents), acknowledged or not */
+    deliveries?: number;
   };
 }
 

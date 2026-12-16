@@ -1,15 +1,17 @@
 /**
  * Data core (WP1): settings -> config dirs -> TranscriptSource + DemoSource -> AgentRegistry.
  *
- * IPC owned here: office:getInitialState, agents:timeline, agents:rename, settings:get,
- * settings:update. Other modules inject hook / SDK events through `CoreHandle.sink`.
+ * IPC owned here: office:getInitialState, agents:timeline, agents:rename, agents:acknowledge,
+ * settings:get, settings:update. Other modules inject hook / SDK events through `CoreHandle.sink`.
  */
 import { app } from 'electron';
+import { dirname, join } from 'node:path';
 import type { NormalizedEvent } from '@shared/events';
 import type { DeepPartial } from '@shared/ipc';
-import type { Settings } from '@shared/types';
+import type { AgentId, Settings } from '@shared/types';
 import type { CoreDeps, CoreHandle, EventSink, RegistryView } from '../contracts';
 import { combineDisposers, handle } from '../ipc';
+import { ACKS_FILE, AckStore } from './acks';
 import { resolveConfigDirs, watchesHomeDir, type ConfigDirEntry } from './configDirs';
 import { DemoSource } from './demoSource';
 import { AgentRegistry } from './model/registry';
@@ -27,6 +29,10 @@ function requireAgentId(v: unknown): string {
   if (typeof v !== 'string' || v.length === 0) throw new Error('agentId must be a non-empty string');
   if (v.length > MAX_ID) throw new Error(`agentId is too long (max ${MAX_ID} chars)`);
   return v;
+}
+
+function requireAckTarget(v: unknown): AgentId | 'all' {
+  return v === 'all' ? 'all' : requireAgentId(v);
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -90,6 +96,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const now = deps.now ?? (() => Date.now());
   const s0 = settings.get();
 
+  // acknowledged deliveries live next to settings.json (in memory when settings are)
+  const acks = await AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now });
+
   const registry = new AgentRegistry({
     now,
     locale: settings.locale(),
@@ -100,7 +109,8 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       historyHours: s0.historyHours
     },
     nicknames: s0.nicknames,
-    platform: process.platform
+    platform: process.platform,
+    acks
   });
 
   const sink: EventSink = {
@@ -128,6 +138,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
 
   const tickTimer = setInterval(() => registry.tick(now()), TICK_MS);
   tickTimer.unref?.();
+  // acks older than 48 h are dropped at start (AckStore.open) and then hourly
+  const pruneTimer = setInterval(() => acks.prune(now()), 3_600_000);
+  pruneTimer.unref?.();
 
   let disposed = false;
   const initialLoad = source
@@ -192,6 +205,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       // '' / null removes the nickname (sanitizeSettings deletes empty entries)
       settings.update({ nicknames: { [id]: trimmed } });
     }),
+    handle('agents:acknowledge', (_e, agentId) => {
+      registry.acknowledge(requireAckTarget(agentId));
+    }),
     handle('settings:get', () => settings.get()),
     handle('settings:update', (_e, patch) => settings.update(validateSettingsPatch(patch)))
   ]);
@@ -221,6 +237,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     async dispose() {
       disposed = true;
       clearInterval(tickTimer);
+      clearInterval(pruneTimer);
       offSettings();
       disposeIpc();
       demo.stop();
@@ -228,6 +245,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       await dirsChain.catch(() => undefined);
       registry.flushUpdates();
       registry.dispose();
+      await acks.flush();
     }
   };
 }

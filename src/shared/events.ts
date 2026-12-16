@@ -63,7 +63,14 @@ export type NormalizedEventBody =
       parentToolUseId?: string;
     }
   | { type: 'user.prompt'; text: string }
-  | { type: 'assistant.thinking' }
+  | {
+      type: 'assistant.thinking';
+      /**
+       * (WP8) the thinking text, when the record carries it (`block.thinking`, whitespace
+       * collapsed, <= 1000 chars). Absent for redacted / omitted / empty thinking.
+       */
+      text?: string;
+    }
   | { type: 'assistant.text'; text: string }
   | { type: 'tool.start'; toolUseId: string; name: string; input: unknown }
   | { type: 'tool.end'; toolUseId: string; isError: boolean; preview?: string }
