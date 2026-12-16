@@ -11,11 +11,13 @@ export const WIDGET_FORMS: readonly WidgetForm[] = ['office', 'roster', 'pill'];
 
 export type WidgetMenuAction =
   | { type: 'agentDetail'; agentId: string }
-  | { type: 'agentAck'; agentId: string }
+  /** `at`: the Delivery.at the menu was built for (only that one, or older, is cleared) */
+  | { type: 'agentAck'; agentId: string; at?: number }
   | { type: 'agentCopyResume'; agentId: string }
   | { type: 'agentResume'; agentId: string }
   | { type: 'form'; form: WidgetForm }
-  | { type: 'ackAll' }
+  /** `at`: when the menu was built (deliveries that arrived later stay unseen) */
+  | { type: 'ackAll'; at: number }
   | { type: 'openOffice' }
   | { type: 'focus'; until: number | null }
   | { type: 'scale'; scale: number }
@@ -77,7 +79,7 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
     items.push(
       { kind: 'header', label: esc(a.displayName.length > 40 ? `${a.displayName.slice(0, 39)}…` : a.displayName) },
       { kind: 'item', label: t(locale, 'wmenu.agentDetail'), action: { type: 'agentDetail', agentId: a.id } },
-      { kind: 'item', label: t(locale, 'wmenu.agentAck'), action: { type: 'agentAck', agentId: a.id }, enabled: !!a.delivery },
+      { kind: 'item', label: t(locale, 'wmenu.agentAck'), action: { type: 'agentAck', agentId: a.id, ...(a.delivery ? { at: a.delivery.at } : {}) }, enabled: !!a.delivery },
       { kind: 'item', label: t(locale, 'wmenu.agentCopyResume'), action: { type: 'agentCopyResume', agentId: a.id }, enabled: resumable },
       { kind: 'item', label: t(locale, 'wmenu.agentResume'), action: { type: 'agentResume', agentId: a.id }, enabled: resumable },
       { kind: 'separator' }
@@ -107,7 +109,7 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
         checked: input.form === form
       }))
     },
-    { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll' }, enabled: input.anyDelivery },
+    { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll', at: now }, enabled: input.anyDelivery },
     { kind: 'item', label: t(locale, 'wmenu.openOffice'), action: { type: 'openOffice' } },
     { kind: 'separator' },
     { kind: 'submenu', label: focusOn ? t(locale, 'wmenu.focusOn') : t(locale, 'wmenu.focus'), items: focusItems },

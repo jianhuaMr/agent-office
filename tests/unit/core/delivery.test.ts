@@ -352,7 +352,7 @@ describe('delivery: acknowledgement', () => {
     expect(s.reg.acknowledge('s1')).toEqual(['s1']);
     expect(s.get('s1').delivery).toBeUndefined();
     expect(s.get('s2').delivery).toBeDefined();
-    expect(acks.records).toEqual([['s1', s.clock.t]]);
+    expect(acks.records).toEqual([['s1', at1]]); // the cleared turn's end, not the click time
     expect(s.clock.t).toBeGreaterThan(at1);
     s.reg.flushUpdates();
     expect(updates.at(-1)?.upserts?.map((a) => a.id)).toEqual(['s1']);
@@ -384,12 +384,13 @@ describe('delivery: acknowledgement', () => {
     expect(s.reg.acknowledge('s1', newer)).toEqual(['s1']);
     expect(s.get().delivery).toBeUndefined();
     expect(acks.records).toEqual([['s1', newer]]);
-    // without `at`: unchanged (whatever is there now; recorded no earlier than now)
+    // without `at`: whatever is there now; still only that turn is recorded
     s.clock.advance(MIN);
     turn(s, { text: 'three' });
+    const third = s.get().delivery!.at;
     s.clock.advance(MIN);
     expect(s.reg.acknowledge('s1')).toEqual(['s1']);
-    expect(acks.records.at(-1)).toEqual(['s1', s.clock.t]);
+    expect(acks.records.at(-1)).toEqual(['s1', third]);
   });
 
   it("acknowledge('all') clears every delivery; ackAt is never before the turn end", () => {

@@ -71,6 +71,14 @@ describe('widget context menu', () => {
     });
     expect(outlineWidgetMenu(delivered).slice(0, 5)).toEqual(['R&&D', 'Open Details', 'Mark as Seen', 'Copy Resume Command', 'Continue in Terminal']);
     expect(outlineWidgetMenu(delivered)).toContain('Mark All as Seen');
+    // (WP10) the mark-seen actions carry what the menu was built for: the delivery's time, the
+    // build time for "all" (a delivery arriving while the menu is open stays unseen)
+    const actionOf = (label: string) => {
+      const i = delivered.find((x) => x.kind === 'item' && x.label === label);
+      return i?.kind === 'item' ? i.action : undefined;
+    };
+    expect(actionOf('Mark as Seen')).toEqual({ type: 'agentAck', agentId: 'a1', at: NOW });
+    expect(actionOf('Mark All as Seen')).toEqual({ type: 'ackAll', at: NOW });
     const demo = buildWidgetMenuModel({ ...base, agent: agent({ origin: 'demo' }) });
     expect(outlineWidgetMenu(demo).slice(0, 5)).toEqual(['小橙', '打开详情', '(标记已阅)', '(复制恢复命令)', '(在终端继续)']);
     const first = demo[1];

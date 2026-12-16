@@ -111,6 +111,24 @@ describe('replay, acknowledgements and the staff directory', () => {
     expect(again.reg.get('s1')!.delivery).toBeUndefined();
   });
 
+  it("(WP10) acknowledge('all') without a time records the turn end, and the replay keeps it seen", async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const first = await boot(ud, clock);
+    const log = finished('s1', T0 + MIN);
+    for (const e of log) first.send(...e);
+    clock.t = T0 + MIN;
+    await first.reg.whenSettled();
+    const d = first.reg.get('s1')!.delivery!;
+    clock.t = T0 + 5 * MIN;
+    expect(first.reg.acknowledge('all')).toEqual(['s1']);
+    expect(first.acks.ackAt('s1')).toBe(d.at);
+    await first.acks.flush();
+    clock.t = T0 + 6 * MIN;
+    const again = await boot(ud, clock, log);
+    expect(again.reg.get('s1')!.delivery).toBeUndefined();
+  });
+
   it('restart: an acknowledged old session does not take its person back from the session using it now', async () => {
     const ud = userData();
     const clock = new FakeClock(T0);
@@ -142,6 +160,7 @@ describe('replay, acknowledgements and the staff directory', () => {
     clock.t = T0 + HOUR + 10 * MIN;
     const again = await boot(ud, clock, log);
     expect(again.reg.get('old')!.status).toBe('offline');
+    expect(again.reg.get('old')!.delivery).toBeUndefined(); // acks.json holds its turn end: seen
     expect(again.reg.get('new')!.staffId).toBe(p);
     again.reg.tick(clock.t + 1000);
     again.staff.reconcile();

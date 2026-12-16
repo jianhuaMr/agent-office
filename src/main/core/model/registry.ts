@@ -633,7 +633,8 @@ export class AgentRegistry {
    * (WP8) The user has seen `id`'s delivery ('all' = every agent's): clear it and remember the
    * acknowledgement (persisted for non-demo agents). Returns the ids whose delivery was cleared.
    * (v0.2.0) `seenAt` = the `Delivery.at` the user saw: a newer delivery (arrived after the
-   * renderer's snapshot) is left unseen, and only the cleared turn is recorded in acks.json.
+   * renderer's snapshot) is left unseen. acks.json records the cleared turn's end (`d.at`), never
+   * "now", so a later turn of the session is never marked seen by accident.
    */
   acknowledge(id: AgentId | 'all', seenAt?: number): AgentId[] {
     const now = this.clock();
@@ -646,7 +647,9 @@ export class AgentRegistry {
       if (seenAt !== undefined && d.at > seenAt) continue;
       a.delivery = undefined;
       this.seenDeliveries.set(a.id, { at: d.at, seenAt: now, items: d.items ? [...d.items] : [], demo: a.origin === 'demo' });
-      this.recordAck(a, seenAt !== undefined ? d.at : Math.max(now, d.at));
+      // exactly the cleared turn: isAcked compares a replayed turn's end with `<=`, so it stays seen,
+      // while a later turn (even one still being verified) is not marked seen by accident
+      this.recordAck(a, d.at);
       this.markDirty(a);
       out.push(a.id);
     }

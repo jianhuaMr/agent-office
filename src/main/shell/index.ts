@@ -120,8 +120,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     return core.registry.get(id);
   }
 
-  function acknowledge(id: AgentId | 'all'): void {
-    void invokeLocal('agents:acknowledge', id).catch((err: unknown) => log(`acknowledge failed: ${errorMessage(err)}`));
+  /** `at`: the delivery time the menu showed (registry clears only up to it) */
+  function acknowledge(id: AgentId | 'all', at?: number): void {
+    void invokeLocal('agents:acknowledge', id, at).catch((err: unknown) => log(`acknowledge failed: ${errorMessage(err)}`));
   }
 
   function widgetMenuModel(agentId?: AgentId): WidgetMenuItem[] {
@@ -148,7 +149,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         showMain(action.agentId);
         break;
       case 'agentAck':
-        acknowledge(action.agentId);
+        acknowledge(action.agentId, action.at);
         break;
       case 'agentCopyResume': {
         const a = resolveAgent(action.agentId);
@@ -164,7 +165,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         settings.update({ widget: { form: action.form, placed: true } });
         break;
       case 'ackAll':
-        acknowledge('all');
+        acknowledge('all', action.at);
         break;
       case 'openOffice':
         showMain();
