@@ -4,6 +4,9 @@
  * reporting it; add optional fields only if unavoidable and mention them.
  */
 
+import { primaryKind, type DeliveryItem, type DeliveryKind } from './delivery';
+export type { DeliveryItem, DeliveryKind } from './delivery';
+
 /** Unique id of an agent in the office.
  *  main session:  `${sessionId}`
  *  subagent:      `${sessionId}/${subagentId}` */
@@ -150,6 +153,14 @@ export interface AgentSnapshot {
    * is still running — a fact the "unconfirmed" text may add ("the process is still running").
    */
   processRunning?: boolean;
+  /**
+   * (WP12) The persistent person this agent is (docs/OFFICE.md §1.2): `StaffDirectory.staff[].id`.
+   * When set, `displayName` is that person's name and `avatarSeed` their seed. Absent for agents
+   * not bound yet (the first moments of a session) and in builds without a staff directory.
+   */
+  staffId?: string;
+  /** (WP12) the department (project) the agent works for: `StaffDirectory.departments[].id` */
+  departmentId?: string;
   currentTool?: ToolCall;
   waiting?: WaitingInfo;
   /** last error message (API error / failed turn), cleared on the next activity; <= 300 chars */
@@ -203,6 +214,24 @@ export interface Delivery {
   commands: number;
   /** basenames of distinct files edited during this turn, most recent first, <= 5 */
   files?: string[];
+  /**
+   * (WP10) What lies on the desk (docs/OFFICE.md §2.3): `primaryKind(items)`, 'note' when the
+   * turn produced no verified file. Absent in old producers: read it with `deliveryKind(d)`.
+   */
+  kind?: DeliveryKind;
+  /**
+   * (WP10) Files verified on disk at the end of the turn (exists, regular file, modified during
+   * the turn; docs/OFFICE.md §2.4), sorted by kind priority then recency, <= 20. Only these
+   * paths may be opened (`delivery:open`).
+   */
+  items?: DeliveryItem[];
+  /** (WP10) the final assistant message in full, <= 4000 chars (the delivery card) */
+  text?: string;
+}
+
+/** (WP10) The kind of a delivery, also for producers that predate `Delivery.kind`. */
+export function deliveryKind(d: Pick<Delivery, 'kind' | 'items'>): DeliveryKind {
+  return d.kind ?? primaryKind(d.items);
 }
 
 /** hours an unacknowledged delivery keeps its agent in the office (see `AgentSnapshot.delivery`) */

@@ -57,6 +57,42 @@ export interface AppearanceOverride {
   beard?: boolean;
 }
 
+/**
+ * What the wardrobe can choose from — mirrors the engine's appearance tables (a unit test keeps
+ * them in sync). The main process validates `staff:edit` against it; the UI builds the wardrobe
+ * from it.
+ */
+export const APPEARANCE_LIMITS = {
+  hairStyle: ['short', 'long', 'bun', 'curly', 'spiky', 'bob', 'bald', 'ponytail'],
+  hair: 12,
+  shirt: 16,
+  pants: 6,
+  shoes: 4,
+  accessory: ['none', 'glasses', 'headphones', 'cap', 'beanie', 'bow', 'shades'],
+  accColor: 8
+} as const;
+
+/** Keep only valid wardrobe fields (unknown keys, out-of-range indices and wrong types dropped);
+ *  undefined when nothing valid is left. */
+export function sanitizeAppearance(input: unknown): AppearanceOverride | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const i = input as Record<string, unknown>;
+  const out: AppearanceOverride = {};
+  const idx = (v: unknown, n: number): number | undefined =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < n ? v : undefined;
+  const name = (v: unknown, list: readonly string[]): string | undefined => (typeof v === 'string' && list.includes(v) ? v : undefined);
+  const hairStyle = name(i.hairStyle, APPEARANCE_LIMITS.hairStyle);
+  if (hairStyle !== undefined) out.hairStyle = hairStyle;
+  const accessory = name(i.accessory, APPEARANCE_LIMITS.accessory);
+  if (accessory !== undefined) out.accessory = accessory;
+  for (const k of ['hair', 'shirt', 'pants', 'shoes', 'accColor'] as const) {
+    const v = idx(i[k], APPEARANCE_LIMITS[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  if (typeof i.beard === 'boolean') out.beard = i.beard;
+  return Object.keys(out).length ? out : undefined;
+}
+
 export type WalkStyle = 'brisk' | 'steady' | 'bouncy' | 'leisurely';
 export type BreakSpot = 'sofa' | 'window' | 'coffee' | 'books' | 'water';
 export type RestHabit = 'nap' | 'read' | 'phone' | 'stretch';
