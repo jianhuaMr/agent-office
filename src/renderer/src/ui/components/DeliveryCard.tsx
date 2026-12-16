@@ -77,7 +77,7 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
       title={
         <span className="ao-dlv-title">
           <span className="ao-dlv-icon">
-            <KindIcon kind={view.kind} size={36} label={t(`dk.${view.kind}` as MessageKey)} count={files} />
+            <KindIcon kind={view.kind} size={36} label={t(`dk.${view.kind}` as MessageKey)} />
           </span>
           <span className="ao-dlv-titles">
             <span className="ao-dlv-headline" data-testid="delivery-title">

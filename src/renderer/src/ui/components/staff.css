@@ -113,12 +113,36 @@
   box-shadow: none;
   padding: 4px 2px;
 }
-.ao-modal.ao-dlv.is-note .ao-dlv-text :is(h1, h2, h3, h4, b, strong) {
+.ao-dlv-text .ao-md {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.ao-modal.ao-dlv.is-note .ao-dlv-text .ao-md {
+  color: #2c2630;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.ao-modal.ao-dlv.is-note .ao-dlv-text :is(.md-h, b, strong) {
   color: #1f1a24;
 }
 .ao-modal.ao-dlv.is-note .ao-dlv-text code {
   color: #2c2630;
   background: #e8dfcc;
+}
+.ao-modal.ao-dlv.is-note .ao-md ul li::marker {
+  color: #3f78d0;
+}
+.ao-modal.ao-dlv.is-note .ao-md blockquote {
+  color: #5d5463;
+  border-left-color: #d6ccb6;
+}
+.ao-modal.ao-dlv.is-note .ao-btn.is-done:disabled {
+  color: #2f63b8;
+  background: rgba(110, 168, 255, 0.16);
+  box-shadow: inset 0 0 0 2px rgba(63, 120, 208, 0.45);
+}
+.ao-modal.ao-dlv.is-note .ao-dlv-empty {
+  color: #6f6576;
 }
 .ao-modal.ao-dlv.is-note .ao-modal-foot {
   background: #ebe2cf;
@@ -456,14 +480,15 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 18px;
-  padding: 16px 10px 10px;
+  gap: 24px;
+  padding: 20px 10px 12px;
   background:
     linear-gradient(#2e2738, #2e2738) bottom / 100% 26px no-repeat,
     var(--surface-2);
   clip-path: var(--notch-4);
 }
 .ao-wd-stage figure {
+  margin: 0;
   display: flex;
   flex-direction: column;
   align-items: center;

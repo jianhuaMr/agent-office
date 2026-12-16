@@ -49,7 +49,10 @@ export function habitsLine(t: TFunction, s: Pick<StaffInfo, 'traits'>): string {
 function whenLabel(at: number, now: number, t: TFunction): string {
   const day = localDate(at);
   if (day === localDate(now)) return `${t('time.today')} ${formatClock(at)}`;
-  if (day === localDate(now - 86_400_000)) return `${t('time.yesterday')} ${formatClock(at)}`;
+  if (day === localDate(now - 86_400_000)) {
+    const y = t('time.yesterday');
+    return `${y.charAt(0).toUpperCase()}${y.slice(1)} ${formatClock(at)}`;
+  }
   return day.slice(5).replace('-', '/');
 }
 
@@ -79,7 +82,7 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
     : dept && dept.area !== undefined && dept.area < PERMANENT_AREAS && deskIndexOf(staff.slot) !== undefined
       ? t('pf.desk', { n: staff.slot + 1 })
       : t('pf.sharedDesk');
-  const deptLabel = dept ? (dept.name !== dept.folderName ? `${dept.name}（${dept.folderName}）` : dept.name) : '';
+  const deptLabel = dept ? (dept.name !== dept.folderName ? (locale === 'en' ? `${dept.name} (${dept.folderName})` : `${dept.name}（${dept.folderName}）`) : dept.name) : '';
   const week = weekCounts(staff, now);
   const weekText = countsLine(t, locale, week.counts);
   const allTime = countsLine(t, locale, staff.kindCounts);

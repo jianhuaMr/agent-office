@@ -601,7 +601,7 @@ export const zhCN = {
   'pf.tasks1': '完成 1 项任务',
   'pf.reports': '交回报告 {n} 次',
   'pf.week': '最近 7 天',
-  'pf.weekNone': '最近 7 天还没有交付',
+  'pf.weekNone': '还没有交付',
   'pf.atLeast': '至少 {what}',
   'pf.weekHint': '从最近 10 份交付里统计',
   'pf.allTime': '累计',

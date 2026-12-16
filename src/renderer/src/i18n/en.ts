@@ -599,7 +599,7 @@ export const en: Record<MessageKey, string> = {
   'pf.tasks1': '1 task done',
   'pf.reports': '{n} reports handed in',
   'pf.week': 'Last 7 days',
-  'pf.weekNone': 'Nothing delivered in the last 7 days',
+  'pf.weekNone': 'Nothing delivered yet',
   'pf.atLeast': 'at least {what}',
   'pf.weekHint': 'Counted from the last 10 deliveries',
   'pf.allTime': 'All time',

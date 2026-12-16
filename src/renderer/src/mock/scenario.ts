@@ -547,7 +547,10 @@ export function buildFeedBacklog(cast: AgentSnapshot[], now: number): FeedItem[]
   const items: FeedItem[] = [];
   const add = (id: string, kind: FeedItem['kind'], agoMs: number, params: Record<string, string | number> = {}): void => {
     const a = by(id);
-    if (a) items.push(feedItem(a, kind, now - agoMs, params));
+    if (!a) return;
+    // a finished turn reports the delivery the agent is still holding (same title and duration)
+    const done = kind === 'finished' && a.delivery ? { durationSec: a.delivery.durationSec, ...(a.title ? { title: a.title } : {}) } : {};
+    items.push(feedItem(a, kind, now - agoMs, { ...params, ...done }));
   };
   add('sess-cyan', 'left', 70 * 60_000, { project: PROJECTS.finance.name });
   add('sess-chestnut', 'finished', 15 * 60_000, { durationSec: 412, title: '写 v2 发布说明' });
