@@ -151,6 +151,11 @@ export interface StaffDirectory {
   staff: StaffInfo[];
   /** epoch ms the app started recording staff history (shown as "记录始于") */
   recordingSince: number;
+  /**
+   * true while the staff record can't be read: the directory is still shown, but nothing is
+   * hired or migrated and every edit is refused with 'staff:unavailable' (no fake "saved").
+   */
+  readOnly?: boolean;
 }
 
 /* ------------------------------------------------------------------ traits */
