@@ -13,10 +13,11 @@ import { lightingAt, localHour } from './core/daynight';
 import { autoFitK, manualK, maxZoomK, minZoomK, wheelZoomFactor, zoomScale } from './core/fit';
 import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
-import type { DeskView, FrameInfo } from './render/frame';
+import type { DeskView, FrameInfo, InfoView } from './render/frame';
 import { DELIVERY_BOX } from './render/deskItems';
 import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText } from './render/furniture';
-import { spaceStrings } from './render/spaceText';
+import { infoSegments, layoutInfoCounts, type InfoLayout } from './render/infoLayout';
+import { spaceStrings, type SpaceStrings } from './render/spaceText';
 import {
   drawBadge,
   drawChip,
@@ -242,7 +243,7 @@ export class Engine implements OfficeEngine {
       desks: new Map(),
       areas: world.areas.map(() => null),
       meetingLights: false,
-      info: { waiting: 0, maybe: 0, working: 0, today: null, latest: null },
+      info: { waiting: 0, error: 0, maybe: 0, working: 0, today: null, latest: null },
       spaceVersion: 0
     };
     this.camX = this.renderer.layout.W / 2;
@@ -1069,7 +1070,9 @@ export class Engine implements OfficeEngine {
   private refreshInfo(): void {
     const info = this.frame.info;
     const c = countAttention(this.roster);
-    info.waiting = c.waiting + c.error;
+    // errors are their own red count: the top bar's 等你 does not include them
+    info.waiting = c.waiting;
+    info.error = c.error;
     info.maybe = c.maybeWaiting;
     info.working = c.working;
     info.today = this.stats?.today.deliveries ?? null;
@@ -1360,7 +1363,7 @@ export class Engine implements OfficeEngine {
       const px = Math.max(9 * d, Math.min(6.6 * K, 15 * d));
       drawLabel(ctx, v.temp ? S.tempGroup : v.name, this.sx(r[0] + PLATE.textX), y0, PLATE.textW * K, (r[3] - r[1]) * K, px, '#2b1d2b', true);
     }
-    // the info screen: "等你 N · 工作中 N · 今日交付 N", "可能 N" apart, the newest deliverable
+    // the info screen: "等你 N · 工作中 N · 今日交付 N", "出错 N" and "可能 N" apart, the newest deliverable
     const ir = this.infoRect;
     if (ir) {
       const x0 = this.sx(ir.x);
@@ -1370,40 +1373,25 @@ export class Engine implements OfficeEngine {
       if (x0 < this.cw && y0 < this.ch && x0 + w > 0 && y0 + h > 0) {
         const info = f.info;
         const px = Math.max(8 * d, Math.min(5.4 * K, 16 * d));
-        const fb = font(px, true);
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        const segs: [string, string][] = [
-          [`${S.waiting} ${info.waiting}`, info.waiting > 0 ? LEGEND_COLOR.waiting : '#c9c6d8'],
-          [`${S.working} ${info.working}`, '#c9c6d8'],
-          [`${S.today} ${info.today ?? '–'}`, '#c9c6d8']
-        ];
-        if (info.maybe > 0) segs.splice(1, 0, [`${S.maybe} ${info.maybe}`, LEGEND_COLOR.maybeWaiting]);
-        ctx.font = fb;
-        const sep = ' · ';
-        // measured live (4 short strings): a cached width taken before the UI font loaded
-        // would leave the separators off-centre
-        const mw = (t: string): number => ctx.measureText(t).width;
-        let total = 0;
-        for (const [t] of segs) total += mw(t);
-        total += mw(sep) * (segs.length - 1);
-        const pad = 4 * K;
-        let x = x0 + Math.max(pad, (w - total) / 2);
-        const y = y0 + h * 0.3;
+        const pad = 3 * K;
+        // the counts fit the upper half: smaller type, then two lines, then fewer segments
+        // (today first); a number is never cut (infoLayout.ts)
+        const L = this.infoLayout(info, S, w - 2 * pad, h * 0.52, px, 8 * d);
         ctx.save();
         ctx.beginPath();
         ctx.rect(x0, y0, w, h);
         ctx.clip();
-        segs.forEach(([t, c], k) => {
-          if (k > 0) {
-            ctx.fillStyle = '#6f6d84';
-            ctx.fillText(sep, x, y);
-            x += mw(sep);
+        ctx.font = font(L.px, true);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        for (const line of L.lines) {
+          const lx = x0 + Math.max(pad, (w - line.width) / 2);
+          const ly = y0 + h * 0.04 + line.cy;
+          for (const it of line.items) {
+            ctx.fillStyle = it.color;
+            ctx.fillText(it.text, lx + it.dx, ly);
           }
-          ctx.fillStyle = c;
-          ctx.fillText(t, x, y);
-          x += mw(t);
-        });
+        }
         drawLabel(ctx, info.latest ?? S.nothingYet, x0 + pad, y0 + h * 0.52, w - 2 * pad, h * 0.4, px * 0.92, info.latest ? LEGEND_COLOR.delivered : '#8a8796', false);
         ctx.restore();
       }
@@ -1418,6 +1406,26 @@ export class Engine implements OfficeEngine {
         drawLabel(ctx, tv.members[i]!, this.sx(tb.x + 4), this.sy(tb.y + i * 5 - 1), (tb.w - 4) * K, 5 * K, px, '#3d4a6a', false, 'left');
       }
     }
+  }
+
+  private infoKey = '';
+  private infoCache: InfoLayout | null = null;
+
+  /** (WP11) the info screen's count line, laid out to fit (cached while nothing changes) */
+  private infoLayout(info: InfoView, S: SpaceStrings, w: number, h: number, pxMax: number, pxMin: number): InfoLayout {
+    const segs = infoSegments(info, S);
+    // the fonts' load state is part of the key: widths measured before the UI font loaded are off
+    const fonts = typeof document !== 'undefined' ? (document.fonts?.status ?? '') : '';
+    const key = `${segs.map((s) => s.text + s.color).join('|')}|${w.toFixed(1)}|${h.toFixed(1)}|${pxMax.toFixed(2)}|${pxMin}|${fonts}`;
+    if (key !== this.infoKey || !this.infoCache) {
+      const ctx = this.ctx;
+      this.infoKey = key;
+      this.infoCache = layoutInfoCounts(segs, { w, h }, pxMax, pxMin, (t, px) => {
+        ctx.font = font(px, true);
+        return ctx.measureText(t).width;
+      });
+    }
+    return this.infoCache;
   }
 
   private readonly infoRect = infoScreenRect(OFFICE_WORLD);

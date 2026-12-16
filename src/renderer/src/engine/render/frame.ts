@@ -73,9 +73,12 @@ export interface AreaView {
   members: readonly string[];
 }
 
-/** (WP11) the wall info screen: "等你 N · 工作中 N · 今日交付 N" + the latest deliverable */
+/** (WP11) the wall info screen: "等你 N · 出错 N · 可能 N · 工作中 N · 今日交付 N" + the latest deliverable */
 export interface InfoView {
+  /** needs me for sure (the top bar's 等你); errors are counted apart */
   waiting: number;
+  /** stopped on an error: a red "出错 N" segment, shown only when > 0 */
+  error: number;
   maybe: number;
   working: number;
   /** null: not known (no stats) */
