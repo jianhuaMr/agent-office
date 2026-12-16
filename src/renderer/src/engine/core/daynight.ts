@@ -71,6 +71,9 @@ function smooth(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
+/** the share of lit city windows after 23:00; dawn starts from it so 06:00 does not jump */
+const LATE_CITY = 0.55;
+
 function night(phase: DayPhase, late: number): Lighting {
   // late: 0 = evening (19–22:30), 1 = after 23:00
   return {
@@ -84,7 +87,7 @@ function night(phase: DayPhase, late: number): Lighting {
     ceiling: 0.85 * (1 - late),
     beams: 0,
     beamColor: '#ffd9a0',
-    city: 1 - 0.45 * late,
+    city: 1 - (1 - LATE_CITY) * late,
     orb: '#f2eccc',
     orbY: 0.25,
     moon: true
@@ -127,7 +130,7 @@ export function lightingAt(hour: number): Lighting {
         // the sun clears the skyline soon after 6 and climbs out of the windows by 9
         beams: Math.sin(Math.PI * Math.min(1, Math.max(0, (h - 6.05) / 2.95))) * 0.95,
         beamColor: mixHex('#ffc9a8', '#fff0cc', t),
-        city: Math.max(0, 1 - t * 2.5),
+        city: LATE_CITY * Math.max(0, 1 - t * 2.5),
         orb: '#ffd08a',
         orbY: 0.85 - t * 0.5,
         moon: false

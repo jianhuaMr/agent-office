@@ -78,6 +78,18 @@ describe('day / night', () => {
     }
   });
 
+  it('lit city windows never jump, minute by minute through the whole day (06:00 included)', () => {
+    let prev = lightingAt(0).city;
+    for (let m = 1; m <= 24 * 60; m++) {
+      const c = lightingAt(m / 60).city;
+      expect(Math.abs(c - prev), `city at ${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`).toBeLessThan(0.03);
+      prev = c;
+    }
+    // the late share carries into dawn and fades from there
+    expect(Math.abs(lightingAt(5.99).city - lightingAt(6.01).city)).toBeLessThan(0.02);
+    expect(lightingAt(6.3).city).toBeLessThan(lightingAt(5.9).city);
+  });
+
   it('dusk and dawn interpolate monotonically', () => {
     let prev = -1;
     for (let h = 17; h < 19; h += 0.25) {
