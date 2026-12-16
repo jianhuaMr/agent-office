@@ -70,7 +70,7 @@ describe('tray menu model', () => {
     const maybe = agent('waiting', { waiting: { reason: 'permission', since: 0, certain: false } } as Partial<AgentSnapshot>);
     const delivered = agent('done', { title: 'parser', delivery: { at: 10, durationSec: 60, edits: 1, commands: 0 } });
     const items = buildTrayMenuModel({ agents: [idleOld, delivered, maybe, err, working, waiting], locale: 'zh-CN', widgetEnabled: false });
-    expect(items[0]).toEqual({ kind: 'header', label: '等你 2 · 可能在等 1 · 交付 1 · 工作中 1' });
+    expect(items[0]).toEqual({ kind: 'header', label: '等你 1 · 出错 1 · 可能在等 1 · 交付 1 · 工作中 1' });
     expect(items.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label.slice(0, 2) : ''))).toEqual(['! ', '× ', '? ', '✓ ', '● ', '○ ']);
     expect(items.find((i) => i.kind === 'agent' && i.agentId === delivered.id)).toMatchObject({ label: `✓ ${delivered.displayName} — 交付：parser` });
   });
@@ -121,8 +121,8 @@ describe('tray menu model', () => {
 
   it('tooltip: who needs me and how many deliveries wait', () => {
     const list = [agent('waiting'), agent('error'), agent('done', { delivery: { at: 1, durationSec: 1, edits: 0, commands: 0 } }), agent('working')];
-    expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 2 人等你 · 1 份交付');
-    expect(trayTooltip(list, 'en')).toBe('Agent Office · 2 need you · 1 to review');
+    expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 1 人等你 · 1 人出错 · 1 份交付');
+    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 hit an error · 1 to review');
     expect(trayTooltip([agent('working')], 'zh-CN')).toBe('Agent Office · 0 人等你 · 0 份交付 · 1 人工作中');
   });
 
@@ -136,5 +136,17 @@ describe('tray menu model', () => {
     expect(agentMenuLabel(maybe, 'zh-CN')).toMatch(/^\? M — 可能在等你/);
     const quiet = agent('working', { displayName: 'Q', unconfirmedSince: 1 });
     expect(agentMenuLabel(quiet, 'zh-CN')).toBe('? Q — 暂时无法确认');
+  });
+
+  it('(WP9) errors are counted apart from waits, never worded as "等你"', () => {
+    const maybe = agent('waiting', { waiting: { reason: 'permission', certain: false } } as Partial<AgentSnapshot>);
+    const list = [agent('waiting'), agent('error'), maybe];
+    expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 1 人等你 · 1 人出错 · 1 人可能在等你 · 0 份交付');
+    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 hit an error · 1 may be waiting · 0 to review');
+    expect(trayTooltip([agent('error')], 'zh-CN')).toBe('Agent Office · 0 人等你 · 1 人出错 · 0 份交付');
+    expect(buildTrayMenuModel({ agents: list, locale: 'en', widgetEnabled: false })[0]).toEqual({
+      kind: 'header',
+      label: '1 need you · 1 errored · 1 maybe waiting · 0 to review · 0 working'
+    });
   });
 });

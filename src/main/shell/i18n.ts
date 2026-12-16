@@ -5,9 +5,11 @@
 import type { Locale } from '@shared/types';
 
 const zh = {
-  'tray.tooltip': 'Agent Office · {needs} 人等你{maybe} · {deliveries} 份交付',
-  'tray.tooltipWorking': 'Agent Office · {needs} 人等你{maybe} · {deliveries} 份交付 · {working} 人工作中',
-  'tray.header': '等你 {needs}{maybe} · 交付 {deliveries} · 工作中 {working}',
+  'tray.tooltip': 'Agent Office · {needs} 人等你{errors}{maybe} · {deliveries} 份交付',
+  'tray.tooltipWorking': 'Agent Office · {needs} 人等你{errors}{maybe} · {deliveries} 份交付 · {working} 人工作中',
+  'tray.header': '等你 {needs}{errors}{maybe} · 交付 {deliveries} · 工作中 {working}',
+  'tray.errorTooltip': ' · {n} 人出错',
+  'tray.errorHeader': ' · 出错 {n}',
   'tray.maybeTooltip': ' · {n} 人可能在等你',
   'tray.maybeHeader': ' · 可能在等 {n}',
   'tray.maybeDetail': '可能在等你',
@@ -73,9 +75,11 @@ const zh = {
 export type ShellStringKey = keyof typeof zh;
 
 const en: Record<ShellStringKey, string> = {
-  'tray.tooltip': 'Agent Office · {needs} need you{maybe} · {deliveries} to review',
-  'tray.tooltipWorking': 'Agent Office · {needs} need you{maybe} · {deliveries} to review · {working} working',
-  'tray.header': '{needs} need you{maybe} · {deliveries} to review · {working} working',
+  'tray.tooltip': 'Agent Office · {needs} need you{errors}{maybe} · {deliveries} to review',
+  'tray.tooltipWorking': 'Agent Office · {needs} need you{errors}{maybe} · {deliveries} to review · {working} working',
+  'tray.header': '{needs} need you{errors}{maybe} · {deliveries} to review · {working} working',
+  'tray.errorTooltip': ' · {n} hit an error',
+  'tray.errorHeader': ' · {n} errored',
   'tray.maybeTooltip': ' · {n} may be waiting',
   'tray.maybeHeader': ' · {n} maybe waiting',
   'tray.maybeDetail': 'May be waiting for you',

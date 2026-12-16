@@ -90,9 +90,11 @@ export function trayAgents(agents: readonly AgentSnapshot[]): RosterEntry[] {
 /** "Agent Office · 2 人等你 · 3 份交付" (+ working count when nobody needs the user). */
 export function trayTooltip(agents: readonly AgentSnapshot[], locale: Locale): string {
   const c = countAttention(buildRoster(agents));
-  // (WP9) certain and guessed waits apart: "1 人等你 · 1 人可能在等你" (TRUST.md §2.4)
+  // (WP9) certain waits, errors and guessed waits apart: "1 人等你 · 1 人出错 · 1 人可能在等你"
+  // (TRUST.md §2.4): an agent that failed is not waiting for anyone
+  const errors = c.error > 0 ? t(locale, 'tray.errorTooltip', { n: c.error }) : '';
   const maybe = c.maybeWaiting > 0 ? t(locale, 'tray.maybeTooltip', { n: c.maybeWaiting }) : '';
-  const params = { needs: c.needsMe - c.maybeWaiting, maybe, deliveries: c.delivered, working: c.working };
+  const params = { needs: c.waiting, errors, maybe, deliveries: c.delivered, working: c.working };
   return t(locale, c.needsMe === 0 && c.working > 0 ? 'tray.tooltipWorking' : 'tray.tooltip', params);
 }
 
@@ -112,7 +114,8 @@ export function buildTrayMenuModel(input: {
     {
       kind: 'header',
       label: t(locale, 'tray.header', {
-        needs: c.needsMe - c.maybeWaiting,
+        needs: c.waiting,
+        errors: c.error > 0 ? t(locale, 'tray.errorHeader', { n: c.error }) : '',
         maybe: c.maybeWaiting > 0 ? t(locale, 'tray.maybeHeader', { n: c.maybeWaiting }) : '',
         deliveries: c.delivered,
         working: c.working
