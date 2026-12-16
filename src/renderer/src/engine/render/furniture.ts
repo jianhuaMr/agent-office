@@ -804,11 +804,16 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
           }
         }
         // (WP11b) an intern's report stays on the table where they sat, like a deliverable on a desk
+        // reports are kept per intern, so one chair can have several: each further sheet lies a
+        // little to the side of the one before, so the table shows as many sheets as the board counts
+        const stacked = f.meetingReports.length > 1 ? new Map<string, number>() : null;
         for (const id of f.meetingReports) {
           const sp = laptops.find((x) => x.id === id);
           if (!sp) continue;
+          const n = stacked?.get(id) ?? 0;
+          stacked?.set(id, n + 1);
           // beside the laptop place, so it shows whether or not the seat is taken again
-          g.drawImage(reportSprite(), sp.x + 1, sp.facing === 'down' ? Y0 - 3 : Y0 + 16);
+          g.drawImage(reportSprite(), sp.x + 1 + n * 3, (sp.facing === 'down' ? Y0 - 3 : Y0 + 16) - n);
         }
       },
       lights(l, f) {
