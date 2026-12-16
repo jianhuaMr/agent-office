@@ -23,6 +23,7 @@ import { localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
 import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
+import { habitsLine } from '../../../../src/renderer/src/ui/components/ProfilePanel';
 import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore } from '../../../../src/renderer/src/store/store';
@@ -152,6 +153,15 @@ describe('office list groups', () => {
     expect(buildGroups(agents, ['a', 'b'], '账房', 'zh-CN', renamed)[0]?.rows).toHaveLength(2);
     // unknown to the directory: by project, as before
     expect(buildGroups(agents, ['a', 'b'], '', 'zh-CN', null).map((x) => x.name)).toEqual(['finance', 'sub']);
+  });
+});
+
+describe('profile habits', () => {
+  it('the 习惯 line includes the signature desk item (OFFICE.md §1.4)', () => {
+    const t = (k: string): string => translate('zh-CN', k as never);
+    const line = habitsLine(t as never, { traits: { walk: 'brisk', breakSpot: 'window', restHabit: 'read', signature: 'mug' } } as never);
+    expect(line).toContain('桌上放着马克杯');
+    expect(line.split(' · ')).toHaveLength(4);
   });
 });
 

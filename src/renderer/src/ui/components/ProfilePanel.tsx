@@ -44,7 +44,13 @@ export function countsLine(t: TFunction, locale: Locale, counts: Partial<Record<
 /** "喜欢站在窗边 · 走路轻快 · 休息时爱看书" */
 export function habitsLine(t: TFunction, s: Pick<StaffInfo, 'traits'>): string {
   const tr = s.traits;
-  return [t(`trait.break.${tr.breakSpot}` as MessageKey), t(`trait.walk.${tr.walk}` as MessageKey), t(`trait.rest.${tr.restHabit}` as MessageKey)].join(' · ');
+  // OFFICE.md §1.4: the habits line includes the signature desk item
+  return [
+    t(`trait.break.${tr.breakSpot}` as MessageKey),
+    t(`trait.walk.${tr.walk}` as MessageKey),
+    t(`trait.rest.${tr.restHabit}` as MessageKey),
+    t(`trait.sig.${tr.signature}` as MessageKey)
+  ].join(' · ');
 }
 
 function whenLabel(at: number, now: number, t: TFunction): string {
