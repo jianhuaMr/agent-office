@@ -1407,7 +1407,10 @@ export class AgentRegistry {
       const list = this.deferredPublish.get(a) ?? [];
       if (!list.some((x) => x.w === w && x.revision === revision)) list.push({ w, revision });
       this.deferredPublish.set(a, list);
-      if (this.clock() - at < DELIVERY_KEEP_MS) a.pendingDeliveryAt = at; // keeps its seat meanwhile
+      // keeps its seat meanwhile — only a turn that will really be shown: one the user already
+      // saw (acks.json, or before the first run) or older than 12 h must not keep a long-gone
+      // session in the office (it would be hired, or take a live session's person)
+      a.pendingDeliveryAt = this.clock() - at < DELIVERY_KEEP_MS && !this.isAcked(a, at) ? at : undefined;
       return;
     }
     const staff = a.origin !== 'demo' ? this.staff : undefined;
