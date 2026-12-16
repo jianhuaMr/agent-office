@@ -7,30 +7,46 @@
  * (the app stays in the dock and `activate` re-opens it).
  *
  * Widget: frameless, transparent, always-on-top ('floating'), not in the taskbar, not
- * resizable, no shadow, shown inactive; size = native size × settings.widget.scale; default
- * position bottom-right of the primary work area; bounds persisted (debounced) to
- * settings.widget.bounds and kept on-screen when displays change; click-through via
+ * resizable by the user, no shadow, shown inactive. Position = settings.widget.placement
+ * (display + anchored corner + offset, docs/WIDGET.md §8); size = what the renderer reports for
+ * its form + content (`shell:widgetResize`), grown from the anchored corner and clamped to the
+ * work area. Drag end snaps to edges and re-picks the corner; a missing display moves the widget
+ * to the same corner of the primary display until it returns. Click-through via
  * setIgnoreMouseEvents(true, { forward: true }) toggled by the renderer.
  */
 import { BrowserWindow, Menu, screen, shell as electronShell, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import type { IpcEvents } from '@shared/ipc';
-import type { Settings } from '@shared/types';
+import type { Settings, WidgetAnchor, WidgetPlacement } from '@shared/types';
 import type { SettingsStore } from '../contracts';
 import { sendTo } from '../ipc';
 import { loadRendererPage, preloadPath, resourcePath } from '../paths';
 import {
   clampRectToArea,
   debounce,
+  displayForPlacement,
+  displayForRect,
+  initialWidgetSize,
   isVisibleOnSomeArea,
   nearestArea,
+  placementFromRect,
   readWindowState,
-  resolveWidgetBounds,
-  widgetSize,
+  rectFromPlacement,
+  resizeAnchored,
+  resolvePlacement,
+  sanitizeWidgetSize,
+  snapToEdges,
+  WIDGET_MARGIN,
   writeWindowState,
+  type DisplayArea,
   type Rect,
+  type Size,
   type WindowState
 } from './windowState';
+
+function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
+  return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
+}
 
 const BG = '#1b1820';
 /** E2E runs load the pages with `?e2e=1`: the renderer then exposes its engines for tests (ui/lib/e2e.ts). */
@@ -67,8 +83,8 @@ export interface WindowManagerDeps {
   canHideToTray: () => boolean;
   /** first time the main window was hidden to the tray */
   onFirstHideToTray: () => void;
-  /** native context menu of the widget */
-  widgetMenu: () => MenuItemConstructorOptions[];
+  /** native context menu of the widget; agentId = agent under the cursor */
+  widgetMenu: (agentId?: string) => MenuItemConstructorOptions[];
   log?: (line: string) => void;
 }
 
@@ -80,9 +96,10 @@ export class WindowManager {
   private state: WindowState;
   private readonly log: (line: string) => void;
   private readonly saveState = debounce(() => writeWindowState(this.deps.stateFile, this.state), 500);
-  private readonly persistWidgetBounds = debounce((bounds: Rect) => {
-    if (!this.disposed) this.deps.settings.update({ widget: { bounds } });
-  }, 500);
+  /** widget: stored placement (intent), current content size, drag in progress */
+  private placement: WidgetPlacement | undefined;
+  private contentSize: Size = { width: 240, height: 92 };
+  private drag: { startedAt: number } | null = null;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
 
   constructor(private readonly deps: WindowManagerDeps) {
@@ -218,11 +235,20 @@ export class WindowManager {
     return this.widgetWindow !== null;
   }
 
+  /** Where the widget is anchored now (the renderer lays its content out from that corner). */
+  get widgetAnchor(): WidgetAnchor {
+    return this.placement?.anchor ?? 'bottom-right';
+  }
+
   openWidget(): BrowserWindow {
     const existing = this.widgetWindow;
     if (existing) return existing;
     const s = this.deps.settings.get().widget;
-    const bounds = this.currentWidgetBounds(s);
+    const resolved = resolvePlacement(s, this.displays(), screen.getPrimaryDisplay().id);
+    this.placement = resolved.placement;
+    if (resolved.patch) this.deps.settings.update({ widget: resolved.patch });
+    this.contentSize = initialWidgetSize(resolved.form, s.scale);
+    const bounds = this.placedRect(this.contentSize);
     const win = new BrowserWindow({
       ...bounds,
       show: false,
@@ -246,6 +272,7 @@ export class WindowManager {
         nodeIntegration: false,
         sandbox: true,
         spellcheck: false,
+        backgroundThrottling: false,
         additionalArguments: ['--office-window=widget']
       }
     });
@@ -257,25 +284,22 @@ export class WindowManager {
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) win.showInactive();
     });
-    win.on('moved', () => this.rememberWidgetBounds());
-    win.on('move', () => this.rememberWidgetBounds());
+    win.webContents.on('did-finish-load', () => this.sendAnchor());
     win.on('closed', () => {
       if (this.widget === win) this.widget = null;
     });
     void loadRendererPage(win, 'widget', E2E_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load widget window', err);
     });
-    this.log(`widget opened at ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height}`);
+    this.log(`widget opened at ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height} (${this.widgetAnchor}, ${resolved.form})`);
     return win;
   }
 
   closeWidget(): void {
     const win = this.widgetWindow;
     this.widget = null;
-    if (win) {
-      this.persistWidgetBounds.flush();
-      win.destroy();
-    }
+    this.drag = null;
+    if (win) win.destroy();
   }
 
   /** React to settings.widget changes (enabled is handled by the caller). */
@@ -289,14 +313,11 @@ export class WindowManager {
       if (next.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
       else win.setIgnoreMouseEvents(false);
     }
-    if (next.scale !== prev.scale) {
-      const b = win.getBounds();
-      const size = widgetSize(next.scale);
-      // keep the bottom-right corner where it was
-      const rect = { x: b.x + b.width - size.width, y: b.y + b.height - size.height, ...size };
-      const area = nearestArea(rect, screen.getAllDisplays().map((d) => d.workArea)) ?? screen.getPrimaryDisplay().workArea;
-      win.setBounds(clampRectToArea(rect, area));
-      this.rememberWidgetBounds();
+    // placement written by someone else (settings import, tests): follow it
+    if (next.placement && !samePlacement(next.placement, this.placement) && !this.drag) {
+      this.placement = next.placement;
+      win.setBounds(this.placedRect(this.contentSize));
+      this.sendAnchor();
     }
   }
 
@@ -310,22 +331,65 @@ export class WindowManager {
     if (E2E) console.log(`[shell] widget interactive: ${interactive}`);
   }
 
+  /**
+   * Renderer reports the CSS size its content needs (form + temporary cards). The window keeps
+   * its anchored corner (from the stored placement, so growing and shrinking never drifts) and
+   * stays inside the work area. No-op sizes are ignored.
+   */
+  resizeWidget(sender: WebContents, width: unknown, height: unknown): void {
+    const win = this.widgetWindow;
+    if (!win || win.webContents !== sender) return;
+    const b = win.getBounds();
+    const area = this.drag ? (nearestArea(b, this.areas()) ?? screen.getPrimaryDisplay().workArea) : this.placementArea();
+    const size = sanitizeWidgetSize(width, height, area);
+    if (!size) return;
+    this.sendAnchor();
+    if (size.width === this.contentSize.width && size.height === this.contentSize.height && size.width === b.width && size.height === b.height) return;
+    this.contentSize = size;
+    const rect = this.drag ? resizeAnchored(b, size, this.widgetAnchor, area) : this.placedRect(size);
+    win.setBounds(rect);
+    if (E2E) this.log(`widget bounds ${rect.x},${rect.y} ${rect.width}x${rect.height} (${this.widgetAnchor})`);
+  }
+
   dragWidget(sender: WebContents, dx: number, dy: number): void {
     const win = this.widgetWindow;
     if (!win || win.webContents !== sender) return;
     const b = win.getBounds();
-    const size = widgetSize(this.deps.settings.get().widget.scale);
-    const rect = { x: Math.round(b.x + dx), y: Math.round(b.y + dy), ...size };
-    const area = nearestArea(rect, screen.getAllDisplays().map((d) => d.workArea)) ?? screen.getPrimaryDisplay().workArea;
+    this.drag = this.drag ?? { startedAt: Date.now() };
+    const rect = { x: Math.round(b.x + dx), y: Math.round(b.y + dy), width: b.width, height: b.height };
+    const area = nearestArea(rect, this.areas()) ?? screen.getPrimaryDisplay().workArea;
     win.setBounds(clampRectToArea(rect, area));
-    this.rememberWidgetBounds();
   }
 
-  popupWidgetMenu(sender: WebContents): void {
+  /** Drag released: snap to edges / corners, re-pick the anchored corner, store the placement. */
+  endWidgetDrag(sender: WebContents): void {
     const win = this.widgetWindow;
     if (!win || win.webContents !== sender) return;
-    if (E2E) console.log('[shell] widget menu');
-    Menu.buildFromTemplate(this.deps.widgetMenu()).popup({ window: win });
+    this.drag = null;
+    const displays = this.displays();
+    const b = win.getBounds();
+    const display = displayForRect(b, displays) ?? displayForPlacement(undefined, displays, screen.getPrimaryDisplay().id).display;
+    const snapped = snapToEdges(b, display.workArea);
+    const placement = placementFromRect(snapped, display);
+    if (snapped.x !== b.x || snapped.y !== b.y) win.setBounds(snapped);
+    this.placement = placement;
+    this.deps.settings.update({ widget: { placement, placed: true } });
+    this.sendAnchor();
+    this.log(`widget placed on display ${display.id} ${placement.anchor} +${placement.offsetX}+${placement.offsetY}`);
+  }
+
+  popupWidgetMenu(sender: WebContents, agentId?: string): void {
+    const win = this.widgetWindow;
+    if (!win || win.webContents !== sender) return;
+    const template = this.deps.widgetMenu(agentId);
+    if (E2E) console.log(`[shell] widget menu${agentId ? ` (${agentId})` : ''}`);
+    Menu.buildFromTemplate(template).popup({ window: win });
+  }
+
+  /** Push an event to the widget renderer (no-op when it is closed). */
+  sendToWidget<C extends keyof IpcEvents>(channel: C, payload: IpcEvents[C]): boolean {
+    const win = this.widgetWindow;
+    return win ? sendTo(win.webContents, channel, payload) : false;
   }
 
   /* --------------------------------- misc --------------------------------- */
@@ -338,27 +402,31 @@ export class WindowManager {
     screen.off('display-removed', this.onDisplaysChanged);
     screen.off('display-metrics-changed', this.onDisplaysChanged);
     this.saveState.flush();
-    this.persistWidgetBounds.cancel();
     for (const win of this.allWindows()) win.destroy();
     this.main = null;
     this.widget = null;
   }
 
-  private currentWidgetBounds(s: Settings['widget']): Rect {
-    const displays = screen.getAllDisplays();
-    return resolveWidgetBounds(
-      s.bounds,
-      s.scale,
-      displays.map((d) => d.workArea),
-      screen.getPrimaryDisplay().workArea
-    );
+  private displays(): DisplayArea[] {
+    return screen.getAllDisplays().map((d) => ({ id: d.id, workArea: d.workArea }));
   }
 
-  private rememberWidgetBounds(): void {
-    const win = this.widgetWindow;
-    if (!win) return;
-    const b = win.getBounds();
-    this.persistWidgetBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  private areas(): Rect[] {
+    return screen.getAllDisplays().map((d) => d.workArea);
+  }
+
+  /** Work area of the display the stored placement lives on (primary while it is unplugged). */
+  private placementArea(): Rect {
+    return displayForPlacement(this.placement, this.displays(), screen.getPrimaryDisplay().id).display.workArea;
+  }
+
+  private placedRect(size: Size): Rect {
+    const p = this.placement ?? { anchor: 'bottom-right' as const, offsetX: WIDGET_MARGIN, offsetY: WIDGET_MARGIN };
+    return rectFromPlacement(p, size, this.placementArea());
+  }
+
+  private sendAnchor(): void {
+    this.sendToWidget('widget:anchor', this.widgetAnchor);
   }
 
   private keepOnScreen(): void {
@@ -366,14 +434,13 @@ export class WindowManager {
     const areas = screen.getAllDisplays().map((d) => d.workArea);
     const primary = screen.getPrimaryDisplay().workArea;
     const widget = this.widgetWindow;
-    if (widget) {
+    if (widget && !this.drag) {
+      // a display went away / came back: re-place from the stored placement (same corner on
+      // the primary display while the widget's own display is missing)
       const b = widget.getBounds();
-      const area = nearestArea(b, areas) ?? primary;
-      const clamped = clampRectToArea(b, area);
-      if (clamped.x !== b.x || clamped.y !== b.y) {
-        widget.setBounds(clamped);
-        this.rememberWidgetBounds();
-      }
+      const rect = this.placedRect({ width: b.width, height: b.height });
+      if (rect.x !== b.x || rect.y !== b.y || rect.width !== b.width || rect.height !== b.height) widget.setBounds(rect);
+      this.sendAnchor();
     }
     const main = this.mainWindow;
     if (main && !main.isMaximized() && !main.isFullScreen() && !isVisibleOnSomeArea(main.getBounds(), areas)) {

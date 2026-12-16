@@ -2,16 +2,18 @@
  * System shell: main + widget windows, tray, OS notifications, global shortcut, launch at
  * login, dock badge, and broadcasting core's update/feed/settings streams to every window.
  *
- * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag (send),
- * update:* (in-app updater, ./updater.ts)
+ * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag /
+ * widgetDragEnd / widgetResize (send), update:* (in-app updater, ./updater.ts); pushes
+ * widget:anchor and ui:returned (away digest) to the widget.
  */
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, Notification, clipboard, dialog, session, shell as electronShell } from 'electron';
+import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
+import { buildRoster, countAttention } from '@shared/attention';
 import type { IpcEvents, ResumeResult } from '@shared/ipc';
-import type { AgentId } from '@shared/types';
+import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { ShellDeps, ShellHandle } from '../contracts';
-import { combineDisposers, handle, onSend, sendTo } from '../ipc';
+import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } from '../ipc';
 import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
@@ -21,6 +23,8 @@ import { buildResumeCommand, isSafeSessionId, launchInTerminal, terminalLaunchCa
 import { TrayController } from './tray';
 import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
+import { AwayWatcher, type AwayReturn } from './away';
+import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
@@ -31,7 +35,8 @@ const log = (line: string): void => console.log(`[shell] ${line}`);
  * usual, logged, and reported as successful. `AGENT_OFFICE_E2E_REAL_SHELL=1` opts back in.
  * `AGENT_OFFICE_E2E_PICK_DIR=<dir>` is what pickDirectory returns in E2E mode (else null).
  */
-const E2E_NO_EXTERNAL = process.env.AGENT_OFFICE_E2E === '1' && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
+const E2E = process.env.AGENT_OFFICE_E2E === '1';
+const E2E_NO_EXTERNAL = E2E && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
 
 function isHttpUrl(url: string): boolean {
   try {
@@ -104,16 +109,156 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         body: t(locale(), 'notify.closeHint.body', { shortcut: shortcutLabel() }),
         silent: true
       }),
-    widgetMenu: () => [
-      { label: t(locale(), 'widget.openOffice'), click: () => showMain() },
-      { label: t(locale(), 'widget.dispatch'), click: () => openDispatch() },
-      { type: 'separator' },
-      { label: t(locale(), 'widget.hide'), click: () => setWidgetEnabled(false) },
-      { type: 'separator' },
-      { label: t(locale(), 'widget.quit'), click: () => app.quit() }
-    ],
+    widgetMenu: (agentId) => widgetMenuTemplate(agentId),
     log
   });
+
+  /* ------------------------------ widget menu (WP8) ------------------------------ */
+
+  function resolveAgent(id: AgentId | undefined): AgentSnapshot | undefined {
+    if (!id) return undefined;
+    return core.registry.get(id);
+  }
+
+  function acknowledge(id: AgentId | 'all'): void {
+    void invokeLocal('agents:acknowledge', id).catch((err: unknown) => log(`acknowledge failed: ${errorMessage(err)}`));
+  }
+
+  function widgetMenuModel(agentId?: AgentId): WidgetMenuItem[] {
+    const w = settings.get().widget;
+    const agents = core.registry.list();
+    return buildWidgetMenuModel({
+      locale: locale(),
+      now: Date.now(),
+      agent: resolveAgent(agentId),
+      form: w.form,
+      scale: w.scale,
+      alwaysOnTop: w.alwaysOnTop,
+      clickThrough: w.clickThrough,
+      focusUntil: w.focusUntil,
+      anyDelivery: agents.some((a) => a.status !== 'offline' && !!a.delivery)
+    });
+  }
+
+  function runWidgetAction(action: WidgetMenuAction): void {
+    if (disposed) return;
+    const w = settings.get().widget;
+    switch (action.type) {
+      case 'agentDetail':
+        showMain(action.agentId);
+        break;
+      case 'agentAck':
+        acknowledge(action.agentId);
+        break;
+      case 'agentCopyResume': {
+        const a = resolveAgent(action.agentId);
+        if (a && isSafeSessionId(a.sessionId)) clipboard.writeText(buildResumeCommand(process.platform, a.project.cwd, a.sessionId));
+        break;
+      }
+      case 'agentResume':
+        void resumeInTerminal(action.agentId).then((res) => {
+          if (!res.ok) log(`resume from the widget menu failed: ${res.error ?? ''}`);
+        });
+        break;
+      case 'form':
+        settings.update({ widget: { form: action.form, placed: true } });
+        break;
+      case 'ackAll':
+        acknowledge('all');
+        break;
+      case 'openOffice':
+        showMain();
+        break;
+      case 'focus':
+        settings.update({ widget: { focusUntil: action.until ?? 0 } });
+        break;
+      case 'scale':
+        settings.update({ widget: { scale: action.scale } });
+        break;
+      case 'toggleAlwaysOnTop':
+        settings.update({ widget: { alwaysOnTop: !w.alwaysOnTop } });
+        break;
+      case 'toggleClickThrough':
+        settings.update({ widget: { clickThrough: !w.clickThrough } });
+        break;
+      case 'hide':
+        setWidgetEnabled(false);
+        break;
+      case 'quit':
+        app.quit();
+        break;
+    }
+  }
+
+  function toTemplate(items: WidgetMenuItem[]): Electron.MenuItemConstructorOptions[] {
+    return items.map((it): Electron.MenuItemConstructorOptions => {
+      switch (it.kind) {
+        case 'header':
+          return { label: it.label, enabled: false };
+        case 'separator':
+          return { type: 'separator' };
+        case 'submenu':
+          return { label: it.label, submenu: toTemplate(it.items) };
+        case 'radio':
+          return { label: it.label, type: 'radio', checked: it.checked, click: () => runWidgetAction(it.action) };
+        case 'check':
+          return { label: it.label, type: 'checkbox', checked: it.checked, click: () => runWidgetAction(it.action) };
+        case 'item':
+          return { label: it.label, enabled: it.enabled !== false, click: () => runWidgetAction(it.action) };
+      }
+    });
+  }
+
+  function widgetMenuTemplate(agentId?: AgentId): Electron.MenuItemConstructorOptions[] {
+    const model = widgetMenuModel(agentId);
+    if (E2E) {
+      // E2E observability: the outline of the last menu (tests can't read a native popup)
+      (globalThis as unknown as Record<string, unknown>).__aoLastWidgetMenu = outlineWidgetMenu(model);
+      (globalThis as unknown as Record<string, unknown>).__aoWidgetMenuAction = (a: WidgetMenuAction) => runWidgetAction(a);
+    }
+    return toTemplate(model);
+  }
+
+  async function resumeInTerminal(id: AgentId): Promise<ResumeResult> {
+    const agent = core.registry.get(id);
+    if (!agent) return { ok: false, command: '', error: `NOT_FOUND: Unknown agent: ${id}` };
+    if (!isSafeSessionId(agent.sessionId)) return { ok: false, command: '', error: 'INVALID_ARGS: unexpected session id' };
+    const cwd = agent.project.cwd;
+    const command = buildResumeCommand(process.platform, cwd, agent.sessionId);
+    if (agent.kind !== 'main') {
+      return { ok: false, command, error: 'SUBAGENT: subagents cannot be resumed on their own; this command resumes the parent session.' };
+    }
+    if (agent.origin === 'demo') return { ok: false, command, error: 'DEMO: demo agents have no real session to resume.' };
+    if (!cwd || !existsSync(cwd)) return { ok: false, command, error: `CWD_INVALID: the project folder no longer exists: ${cwd}` };
+    if (E2E_NO_EXTERNAL) {
+      log(`E2E mode: would open a terminal running: ${command}`);
+      return { ok: true, command };
+    }
+    const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env));
+    if (res.ok) log(`resumed ${agent.sessionId} in ${res.launcher}`);
+    return res.ok ? { ok: true, command } : { ok: false, command, error: `NO_TERMINAL: ${res.error ?? 'no terminal could be opened'}` };
+  }
+
+  /* ------------------------- focus expiry (WP8, widget) ------------------------- */
+
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleFocusExpiry(): void {
+    if (focusTimer) clearTimeout(focusTimer);
+    focusTimer = null;
+    const until = settings.get().widget.focusUntil;
+    if (until === undefined || until === 0) return;
+    const now = Date.now();
+    if (!isFocusActive(until, now)) {
+      settings.update({ widget: { focusUntil: 0 } });
+      return;
+    }
+    // setTimeout holds at most ~24.8 days; focus lasts at most until the end of the day
+    focusTimer = setTimeout(() => {
+      focusTimer = null;
+      if (!disposed) settings.update({ widget: { focusUntil: 0 } });
+    }, Math.min(until - now + 50, 2 ** 31 - 1));
+    focusTimer.unref?.();
+  }
 
   const onBeforeQuit = (): void => windows.markQuitting();
   app.on('before-quit', onBeforeQuit);
@@ -172,7 +317,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         widgetEnabled: windows.isWidgetOpen(),
         updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined
       }),
-    tooltip: () => trayTooltip(core.registry.stats(), locale()),
+    tooltip: () => trayTooltip(core.registry.list(), locale()),
     onAgent: (id) => showMain(id),
     onAction: (action) => {
       switch (action) {
@@ -213,7 +358,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     core.registry.onUpdate((u) => {
       broadcast('agents:update', u);
       tray?.refresh();
-      setDockBadge(u.stats.waiting);
+      setDockBadge(countAttention(buildRoster(core.registry.list())).needsMe);
     }),
     core.registry.onFeed((f) => {
       broadcast('feed:item', f);
@@ -224,6 +369,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       broadcast('settings:changed', next);
       if (next.widget.enabled !== prev.widget.enabled) syncWidget();
       windows.applyWidgetSettings(next.widget, prev.widget);
+      if (next.widget.focusUntil !== prev.widget.focusUntil) scheduleFocusExpiry();
       if (next.launchAtLogin !== prev.launchAtLogin) applyLaunchAtLogin(next.launchAtLogin, log);
       if (next.locale !== prev.locale) tray?.refresh();
     })
@@ -268,26 +414,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (typeof text !== 'string' || text.length > 1_000_000) throw new Error('INVALID_ARGS: invalid text');
       clipboard.writeText(text);
     }),
-    handle('shell:resumeInTerminal', async (_e, agentId): Promise<ResumeResult> => {
-      const id = requireString(agentId, 'agentId', 200);
-      const agent = core.registry.get(id);
-      if (!agent) return { ok: false, command: '', error: `NOT_FOUND: Unknown agent: ${id}` };
-      if (!isSafeSessionId(agent.sessionId)) return { ok: false, command: '', error: 'INVALID_ARGS: unexpected session id' };
-      const cwd = agent.project.cwd;
-      const command = buildResumeCommand(process.platform, cwd, agent.sessionId);
-      if (agent.kind !== 'main') {
-        return { ok: false, command, error: 'SUBAGENT: subagents cannot be resumed on their own; this command resumes the parent session.' };
-      }
-      if (agent.origin === 'demo') return { ok: false, command, error: 'DEMO: demo agents have no real session to resume.' };
-      if (!cwd || !existsSync(cwd)) return { ok: false, command, error: `CWD_INVALID: the project folder no longer exists: ${cwd}` };
-      if (E2E_NO_EXTERNAL) {
-        log(`E2E mode: would open a terminal running: ${command}`);
-        return { ok: true, command };
-      }
-      const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env));
-      if (res.ok) log(`resumed ${agent.sessionId} in ${res.launcher}`);
-      return res.ok ? { ok: true, command } : { ok: false, command, error: `NO_TERMINAL: ${res.error ?? 'no terminal could be opened'}` };
-    }),
+    handle('shell:resumeInTerminal', (_e, agentId) => resumeInTerminal(requireString(agentId, 'agentId', 200))),
     handle('shell:showMain', (_e, focusAgentId) => {
       if (focusAgentId !== undefined && focusAgentId !== null && typeof focusAgentId !== 'string') {
         throw new Error('INVALID_ARGS: invalid agent id');
@@ -304,13 +431,33 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     onSend('shell:widgetInteractive', (event, interactive) => {
       if (typeof interactive === 'boolean') windows.setWidgetInteractive(event.sender, interactive);
     }),
-    onSend('shell:widgetMenu', (event) => windows.popupWidgetMenu(event.sender)),
+    onSend('shell:widgetMenu', (event, agentId) => {
+      const id = typeof agentId === 'string' && agentId.length > 0 && agentId.length <= 200 ? agentId : undefined;
+      windows.popupWidgetMenu(event.sender, id);
+    }),
     onSend('shell:widgetDrag', (event, dx, dy) => {
       const x = finiteDelta(dx);
       const y = finiteDelta(dy);
       if (x !== null && y !== null && (x !== 0 || y !== 0)) windows.dragWidget(event.sender, x, y);
-    })
+    }),
+    onSend('shell:widgetDragEnd', (event) => windows.endWidgetDrag(event.sender)),
+    onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height))
   ]);
+
+  /* --------------------------- away digest (WP8, §7) --------------------------- */
+
+  function sendReturned(r: AwayReturn): void {
+    if (disposed) return;
+    if (windows.sendToWidget('ui:returned', r)) log(`user returned after ${Math.round(r.awayMs / 60_000)} min away`);
+  }
+  const away = new AwayWatcher({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onReturned: sendReturned });
+  away.start();
+  if (E2E) {
+    // E2E: pretend the user just came back after `awayMs` (the real trigger needs a 5 min idle)
+    (globalThis as unknown as Record<string, unknown>).__aoSimulateReturn = (awayMs: number) =>
+      sendReturned({ awayMs, since: Date.now() - awayMs });
+  }
+  scheduleFocusExpiry();
 
   /* ---------------------------------- start ---------------------------------- */
 
@@ -331,6 +478,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposeIpc();
       disposeSubs();
       disposeShortcut();
+      away.dispose();
+      if (focusTimer) clearTimeout(focusTimer);
       updater.dispose();
       notifier.dispose();
       tray?.dispose();

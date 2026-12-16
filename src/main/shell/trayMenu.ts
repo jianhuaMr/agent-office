@@ -1,9 +1,11 @@
 /**
- * Pure tray menu model: agents + stats → menu items (Electron-free, unit-tested).
+ * Pure tray menu model: agents → menu items (Electron-free, unit-tested). Agents are ordered by
+ * the shared attention model (`buildRoster`): whoever needs the user comes first, with a level mark.
  * tray.ts turns the model into an Electron `Menu`.
  */
+import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import { activityLabel, statusLabel } from '@shared/tools';
-import type { AgentSnapshot, AgentStatus, Locale, OfficeStats } from '@shared/types';
+import type { AgentSnapshot, Locale, OfficeStats } from '@shared/types';
 import { t } from './i18n';
 
 export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'installUpdate' | 'quit';
@@ -19,24 +21,15 @@ export type TrayMenuItem =
 export const MAX_TRAY_AGENTS = 10;
 const LABEL_MAX = 60;
 
-const STATUS_GLYPH: Record<AgentStatus, string> = {
+/** Level marker, the same shape vocabulary as the widget (docs/WIDGET.md §1). */
+const LEVEL_GLYPH: Record<AttentionLevel, string> = {
   waiting: '!',
+  error: '×',
+  maybeWaiting: '?',
+  delivered: '✓',
   working: '●',
-  error: '✗',
-  done: '✓',
-  idle: '○',
-  resting: 'z',
+  calm: '○',
   offline: '·'
-};
-
-const STATUS_ORDER: Record<AgentStatus, number> = {
-  waiting: 0,
-  working: 1,
-  error: 2,
-  done: 3,
-  idle: 4,
-  resting: 5,
-  offline: 6
 };
 
 function clip(s: string, n: number): string {
@@ -44,51 +37,72 @@ function clip(s: string, n: number): string {
   return one.length > n ? one.slice(0, n - 1) + '…' : one;
 }
 
-/** "● 小橙 — 写代码 App.tsx" */
-export function agentMenuLabel(agent: AgentSnapshot, locale: Locale): string {
+function waitingDetail(a: AgentSnapshot, locale: Locale): string {
+  let detail = statusLabel('waiting', locale);
+  const tool = a.waiting?.approval?.toolName ?? a.currentTool?.name;
+  if (tool) detail += ` · ${tool}`;
+  return detail;
+}
+
+/** "! 小橙 — 等你 · Bash" — level glyph, name, what it needs / does. */
+export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pick<RosterEntry, 'level' | 'urgentChild'>): string {
+  const level = entry?.level ?? attentionOf(agent);
+  const ref = entry?.urgentChild ?? agent;
   let detail: string;
-  if (agent.status === 'working') {
-    detail = agent.activity !== 'none' ? activityLabel(agent.activity, locale) : statusLabel('working', locale);
-    if (agent.currentTool?.summary) detail += ` ${agent.currentTool.summary}`;
-  } else if (agent.status === 'waiting') {
-    detail = statusLabel('waiting', locale);
-    const tool = agent.waiting?.approval?.toolName ?? agent.currentTool?.name;
-    if (tool) detail += ` · ${tool}`;
-  } else {
-    detail = statusLabel(agent.status, locale);
+  switch (level) {
+    case 'waiting':
+    case 'maybeWaiting':
+      detail = waitingDetail(ref, locale);
+      break;
+    case 'error':
+      detail = statusLabel('error', locale);
+      break;
+    case 'delivered':
+      detail = agent.title ? t(locale, 'tray.deliveredTitle', { title: agent.title }) : t(locale, 'tray.delivered');
+      break;
+    case 'working':
+      detail = agent.activity !== 'none' ? activityLabel(agent.activity, locale) : statusLabel('working', locale);
+      if (agent.currentTool?.summary) detail += ` ${agent.currentTool.summary}`;
+      break;
+    default:
+      detail = statusLabel(agent.status, locale);
   }
+  if (entry?.urgentChild) detail = `${entry.urgentChild.displayName}: ${detail}`;
   // '&' starts a mnemonic in Windows/Linux menus
-  return clip(`${STATUS_GLYPH[agent.status]} ${agent.displayName} — ${detail}`, LABEL_MAX).replace(/&/g, '&&');
+  return clip(`${LEVEL_GLYPH[level]} ${agent.displayName} — ${detail}`, LABEL_MAX).replace(/&/g, '&&');
 }
 
-/** Non-offline main agents, most urgent first, then most recently active. */
-export function trayAgents(agents: readonly AgentSnapshot[]): AgentSnapshot[] {
-  return agents
-    .filter((a) => a.status !== 'offline' && a.kind === 'main')
-    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.lastActivityAt - a.lastActivityAt);
+/** Present main agents (subagents rolled up), "needs me" first — the widget's order (`buildRoster`). */
+export function trayAgents(agents: readonly AgentSnapshot[]): RosterEntry[] {
+  return buildRoster(agents);
 }
 
-export function trayTooltip(stats: OfficeStats, locale: Locale): string {
-  return t(locale, 'tray.tooltip', { working: stats.working, waiting: stats.waiting, idle: stats.idle });
+/** "Agent Office · 2 人等你 · 3 份交付" (+ working count when nobody needs the user). */
+export function trayTooltip(agents: readonly AgentSnapshot[], locale: Locale): string {
+  const c = countAttention(buildRoster(agents));
+  const params = { needs: c.needsMe, deliveries: c.delivered, working: c.working };
+  return t(locale, c.needsMe === 0 && c.working > 0 ? 'tray.tooltipWorking' : 'tray.tooltip', params);
 }
 
 export function buildTrayMenuModel(input: {
   agents: readonly AgentSnapshot[];
-  stats: OfficeStats;
+  /** unused since WP8 (counts come from the attention model); kept for callers */
+  stats?: OfficeStats;
   locale: Locale;
   widgetEnabled: boolean;
   /** version of a downloaded update waiting for a restart */
   updateReadyVersion?: string;
 }): TrayMenuItem[] {
-  const { stats, locale } = input;
-  const items: TrayMenuItem[] = [
-    { kind: 'header', label: t(locale, 'tray.header', { working: stats.working, waiting: stats.waiting, idle: stats.idle }) }
-  ];
+  const { locale } = input;
   const agents = trayAgents(input.agents);
+  const c = countAttention(agents);
+  const items: TrayMenuItem[] = [
+    { kind: 'header', label: t(locale, 'tray.header', { needs: c.needsMe, deliveries: c.delivered, working: c.working }) }
+  ];
   if (agents.length === 0) {
     items.push({ kind: 'header', label: t(locale, 'tray.empty') });
   } else {
-    for (const a of agents.slice(0, MAX_TRAY_AGENTS)) items.push({ kind: 'agent', agentId: a.id, label: agentMenuLabel(a, locale) });
+    for (const e of agents.slice(0, MAX_TRAY_AGENTS)) items.push({ kind: 'agent', agentId: e.agent.id, label: agentMenuLabel(e.agent, locale, e) });
     if (agents.length > MAX_TRAY_AGENTS) items.push({ kind: 'more', label: t(locale, 'tray.more', { n: agents.length - MAX_TRAY_AGENTS }) });
   }
   items.push(

@@ -32,7 +32,7 @@ describe('tray menu model', () => {
   it('empty office: header, empty note, actions, widget toggle state', () => {
     const items = buildTrayMenuModel({ agents: [], stats: stats(0, 0, 0), locale: 'en', widgetEnabled: true });
     expect(items).toEqual([
-      { kind: 'header', label: '0 working · 0 waiting · 0 idle' },
+      { kind: 'header', label: '0 need you · 0 to review · 0 working' },
       { kind: 'header', label: 'Nobody is in the office yet' },
       { kind: 'separator' },
       { kind: 'action', action: 'showMain', label: 'Show Office' },
@@ -42,7 +42,7 @@ describe('tray menu model', () => {
       { kind: 'action', action: 'quit', label: 'Quit Agent Office' }
     ]);
     const zh = buildTrayMenuModel({ agents: [], stats: stats(), locale: 'zh-CN', widgetEnabled: false });
-    expect(zh[0]).toEqual({ kind: 'header', label: '忙碌 1 · 等你 2 · 空闲 3' });
+    expect(zh[0]).toEqual({ kind: 'header', label: '等你 0 · 交付 0 · 工作中 0' });
     expect(zh.find((i) => i.kind === 'toggle')).toMatchObject({ label: '桌面挂件', checked: false });
     expect(zh.at(-1)).toEqual({ kind: 'action', action: 'quit', label: '退出 Agent Office' });
   });
@@ -55,7 +55,7 @@ describe('tray menu model', () => {
     ]);
   });
 
-  it('lists main, non-offline agents: waiting first, then working, …, most recent first', () => {
+  it('lists present main agents in attention order: needs me first, then deliveries, working, calm', () => {
     const idleOld = agent('idle', { lastActivityAt: 1 });
     const working = agent('working', { lastActivityAt: 5 });
     const waiting = agent('waiting', { lastActivityAt: 2 });
@@ -63,14 +63,29 @@ describe('tray menu model', () => {
     const offline = agent('offline');
     const sub = agent('working', { kind: 'subagent' });
     const ordered = trayAgents([idleOld, working, waiting, idleNew, offline, sub]);
-    expect(ordered.map((a) => a.id)).toEqual([waiting.id, working.id, idleNew.id, idleOld.id]);
+    // a subagent whose parent is unknown keeps its own entry (never lost)
+    expect(ordered.map((e) => e.agent.id)).toEqual([waiting.id, working.id, sub.id, idleNew.id, idleOld.id]);
 
-    const items = buildTrayMenuModel({ agents: [idleOld, working, waiting], stats: stats(), locale: 'en', widgetEnabled: false });
-    expect(items.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.agentId : ''))).toEqual([
-      waiting.id,
-      working.id,
-      idleOld.id
-    ]);
+    const err = agent('error', { statusSince: 5 });
+    const maybe = agent('waiting', { waiting: { reason: 'permission', since: 0, certain: false } } as Partial<AgentSnapshot>);
+    const delivered = agent('done', { title: 'parser', delivery: { at: 10, durationSec: 60, edits: 1, commands: 0 } });
+    const items = buildTrayMenuModel({ agents: [idleOld, delivered, maybe, err, working, waiting], locale: 'zh-CN', widgetEnabled: false });
+    expect(items[0]).toEqual({ kind: 'header', label: '等你 3 · 交付 1 · 工作中 1' });
+    expect(items.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label.slice(0, 2) : ''))).toEqual(['! ', '× ', '? ', '✓ ', '● ', '○ ']);
+    expect(items.find((i) => i.kind === 'agent' && i.agentId === delivered.id)).toMatchObject({ label: `✓ ${delivered.displayName} — 交付：parser` });
+  });
+
+  it('a subagent waiting for permission escalates its parent, named in the label', () => {
+    const parent = agent('working', { displayName: '小橙' });
+    const kid = agent('waiting', {
+      kind: 'subagent',
+      parentId: parent.id,
+      displayName: '豆芽',
+      waiting: { reason: 'permission', since: 0, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: 'ls', input: {}, createdAt: 0 } }
+    } as Partial<AgentSnapshot>);
+    const items = buildTrayMenuModel({ agents: [parent, kid], locale: 'en', widgetEnabled: false });
+    const agents = items.filter((i) => i.kind === 'agent');
+    expect(agents).toEqual([{ kind: 'agent', agentId: parent.id, label: '! 小橙 — 豆芽: Needs you · Bash' }]);
   });
 
   it(`caps the list at ${MAX_TRAY_AGENTS} with a "more" entry`, () => {
@@ -104,7 +119,10 @@ describe('tray menu model', () => {
     expect(label.endsWith('…')).toBe(true);
   });
 
-  it('tooltip', () => {
-    expect(trayTooltip(stats(4, 1, 0), 'en')).toBe('Agent Office · 4 working · 1 waiting · 0 idle');
+  it('tooltip: who needs me and how many deliveries wait', () => {
+    const list = [agent('waiting'), agent('error'), agent('done', { delivery: { at: 1, durationSec: 1, edits: 0, commands: 0 } }), agent('working')];
+    expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 2 人等你 · 1 份交付');
+    expect(trayTooltip(list, 'en')).toBe('Agent Office · 2 need you · 1 to review');
+    expect(trayTooltip([agent('working')], 'zh-CN')).toBe('Agent Office · 0 人等你 · 0 份交付 · 1 人工作中');
   });
 });

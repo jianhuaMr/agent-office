@@ -1,8 +1,13 @@
 /**
  * Window geometry helpers + `<userData>/window-state.json` persistence. Electron-free.
+ *
+ * Widget placement (docs/WIDGET.md §2, §8): the widget is stored as "display id + anchored
+ * corner + offset" (`WidgetPlacement`), not absolute bounds, because its size changes with the
+ * form and content: it always grows / shrinks away from the anchored corner, so it never jumps.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { WidgetAnchor, WidgetForm, WidgetPlacement } from '@shared/types';
 
 export interface Rect {
   x: number;
@@ -18,8 +23,11 @@ export interface WindowState {
   closeHintShown?: boolean;
 }
 
-/** Native widget size (engine island ≈ 200×100 + room for bubbles), multiplied by the scale. */
-export const WIDGET_NATIVE = { width: 210, height: 110 } as const;
+/**
+ * Native size of the mini-office form (engine island + bubbles + the 14px caption strip),
+ * multiplied by the scale. Must match the engine's widget scene (WP8b).
+ */
+export const WIDGET_NATIVE = { width: 210, height: 124 } as const;
 export const WIDGET_MARGIN = 16;
 
 export function widgetSize(scale: number): { width: number; height: number } {
@@ -140,6 +148,164 @@ export function resolveWidgetBounds(
   const rect = { x: saved.x, y: saved.y, ...size };
   const area = nearestArea(rect, areas) ?? primary;
   return clampRectToArea(rect, area);
+}
+
+/* ------------------------------------------------------------------ widget placement (WP8) */
+
+export interface DisplayArea {
+  id: number;
+  workArea: Rect;
+}
+
+/** Edge / corner snap distance in CSS px (drag end). */
+export const SNAP_PX = 12;
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+const isRight = (a: WidgetAnchor): boolean => a.endsWith('right');
+const isBottom = (a: WidgetAnchor): boolean => a.startsWith('bottom');
+
+/** The corner of `area` whose quadrant holds the centre of `rect`. */
+export function anchorOf(rect: Rect, area: Rect): WidgetAnchor {
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  const right = cx >= area.x + area.width / 2;
+  const bottom = cy >= area.y + area.height / 2;
+  return `${bottom ? 'bottom' : 'top'}-${right ? 'right' : 'left'}`;
+}
+
+/** Placement of `rect` on `display`, measured from `anchor` (default: the nearest corner). */
+export function placementFromRect(rect: Rect, display: DisplayArea, anchor: WidgetAnchor = anchorOf(rect, display.workArea)): WidgetPlacement {
+  const a = display.workArea;
+  const offsetX = isRight(anchor) ? a.x + a.width - (rect.x + rect.width) : rect.x - a.x;
+  const offsetY = isBottom(anchor) ? a.y + a.height - (rect.y + rect.height) : rect.y - a.y;
+  return { displayId: display.id, anchor, offsetX: Math.round(offsetX), offsetY: Math.round(offsetY) };
+}
+
+/** Window rect for a placement and a window size inside `area` (clamped to it). */
+export function rectFromPlacement(p: Pick<WidgetPlacement, 'anchor' | 'offsetX' | 'offsetY'>, size: Size, area: Rect): Rect {
+  const x = isRight(p.anchor) ? area.x + area.width - p.offsetX - size.width : area.x + p.offsetX;
+  const y = isBottom(p.anchor) ? area.y + area.height - p.offsetY - size.height : area.y + p.offsetY;
+  return clampRectToArea({ x, y, width: size.width, height: size.height }, area);
+}
+
+/**
+ * The display a placement lives on: its own display when connected, otherwise the primary one
+ * (same corner + offset there; the stored placement is kept, so the widget goes back when the
+ * display returns).
+ */
+export function displayForPlacement(
+  p: Pick<WidgetPlacement, 'displayId'> | undefined,
+  displays: readonly DisplayArea[],
+  primaryId: number
+): { display: DisplayArea; fallback: boolean } {
+  const own = p?.displayId !== undefined ? displays.find((d) => d.id === p.displayId) : undefined;
+  if (own) return { display: own, fallback: false };
+  const primary = displays.find((d) => d.id === primaryId) ?? displays[0];
+  if (!primary) return { display: { id: primaryId, workArea: { x: 0, y: 0, width: 1280, height: 800 } }, fallback: true };
+  return { display: primary, fallback: p?.displayId !== undefined };
+}
+
+/** The display overlapping `rect` most (else the nearest), for a rect the user dragged. */
+export function displayForRect(rect: Rect, displays: readonly DisplayArea[]): DisplayArea | undefined {
+  const area = nearestArea(
+    rect,
+    displays.map((d) => d.workArea)
+  );
+  return displays.find((d) => d.workArea === area);
+}
+
+/** Snap a rect to the work-area edges it is within `threshold` px of (and keep it inside). */
+export function snapToEdges(rect: Rect, area: Rect, threshold = SNAP_PX): Rect {
+  const r = clampRectToArea(rect, area);
+  let { x, y } = r;
+  if (x - area.x <= threshold) x = area.x;
+  else if (area.x + area.width - (x + r.width) <= threshold) x = area.x + area.width - r.width;
+  if (y - area.y <= threshold) y = area.y;
+  else if (area.y + area.height - (y + r.height) <= threshold) y = area.y + area.height - r.height;
+  return { x, y, width: r.width, height: r.height };
+}
+
+/** Resize `rect` to `size` keeping its `anchor` corner fixed, clamped to `area`. */
+export function resizeAnchored(rect: Rect, size: Size, anchor: WidgetAnchor, area: Rect): Rect {
+  const width = Math.round(size.width);
+  const height = Math.round(size.height);
+  const x = isRight(anchor) ? rect.x + rect.width - width : rect.x;
+  const y = isBottom(anchor) ? rect.y + rect.height - height : rect.y;
+  return clampRectToArea({ x, y, width, height }, area);
+}
+
+/** A renderer-reported widget size, sanitized (finite, at least 24 px, at most the work area). */
+export function sanitizeWidgetSize(width: unknown, height: unknown, area: Rect): Size | null {
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height)) return null;
+  if (width <= 0 || height <= 0 || width > 10_000 || height > 10_000) return null;
+  return {
+    width: Math.min(area.width, Math.max(24, Math.ceil(width))),
+    height: Math.min(area.height, Math.max(24, Math.ceil(height)))
+  };
+}
+
+/** Size used before the renderer reports its content size (it does right after loading). */
+export function initialWidgetSize(form: WidgetForm, scale: number): Size {
+  if (form === 'office') return widgetSize(scale);
+  if (form === 'pill') return { width: 200, height: 36 };
+  return { width: 240, height: 92 };
+}
+
+/**
+ * First enable (`placed === false`, docs/WIDGET.md §8): with several displays the mini office in
+ * the bottom-right corner of a secondary display; with one display the roster in the
+ * bottom-right corner of the primary display (above the taskbar: work area).
+ */
+export function firstPlacement(displays: readonly DisplayArea[], primaryId: number): { placement: WidgetPlacement; form: WidgetForm } {
+  const secondary = displays.find((d) => d.id !== primaryId);
+  const target = secondary ?? displayForPlacement(undefined, displays, primaryId).display;
+  return {
+    placement: { displayId: target.id, anchor: 'bottom-right', offsetX: WIDGET_MARGIN, offsetY: WIDGET_MARGIN },
+    form: secondary ? 'office' : 'roster'
+  };
+}
+
+/** Legacy (<= 0.1.5) absolute bounds -> placement on the display they are on. */
+export function migrateLegacyBounds(bounds: Rect, displays: readonly DisplayArea[], primaryId: number): WidgetPlacement {
+  const display = displayForRect(bounds, displays) ?? displayForPlacement(undefined, displays, primaryId).display;
+  return placementFromRect(clampRectToArea(bounds, display.workArea), display);
+}
+
+export interface WidgetPlacementInput {
+  placed: boolean;
+  form: WidgetForm;
+  placement?: WidgetPlacement;
+  bounds?: Rect;
+}
+
+/**
+ * Where the widget goes when it opens. `patch` is what should be persisted (first enable or a
+ * legacy migration), undefined when the stored placement is used as is.
+ */
+export function resolvePlacement(
+  w: WidgetPlacementInput,
+  displays: readonly DisplayArea[],
+  primaryId: number
+): { placement: WidgetPlacement; form: WidgetForm; patch?: { placed: true; placement: WidgetPlacement; form?: WidgetForm } } {
+  if (w.placement) {
+    if (w.placed) return { placement: w.placement, form: w.form };
+    return { placement: w.placement, form: w.form, patch: { placed: true, placement: w.placement } };
+  }
+  if (w.bounds) {
+    // upgraded from a version with the office-only widget: keep its spot and form
+    const placement = migrateLegacyBounds(w.bounds, displays, primaryId);
+    return { placement, form: w.form, patch: { placed: true, placement } };
+  }
+  if (w.placed) {
+    const placement = { ...firstPlacement(displays, primaryId).placement };
+    return { placement, form: w.form, patch: { placed: true, placement } };
+  }
+  const first = firstPlacement(displays, primaryId);
+  return { placement: first.placement, form: first.form, patch: { placed: true, placement: first.placement, form: first.form } };
 }
 
 /** Debounce helper (trailing). */

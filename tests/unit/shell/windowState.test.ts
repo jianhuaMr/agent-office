@@ -10,6 +10,7 @@ import {
   nearestArea,
   readWindowState,
   resolveWidgetBounds,
+  WIDGET_NATIVE,
   widgetSize,
   writeWindowState
 } from '../../../src/main/shell/windowState';
@@ -19,38 +20,39 @@ const right = { x: 1920, y: 0, width: 1280, height: 1000 };
 
 describe('widget geometry', () => {
   it('scales the native size by an integer 1..3', () => {
-    expect(widgetSize(1)).toEqual({ width: 210, height: 110 });
-    expect(widgetSize(2)).toEqual({ width: 420, height: 220 });
-    expect(widgetSize(9)).toEqual({ width: 630, height: 330 });
-    expect(widgetSize(0)).toEqual({ width: 210, height: 110 });
-    expect(widgetSize(Number.NaN)).toEqual({ width: 420, height: 220 });
+    expect(widgetSize(1)).toEqual({ width: 210, height: 124 });
+    expect(widgetSize(2)).toEqual({ width: 420, height: 248 });
+    expect(widgetSize(9)).toEqual({ width: 630, height: 372 });
+    expect(widgetSize(0)).toEqual({ width: 210, height: 124 });
+    expect(widgetSize(Number.NaN)).toEqual({ width: 420, height: 248 });
   });
 
   it('defaults to the bottom-right corner of the work area', () => {
     expect(defaultWidgetBounds(primary, { width: 420, height: 220 })).toEqual({ x: 1484, y: 804, width: 420, height: 220 });
+    expect(WIDGET_NATIVE).toEqual({ width: 210, height: 124 });
   });
 
   it('keeps saved bounds on the display they are on, clamped inside it', () => {
-    expect(resolveWidgetBounds(undefined, 2, [primary, right], primary)).toEqual({ x: 1484, y: 804, width: 420, height: 220 });
+    expect(resolveWidgetBounds(undefined, 2, [primary, right], primary)).toEqual({ x: 1484, y: 776, width: 420, height: 248 });
     expect(resolveWidgetBounds({ x: 2000, y: 100, width: 1, height: 1 }, 2, [primary, right], primary)).toEqual({
       x: 2000,
       y: 100,
       width: 420,
-      height: 220
+      height: 248
     });
     // straddling the right edge of the second display → pulled back inside it
     expect(resolveWidgetBounds({ x: 3000, y: 900, width: 420, height: 220 }, 2, [primary, right], primary)).toEqual({
       x: 2780,
-      y: 780,
+      y: 752,
       width: 420,
-      height: 220
+      height: 248
     });
     // display unplugged: nearest remaining area
     expect(resolveWidgetBounds({ x: 5000, y: 50, width: 420, height: 220 }, 1, [primary], primary)).toEqual({
       x: 1710,
       y: 50,
       width: 210,
-      height: 110
+      height: 124
     });
   });
 

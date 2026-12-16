@@ -69,8 +69,25 @@ export function isTrustedSender(frame: WebFrameMain | null | undefined): boolean
   }
 }
 
+/** Invoke handlers by channel, so the main process can reuse one (see `invokeLocal`). */
+const localHandlers = new Map<InvokeChannel, (...args: unknown[]) => unknown>();
+
+/**
+ * Call a registered invoke handler from the main process itself (e.g. the widget's native menu
+ * "Mark as seen" reuses core's `agents:acknowledge`). The handler receives a placeholder event
+ * (no sender): handlers used this way must not depend on the event. Rejects when the channel has
+ * no handler.
+ */
+export async function invokeLocal<C extends InvokeChannel>(channel: C, ...args: InvokeArgs<C>): Promise<InvokeResult<C>> {
+  const fn = localHandlers.get(channel);
+  if (!fn) throw new Error(`IPC ${channel}: no handler registered`);
+  return (await fn({ sender: null, senderFrame: null } as unknown, ...args)) as InvokeResult<C>;
+}
+
 /** Register an `ipcMain.handle` handler for an invoke channel. */
 export function handle<C extends InvokeChannel>(channel: C, fn: InvokeHandler<C>): Disposer {
+  const local = fn as unknown as (...args: unknown[]) => unknown;
+  localHandlers.set(channel, local);
   ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     if (!isTrustedSender(event.senderFrame)) {
       throw new Error(`IPC ${channel}: untrusted sender`);
@@ -88,6 +105,7 @@ export function handle<C extends InvokeChannel>(channel: C, fn: InvokeHandler<C>
   return () => {
     if (disposed) return;
     disposed = true;
+    if (localHandlers.get(channel) === local) localHandlers.delete(channel);
     ipcMain.removeHandler(channel);
   };
 }
