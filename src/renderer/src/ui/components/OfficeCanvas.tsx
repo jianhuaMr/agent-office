@@ -11,6 +11,7 @@ import { presentCount } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { watchDevicePixelRatio } from '../lib/dpr';
+import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
 import { Icon } from './Icon';
 import { Toasts } from './Toasts';
@@ -36,6 +37,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const viewCommand = useOffice((s) => s.viewCommand);
   const ready = useOffice((s) => s.ready);
   const drawerOpen = useOffice((s) => s.ui.drawerOpen);
+  const staff = useOffice((s) => s.staff);
 
   const agents = useMemo(
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
@@ -76,10 +78,15 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
         s.select(id);
         if (id && narrowRef.current) s.setDrawerOpen(true);
       }),
-      engine.on('activate', (id) => officeActions().setFollow(id))
+      engine.on('activate', (id) => officeActions().setFollow(id)),
+      // (WP10/WP12) the desk object, a department sign, a person's name tag
+      engine.on('openDelivery', (id) => void openAgentDelivery(id)),
+      engine.on('openDepartment', (departmentId) => officeActions().openPanel({ kind: 'department', departmentId })),
+      engine.on('openStaff', (staffId) => officeActions().openPanel({ kind: 'profile', staffId }))
     ];
     // push current state immediately (effects below only fire on change)
     const s = officeActions();
+    if (s.staff) engine.setStaff(s.staff);
     engine.setAgents(s.order.map((id) => s.agents[id]).filter((a): a is AgentSnapshot => !!a));
     engine.setStats(s.stats);
     engine.select(s.selectedId);
@@ -107,6 +114,9 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   }, []);
 
   /* ---------- store → engine ---------- */
+  useEffect(() => {
+    if (staff) engineRef.current?.setStaff(staff);
+  }, [staff]);
   useEffect(() => engineRef.current?.setAgents(agents), [agents]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);
   useEffect(() => engineRef.current?.select(selectedId), [selectedId]);

@@ -122,6 +122,16 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
         </button>
         <button
           type="button"
+          className="ao-btn"
+          onClick={() => officeActions().openPanel({ kind: 'team' })}
+          title={t('top.teamHint')}
+          data-testid="open-team"
+        >
+          <Icon name="team" size={14} />
+          {t('top.team')}
+        </button>
+        <button
+          type="button"
           className={`ao-btn${widgetEnabled ? ' is-toggled' : ''}`}
           aria-pressed={widgetEnabled}
           disabled={widgetBusy}

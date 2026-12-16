@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { DispatchPermissionMode, DispatchSpec, Locale, RolePreset } from '@shared/types';
+import type { StaffPreview } from '@shared/ipc';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { localizeError } from '../lib/errors';
@@ -41,7 +42,8 @@ export function DispatchDialog(): React.JSX.Element {
   const [model, setModel] = useState(defaults.model || 'default');
   const [mode, setMode] = useState<DispatchPermissionMode>(defaults.permissionMode);
   const [confirmBypass, setConfirmBypass] = useState(false);
-  const [name, setName] = useState('');
+  // (WP12) who will take it: the department's free staff member, or a new hire (staff:preview)
+  const [preview, setPreview] = useState<StaffPreview | 'loading' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
@@ -55,6 +57,30 @@ export function DispatchDialog(): React.JSX.Element {
       () => s.setEnvLoading(false)
     );
   }, []);
+
+  useEffect(() => {
+    const dir = cwd.trim();
+    if (!dir) {
+      setPreview(null);
+      return;
+    }
+    let live = true;
+    setPreview('loading');
+    const timer = setTimeout(() => {
+      window.office.previewStaff(dir).then(
+        (p) => {
+          if (live) setPreview(p);
+        },
+        () => {
+          if (live) setPreview(null);
+        }
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [cwd]);
 
   // pick a valid role once roles arrive
   useEffect(() => {
@@ -99,8 +125,7 @@ export function DispatchDialog(): React.JSX.Element {
       cwd: cwd.trim(),
       roleId: roleId || undefined,
       model,
-      permissionMode: mode,
-      name: name.trim() || undefined
+      permissionMode: mode
     };
     try {
       const { agentId } = await window.office.dispatch(spec);
@@ -227,6 +252,16 @@ export function DispatchDialog(): React.JSX.Element {
             </button>
           </div>
           {attempted && problems.cwd ? <span className="ao-field-error">{t('dispatch.needCwd')}</span> : null}
+          {preview ? (
+            <p className={`ao-dispatch-who${preview === 'loading' ? ' is-pending' : ''}`} data-testid="dispatch-preview" aria-live="polite">
+              <Icon name={preview !== 'loading' && preview.staffName ? 'user' : 'plus'} size={14} />
+              {preview === 'loading'
+                ? t('dispatch.preview.loading')
+                : preview.staffName
+                  ? t('dispatch.preview.staff', { name: preview.staffName, dept: preview.departmentName })
+                  : t('dispatch.preview.hire', { dept: preview.departmentName })}
+            </p>
+          ) : null}
         </div>
 
         {roles.length > 0 ? (
@@ -240,29 +275,14 @@ export function DispatchDialog(): React.JSX.Element {
           </div>
         ) : null}
 
-        <div className="ao-field-row">
-          <div className="ao-field">
-            <span className="ao-label">{t('dispatch.model')}</span>
-            <Segmented
-              label={t('dispatch.model')}
-              value={(MODELS as readonly string[]).includes(model) ? model : 'default'}
-              onChange={setModel}
-              options={MODELS.map((m) => ({ value: m, label: t(`model.${m}`) }))}
-            />
-          </div>
-          <div className="ao-field">
-            <label htmlFor="ao-dispatch-name">
-              {t('dispatch.name')} <span className="ao-optional">{t('dispatch.optional')}</span>
-            </label>
-            <input
-              id="ao-dispatch-name"
-              className="ao-input"
-              value={name}
-              maxLength={24}
-              placeholder={t('dispatch.namePlaceholder')}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
+        <div className="ao-field">
+          <span className="ao-label">{t('dispatch.model')}</span>
+          <Segmented
+            label={t('dispatch.model')}
+            value={(MODELS as readonly string[]).includes(model) ? model : 'default'}
+            onChange={setModel}
+            options={MODELS.map((m) => ({ value: m, label: t(`model.${m}`) }))}
+          />
         </div>
 
         <div className="ao-field">

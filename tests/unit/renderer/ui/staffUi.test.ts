@@ -1,0 +1,179 @@
+/**
+ * (WP10/WP12) UI logic of deliveries, profiles, the team view, the wardrobe, department settings
+ * and the live mock directory. Synthetic agents and fictional paths only.
+ */
+import { describe, expect, it } from 'vitest';
+import { buildDemoDirectory, DEMO_DEPARTMENTS } from '@shared/demoStaff';
+import type { StaffInfo } from '@shared/staff';
+import type { AgentSnapshot } from '@shared/types';
+import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
+import { StaffMock } from '../../../../src/renderer/src/mock/staffMock';
+import {
+  deliveryViewOfAgent,
+  fileActions,
+  folderOf,
+  middleTruncate,
+  openFailureOf,
+  previewLines
+} from '../../../../src/renderer/src/store/delivery';
+import { presenceOf, recordStart, teamGroups, weekCounts } from '../../../../src/renderer/src/store/staff';
+import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
+import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
+import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
+import { translate } from '../../../../src/renderer/src/i18n';
+
+const NOW = new Date(2026, 11, 16, 15, 0, 0).getTime();
+const DAY = 86_400_000;
+const FIN = DEMO_DEPARTMENTS[0]!.cwd;
+const agent = (id: string, extra: Partial<AgentSnapshot> = {}): AgentSnapshot =>
+  makeFakeAgent({ id, project: { key: FIN, cwd: FIN, name: 'finance' }, ...extra }, NOW);
+
+describe('delivery view', () => {
+  it('opening errors map to plain words; open-failed never says the file is gone', () => {
+    const err = (code: string): Error => new Error(`Error invoking remote method 'delivery:open': Error: ${code}: x`);
+    expect(openFailureOf(err('delivery:not-found'))).toBe('gone');
+    expect(openFailureOf(err('delivery:not-allowed'))).toBe('notAllowed');
+    expect(openFailureOf(err('delivery:demo'))).toBe('demo');
+    expect(openFailureOf(err('delivery:open-failed'))).toBe('openFailed');
+    const text = translate('zh-CN', failureKey('openFailed'));
+    expect(text).toContain('没有能打开这种文件的应用');
+    expect(text).not.toContain('不在原处');
+  });
+
+  it('code and scripts are only revealed; documents open', () => {
+    expect(fileActions({ path: '/work/demo/a.xlsx', name: 'a.xlsx', kind: 'sheet' }).open).toBe(true);
+    expect(fileActions({ path: '/work/demo/run.sh', name: 'run.sh', kind: 'code' }).open).toBe(false);
+  });
+
+  it('folder, middle truncation and the 6-line preview', () => {
+    expect(folderOf('/work/finance-reports/out/12月.xlsx')).toBe('/work/finance-reports/out');
+    const long = '/work/a-very-long-folder-name/with/many/levels/inside/it';
+    const cut = middleTruncate(long, 20);
+    expect(cut.length).toBeLessThanOrEqual(20);
+    expect(cut.startsWith('/work')).toBe(true);
+    expect(cut.endsWith('it')).toBe(true);
+    const p = previewLines('1\n2\n3\n4\n5\n6\n7\n8', 6);
+    expect(p.more).toBe(true);
+    expect(p.lines.split('\n')).toHaveLength(6);
+    expect(previewLines('a\nb', 6).more).toBe(false);
+  });
+
+  it('an agent with a delivery becomes a view with its items and text', () => {
+    const a = agent('a', {
+      status: 'idle',
+      delivery: { at: NOW, durationSec: 252, edits: 1, commands: 5, kind: 'sheet', text: 'done', items: [{ path: `${FIN}/x.xlsx`, name: 'x.xlsx', kind: 'sheet' }] }
+    });
+    const v = deliveryViewOfAgent(a);
+    expect(v?.kind).toBe('sheet');
+    expect(v?.items).toHaveLength(1);
+    expect(v?.durationSec).toBe(252);
+    expect(v?.fromHistory).toBe(false);
+  });
+});
+
+describe('profile numbers', () => {
+  const base = (recent: number[]): Pick<StaffInfo, 'recent'> => ({ recent: recent.map((d) => ({ at: NOW - d * DAY, kind: 'doc' as const })) });
+
+  it('7-day counts are a lower bound only when the kept history may be cut short', () => {
+    expect(weekCounts(base([0.1, 1, 2, 9]), NOW)).toMatchObject({ total: 3, atLeast: false, counts: { doc: 3 } });
+    const ten = base([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5]);
+    expect(weekCounts(ten, NOW)).toMatchObject({ total: 10, atLeast: true });
+  });
+
+  it('the record starts at hiring or at the first recording, whichever is later', () => {
+    expect(recordStart({ hiredAt: NOW - 50 * DAY }, { recordingSince: NOW - 3 * DAY })).toBe(NOW - 3 * DAY);
+    expect(recordStart({ hiredAt: NOW - DAY }, { recordingSince: NOW - 3 * DAY })).toBe(NOW - DAY);
+  });
+
+  it('presence: on duty by level, resting, left today, not here today', () => {
+    const s = { lastWorkedAt: NOW - 2 * DAY } as StaffInfo;
+    expect(presenceOf(s, agent('w', { status: 'working' }), NOW)).toEqual({ presence: 'onDuty', level: 'working' });
+    expect(presenceOf(s, agent('i', { status: 'idle' }), NOW).presence).toBe('resting');
+    expect(presenceOf(s, agent('o', { status: 'offline', lastActivityAt: NOW - 3_600_000 }), NOW).presence).toBe('left');
+    expect(presenceOf(s, undefined, NOW).presence).toBe('absent');
+  });
+});
+
+describe('demo directory', () => {
+  it('does not hang when demo agents already carry every veteran name', () => {
+    const names = ['阿青', '小米', '豆豆', '可可', '团团', '栗子'];
+    const cast = names.map((n, i) => agent(`m${i}`, { displayName: n, project: { key: `/work/other-${i}`, cwd: `/work/other-${i}`, name: `other-${i}` } }));
+    const { directory } = buildDemoDirectory(cast, NOW, 'zh-CN');
+    const all = directory.staff.map((s) => s.name);
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it('the team view lists everyone by department, including people not here today', () => {
+    const cast = [agent('a', { status: 'working', displayName: '小午' })];
+    const { directory } = buildDemoDirectory(cast, NOW, 'zh-CN');
+    const groups = teamGroups(directory, { a: cast[0]! }, NOW);
+    const fin = groups.find((g) => g.department.cwd === FIN);
+    expect(fin?.staff.map((m) => m.presence)).toContain('onDuty');
+    expect(fin?.staff.some((m) => m.presence === 'left' || m.presence === 'absent')).toBe(true);
+  });
+});
+
+describe('wardrobe', () => {
+  it('steps through "as born" first and wraps around', () => {
+    expect(choicesOf('beard')).toEqual([undefined, true, false]);
+    let look = stepChoice({}, 'beard', 1);
+    expect(look.beard).toBe(true);
+    look = stepChoice(look, 'beard', 1);
+    expect(look.beard).toBe(false);
+    look = stepChoice(look, 'beard', 1);
+    expect('beard' in look).toBe(false);
+    expect(stepChoice({}, 'hairStyle', -1).hairStyle).toBe(choicesOf('hairStyle').at(-1));
+  });
+});
+
+describe('department settings', () => {
+  const d = { name: '财务部', folderName: 'finance-reports', theme: 'finance' as const, themeSource: 'user' as const, pinned: false };
+  it('sends only what changed; an empty name means the folder name', () => {
+    expect(departmentPatch(d, { name: '财务部', theme: 'finance', pinned: false })).toEqual({});
+    expect(departmentPatch(d, { name: '  ', theme: 'finance', pinned: true })).toEqual({ name: null, pinned: true });
+    expect(departmentPatch(d, { name: '账房', theme: 'auto', pinned: false })).toEqual({ name: '账房', theme: 'auto' });
+  });
+});
+
+describe('mock directory (browser mock)', () => {
+  const make = (agents: AgentSnapshot[]): { mock: StaffMock; renamed: [string, string | null][]; sent: number[] } => {
+    const renamed: [string, string | null][] = [];
+    const sent: number[] = [];
+    const mock = new StaffMock({
+      agents: () => agents,
+      locale: () => 'zh-CN',
+      now: () => NOW,
+      renameAgent: (id, name) => renamed.push([id, name]),
+      emit: () => sent.push(1)
+    });
+    return { mock, renamed, sent };
+  };
+
+  it('renames a person (and their agent); a taken name is refused', () => {
+    const cast = [agent('a', { displayName: '小午' }), agent('b', { displayName: '布丁' })];
+    const { mock, renamed } = make(cast);
+    const s = mock.directory().staff.find((x) => x.presentAgentId === 'a')!;
+    const info = mock.editStaff(s.id, { name: '午饭' });
+    expect(info.name).toBe('午饭');
+    expect(renamed).toContainEqual(['a', '午饭']);
+    expect(() => mock.editStaff(s.id, { name: '布丁' })).toThrow(/staff:name-taken/);
+  });
+
+  it('moving a department swaps areas with the holder', () => {
+    const { mock } = make([agent('a')]);
+    const dir = mock.directory();
+    const fin = dir.departments.find((x) => x.cwd === FIN)!;
+    const other = dir.departments.find((x) => x.area === 3)!;
+    const next = mock.editDepartment(fin.id, { area: 3 });
+    expect(next.departments.find((x) => x.id === fin.id)?.area).toBe(3);
+    expect(next.departments.find((x) => x.id === other.id)?.area).toBe(fin.area);
+  });
+
+  it('dispatch preview: a free person of the department, or a new hire', () => {
+    const { mock } = make([agent('a', { status: 'working' })]);
+    const p = mock.preview(FIN);
+    expect(p.departmentName).toBeTruthy();
+    expect(p.staffName).toBeTruthy();
+    expect(mock.preview('/work/brand-new').staffName).toBeUndefined();
+  });
+});

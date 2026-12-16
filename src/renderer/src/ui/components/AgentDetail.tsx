@@ -4,14 +4,16 @@
  * for office agents — a message composer.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AgentSnapshot, ApprovalRequest, Locale, TimelineEntry, TodoItem } from '@shared/types';
+import { deliveryKind, type AgentSnapshot, type ApprovalRequest, type Locale, type TimelineEntry, type TodoItem } from '@shared/types';
 import { activityLabel, statusLabel } from '@shared/tools';
 import { agentPhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatClock, formatCount, formatDateTime, formatDuration, formatTokens } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
 import { toneOf } from '../../store/selectors';
-import { useNow, useT } from '../hooks';
+import { useNow, useStaffOf, useT } from '../hooks';
+import { openAgentDelivery, openRecordDelivery } from '../lib/deliveries';
+import { KindIcon } from './KindIcon';
 import { localizeError } from '../lib/errors';
 import { modEnter, resumeCommand } from '../lib/platform';
 import { AgentAvatar, Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
@@ -55,6 +57,7 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
       <div className="ao-detail-scroll">
         <DetailHeader agent={agent} locale={locale} />
         <ActionsBar agent={agent} locale={locale} />
+        <LatestDeliveryCard agent={agent} />
         {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
         {agent.status === 'waiting' && !pinApproval ? <WaitingCard agent={agent} locale={locale} /> : null}
         {agent.status === 'working' && agent.unconfirmedSince !== undefined ? <UnconfirmedCard agent={agent} locale={locale} /> : null}
@@ -68,6 +71,47 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
         <TimelineCard timeline={timeline} locale={locale} agent={agent} />
       </div>
       {canMessage ? <Composer agent={agent} locale={locale} /> : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ latest delivery */
+
+/**
+ * (WP10) The person's latest deliverable: the unseen one on the desk, else the newest of today
+ * from their history (opening a delivery acknowledges it, so it usually lives there).
+ */
+function LatestDeliveryCard({ agent: a }: { agent: AgentSnapshot }): React.JSX.Element | null {
+  const t = useT();
+  const locale = useOffice((s) => s.locale);
+  const staff = useStaffOf(a);
+  const now = useNow(60_000);
+  const current = a.delivery;
+  const record = staff?.recent[0];
+  const fresh = record && now - record.at < 12 * 3_600_000 ? record : undefined;
+  if (!current && !fresh) return null;
+  const kind = current ? deliveryKind(current) : fresh!.kind;
+  const items = current ? (current.items ?? []) : (fresh!.items ?? []);
+  const at = current ? current.at : fresh!.at;
+  const first = items[0];
+  const name = first ? (items.length > 1 ? `${first.name} +${items.length - 1}` : first.name) : t(`dk.${kind}` as MessageKey);
+  const open = (): void => {
+    if (current) openAgentDelivery(a.id);
+    else if (staff && fresh) openRecordDelivery(staff.id, fresh);
+  };
+  return (
+    <div className="ao-detail-dlv" data-testid="detail-delivery">
+      <KindIcon kind={kind} size={28} count={items.length} />
+      <span className="ao-detail-dlv-text">
+        <b title={name}>{name}</b>
+        <span>
+          {current ? t('wdg.level.delivered') : t('dlv.latest')} · {formatClock(at)}
+          {current?.durationSec ? ` · ${t('dlv.took', { duration: formatDuration(current.durationSec * 1000, locale) })}` : ''}
+        </span>
+      </span>
+      <button type="button" className="ao-btn sm" onClick={open} data-testid="detail-delivery-open">
+        {t('dlv.view')}
+      </button>
     </div>
   );
 }
@@ -88,17 +132,24 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
     if (editing) inputRef.current?.select();
   }, [editing]);
 
+  const staff = useStaffOf(a);
   const commit = async (): Promise<void> => {
     setEditing(false);
     const name = draft.trim();
     if (name === a.displayName) return;
     try {
-      await window.office.renameAgent(a.id, name ? name.slice(0, 24) : null);
+      // (WP12) the name belongs to the person: rename them in the directory (office and list follow)
+      if (staff) await window.office.editStaff(staff.id, { name: name ? name.slice(0, 24) : null });
+      else await window.office.renameAgent(a.id, name ? name.slice(0, 24) : null);
       if (name) officeActions().pushToast({ level: 'success', text: t('detail.renamed', { name }) });
     } catch (err) {
-      toastError(err, locale);
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (msg.includes('staff:name-taken')) officeActions().pushToast({ level: 'error', text: t('pf.nameTaken') });
+      else if (/NOT_FOUND:/.test(msg)) officeActions().pushToast({ level: 'error', text: t('detail.renameNoStaff') });
+      else toastError(err, locale);
     }
   };
+  const openProfile = staff ? (): void => officeActions().openPanel({ kind: 'profile', staffId: staff.id }) : undefined;
 
   const permKey = a.permissionMode ? (`perm.${a.permissionMode}` as MessageKey) : null;
   const permLabel = permKey && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(a.permissionMode ?? '') ? t(permKey) : a.permissionMode;
@@ -106,7 +157,13 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
   return (
     <div className="ao-detail-head">
       <div className="ao-detail-avatar">
-        <Avatar seed={a.avatarSeed} kind={a.kind} size={64} />
+        {openProfile ? (
+          <button type="button" className="ao-detail-avatar-btn" onClick={openProfile} title={t('detail.openProfile')} aria-label={t('detail.openProfile')} data-testid="detail-open-profile">
+            <Avatar seed={a.avatarSeed} kind={a.kind} size={64} appearance={staff?.appearance} />
+          </button>
+        ) : (
+          <Avatar seed={a.avatarSeed} kind={a.kind} size={64} />
+        )}
       </div>
       <div className="ao-detail-id">
         <div className="ao-detail-name-row">
@@ -114,6 +171,7 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
             <input
               ref={inputRef}
               className="ao-rename"
+              data-testid="detail-rename-input"
               value={draft}
               maxLength={24}
               placeholder={t('detail.renamePlaceholder')}
@@ -137,7 +195,14 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
               <h2 className="ao-detail-name" title={a.displayName}>
                 {a.displayName}
               </h2>
-              <button type="button" className="ao-icon-btn sm" onClick={() => setEditing(true)} title={t('detail.rename')} aria-label={t('detail.rename')}>
+              <button
+                type="button"
+                className="ao-icon-btn sm"
+                onClick={() => setEditing(true)}
+                title={staff ? t('detail.renameStaff') : t('detail.rename')}
+                aria-label={t('detail.rename')}
+                data-testid="detail-rename"
+              >
                 <Icon name="pencil" size={14} />
               </button>
             </>
@@ -155,6 +220,15 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
         {a.title ? (
           <div className="ao-detail-title" title={a.title}>
             {a.title}
+          </div>
+        ) : null}
+        {staff && openProfile ? (
+          <div className="ao-detail-who">
+            <span>{staff.title}</span>
+            <span className="ao-pf-sep">·</span>
+            <button type="button" className="ao-link-btn" onClick={openProfile} data-testid="detail-profile-link">
+              {t('detail.openProfile')}
+            </button>
           </div>
         ) : null}
         <div className="ao-detail-meta">

@@ -12,6 +12,8 @@ import { FeedTicker } from './components/FeedTicker';
 import { HooksPreviewModal } from './components/HooksPreviewModal';
 import { Icon } from './components/Icon';
 import { OfficeCanvas } from './components/OfficeCanvas';
+import { Panels } from './components/Panels';
+import { acknowledgeOnce, openAgentDelivery } from './lib/deliveries';
 import { Onboarding } from './components/Onboarding';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SidePanel } from './components/SidePanel';
@@ -37,6 +39,7 @@ function useKeyboard(narrow: boolean): void {
       if (e.key === 'Escape') {
         if (s.ui.hooksPreviewOpen) s.setHooksPreviewOpen(false);
         else if (s.ui.dialog) s.closeDialog();
+        else if (s.ui.panels.length > 0) s.closePanel();
         else if (onboarding) return;
         else if (s.ui.feedExpanded) s.setFeedExpanded(false);
         else if (s.selectedId) s.select(null);
@@ -46,7 +49,7 @@ function useKeyboard(narrow: boolean): void {
         return;
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
-      if (s.ui.dialog || s.ui.hooksPreviewOpen || onboarding) return;
+      if (s.ui.dialog || s.ui.hooksPreviewOpen || s.ui.panels.length > 0 || onboarding) return;
       switch (e.key) {
         case '/':
           focusSearch(narrow);
@@ -83,25 +86,20 @@ function useKeyboard(narrow: boolean): void {
 }
 
 /**
- * Selecting an employee who holds an unseen delivery (list or canvas) means the user has seen
- * it (docs/WIDGET.md §1.1): acknowledge once per delivery, so the widget takes the file away too.
+ * Selecting an employee who holds an unseen delivery (list or canvas) opens it (docs/OFFICE.md
+ * §2.5): the delivery card, which acknowledges it once (docs/WIDGET.md §1.1), so the widget
+ * takes the file away too. Not while another panel is open (that would bury it).
  */
-function acknowledgeOnSelect(): () => void {
-  let last = '';
-  const check = (s: ReturnType<typeof officeStore.getState>): void => {
-    const id = s.selectedId;
-    const d = id ? s.agents[id]?.delivery : undefined;
-    if (!id || !d) return;
-    const key = `${id}@${d.at}`;
-    if (key === last) return;
-    last = key;
-    void window.office.acknowledge(id).catch(() => undefined);
-  };
+function openDeliveryOnSelect(): () => void {
   let prevSelected: string | null = officeStore.getState().selectedId;
   return officeStore.subscribe((s) => {
     if (s.selectedId === prevSelected) return;
     prevSelected = s.selectedId;
-    check(s);
+    const id = s.selectedId;
+    const d = id ? s.agents[id]?.delivery : undefined;
+    if (!id || !d) return;
+    if (s.ui.panels.length > 0 || s.ui.dialog) acknowledgeOnce(id, d.at);
+    else openAgentDelivery(id);
   });
 }
 
@@ -117,7 +115,7 @@ export function App(): React.JSX.Element {
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
 
   useEffect(() => connectOffice(window.office, officeStore), []);
-  useEffect(() => acknowledgeOnSelect(), []);
+  useEffect(() => openDeliveryOnSelect(), []);
   useKeyboard(narrow);
 
   useEffect(() => {
@@ -166,6 +164,7 @@ export function App(): React.JSX.Element {
 
       {dialog?.kind === 'dispatch' ? <DispatchDialog /> : null}
       {dialog?.kind === 'settings' ? <SettingsDialog tab={dialog.tab} /> : null}
+      <Panels />
       {hooksPreviewOpen ? <HooksPreviewModal /> : null}
       {showOnboarding && !dialog ? <Onboarding /> : null}
     </div>
