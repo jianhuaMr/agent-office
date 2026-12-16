@@ -568,11 +568,9 @@ export function editDepartment(file: StaffFile, departmentId: string, patch: unk
       const prev = d.area;
       d.area = p.area;
       if (holder) {
-        if (prev !== undefined && prev < PERMANENT_AREAS) holder.area = prev;
-        else {
-          delete holder.area;
-          assignArea(file, holder, now);
-        }
+        // a swap: the holder takes the mover's place; when the mover had none (temporary group or
+        // not placed), the holder goes to the temporary group — no other department is moved
+        holder.area = prev !== undefined && prev < PERMANENT_AREAS ? prev : TEMP_AREA;
       }
     }
   }

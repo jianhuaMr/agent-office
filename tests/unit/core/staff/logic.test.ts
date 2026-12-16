@@ -319,6 +319,21 @@ describe('areas', () => {
     expect(all[1]!.area).toBe(4);
   });
 
+  it('(WP12) moving a department without a place to a held area sends the holder to the temporary group, nobody else', () => {
+    const { file, dept } = setup();
+    const all = ['/work/a', '/work/b', '/work/c', '/work/d', '/work/e'].map(dept).map((id) => file.departments.find((d) => d.id === id)!);
+    for (const d of all) assignArea(file, d, T0);
+    const [a, b, c, d, e] = all as [StoredDepartment, StoredDepartment, StoredDepartment, StoredDepartment, StoredDepartment];
+    expect(all.map((x) => x.area)).toEqual([0, 1, 2, 3, 4]);
+    d.lastActiveAt = T0 - AREA_IDLE_MS - 1; // idle for 14 days: assignArea would hand its area away
+    editDepartment(file, e.id, { area: 0 }, T0);
+    expect([a, b, c, d, e].map((x) => x.area)).toEqual([4, 1, 2, 3, 0]);
+    // a department not placed at all behaves the same
+    delete b.area;
+    editDepartment(file, b.id, { area: 2 }, T0);
+    expect([a, b, c, d, e].map((x) => x.area)).toEqual([4, 2, 4, 3, 0]);
+  });
+
   it('moving a department to a held area swaps the two', () => {
     const { file, dept } = setup();
     const [a, b] = ['/work/a', '/work/b'].map(dept).map((id) => file.departments.find((d) => d.id === id)!);
