@@ -153,6 +153,8 @@ export const DELIVERY_TEXT_MAX = 4000;
 /** (WP10) candidate paths remembered per unit of work and source */
 const WORK_CANDIDATES_MAX = 200;
 export const DELIVERY_KEEP_MS = DELIVERY_KEEP_HOURS * 3_600_000;
+/** (WP10) how long the files of an acknowledged delivery stay openable from its card (§2.5) */
+export const SEEN_DELIVERY_OPEN_MS = 12 * 3_600_000;
 
 /* ------------------------------------------------------------------------------------ */
 /* small helpers                                                                        */
@@ -418,6 +420,8 @@ export class AgentRegistry {
   private initialLoaded = false;
   /** (WP10) units of work that ended during the history replay, verified after it */
   private readonly deferredPublish = new Map<AgentState, { w: TurnWork; revision: boolean }[]>();
+  /** (WP10) the delivery each agent had when last acknowledged: its files stay openable (§2.5) */
+  private readonly seenDeliveries = new Map<AgentId, { at: number; seenAt: number; items: DeliveryItem[]; demo: boolean }>();
 
   /* update throttling */
   private seq = 0;
@@ -633,6 +637,7 @@ export class AgentRegistry {
    */
   acknowledge(id: AgentId | 'all', seenAt?: number): AgentId[] {
     const now = this.clock();
+    for (const [k, v] of this.seenDeliveries) if (now - v.seenAt >= SEEN_DELIVERY_OPEN_MS) this.seenDeliveries.delete(k);
     const targets = id === 'all' ? [...this.agents.values()] : [this.agents.get(id)].filter((a): a is AgentState => !!a);
     const out: AgentId[] = [];
     for (const a of targets) {
@@ -640,6 +645,7 @@ export class AgentRegistry {
       if (!d) continue;
       if (seenAt !== undefined && d.at > seenAt) continue;
       a.delivery = undefined;
+      this.seenDeliveries.set(a.id, { at: d.at, seenAt: now, items: d.items ? [...d.items] : [], demo: a.origin === 'demo' });
       if (this.acks && a.origin !== 'demo') {
         try {
           this.acks.record(a.ref.sessionId, seenAt !== undefined ? d.at : Math.max(now, d.at));
@@ -651,6 +657,22 @@ export class AgentRegistry {
       out.push(a.id);
     }
     return out;
+  }
+
+  /**
+   * (WP10) The verified files `delivery:open` accepts for agent `id`: its current delivery, plus
+   * the one last acknowledged — until the agent has a newer delivery or `SEEN_DELIVERY_OPEN_MS`
+   * has passed since (docs/OFFICE.md §2.5). Undefined: an unknown agent with nothing seen.
+   */
+  deliveryFiles(id: AgentId): { items: DeliveryItem[]; demo: boolean } | undefined {
+    const a = this.agents.get(id);
+    const seen = this.seenDeliveries.get(id);
+    if (seen && (this.clock() - seen.seenAt >= SEEN_DELIVERY_OPEN_MS || (a?.delivery !== undefined && a.delivery.at > seen.at))) {
+      this.seenDeliveries.delete(id);
+      return this.deliveryFiles(id);
+    }
+    if (!a && !seen) return undefined;
+    return { items: [...(a?.delivery?.items ?? []), ...(seen?.items ?? [])], demo: a?.origin === 'demo' || seen?.demo === true };
   }
 
   /**

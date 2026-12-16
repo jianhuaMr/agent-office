@@ -1,6 +1,7 @@
 /**
  * (WP10) `delivery:open` (docs/OFFICE.md §2.5): open or reveal a deliverable — only a path the main
- * process itself verified (the agent's current delivery, or the person's recent history). The
+ * process itself verified (the agent's current delivery or the one just acknowledged, or the
+ * person's recent history). The
  * renderer's path is never trusted: it is only looked up in those lists.
  *
  * - `open` (default application) only for document / sheet / slides / image types
@@ -29,7 +30,10 @@ export interface DeliverySource {
 }
 
 export interface DeliveryOpenDeps {
-  /** the agent's current delivery (undefined: unknown agent / no delivery) */
+  /**
+   * the agent's current delivery, plus the one it last had acknowledged while that stays openable
+   * (registry.deliveryFiles; undefined: unknown agent)
+   */
   agentDelivery(agentId: string): DeliverySource | undefined;
   /** the person's recent deliveries, all items (undefined: unknown staff id) */
   staffHistory(staffId: string): DeliverySource | undefined;

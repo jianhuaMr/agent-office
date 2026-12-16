@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
+import { openDelivery, type DeliveryOpenDeps } from '../../../src/main/core/delivery/open';
 import { verifyCandidates } from '../../../src/main/core/delivery/verify';
 import type { DeliveryVerifier } from '../../../src/main/core/model/identity';
-import { AgentRegistry, DELIVERY_TEXT_MAX } from '../../../src/main/core/model/registry';
+import { AgentRegistry, DELIVERY_TEXT_MAX, SEEN_DELIVERY_OPEN_MS } from '../../../src/main/core/model/registry';
 import { FakeClock, tempDir, waitFor } from './helpers';
 
 const SEC = 1000;
@@ -63,6 +64,68 @@ function setup(opts: { verifier?: DeliveryVerifier; loaded?: boolean; start?: nu
 }
 
 const items = (...xs: [string, DeliveryItem['kind']][]) => xs.map(([path, kind]) => ({ path, name: path.split('/').pop()!, kind }));
+
+describe('(WP10) the delivery just acknowledged stays openable', () => {
+  const R1 = '/work/demo-finance/report-1.xlsx';
+  const R2 = '/work/demo-finance/report-2.xlsx';
+
+  function opener(s: ReturnType<typeof setup>) {
+    const opened: string[] = [];
+    const d: DeliveryOpenDeps = {
+      agentDelivery: (id) => s.reg.deliveryFiles(id),
+      staffHistory: () => undefined, // no person bound (or one without this file in its history)
+      lstat: async () => ({ isFile: () => true, isSymbolicLink: () => false }),
+      realpath: async (p) => p,
+      open: async (p) => {
+        opened.push(p);
+      },
+      reveal: () => {}
+    };
+    return { opened, open: (ref: { agentId: string; staffId?: string }, path: string) => openDelivery(ref, path, 'open', d) };
+  }
+
+  async function deliver(s: ReturnType<typeof setup>, text: string, path: string) {
+    s.send({ type: 'user.prompt', text });
+    s.tool('Write', { file_path: path });
+    s.send({ type: 'assistant.text', text: 'Done.' });
+    s.send({ type: 'turn.end', reason: 'end_turn' });
+    return (await s.settled())!;
+  }
+
+  it('after acknowledging, its files open by {agentId} and {agentId, staffId}, until a newer delivery', async () => {
+    let next = [R1];
+    const s = setup({ verifier: async () => next.map((path) => ({ path, name: path.split('/').pop()!, kind: 'sheet' as const })) });
+    const o = opener(s);
+    const d1 = await deliver(s, 'one', R1);
+    expect(d1.items?.map((i) => i.path)).toEqual([R1]);
+    expect(s.reg.acknowledge('s1', d1.at)).toEqual(['s1']);
+    expect(s.get().delivery).toBeUndefined();
+    await o.open({ agentId: 's1' }, R1);
+    await o.open({ agentId: 's1', staffId: 'someone' }, R1);
+    expect(o.opened).toEqual([R1, R1]);
+    await expect(o.open({ agentId: 's1' }, '/work/demo-finance/other.xlsx')).rejects.toThrow(/^delivery:not-allowed/);
+    await expect(o.open({ agentId: 's2' }, R1)).rejects.toThrow(/^delivery:not-allowed/);
+    // a newer delivery: only its own files now
+    next = [R2];
+    s.clock.advance(SEC);
+    await deliver(s, 'two', R2);
+    await o.open({ agentId: 's1' }, R2);
+    await expect(o.open({ agentId: 's1' }, R1)).rejects.toThrow(/^delivery:not-allowed/);
+  });
+
+  it('after acknowledging, its files open for 12 hours', async () => {
+    const s = setup({ verifier: async () => [{ path: R1, name: 'report-1.xlsx', kind: 'sheet' }] });
+    const o = opener(s);
+    const d1 = await deliver(s, 'one', R1);
+    s.reg.acknowledge('s1', d1.at);
+    s.clock.advance(SEEN_DELIVERY_OPEN_MS - 1);
+    await o.open({ agentId: 's1' }, R1);
+    s.clock.advance(1);
+    await expect(o.open({ agentId: 's1' }, R1)).rejects.toThrow(/^delivery:not-allowed/);
+    await expect(o.open({ agentId: 's1', staffId: 'someone' }, R1)).rejects.toThrow(/^delivery:not-allowed/);
+    expect(o.opened).toEqual([R1]);
+  });
+});
 
 describe('verified deliveries', () => {
   it('a successful Write → doc, with the verified path; the reply is kept in full', async () => {

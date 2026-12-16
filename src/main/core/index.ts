@@ -267,10 +267,8 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     handle('staff:preview', (_e, cwd) => staff.preview(cwd)),
     handle('delivery:open', (_e, ref, path, action) =>
       openDelivery(ref, path, action, {
-        agentDelivery: (id) => {
-          const a = registry.get(id);
-          return a ? { items: a.delivery?.items ?? [], demo: a.origin === 'demo' } : undefined;
-        },
+        // the current delivery, and the one just acknowledged (its card stays open, §2.5)
+        agentDelivery: (id) => registry.deliveryFiles(id),
         staffHistory: (id) => staff.history(id),
         lstat: (p) => lstat(p),
         realpath: (p) => realpath(p),
