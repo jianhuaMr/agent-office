@@ -194,8 +194,11 @@ export function buildDemoDirectory(agents: readonly AgentSnapshot[], now: number
     const d = department(sd.cwd);
     const slot = nextSlot.get(d.id) ?? 0;
     if (slot >= 4) continue;
-    let name = VETERANS[locale][v % VETERANS[locale].length]!;
-    for (let i = 1; taken.has(name); i++) name = VETERANS[locale][(v + i) % VETERANS[locale].length]!;
+    const list = VETERANS[locale];
+    let name = list[v % list.length]!;
+    for (let i = 1; taken.has(name) && i < list.length; i++) name = list[(v + i) % list.length]!;
+    // every veteran name is taken by a demo agent: number it rather than loop forever
+    for (let n = 2; taken.has(name); n++) name = `${list[v % list.length]!}${n}`;
     taken.add(name);
     v++;
     nextSlot.set(d.id, slot + 1);
