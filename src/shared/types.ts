@@ -247,6 +247,12 @@ export interface TimelineEntry {
   text: string;
   tool?: ToolCall;
   status?: AgentStatus;
+  /**
+   * (WP9) A status entry the office inferred rather than observed — a guessed wait
+   * (`WaitingInfo.certain === false`). The timeline must word it as a guess ("可能在等你"),
+   * never as a certain state (docs/TRUST.md §2.4).
+   */
+  uncertain?: boolean;
 }
 
 export type FeedKind =
