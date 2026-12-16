@@ -23,7 +23,7 @@
 | 模式 | 需要做什么 | 数据从哪来 | 能做到什么 |
 |---|---|---|---|
 | **自动感知**（默认） | 什么都不用做 | 只读监听 `~/.claude/projects/**/*.jsonl` 会话记录（含子代理记录） | 会话、工具调用、子代理、Todo、Token、标题；“等你授权”靠推断（显示为 **?**） |
-| **精准模式**（可选） | 设置 → 精准模式 → 预览改动 → 安装 | Claude Code 的 HTTP Hooks 发到本机 `127.0.0.1:<端口>/hooks/<随机令牌>` | 精确的会话开始/结束、工具前后、等待授权/等待输入（显示为 **!**）、子代理开始/结束 |
+| **精准模式**（可选） | 设置 → 精准模式 → 预览改动 → 安装 | Claude Code 的 Hooks（异步 curl 命令或 HTTP）发到本机 `127.0.0.1:<端口>/hooks/<随机令牌>` | 精确的会话开始/结束、工具前后、等待授权/等待输入（显示为 **!**）、子代理开始/结束 |
 | **派活** | 本机已安装并登录 Claude Code | 应用通过 Claude Agent SDK 启动你本机的 `claude` | 新建任务、多轮对话、中断/结束、在办公室里审批工具调用 |
 
 三路数据按会话合并成同一名员工：派活的会话同样会写会话记录，精准模式的事件优先于推断。
@@ -35,15 +35,18 @@
 
 ### 精准模式（Hooks）
 
-- **做什么**：在 Claude Code 的用户设置 `~/.claude/settings.json`（设置了 `$CLAUDE_CONFIG_DIR` 时为该目录下的 `settings.json`）里加入本应用的 `type: "http"` hook 条目（SessionStart、SessionEnd、UserPromptSubmit、PreToolUse、PostToolUse、PostToolUseFailure、Notification、Stop、SubagentStart、SubagentStop、PreCompact）。Claude Code 把这些事件 POST 到应用内只监听 `127.0.0.1` 的本地服务，地址里带随机令牌。等待授权 / 等待输入变成确定状态（**!**），并会弹系统通知。
-- **安全措施**：只有你在设置里点“安装”才会改文件；安装前先展示 diff 预览；写入前自动备份为 `settings.json.agent-office.bak.<时间戳>`（最多保留 10 份）；原子写入；只增删本应用自己的条目（URL 路径为 `/hooks/<本应用的令牌>`），你自己的 hooks 和其他配置一律不动。卸载时移除这些条目，文件恢复原样（文件会以 2 空格缩进的 JSON 重新写出）。
+- **做什么**：在 Claude Code 的用户设置 `~/.claude/settings.json`（设置了 `$CLAUDE_CONFIG_DIR` 时为该目录下的 `settings.json`）里加入本应用的 hook 条目（SessionStart、SessionEnd、UserPromptSubmit、PreToolUse、PostToolUse、PostToolUseFailure、Notification、Stop、SubagentStart、SubagentStop、PreCompact）。Claude Code 把这些事件 POST 到应用内只监听 `127.0.0.1` 的本地服务，地址里带随机令牌。等待授权 / 等待输入变成确定状态（**!**），并会弹系统通知。
+- **两种传输方式**（设置 → 精准模式 → 传输方式；已安装时切换会先预览，再在同一次写入里替换本应用的条目）：
+  - **命令（推荐，“自动”时优先）**：`{"type": "command", "command": "curl -s --noproxy '*' -m 2 … 'http://127.0.0.1:<端口>/hooks/<令牌>' >/dev/null 2>&1 || true", "async": true, "timeout": 5}`。Claude Code 在后台异步运行 curl，输出全部丢弃、总是正常退出——**办公室没开时完全静默**，也无法影响 Claude Code。“自动”在 macOS / Linux 上找得到 `curl` 时选它；在 **Windows** 上找得到 **Git Bash** 时选它（Claude Code 在 Windows 上用 Git Bash 运行命令 hook，Git for Windows 自带 curl；查找顺序与 Claude Code 相同：`CLAUDE_CODE_GIT_BASH_PATH` → PATH 上的 `git.exe` 对应的 `bin\bash.exe` → `%ProgramFiles%` / `%ProgramFiles(x86)%` / `%LOCALAPPDATA%\Programs` 下的 `Git\bin\bash.exe`）。异步 hook 偶尔乱序到达，应用会忽略已结束工具的迟到“开始”事件。
+  - **HTTP**：`{"type": "http", "url": "http://127.0.0.1:<端口>/hooks/<令牌>", "timeout": 2}`。找不到 curl / Git Bash 时“自动”使用它。
+- **安全措施**：只有你在设置里点“安装”才会改文件；安装前先展示 diff 预览；写入前自动备份为 `settings.json.agent-office.bak.<时间戳>`（最多保留 10 份）；原子写入；只增删本应用自己的条目（URL 路径为 `/hooks/<本应用的令牌>`），你自己的 hooks 和其他配置一律不动。写回时保留原文件的缩进、换行符、结尾换行和 BOM；卸载时移除这些条目，文件逐字节恢复原样。令牌和端口在写入前都会校验（命令会经过 shell）。
 - **不做什么**：hook 只用来“看”，应用总是立即回 `200 {}`，**不会**替你批准、拒绝或拦截任何东西，也不会向对话里注入内容；不安装会阻塞终端的 PermissionRequest hook。
 - **需要知道的**：
-  - 需要支持 HTTP hooks 的 Claude Code（2.1.63 及以上，旧版本请先 `claude update`）。
-  - **办公室没开时**，Claude Code 连不上本地服务，可能会在对话里提示 hook 出错（不影响 Claude Code 正常工作）。长期不用办公室时，请在设置里一键卸载。
+  - 需要 Claude Code **2.1.75 及以上**（异步命令 hook），旧版本安装时会提示先运行 `claude update`；检测不到版本时预览里会给出提醒。
+  - **办公室没开时**：命令方式完全静默；HTTP 方式下 Claude Code 连不上本地服务，可能会在对话里提示 hook 出错（不影响 Claude Code 正常工作）。长期不用办公室时，请在设置里一键卸载。
   - 默认端口 47821；端口被占用时会自动换一个，设置页会提示“端口已变化”，点“重新安装…”即可。
   - **多用户 / 共享机器上不建议开启**：办公室没运行时，本机其他用户可以抢占这个端口，冒充办公室给 Claude Code 回写授权决策或注入上下文（HTTP hook 的响应会被 Claude Code 解析）。
-  - **手动卸载**：删除 `settings.json` 中 URL 含 `/hooks/` 且指向 `127.0.0.1` 的本应用条目，或用自动备份 `settings.json.agent-office.bak.*` 覆盖还原。
+  - **手动卸载**：删除 `settings.json` 中指向 `127.0.0.1`、路径含 `/hooks/` 的本应用条目（HTTP 条目的 `url`，或命令条目 `command` 里的 curl 地址），或用自动备份 `settings.json.agent-office.bak.*` 覆盖还原。
 - 只有精准模式会修改 `~/.claude` 下的文件；其余功能都只读。
 
 ### 派活
@@ -69,7 +72,7 @@
 
 - **macOS**：在“应用程序”里**右键（或按住 Control 点按）→ 打开 → 打开**。如果提示“已损坏，无法打开”，在终端执行
   `xattr -cr "/Applications/Agent Office.app"` 后再打开。
-- **Windows**：SmartScreen 提示“Windows 已保护你的电脑”时，点**更多信息 → 仍要运行**。
+- **Windows**：Edge 下载时若提示“不常下载”，在下载列表里点 **… → 保留 → 显示更多 → 仍然保留**；运行时 SmartScreen 提示“Windows 已保护你的电脑”，点**更多信息 → 仍要运行**。免安装版的开机启动会登记你启动的那个 exe（移动它后需重新开关一次）。
 - **Linux**：
   - AppImage：`chmod +x agent-office-*.AppImage && ./agent-office-*.AppImage`。若提示缺少 `libfuse.so.2`，安装 `libfuse2`（Ubuntu 24.04 上是 `libfuse2t64`）。
   - deb：`sudo apt install ./agent-office-*.deb`。
@@ -170,7 +173,7 @@
 - **终端里的授权请求不能在办公室里批准**：精准模式只“看”不“管”，办公室只能审批自己派出去的员工。
 - **会话没有出现？** 检查设置 → Claude 里的会话目录是否正确（例如使用了 `CLAUDE_CONFIG_DIR`、或 Claude Code 跑在另一个用户 / WSL 里），可以手动追加目录；超过“历史范围”的旧会话不会载入。
 - **精准模式提示“端口已变化”**：默认端口被占用时应用换了端口，点“重新安装…”让 hooks 指向新端口。
-- **卸载精准模式后 `settings.json` 的格式变了？** 内容会完全还原，但如果原文件不是 2 空格缩进，缩进 / 空白可能被规范化；需要原样文件时可用自动备份还原。
+- **Windows 托盘图标找不到？** 它可能收在任务栏右侧的 **^** 里，可以把它拖到任务栏上常驻。
 - **退出应用**：从托盘菜单或挂件右键菜单选择“退出”（Windows / Linux 上关闭主窗口只是隐藏到托盘）。
 
 ## 开发
@@ -227,6 +230,7 @@ fixtures/            会话记录样本（含子代理）
   - `transcript-live`：回放 fixture → 员工出现、工作 → 完成、Todo、子代理出现在主管下方并在结束后离场；
   - `hooks`：预览 / 安装写入临时 `settings.json`，向 hook 服务发送事件 → 员工“等你处理 !”，卸载后文件逐字节还原；
   - `dispatch`：通过界面派活（脚本化的假 SDK）→ 审批卡片 → 批准 → 完成 → 追加指示开始第二轮（960×600 最小窗口）；
+  - `engine`：真实引擎（演示 + 回放）——自动适配缩放、列表与场景双向选中、悬停、双击跟随、缩放 / 适应窗口、减少动画、窗口隐藏时停帧；挂件透明、点击穿透与右键菜单；
   - `widget`：顶栏开关挂件窗口；`persistence`：设置在重启后保留；`demo`：演示模式 10 秒内至少 5 名员工。
   - 截图输出到 `artifacts/screenshots/wp5/`。
 - E2E 模式的环境变量（也可用于手动调试）：
@@ -240,6 +244,7 @@ fixtures/            会话记录样本（含子代理）
 | `AGENT_OFFICE_E2E_REAL_HOME=1` | E2E 模式下仍然监听 `~/.claude` |
 | `AGENT_OFFICE_E2E_REAL_SDK=1` | E2E 模式下派活使用真实的 Agent SDK 和本机 `claude`（会真实调用 Claude） |
 | `AGENT_OFFICE_E2E_REAL_SHELL=1` | E2E 模式下真的打开终端 / 文件夹 / 链接 |
+| `AGENT_OFFICE_E2E_CLOCK_OFFSET_MS=<毫秒>` | E2E 模式下主进程时钟整体平移（固定昼夜、演示时间线用于截图） |
 
 ### 打包与发布
 
