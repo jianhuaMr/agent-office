@@ -6,7 +6,7 @@ import { activityLabel, statusLabel } from '@shared/tools';
 import type { AgentSnapshot, AgentStatus, Locale, OfficeStats } from '@shared/types';
 import { t } from './i18n';
 
-export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'quit';
+export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'installUpdate' | 'quit';
 
 export type TrayMenuItem =
   | { kind: 'header'; label: string }
@@ -77,6 +77,8 @@ export function buildTrayMenuModel(input: {
   stats: OfficeStats;
   locale: Locale;
   widgetEnabled: boolean;
+  /** version of a downloaded update waiting for a restart */
+  updateReadyVersion?: string;
 }): TrayMenuItem[] {
   const { stats, locale } = input;
   const items: TrayMenuItem[] = [
@@ -94,8 +96,12 @@ export function buildTrayMenuModel(input: {
     { kind: 'action', action: 'showMain', label: t(locale, 'tray.showOffice') },
     { kind: 'toggle', action: 'toggleWidget', label: t(locale, 'tray.widget'), checked: input.widgetEnabled },
     { kind: 'action', action: 'dispatch', label: t(locale, 'tray.dispatch') },
-    { kind: 'separator' },
-    { kind: 'action', action: 'quit', label: t(locale, 'tray.quit') }
+    { kind: 'separator' }
   );
+  if (input.updateReadyVersion) {
+    const version = input.updateReadyVersion.replace(/&/g, '&&');
+    items.push({ kind: 'action', action: 'installUpdate', label: t(locale, 'tray.updateReady', { version }) });
+  }
+  items.push({ kind: 'action', action: 'quit', label: t(locale, 'tray.quit') });
   return items;
 }

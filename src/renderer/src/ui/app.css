@@ -2527,6 +2527,18 @@ body.is-resizing * {
   gap: var(--sp-2);
   margin-top: var(--sp-4);
 }
+.ao-update-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.ao-settings-group .ao-about-links {
+  align-items: center;
+  flex-wrap: wrap;
+  margin: var(--sp-2) 0;
+}
 .ao-about-hero p {
   color: var(--text-2);
 }

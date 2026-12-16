@@ -74,12 +74,17 @@ const api: OfficeAPI = {
   showWidgetMenu: () => send('shell:widgetMenu'),
   dragWidget: (dx, dy) => send('shell:widgetDrag', dx, dy),
 
+  getUpdateStatus: () => invoke('update:status'),
+  checkForUpdates: () => invoke('update:check'),
+  installUpdate: () => invoke('update:install'),
+
   onAgents: (cb) => subscribe('agents:update', cb),
   onFeed: (cb) => subscribe('feed:item', cb),
   onSettings: (cb) => subscribe('settings:changed', cb),
   onEnv: (cb) => subscribe('env:changed', cb),
   onFocusAgent: (cb) => subscribe('ui:focusAgent', cb),
-  onOpenDispatch: (cb) => subscribe('ui:openDispatch', () => cb())
+  onOpenDispatch: (cb) => subscribe('ui:openDispatch', () => cb()),
+  onUpdateStatus: (cb) => subscribe('update:status', cb)
 };
 
 if (process.contextIsolated) {

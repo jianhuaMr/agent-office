@@ -23,7 +23,8 @@ export function defaultSettings(): Settings {
     launchAtLogin: false,
     dispatch: { model: 'default', permissionMode: 'default', recentCwds: [], roleId: 'fullstack' },
     nicknames: {},
-    onboardingDone: false
+    onboardingDone: false,
+    autoUpdate: true
   };
 }
 
@@ -98,6 +99,7 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
       roleId: typeof dp.roleId === 'string' && dp.roleId.length < 64 ? dp.roleId : d.dispatch.roleId
     },
     nicknames: nick,
-    onboardingDone: bool(i.onboardingDone, d.onboardingDone)
+    onboardingDone: bool(i.onboardingDone, d.onboardingDone),
+    autoUpdate: bool(i.autoUpdate, d.autoUpdate)
   };
 }

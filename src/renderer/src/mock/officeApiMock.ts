@@ -9,7 +9,7 @@
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
-import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings } from '@shared/types';
+import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
 import { OfficeSimulation } from './simulation';
@@ -70,6 +70,7 @@ function mockSettings(locale: Locale | undefined): Settings {
 
 export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiMock {
   const appVersion = opts.appVersion ?? '0.1.0';
+  let updateStatus: UpdateStatus = { supported: true, state: 'idle', currentVersion: appVersion };
   const platform = guessPlatform();
   let settings = opts.settings ?? mockSettings(opts.locale);
   let hooksInstalled = false;
@@ -240,12 +241,27 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     },
     dragWidget: () => {},
 
+    // a browser can't self-update: pretend a check finds nothing new
+    getUpdateStatus: async () => updateStatus,
+    checkForUpdates: async () => {
+      updateStatus = { ...updateStatus, state: 'checking' };
+      emit('update:status', updateStatus);
+      await delay(600);
+      updateStatus = { ...updateStatus, state: 'none', checkedAt: Date.now() };
+      emit('update:status', updateStatus);
+      return updateStatus;
+    },
+    installUpdate: async () => {
+      console.info('[mock] installUpdate');
+    },
+
     onAgents: (cb) => on('agents:update', cb),
     onFeed: (cb) => on('feed:item', cb),
     onSettings: (cb) => on('settings:changed', cb),
     onEnv: (cb) => on('env:changed', cb),
     onFocusAgent: (cb) => on('ui:focusAgent', cb),
-    onOpenDispatch: (cb) => on('ui:openDispatch', () => cb())
+    onOpenDispatch: (cb) => on('ui:openDispatch', () => cb()),
+    onUpdateStatus: (cb) => on('update:status', cb)
   };
 }
 

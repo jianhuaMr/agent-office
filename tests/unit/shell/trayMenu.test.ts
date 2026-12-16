@@ -47,6 +47,14 @@ describe('tray menu model', () => {
     expect(zh.at(-1)).toEqual({ kind: 'action', action: 'quit', label: '退出 Agent Office' });
   });
 
+  it('offers "restart to update" when an update is ready', () => {
+    const zh = buildTrayMenuModel({ agents: [], stats: stats(), locale: 'zh-CN', widgetEnabled: false, updateReadyVersion: '0.1.42' });
+    expect(zh.slice(-2)).toEqual([
+      { kind: 'action', action: 'installUpdate', label: '重启以更新到 v0.1.42' },
+      { kind: 'action', action: 'quit', label: '退出 Agent Office' }
+    ]);
+  });
+
   it('lists main, non-offline agents: waiting first, then working, …, most recent first', () => {
     const idleOld = agent('idle', { lastActivityAt: 1 });
     const working = agent('working', { lastActivityAt: 5 });

@@ -350,4 +350,23 @@ export interface Settings {
   /** custom names given to agents, by AgentId */
   nicknames: Record<string, string>;
   onboardingDone: boolean;
+  /** check GitHub Releases for app updates on startup and every 6 h (manual checks always work) */
+  autoUpdate: boolean;
+}
+
+/** In-app auto-update state (electron-updater; Windows NSIS installer and Linux AppImage only). */
+export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error';
+
+export interface UpdateStatus {
+  /** false: this build cannot self-update (portable exe, macOS, deb, dev, E2E) -> offer the download page */
+  supported: boolean;
+  state: UpdateState;
+  currentVersion: string;
+  /** the newer version found / downloaded */
+  version?: string;
+  /** download progress 0..100 */
+  percent?: number;
+  error?: string;
+  /** epoch ms of the last finished check */
+  checkedAt?: number;
 }

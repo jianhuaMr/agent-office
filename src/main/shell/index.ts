@@ -2,7 +2,8 @@
  * System shell: main + widget windows, tray, OS notifications, global shortcut, launch at
  * login, dock badge, and broadcasting core's update/feed/settings streams to every window.
  *
- * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag (send)
+ * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag (send),
+ * update:* (in-app updater, ./updater.ts)
  */
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ import { FeedNotifier } from './notifications';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
 import { buildResumeCommand, isSafeSessionId, launchInTerminal, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
+import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
 import { WindowManager } from './windows';
 
@@ -147,6 +149,18 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     return windows.isWidgetOpen();
   }
 
+  /* --------------------------------- updater -------------------------------- */
+
+  const updater = startUpdater({
+    settings,
+    onStatus: (status) => {
+      broadcast('update:status', status);
+      tray?.refresh();
+    },
+    beforeInstall: () => windows.markQuitting(),
+    log
+  });
+
   /* ---------------------------------- tray ---------------------------------- */
 
   tray = new TrayController({
@@ -155,7 +169,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         agents: core.registry.list(),
         stats: core.registry.stats(),
         locale: locale(),
-        widgetEnabled: windows.isWidgetOpen()
+        widgetEnabled: windows.isWidgetOpen(),
+        updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined
       }),
     tooltip: () => trayTooltip(core.registry.stats(), locale()),
     onAgent: (id) => showMain(id),
@@ -169,6 +184,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
           break;
         case 'toggleWidget':
           setWidgetEnabled(!windows.isWidgetOpen());
+          break;
+        case 'installUpdate':
+          updater.install();
           break;
         case 'quit':
           app.quit();
@@ -280,6 +298,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (typeof enabled !== 'boolean') throw new Error('INVALID_ARGS: enabled must be a boolean');
       return setWidgetEnabled(enabled);
     }),
+    handle('update:status', () => updater.status()),
+    handle('update:check', () => updater.check()),
+    handle('update:install', () => updater.install()),
     onSend('shell:widgetInteractive', (event, interactive) => {
       if (typeof interactive === 'boolean') windows.setWidgetInteractive(event.sender, interactive);
     }),
@@ -310,6 +331,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposeIpc();
       disposeSubs();
       disposeShortcut();
+      updater.dispose();
       notifier.dispose();
       tray?.dispose();
       tray = null;

@@ -20,7 +20,8 @@ import type {
   Locale,
   RolePreset,
   Settings,
-  TimelineEntry
+  TimelineEntry,
+  UpdateStatus
 } from './types';
 
 export type WindowKind = 'main' | 'widget' | 'playground';
@@ -68,6 +69,11 @@ export interface IpcInvoke {
   'shell:resumeInTerminal': { args: [agentId: AgentId]; ret: ResumeResult };
   'shell:showMain': { args: [focusAgentId?: AgentId]; ret: void };
   'shell:setWidgetEnabled': { args: [enabled: boolean]; ret: boolean };
+  'update:status': { args: []; ret: UpdateStatus };
+  /** check now (works even when settings.autoUpdate is off); resolves with the status after the check */
+  'update:check': { args: []; ret: UpdateStatus };
+  /** quit and install a downloaded update (state 'ready') */
+  'update:install': { args: []; ret: void };
 }
 
 /** renderer -> main, fire-and-forget */
@@ -90,6 +96,7 @@ export interface IpcEvents {
   'ui:focusAgent': AgentId;
   /** tray asked to open the dispatch dialog */
   'ui:openDispatch': null;
+  'update:status': UpdateStatus;
 }
 
 export type InvokeChannel = keyof IpcInvoke;
@@ -118,7 +125,10 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'shell:copyText',
   'shell:resumeInTerminal',
   'shell:showMain',
-  'shell:setWidgetEnabled'
+  'shell:setWidgetEnabled',
+  'update:status',
+  'update:check',
+  'update:install'
 ];
 export const SEND_CHANNELS: SendChannel[] = ['shell:widgetInteractive', 'shell:widgetMenu', 'shell:widgetDrag'];
 export const EVENT_CHANNELS: EventChannel[] = [
@@ -127,7 +137,8 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'settings:changed',
   'env:changed',
   'ui:focusAgent',
-  'ui:openDispatch'
+  'ui:openDispatch',
+  'update:status'
 ];
 
 export type Unsubscribe = () => void;
@@ -167,12 +178,17 @@ export interface OfficeAPI {
   showWidgetMenu(): void;
   dragWidget(dx: number, dy: number): void;
 
+  getUpdateStatus(): Promise<UpdateStatus>;
+  checkForUpdates(): Promise<UpdateStatus>;
+  installUpdate(): Promise<void>;
+
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;
   onSettings(cb: (s: Settings) => void): Unsubscribe;
   onEnv(cb: (e: ClaudeEnvInfo) => void): Unsubscribe;
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
   onOpenDispatch(cb: () => void): Unsubscribe;
+  onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;
 }
 
 declare global {
