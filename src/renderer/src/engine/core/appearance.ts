@@ -2,6 +2,7 @@
  * Deterministic character appearance from `avatarSeed` (pure, no DOM).
  * The same seed always yields the same look in the office, the widget and UI avatars.
  */
+import type { AppearanceOverride } from '../../../../shared/staff';
 import type { AgentKind } from '../../../../shared/types';
 import { PAL } from './palette';
 import { mulberry32, pickIndex } from './rng';
@@ -140,6 +141,43 @@ export function appearanceFromSeed(seed: number, kind: AgentKind = 'main', color
   if (accessory === 'bow' && hairStyle === 'bald') accessory = 'headphones';
   return { seed: seed >>> 0, kind, skin, hairStyle, hair, shirt, pants, shoes, accessory, accColor, beard, intern: kind === 'subagent' };
 }
+
+/**
+ * (WP12) The look of a person: the seed's appearance with the wardrobe override applied
+ * (docs/OFFICE.md §1.6). Invalid override values are ignored; skin tone always follows the seed.
+ */
+export function appearanceFor(seed: number, kind: AgentKind = 'main', override?: AppearanceOverride, colorHint?: number): Appearance {
+  const a = appearanceFromSeed(seed, kind, colorHint);
+  if (!override) return a;
+  const idx = (v: number | undefined, n: number): number | undefined =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < n ? v : undefined;
+  if (override.hairStyle && (HAIR_STYLES as readonly string[]).includes(override.hairStyle)) a.hairStyle = override.hairStyle as HairStyle;
+  if (override.accessory && (ACCESSORIES as readonly string[]).includes(override.accessory)) a.accessory = override.accessory as Accessory;
+  a.hair = idx(override.hair, HAIR_COLORS.length) ?? a.hair;
+  a.shirt = idx(override.shirt, SHIRT_COLORS.length) ?? a.shirt;
+  a.pants = idx(override.pants, PANTS_COLORS.length) ?? a.pants;
+  a.shoes = idx(override.shoes, SHOE_COLORS.length) ?? a.shoes;
+  a.accColor = idx(override.accColor, ACCESSORY_COLORS.length) ?? a.accColor;
+  if (typeof override.beard === 'boolean') a.beard = override.beard;
+  return a;
+}
+
+/** (WP12) A stable cache key for an override (empty string = none). */
+export function overrideKey(o: AppearanceOverride | undefined): string {
+  if (!o) return '';
+  return [o.hairStyle ?? '', o.hair ?? '', o.shirt ?? '', o.pants ?? '', o.shoes ?? '', o.accessory ?? '', o.accColor ?? '', o.beard === undefined ? '' : o.beard ? 1 : 0].join(',');
+}
+
+/** (WP12) What the wardrobe offers, with the base colour of each swatch (engine/api.ts). */
+export const APPEARANCE_CHOICES = {
+  hairStyle: HAIR_STYLES,
+  accessory: ACCESSORIES,
+  hair: HAIR_COLORS.map((r) => r[0]),
+  shirt: SHIRT_COLORS.map((r) => r[0]),
+  pants: PANTS_COLORS.map((r) => r[0]),
+  shoes: SHOE_COLORS.map((r) => r[0]),
+  accColor: ACCESSORY_COLORS.map((r) => r[0])
+} as const;
 
 export function appearanceKey(a: Appearance): string {
   return [a.skin, a.hairStyle, a.hair, a.shirt, a.pants, a.shoes, a.accessory, a.accColor, a.beard ? 1 : 0, a.intern ? 1 : 0].join('.');

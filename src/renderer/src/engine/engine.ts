@@ -5,6 +5,7 @@
 import { attentionOf, countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
 import { LEGEND_COLOR } from '../../../shared/legend';
 import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../shared/types';
+import type { StaffDirectory } from '../../../shared/staff';
 import { activityLabel, statusLabel } from '../../../shared/tools';
 import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
 import { lightingAt, localHour } from './core/daynight';
@@ -219,6 +220,13 @@ export class Engine implements OfficeEngine {
     this.refreshPods();
     this.refreshBoard();
     if (this.followId && !this.sim.actors.has(this.followId)) this.followId = null;
+  }
+
+  /** (WP11/WP12) latest staff directory; the space lane renders areas, plates and desks from it */
+  private staff: StaffDirectory | null = null;
+
+  setStaff(dir: StaffDirectory): void {
+    this.staff = dir;
   }
 
   setStats(stats: OfficeStats): void {

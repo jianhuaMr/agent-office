@@ -6,7 +6,7 @@
  */
 import type { AgentKind } from '../../../shared/types';
 import type { CreateOfficeEngine, RenderAvatar, RenderFigure } from './api';
-import { appearanceFromSeed } from './core/appearance';
+import { appearanceFor, overrideKey } from './core/appearance';
 import { ACCENTS } from './core/palette';
 import { Engine } from './engine';
 import { composePortrait } from './render/characters';
@@ -23,10 +23,10 @@ const CROP = { x: 0, y: 0, w: 16, h: 20, pad: 1 } as const;
 export const renderAvatarDataUrl: RenderAvatar = (seed, opts = {}) => {
   const kind: AgentKind = opts.kind ?? 'main';
   const scale = Math.max(1, Math.min(16, Math.round(opts.scale ?? 3)));
-  const key = `${seed >>> 0}|${kind}|${scale}|${opts.colorHint ?? ''}`;
+  const key = `${seed >>> 0}|${kind}|${scale}|${opts.colorHint ?? ''}|${overrideKey(opts.appearance)}`;
   const hit = avatarCache.get(key);
   if (hit) return hit;
-  const app = appearanceFromSeed(seed >>> 0, kind, opts.colorHint);
+  const app = appearanceFor(seed >>> 0, kind, opts.appearance, opts.colorHint);
   const accent = (opts.colorHint ?? seed >>> 0) % ACCENTS.length;
   const src = composePortrait(app, accent).toCanvas();
   const P = CROP.pad;
@@ -55,5 +55,6 @@ export const renderFigure: RenderFigure = (ctx, seed, x, y, scale, opts) => {
   }
 };
 
+export { APPEARANCE_CHOICES } from './core/appearance';
 export type { FigurePose, FigureOptions, RenderFigure } from './api';
 export type { OfficeEngine, EngineOptions, EngineEvents, CreateOfficeEngine, RenderAvatar, SceneKind } from './api';

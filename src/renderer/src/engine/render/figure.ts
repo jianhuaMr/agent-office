@@ -13,7 +13,7 @@
  */
 import type { AgentKind } from '../../../../shared/types';
 import type { FigureOptions, FigurePose } from '../api';
-import { appearanceFromSeed, type Appearance } from '../core/appearance';
+import { appearanceFor, overrideKey, type Appearance } from '../core/appearance';
 import { ACCENTS, PAL } from '../core/palette';
 import type { Pose } from '../sim/director';
 import { animFor, characterColors, composeFrame, frameIndex, frozen, quietTyping, type AnimDef } from './characters';
@@ -141,11 +141,11 @@ export function composeFigure(app: Appearance, accent: number, opts: FigureOptio
 const looks = new Map<string, { app: Appearance; accent: number }>();
 const baked = new Map<string, HTMLCanvasElement>();
 
-function lookOf(seed: number, kind: AgentKind, colorHint: number | undefined): { app: Appearance; accent: number } {
-  const key = `${seed}|${kind}|${colorHint ?? ''}`;
+function lookOf(seed: number, kind: AgentKind, colorHint: number | undefined, override: FigureOptions['appearance']): { app: Appearance; accent: number } {
+  const key = `${seed}|${kind}|${colorHint ?? ''}|${overrideKey(override)}`;
   let l = looks.get(key);
   if (!l) {
-    l = { app: appearanceFromSeed(seed, kind, colorHint), accent: (colorHint ?? seed) % ACCENTS.length };
+    l = { app: appearanceFor(seed, kind, override, colorHint), accent: (colorHint ?? seed) % ACCENTS.length };
     if (looks.size > 300) looks.clear();
     looks.set(key, l);
   }
@@ -157,10 +157,10 @@ export function figureCanvas(seed: number, opts: FigureOptions): HTMLCanvasEleme
   const s = seed >>> 0;
   const kind: AgentKind = opts.kind ?? 'main';
   const fr = figureFrame(opts);
-  const key = `${s}|${kind}|${opts.colorHint ?? ''}|${opts.pose}|${opts.uncertain ? 1 : 0}|${opts.marker === false ? 0 : 1}|${fr.fi}|${fr.phase}`;
+  const key = `${s}|${kind}|${opts.colorHint ?? ''}|${overrideKey(opts.appearance)}|${opts.deskItem ?? ''}|${opts.pose}|${opts.uncertain ? 1 : 0}|${opts.marker === false ? 0 : 1}|${fr.fi}|${fr.phase}`;
   let c = baked.get(key);
   if (!c) {
-    const l = lookOf(s, kind, opts.colorHint);
+    const l = lookOf(s, kind, opts.colorHint, opts.appearance);
     c = composeFigure(l.app, l.accent, opts, fr).toCanvas();
     if (baked.size > 1500) baked.clear();
     baked.set(key, c);

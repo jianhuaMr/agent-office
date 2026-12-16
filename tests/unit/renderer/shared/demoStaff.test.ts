@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { buildDemoDirectory, DEMO_DEPARTMENTS } from '../../../../src/shared/demoStaff';
 import { APPEARANCE_LIMITS, sanitizeAppearance } from '../../../../src/shared/staff';
 import { deliveryKind } from '../../../../src/shared/types';
-import { ACCESSORIES, ACCESSORY_COLORS, HAIR_COLORS, HAIR_STYLES, PANTS_COLORS, SHIRT_COLORS, SHOE_COLORS } from '../../../../src/renderer/src/engine/core/appearance';
+import {
+  ACCESSORIES,
+  ACCESSORY_COLORS,
+  appearanceFor,
+  appearanceFromSeed,
+  HAIR_COLORS,
+  HAIR_STYLES,
+  PANTS_COLORS,
+  SHIRT_COLORS,
+  SHOE_COLORS
+} from '../../../../src/renderer/src/engine/core/appearance';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 
 const NOW = 1_765_000_000_000;
@@ -26,6 +36,20 @@ describe('appearance limits', () => {
       beard: true,
       accessory: 'cap'
     });
+  });
+});
+
+describe('wardrobe override', () => {
+  it('applies valid fields, ignores invalid ones, keeps the skin tone', () => {
+    const base = appearanceFromSeed(42);
+    expect(appearanceFor(42)).toEqual(base);
+    const o = appearanceFor(42, 'main', { hairStyle: 'bob', shirt: 3, hair: 99, accessory: 'nope', beard: false });
+    expect(o.hairStyle).toBe('bob');
+    expect(o.shirt).toBe(3);
+    expect(o.hair).toBe(base.hair);
+    expect(o.accessory).toBe(base.accessory);
+    expect(o.beard).toBe(false);
+    expect(o.skin).toBe(base.skin);
   });
 });
 

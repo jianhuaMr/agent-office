@@ -4,7 +4,8 @@
  * UI (WP4) only talks to the engine through this file's types + `createOfficeEngine`
  * exported from `./index.ts`.
  */
-import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../shared/types';
+import type { AppearanceOverride, StaffDirectory } from '../../../shared/staff';
+import type { AgentId, AgentSnapshot, DeliveryKind, Locale, OfficeStats } from '../../../shared/types';
 
 export type SceneKind = 'office' | 'widget';
 
@@ -48,12 +49,24 @@ export interface EngineEvents {
   pointerOverContent: (over: boolean) => void;
   /** right click (widget menu); id = agent under cursor or null */
   contextMenu: (id: AgentId | null, clientX: number, clientY: number) => void;
+  /** (WP10) the user clicked the deliverable on an agent's desk (office or widget island) */
+  openDelivery: (id: AgentId) => void;
+  /** (WP11) the user clicked a department's name plate */
+  openDepartment: (departmentId: string) => void;
+  /** (WP12) the user clicked the desk of a person who is not in the office */
+  openStaff: (staffId: string) => void;
 }
 
 export interface OfficeEngine {
   /** full current list (engine diffs internally; offline agents walk out and despawn) */
   setAgents(agents: AgentSnapshot[]): void;
   setStats(stats: OfficeStats): void;
+  /**
+   * (WP11/WP12) The staff directory (docs/OFFICE.md §6.3): department areas, name plates and
+   * themes; each person's desk, wardrobe override, traits and desk items — including the desks
+   * of people who are not in the office. Agents link to it through `AgentSnapshot.staffId`.
+   */
+  setStaff(dir: StaffDirectory): void;
   select(id: AgentId | null): void;
   /** pan the camera to the agent (office scene) */
   focus(id: AgentId): void;
@@ -90,7 +103,13 @@ export type CreateOfficeEngine = (opts: EngineOptions) => OfficeEngine;
  */
 export type RenderAvatar = (
   seed: number,
-  opts?: { kind?: import('../../../shared/types').AgentKind; scale?: number; colorHint?: number }
+  opts?: {
+    kind?: import('../../../shared/types').AgentKind;
+    scale?: number;
+    colorHint?: number;
+    /** (WP12) wardrobe override (the profile / wardrobe preview) */
+    appearance?: AppearanceOverride;
+  }
 ) => string;
 
 /**
@@ -119,6 +138,13 @@ export interface FigureOptions {
   uncertain?: boolean;
   /** focus mode / reduced motion: hold a still frame except for 'raiseHand' */
   still?: boolean;
+  /** (WP12) wardrobe override */
+  appearance?: AppearanceOverride;
+  /**
+   * (WP10) draw this deliverable on the little desk in front of the figure (docs/OFFICE.md
+   * §2.6: the roster card shows the person as they are, the deliverable in front of them)
+   */
+  deskItem?: DeliveryKind;
 }
 
 /**
@@ -134,4 +160,7 @@ export type RenderFigure = (ctx: CanvasRenderingContext2D, seed: number, x: numb
  *   export const renderAvatarDataUrl: RenderAvatar
  *   export const renderFigure: RenderFigure                       (WP8)
  *   export const FIGURE_SIZE: { width: number; height: number }   (WP8, native world px)
+ *   export const APPEARANCE_CHOICES                                (WP12) the wardrobe's options:
+ *     { hairStyle: readonly string[]; accessory: readonly string[]; hair / shirt / pants / shoes /
+ *       accColor: readonly string[] (swatch colours, index = AppearanceOverride value) }
  */
