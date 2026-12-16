@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { findDepartmentKey, isTemporaryDir, normalizeDir, type DepartmentKey, type DepartmentKeyEnv } from '../../../../src/main/core/staff/departments';
-import { emptyStaffFile, parseStaffFile, type StaffFile } from '../../../../src/main/core/staff/file';
+import { emptyStaffFile, parseStaffFile, type StaffFile, type StoredDepartment } from '../../../../src/main/core/staff/file';
 import {
   AREA_IDLE_MS,
   DAY_MS,
@@ -13,6 +13,7 @@ import {
   editDepartment,
   editStaff,
   ensureDepartment,
+  foldTemporaryDepartments,
   isGeneratedName,
   localDayKey,
   migrate,
@@ -67,6 +68,19 @@ describe('department keys', () => {
     expect((await findDepartmentKey('/tmp/scratch', ENV, none)).temporary).toBe(true);
     expect(isTemporaryDir('/home/u/Desktopper', ENV)).toBe(false);
     expect(isTemporaryDir('/work/tmp', ENV)).toBe(false);
+  });
+
+  it('(WP12) every temporary location has the one shared key: no department per folder', async () => {
+    const none = gitAt();
+    const shared = { projectKey: 'temporary', root: '/home/u', folderName: 'temporary', temporary: true };
+    expect(await findDepartmentKey('/home/u', ENV, none)).toEqual(shared);
+    expect(await findDepartmentKey('/home/u/Desktop/q4', ENV, none)).toEqual(shared);
+    expect(await findDepartmentKey('/home/u/Downloads/report', ENV, gitAt('/home/u/Downloads/report'))).toEqual(shared);
+    expect(await findDepartmentKey('/tmp/scratch-1', ENV, none)).toEqual(shared);
+    // a temp directory holding the home directory does not make every project temporary
+    const boxed: DepartmentKeyEnv = { homeDir: '/tmp/box/u', tmpDirs: ['/tmp'], platform: 'linux' };
+    expect(await findDepartmentKey('/tmp/box/u/work/ledger', boxed, none)).toMatchObject({ projectKey: '/tmp/box/u/work/ledger', temporary: false });
+    expect((await findDepartmentKey('/tmp/box/u/Downloads/x', boxed, none)).projectKey).toBe('temporary');
   });
 
   it('win32 keys are case-insensitive with backslashes', async () => {
@@ -267,6 +281,25 @@ describe('areas', () => {
     expect(() => editDepartment(file, t.id, { area: 0 }, T0)).toThrow(/temporary/);
   });
 
+  it('(WP12) temporary folders share one department: area 4, localized default name, lowest free seat', () => {
+    const file = emptyStaffFile(T0);
+    const a = ensureDepartment(file, key('/home/u/Downloads', true), T0);
+    const b = ensureDepartment(file, key('/tmp/scratch-2', true), T0);
+    expect(b).toEqual({ dept: a.dept, created: false });
+    expect(file.departments).toHaveLength(1);
+    expect(a.dept).toMatchObject({ id: 'd-temporary', projectKey: 'temporary', area: 4, temporary: true });
+    expect(toDirectory(file, 'zh-CN', new Map()).departments[0]?.name).toBe('临时项目组');
+    expect(toDirectory(file, 'en', new Map()).departments[0]).toMatchObject({ name: 'Temporary projects', folderName: 'Temporary projects' });
+    editDepartment(file, a.dept.id, { name: 'Scratch desk' }, T0);
+    expect(toDirectory(file, 'en', new Map()).departments[0]?.name).toBe('Scratch desk');
+    // seats: bounded by how many work there at once, not by how many folders were used
+    const d = a.dept.id;
+    const s1 = bindStaff(file, { agentId: 'x1', departmentId: d, kind: 'staff', seed: 1 }, new Set(), T0).staff;
+    const s2 = bindStaff(file, { agentId: 'x2', departmentId: d, kind: 'staff', seed: 2 }, new Set([s1.id]), T0).staff;
+    for (let i = 3; i < 10; i++) bindStaff(file, { agentId: `x${i}`, departmentId: d, kind: 'staff', seed: i }, new Set(), T0 + i * DAY_MS);
+    expect(file.staff.map((s) => s.id)).toEqual([s1.id, s2.id]);
+  });
+
   it('an area idle for 14 days (not pinned) goes to a new department only when needed', () => {
     const { file, dept } = setup();
     const all = ['/work/a', '/work/b', '/work/c', '/work/d'].map(dept).map((id) => file.departments.find((d) => d.id === id)!);
@@ -393,6 +426,84 @@ describe('migration (WP12): names stay unique', () => {
     expect(['r1', 'r2', 'r3', 'w1', 'w2'].map(name)).toEqual(['Reviewer', 'Reviewer 2', 'Reviewer 3', '小午', '小午 2']);
     const all = file.staff.flatMap((s) => [s.customName ?? s.names['zh-CN']]);
     expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe('migration (WP12): per-folder temporary departments fold into the shared one', () => {
+  function legacyTemp(file: StaffFile, root: string, createdAt: number): string {
+    const d: StoredDepartment = {
+      id: `d-old-${root.split('/').pop()}`,
+      folderName: root.split('/').pop()!,
+      projectKey: root,
+      cwd: root,
+      theme: 'general',
+      themeSource: 'auto',
+      area: 4,
+      pinned: false,
+      temporary: true,
+      createdAt,
+      lastActiveAt: createdAt + HOUR
+    };
+    file.departments.push(d);
+    return d.id;
+  }
+
+  it('people move with their stats, seats renumbered, names unique, bindings and folders follow', () => {
+    const { file, dept } = setup();
+    const real = dept('/work/demo-finance');
+    const dl = legacyTemp(file, '/home/u/Downloads', T0 - 2 * DAY_MS);
+    const tmp = legacyTemp(file, '/tmp/scratch', T0 - DAY_MS);
+    const keep = bindStaff(file, { agentId: 'r1', departmentId: real, kind: 'staff', seed: 1 }, new Set(), T0).staff;
+    const a = bindStaff(file, { agentId: 'a1', departmentId: dl, kind: 'staff', seed: 2 }, new Set(), T0).staff;
+    const a2 = bindStaff(file, { agentId: 'a2', departmentId: dl, kind: 'staff', seed: 3 }, new Set([a.id]), T0).staff;
+    const b = bindStaff(file, { agentId: 'b1', departmentId: tmp, kind: 'staff', seed: 4 }, new Set(), T0).staff;
+    const bi = bindStaff(file, { agentId: 'b1/x', departmentId: tmp, kind: 'intern', internType: 'Explore', seed: 5 }, new Set(), T0).staff;
+    expect(recordTurn(file, b.id, 'b1', { endedAt: T0 + 10, kind: 'sheet', summary: 'placeholder' })).toBe(true);
+    file.cwdKeys['/home/u/Downloads/x'] = '/home/u/Downloads';
+    file.cwdKeys['/tmp/scratch'] = '/tmp/scratch';
+    file.cwdKeys['/work/demo-finance'] = '/work/demo-finance';
+    const before = JSON.parse(JSON.stringify(file.staff)) as typeof file.staff;
+    const lastActive = Math.max(...file.departments.filter((d) => d.temporary).map((d) => d.lastActiveAt));
+    expect(lastActive).toBeLessThan(T0 + DAY_MS);
+
+    expect(foldTemporaryDepartments(file, '/home/u', T0 + DAY_MS)).toBe(true);
+    const shared = file.departments.find((d) => d.projectKey === 'temporary')!;
+    expect(file.departments.map((d) => d.id)).toEqual([real, 'd-temporary']);
+    expect(shared).toMatchObject({ area: 4, temporary: true, createdAt: T0 - 2 * DAY_MS, lastActiveAt: lastActive });
+    // same people (ids, names, stats), now in the shared group, each kind of seat 0..n-1
+    expect(file.staff.map((s) => s.id)).toEqual(before.map((s) => s.id));
+    for (const s of file.staff) {
+      const was = before.find((x) => x.id === s.id)!;
+      expect({ ...s, departmentId: '', slot: 0 }).toEqual({ ...was, departmentId: '', slot: 0 });
+    }
+    expect(file.staff.find((s) => s.id === keep.id)).toMatchObject({ departmentId: real, slot: 0 });
+    expect([a, a2, b].map((s) => [s.departmentId, s.slot])).toEqual([[shared.id, 0], [shared.id, 1], [shared.id, 2]]);
+    expect([bi.departmentId, bi.slot]).toEqual([shared.id, 0]);
+    expect(b).toMatchObject({ tasksDone: 1, kindCounts: { sheet: 1 } });
+    for (const l of ['zh-CN', 'en'] as const) {
+      const names = file.staff.map((s) => staffName(s, l));
+      expect(new Set(names).size).toBe(names.length);
+    }
+    expect(file.cwdKeys).toEqual({ '/home/u/Downloads/x': 'temporary', '/tmp/scratch': 'temporary', '/work/demo-finance': '/work/demo-finance' });
+    // bindings still lead to the same people
+    expect(bindStaff(file, { agentId: 'b1', departmentId: shared.id, kind: 'staff', seed: 4 }, new Set(), T0 + 2 * DAY_MS).staff).toBe(b);
+    expect(bindStaff(file, { agentId: 'a2', departmentId: shared.id, kind: 'staff', seed: 3 }, new Set(), T0 + 2 * DAY_MS).staff).toBe(a2);
+    // a new temporary session alone takes seat 0; nobody new is hired
+    expect(bindStaff(file, { agentId: 'n1', departmentId: shared.id, kind: 'staff', seed: 9 }, new Set(), T0 + 2 * DAY_MS)).toEqual({ staff: a, hired: false });
+    expect(foldTemporaryDepartments(file, '/home/u', T0 + DAY_MS)).toBe(false);
+    // the folded file round-trips
+    expect(parseStaffFile(JSON.stringify(file))).toEqual(file);
+  });
+
+  it('folds into an existing shared group after its own seats', () => {
+    const file = emptyStaffFile(T0);
+    const shared = ensureDepartment(file, key('/home/u', true), T0).dept;
+    const own = bindStaff(file, { agentId: 's1', departmentId: shared.id, kind: 'staff', seed: 1 }, new Set(), T0).staff;
+    const old = legacyTemp(file, '/home/u/Desktop/q4', T0);
+    const moved = bindStaff(file, { agentId: 'o1', departmentId: old, kind: 'staff', seed: 2 }, new Set(), T0).staff;
+    expect(foldTemporaryDepartments(file, '/home/u', T0)).toBe(true);
+    expect(file.departments).toEqual([shared]);
+    expect([own.slot, moved.slot, moved.departmentId]).toEqual([0, 1, shared.id]);
   });
 });
 

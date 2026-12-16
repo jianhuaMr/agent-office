@@ -19,7 +19,7 @@ import type { DeliveryItem, DeliveryKind } from '@shared/delivery';
 import type { DepartmentPatch, StaffPatch } from '@shared/ipc';
 import type { AgentId, Locale } from '@shared/types';
 import { EN_NAMES, hash32, uniqueDisplayName, ZH_NAMES } from '../model/names';
-import type { DepartmentKey } from './departments';
+import { TEMP_PROJECT_KEY, type DepartmentKey } from './departments';
 import { NAME_MAX, RECENT_MAX, SUMMARY_MAX, TITLE_MAX, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 
 export const DAY_MS = 86_400_000;
@@ -54,8 +54,15 @@ export function localDayKey(at: number): string {
 
 /* ------------------------------------------------------------------ departments */
 
-export function departmentName(d: StoredDepartment): string {
-  return d.customName ?? d.folderName;
+/** the default name of the shared temporary project group */
+export const TEMP_DEPARTMENT_NAME: Record<Locale, string> = { 'zh-CN': '临时项目组', en: 'Temporary projects' };
+
+export function isSharedTemporary(d: Pick<StoredDepartment, 'projectKey'>): boolean {
+  return d.projectKey === TEMP_PROJECT_KEY;
+}
+
+export function departmentName(d: StoredDepartment, locale: Locale = 'zh-CN'): string {
+  return d.customName ?? (isSharedTemporary(d) ? TEMP_DEPARTMENT_NAME[locale] : d.folderName);
 }
 
 export function findDepartment(file: StaffFile, id: string): StoredDepartment | undefined {
@@ -86,7 +93,7 @@ export function refreshAutoTheme(file: StaffFile, d: StoredDepartment): boolean 
 }
 
 function newDepartmentId(file: StaffFile, projectKey: string): string {
-  const base = `d-${hash32(projectKey).toString(36)}`;
+  const base = projectKey === TEMP_PROJECT_KEY ? 'd-temporary' : `d-${hash32(projectKey).toString(36)}`;
   let id = base;
   for (let k = 2; file.departments.some((d) => d.id === id); k++) id = `${base}-${k}`;
   return id;
@@ -94,6 +101,8 @@ function newDepartmentId(file: StaffFile, projectKey: string): string {
 
 /** The department of a project key, created when new (no area yet: assigned on first activity). */
 export function ensureDepartment(file: StaffFile, key: DepartmentKey, now: number): { dept: StoredDepartment; created: boolean } {
+  // every temporary location works in the one shared temporary project group
+  if (key.temporary && key.projectKey !== TEMP_PROJECT_KEY) key = { ...key, projectKey: TEMP_PROJECT_KEY, folderName: TEMP_PROJECT_KEY };
   const existing = departmentByKey(file, key.projectKey);
   if (existing) return { dept: existing, created: false };
   const dept: StoredDepartment = {
@@ -108,9 +117,47 @@ export function ensureDepartment(file: StaffFile, key: DepartmentKey, now: numbe
     createdAt: now,
     lastActiveAt: now
   };
+  if (key.temporary) dept.area = TEMP_AREA;
   refreshAutoTheme(file, dept);
   file.departments.push(dept);
   return { dept, created: true };
+}
+
+/**
+ * Older staff files kept one department per temporary folder. Fold them into the shared
+ * temporary project group: their people move with their stats (each kind of seat renumbered after
+ * the group's own), ids, names and bindings stay valid; folders map to the group. Returns true
+ * when anything changed.
+ */
+export function foldTemporaryDepartments(file: StaffFile, homeDir: string, now: number): boolean {
+  const old = file.departments.filter((d) => d.temporary && !isSharedTemporary(d)).sort((a, b) => a.createdAt - b.createdAt);
+  if (old.length === 0) return false;
+  const { dept: shared, created } = ensureDepartment(file, { projectKey: TEMP_PROJECT_KEY, root: homeDir, folderName: TEMP_PROJECT_KEY, temporary: true }, now);
+  // the group is as old and as recently active as the folders it replaces (not "active now")
+  shared.createdAt = Math.min(...(created ? [] : [shared.createdAt]), ...old.map((d) => d.createdAt));
+  shared.lastActiveAt = Math.max(...(created ? [] : [shared.lastActiveAt]), ...old.map((d) => d.lastActiveAt));
+  shared.area = TEMP_AREA;
+  const seatKey = (s: StoredStaff): string => `${s.kind}/${s.internType ?? ''}`;
+  const next = new Map<string, number>();
+  for (const s of file.staff) {
+    if (s.departmentId !== shared.id) continue;
+    next.set(seatKey(s), Math.max(next.get(seatKey(s)) ?? 0, s.slot + 1));
+  }
+  const oldIds = new Set(old.map((d) => d.id));
+  const oldKeys = new Set(old.map((d) => d.projectKey));
+  for (const d of old) {
+    const people = file.staff.filter((s) => s.departmentId === d.id).sort((a, b) => a.slot - b.slot || a.hiredAt - b.hiredAt);
+    for (const s of people) {
+      const slot = next.get(seatKey(s)) ?? 0;
+      next.set(seatKey(s), slot + 1);
+      s.departmentId = shared.id;
+      s.slot = slot;
+    }
+  }
+  file.departments = file.departments.filter((d) => !oldIds.has(d.id));
+  for (const [cwd, key] of Object.entries(file.cwdKeys)) if (oldKeys.has(key)) file.cwdKeys[cwd] = TEMP_PROJECT_KEY;
+  refreshAutoTheme(file, shared);
+  return true;
 }
 
 function areaHolder(file: StaffFile, area: number, except?: StoredDepartment): StoredDepartment | undefined {
@@ -535,11 +582,13 @@ export function editDepartment(file: StaffFile, departmentId: string, patch: unk
 
 /* ------------------------------------------------------------------ output */
 
-export function toDepartmentInfo(d: StoredDepartment): DepartmentInfo {
+export function toDepartmentInfo(d: StoredDepartment, locale: Locale = 'zh-CN'): DepartmentInfo {
   const info: DepartmentInfo = {
     id: d.id,
-    name: departmentName(d),
-    folderName: d.folderName,
+    name: departmentName(d, locale),
+    // the shared temporary group has no folder: its default name stands in (so the UI can tell
+    // "not renamed" by name === folderName, as for every other department)
+    folderName: isSharedTemporary(d) ? TEMP_DEPARTMENT_NAME[locale] : d.folderName,
     projectKey: d.projectKey,
     cwd: d.cwd,
     theme: d.theme,
@@ -586,7 +635,7 @@ export function toStaffInfo(file: StaffFile, s: StoredStaff, locale: Locale, pre
 /** The wire directory for `locale`; `present`: staffId → the agent bound to them in the office. */
 export function toDirectory(file: StaffFile, locale: Locale, present: ReadonlyMap<string, AgentId>): StaffDirectory {
   return {
-    departments: file.departments.map(toDepartmentInfo),
+    departments: file.departments.map((d) => toDepartmentInfo(d, locale)),
     staff: file.staff.map((s) => toStaffInfo(file, s, locale, present.get(s.id))),
     recordingSince: file.recordingSince
   };

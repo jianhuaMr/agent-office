@@ -10,11 +10,12 @@ import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/eve
 import type { DeliveryItem } from '@shared/delivery';
 import type { FeedItem, Locale } from '@shared/types';
 import { AgentRegistry } from '../../../../src/main/core/model/registry';
-import { STAFF_FILE, parseStaffFile } from '../../../../src/main/core/staff/file';
+import { STAFF_FILE, emptyStaffFile, parseStaffFile, type StoredDepartment } from '../../../../src/main/core/staff/file';
+import { bindStaff, recordTurn } from '../../../../src/main/core/staff/logic';
 import { StaffService } from '../../../../src/main/core/staff/service';
 import { StaffStore } from '../../../../src/main/core/staff/store';
 import { FakeClock, tempDir, waitFor } from '../helpers';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const T0 = Date.parse('2026-12-17T09:00:00.000Z');
 const MIN = 60_000;
@@ -375,6 +376,82 @@ describe('StaffService with the registry', () => {
     b.staff.edit(id, { name: null });
     expect(person()).toMatchObject({ name: en, customName: false });
     expect(b.reg.get('demo-x')!.displayName).toBe(en);
+  });
+
+  it('(WP12) home, Desktop and Downloads share one temporary group: seats bounded by concurrency, not folders', async () => {
+    const b = await boot(userData(), T0);
+    expect(await b.staff.preview('/home/u/Downloads/a')).toEqual({ departmentName: '临时项目组' });
+    b.locale.value = 'en';
+    expect(await b.staff.preview('/home/u/Desktop/b')).toEqual({ departmentName: 'Temporary projects' });
+    b.locale.value = 'zh-CN';
+    b.send({ type: 'session.meta', cwd: '/home/u/Downloads/a' }, { session: 't1' });
+    b.send({ type: 'user.prompt', text: 'one' }, { session: 't1' });
+    b.send({ type: 'session.meta', cwd: '/home/u/Desktop/b' }, { session: 't2' });
+    b.send({ type: 'user.prompt', text: 'two' }, { session: 't2' });
+    const [p1, p2] = [await bound(b, 't1'), await bound(b, 't2')];
+    expect(p1).not.toBe(p2);
+    b.send({ type: 'session.end' }, { session: 't1' });
+    b.send({ type: 'session.end' }, { session: 't2' });
+    b.staff.reconcile();
+    // one at a time, each in yet another temporary folder: always the first seat, nobody hired
+    for (const [i, cwd] of ['/home/u', '/home/u/Downloads/c', '/home/u/Desktop/d/e'].entries()) {
+      const sid = `n${i}`;
+      b.send({ type: 'session.meta', cwd }, { session: sid });
+      b.send({ type: 'user.prompt', text: 'more' }, { session: sid });
+      expect(await bound(b, sid)).toBe(p1);
+      b.send({ type: 'session.end' }, { session: sid });
+      b.staff.reconcile();
+    }
+    const dir = b.staff.directory();
+    expect(dir.departments).toEqual([expect.objectContaining({ id: 'd-temporary', name: '临时项目组', area: 4, temporary: true })]);
+    expect(dir.staff.map((p) => p.id)).toEqual([p1, p2]);
+  });
+
+  it('(WP12) migration: per-folder temporary departments of an older file fold into the shared group', async () => {
+    const ud = userData();
+    mkdirSync(ud, { recursive: true });
+    const old = emptyStaffFile(T0 - 3 * DAY);
+    const legacy = (root: string, id: string): StoredDepartment => ({
+      id,
+      folderName: root.split('/').pop()!,
+      projectKey: root,
+      cwd: root,
+      theme: 'general',
+      themeSource: 'auto',
+      area: 4,
+      pinned: false,
+      temporary: true,
+      createdAt: T0 - 3 * DAY,
+      lastActiveAt: T0 - DAY
+    });
+    old.departments.push(legacy('/home/u/Downloads', 'd-dl'), legacy('/home/u/Desktop', 'd-desk'));
+    const a = bindStaff(old, { agentId: 'old-a', departmentId: 'd-dl', kind: 'staff', seed: 1 }, new Set(), T0 - 2 * DAY).staff;
+    const c = bindStaff(old, { agentId: 'old-c', departmentId: 'd-desk', kind: 'staff', seed: 2 }, new Set(), T0 - 2 * DAY).staff;
+    recordTurn(old, c.id, 'old-c', { endedAt: T0 - 2 * DAY + MIN, kind: 'note', summary: 'placeholder' });
+    old.cwdKeys['/home/u/Downloads/x'] = '/home/u/Downloads';
+    old.cwdKeys['/home/u/Desktop'] = '/home/u/Desktop';
+    writeFileSync(join(ud, STAFF_FILE), JSON.stringify(old));
+
+    const b = await boot(ud, T0, {
+      replay: (r) => {
+        r.send({ type: 'session.meta', cwd: '/home/u/Desktop' }, { session: 'old-c', at: T0 - MIN, historical: true });
+        r.send({ type: 'user.prompt', text: 'placeholder task' }, { session: 'old-c', at: T0 - MIN, historical: true });
+      }
+    });
+    // the earlier session is still the same person, now in the shared group (slots 0 and 1)
+    expect(b.reg.get('old-c')!.staffId).toBe(c.id);
+    const dir = b.staff.directory();
+    expect(dir.departments.map((d) => [d.id, d.name, d.area])).toEqual([['d-temporary', '临时项目组', 4]]);
+    expect(dir.staff.map((p) => [p.id, p.name, p.departmentId, p.slot, p.tasksDone])).toEqual([
+      [a.id, a.names['zh-CN'], 'd-temporary', 0, 0],
+      [c.id, c.names['zh-CN'], 'd-temporary', 1, 1]
+    ]);
+    await b.staff.flush();
+    const saved = parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'))!;
+    expect(saved.departments.map((d) => d.id)).toEqual(['d-temporary']);
+    expect(saved.cwdKeys).toMatchObject({ '/home/u/Downloads/x': 'temporary', '/home/u/Desktop': 'temporary' });
+    expect(saved.bindings['old-a']?.staffId).toBe(a.id);
+    expect(saved.bindings['old-c']?.staffId).toBe(c.id);
   });
 
   it('demo departments yield their area to real departments', async () => {

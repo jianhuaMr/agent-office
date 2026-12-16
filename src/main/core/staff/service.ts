@@ -19,7 +19,7 @@ import type { StaffPreview } from '@shared/ipc';
 import { PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import type { AgentIdentity, AgentPresence, StaffHooks, TurnOutcome } from '../model/identity';
-import { findDepartmentKey, type DepartmentKey, type DepartmentKeyEnv } from './departments';
+import { findDepartmentKey, TEMP_PROJECT_KEY, type DepartmentKey, type DepartmentKeyEnv } from './departments';
 import { emptyStaffFile, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 import {
   assignArea,
@@ -35,7 +35,9 @@ import {
   migrate,
   nextFreeStaff,
   DAY_MS,
+  foldTemporaryDepartments,
   pruneFile,
+  TEMP_DEPARTMENT_NAME,
   turnCountable,
   recordActivity,
   recordTurn,
@@ -124,7 +126,8 @@ export class StaffService implements StaffHooks {
     this.file = opts.store.data;
     this.clock = opts.now ?? (() => Date.now());
     this.hasGit = opts.hasGitEntry ?? ((d) => this.store.hasGitEntry(d));
-    if (pruneFile(this.file, this.clock())) this.store.changed();
+    const folded = foldTemporaryDepartments(this.file, opts.env.homeDir, this.clock());
+    if (pruneFile(this.file, this.clock()) || folded) this.store.changed();
   }
 
   attach(registry: StaffRegistryPort): void {
@@ -311,10 +314,12 @@ export class StaffService implements StaffHooks {
     if (typeof cwd !== 'string' || !cwd.trim() || cwd.length > MAX_PATH) throw new Error('INVALID_ARGS: invalid cwd');
     const key = await this.resolveKey(cwd);
     const d = departmentByKey(this.file, key.projectKey);
-    if (!d) return { departmentName: key.folderName };
+    const locale = this.opts.locale();
+    if (!d) return { departmentName: key.projectKey === TEMP_PROJECT_KEY ? TEMP_DEPARTMENT_NAME[locale] : key.folderName };
     const occupied = new Set(this.presentMap.keys());
     const s = nextFreeStaff(this.file, d.id, occupied);
-    return s ? { departmentName: departmentName(d), staffName: staffName(s, this.opts.locale()) } : { departmentName: departmentName(d) };
+    const name = departmentName(d, locale);
+    return s ? { departmentName: name, staffName: staffName(s, locale) } : { departmentName: name };
   }
 
   /** the verified files of a person's recent deliveries (delivery:open) */

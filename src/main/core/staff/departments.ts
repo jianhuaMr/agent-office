@@ -5,7 +5,8 @@
  * sub-folders of one repository are one department.
  *
  * Sessions in the home directory itself, Desktop, Downloads or a temp directory (and below) are
- * "temporary": always the temporary project group (area 4).
+ * "temporary": they all share ONE department, the temporary project group (`TEMP_PROJECT_KEY`,
+ * area 4) — not one department per folder.
  *
  * Pure: the `.git` probe is injected (store.ts does the I/O).
  */
@@ -27,6 +28,9 @@ export interface DepartmentKey {
   folderName: string;
   temporary: boolean;
 }
+
+/** the project key of the one shared temporary project group */
+export const TEMP_PROJECT_KEY = 'temporary';
 
 /** names of the Desktop / Downloads folders under home (English and common localized ones) */
 const TEMP_HOME_FOLDERS = ['Desktop', 'Downloads', '桌面', '下载', '下載'];
@@ -50,7 +54,7 @@ function within(child: string, parent: string, platform: NodeJS.Platform): boole
   return child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 }
 
-/** home itself, Desktop / Downloads (and below), temp directories (and below) */
+/** home itself, Desktop / Downloads (and below), temp directories (and below) unless home is inside one */
 export function isTemporaryDir(cwd: string, env: DepartmentKeyEnv): boolean {
   const c = normalizeDir(cwd, env.platform);
   const home = env.homeDir ? normalizeDir(env.homeDir, env.platform) : '';
@@ -60,7 +64,12 @@ export function isTemporaryDir(cwd: string, env: DepartmentKeyEnv): boolean {
     if (home && within(c, normalizeDir(path.join(env.homeDir, f), env.platform), env.platform)) return true;
   }
   for (const t of env.tmpDirs) {
-    if (t && within(c, normalizeDir(t, env.platform), env.platform)) return true;
+    if (!t) continue;
+    const tn = normalizeDir(t, env.platform);
+    // a temp directory that holds the home directory (sandboxed / throw-away accounts) would make
+    // every project temporary: then only home itself, Desktop and Downloads count
+    if (home && within(home, tn, env.platform)) continue;
+    if (within(c, tn, env.platform)) return true;
   }
   return false;
 }
@@ -103,11 +112,14 @@ export async function findDepartmentKey(
       dir = parent;
     }
   }
+  if (isTemporaryDir(root, env) || isTemporaryDir(start, env)) {
+    return { projectKey: TEMP_PROJECT_KEY, root: env.homeDir || root, folderName: TEMP_PROJECT_KEY, temporary: true };
+  }
   return {
     projectKey: normalizeDir(root, env.platform),
     root,
     folderName: folderOf(root, env.platform),
-    temporary: isTemporaryDir(root, env) || isTemporaryDir(start, env)
+    temporary: false
   };
 }
 
