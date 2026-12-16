@@ -7,6 +7,7 @@
  *   &empty=1           start with an empty office (demo mode can populate it)
  *   &freeze=1          stop the simulation clock after the initial setup
  *   &cli=0             pretend the Claude Code CLI is not installed
+ *   &staffReadOnly=1   the staff record cannot be read: the directory is read-only, edits are refused
  * Widget (widget.html):
  *   ?mock=w1|w1wait|w5|w20|w20hot|trust|w1unc|wdlv   a fixed synthetic cast (widgetPresets.ts), frozen
  *   &form=office|roster|pill        widget form       &scale=1|2|3     widget size
@@ -24,6 +25,7 @@ export interface MockParams {
   empty: boolean;
   freeze: boolean;
   cliFound: boolean;
+  staffReadOnly: boolean;
   preset?: WidgetPreset;
   form?: WidgetForm;
   scale?: number;
@@ -49,6 +51,7 @@ export function readMockParams(search: string = typeof location !== 'undefined' 
     empty: flag('empty'),
     freeze: flag('freeze'),
     cliFound: p.get('cli') !== '0',
+    staffReadOnly: flag('staffReadOnly'),
     preset: isWidgetPreset(p.get('mock')) ? (p.get('mock') as WidgetPreset) : undefined,
     form: form === 'office' || form === 'roster' || form === 'pill' ? form : undefined,
     scale: num('scale'),

@@ -3064,3 +3064,14 @@ span.ao-group-icon {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* (WP12) read-only staff record: one fieldset disables the department form without changing its look */
+.ao-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ao-fieldset:disabled {
+  opacity: 0.6;
+}

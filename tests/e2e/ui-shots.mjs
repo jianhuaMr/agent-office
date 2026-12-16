@@ -124,6 +124,16 @@ const SHOTS = [
     }
   ],
   [
+    'team-readonly',
+    'staffReadOnly=1',
+    async (p) => {
+      // the staff record cannot be read: a line on top, department settings closed
+      await p.getByTestId('open-team').click();
+      await p.getByTestId('staff-readonly').waitFor();
+    }
+  ],
+  ['profile-readonly', 'staffReadOnly=1', (p) => openProfile(p, '小午')],
+  [
     'dispatch-preview',
     '',
     async (p) => {

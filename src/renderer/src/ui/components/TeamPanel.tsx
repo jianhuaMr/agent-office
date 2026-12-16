@@ -28,6 +28,24 @@ export function areaText(t: TFunction, area: number | undefined): string {
   return t(`area.${Math.min(area, PERMANENT_AREAS)}` as MessageKey);
 }
 
+/** (WP12) the staff record cannot be read: nothing is saved (StaffDirectory.readOnly) */
+export function useStaffReadOnly(): boolean {
+  return useOffice((s) => s.staff?.readOnly === true);
+}
+
+/** The line at the top of the team, profile, wardrobe and department panels while read-only. */
+export function StaffReadOnlyNote(): React.JSX.Element | null {
+  const t = useT();
+  const readOnly = useStaffReadOnly();
+  if (!readOnly) return null;
+  return (
+    <div className="ao-callout tone-warning" role="status" data-testid="staff-readonly">
+      <Icon name="warning" size={14} />
+      <p>{t('staff.readOnly')}</p>
+    </div>
+  );
+}
+
 export function TeamPanel({ level }: { level: 1 | 2 }): React.JSX.Element {
   const t = useT();
   const dir = useOffice((s) => s.staff);
@@ -52,6 +70,7 @@ export function TeamPanel({ level }: { level: 1 | 2 }): React.JSX.Element {
       testId="team"
       initialFocus="dialog"
     >
+      <StaffReadOnlyNote />
       {!dir ? (
         <p className="ao-hint">{t('team.loading')}</p>
       ) : groups.length === 0 ? (
@@ -70,6 +89,7 @@ export function TeamPanel({ level }: { level: 1 | 2 }): React.JSX.Element {
 function TeamDepartment({ group: g }: { group: TeamGroup }): React.JSX.Element {
   const t = useT();
   const [internsOpen, setInternsOpen] = useState(false);
+  const readOnly = useStaffReadOnly();
   const d = g.department;
   return (
     <section className="ao-team-dept" data-testid="team-dept" data-department-id={d.id}>
@@ -79,6 +99,7 @@ function TeamDepartment({ group: g }: { group: TeamGroup }): React.JSX.Element {
           className="ao-team-dept-name"
           onClick={() => officeActions().openPanel({ kind: 'department', departmentId: d.id })}
           title={d.cwd}
+          disabled={readOnly}
           data-testid="team-dept-open"
         >
           <span className="ao-team-theme" style={{ color: THEME_COLOR[d.theme] }}>
@@ -88,7 +109,7 @@ function TeamDepartment({ group: g }: { group: TeamGroup }): React.JSX.Element {
           <span className="ao-team-area">{d.temporary ? t('area.4') : areaText(t, d.area)}</span>
         </button>
         <span className="ao-spacer" />
-        <button type="button" className="ao-btn ghost sm" onClick={() => officeActions().openPanel({ kind: 'department', departmentId: d.id })}>
+        <button type="button" className="ao-btn ghost sm" disabled={readOnly} onClick={() => officeActions().openPanel({ kind: 'department', departmentId: d.id })}>
           <Icon name="gear" size={14} />
           {t('team.settings')}
         </button>

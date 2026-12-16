@@ -33,6 +33,8 @@ export interface StaffMockHost {
   renameAgent(agentId: AgentId, name: string | null): void;
   /** push `staff:update` */
   emit(dir: StaffDirectory): void;
+  /** the staff record cannot be read (main: StaffDirectory.readOnly) */
+  readOnly?(): boolean;
 }
 
 interface DepartmentEdit {
@@ -149,7 +151,13 @@ export class StaffMock {
   }
 
   directory(): StaffDirectory {
-    return this.build().directory;
+    const dir = this.build().directory;
+    return this.host.readOnly?.() ? { ...dir, readOnly: true } : dir;
+  }
+
+  /** like main: nothing is saved while the record cannot be read (no fake "saved") */
+  private writable(): void {
+    if (this.host.readOnly?.()) throw new Error('staff:unavailable');
   }
 
   /** agent → person / department, as the main process stamps them on snapshots */
@@ -196,6 +204,7 @@ export class StaffMock {
   /* ------------------------------------------------------------ edits */
 
   editStaff(staffId: string, patch: StaffPatch): StaffInfo {
+    this.writable();
     const dir = this.directory();
     const s = dir.staff.find((x) => x.id === staffId);
     if (!s) throw new Error('NOT_FOUND: no such staff member');
@@ -227,6 +236,7 @@ export class StaffMock {
   }
 
   editDepartment(departmentId: string, patch: DepartmentPatch): StaffDirectory {
+    this.writable();
     const dir = this.directory();
     const d = dir.departments.find((x) => x.id === departmentId);
     if (!d) throw new Error('NOT_FOUND: no such department');

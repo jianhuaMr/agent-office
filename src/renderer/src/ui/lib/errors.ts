@@ -37,8 +37,16 @@ export function isKnownCode(code: string | null): code is ErrorCode {
 export const MIN_HOOKS_CLI_VERSION = '2.1.75';
 
 /** Friendly localized message for any rejection (`CLI_TOO_OLD:2.1.75` → the version in the text). */
+/** (WP12) the staff record's own refusals ('staff:…', lower case, so not caught by CODE_RE) */
+const STAFF_ERRORS: Record<string, MessageKey> = {
+  'staff:unavailable': 'error.staffUnavailable',
+  'staff:demo-area': 'error.staffDemoArea',
+  'staff:name-taken': 'pf.nameTaken'
+};
+
 export function localizeError(err: unknown, locale: Locale): string {
   const { code, detail } = parseError(err);
+  for (const [k, key] of Object.entries(STAFF_ERRORS)) if (detail.includes(k)) return translate(locale, key);
   if (isKnownCode(code)) return translate(locale, `error.${code}` as MessageKey, { version: detail || MIN_HOOKS_CLI_VERSION });
   return translate(locale, 'error.generic', { message: detail || translate(locale, 'common.unknown') });
 }
@@ -48,6 +56,5 @@ export function localizeError(err: unknown, locale: Locale): string {
  * goes through `localizeError` (known codes friendly, never Electron's "Error invoking remote method").
  */
 export function localizeStaffError(err: unknown, locale: Locale): string {
-  if (parseError(err).detail.includes('staff:name-taken')) return translate(locale, 'pf.nameTaken');
   return localizeError(err, locale);
 }

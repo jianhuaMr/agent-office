@@ -27,6 +27,7 @@ import { openRecordDelivery } from '../lib/deliveries';
 import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 import { Avatar } from './common';
 import { Icon } from './Icon';
+import { StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
 import { KindIcon } from './KindIcon';
 import { Modal } from './Modal';
 
@@ -68,6 +69,7 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
   const locale = useOffice((s) => s.locale);
   const staff = useOffice((s) => staffById(s.staff, staffId));
   const dir = useOffice((s) => s.staff);
+  const readOnly = useStaffReadOnly();
   const agents = useOffice((s) => s.agents);
   const now = useNow(30_000);
   const close = (): void => officeActions().closePanel();
@@ -106,12 +108,13 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
       testId="profile"
       initialFocus="dialog"
     >
+      <StaffReadOnlyNote />
       <div className="ao-pf-head">
         <div className="ao-pf-avatar">
           <Avatar seed={staff.seed} kind={intern ? 'subagent' : 'main'} size={96} appearance={staff.appearance} />
         </div>
         <div className="ao-pf-id">
-          <NameLine staff={staff} />
+          <NameLine staff={staff} readOnly={readOnly} />
           <div className="ao-pf-dept">
             {dept ? (
               <button type="button" className="ao-link-chip" onClick={() => officeActions().openPanel({ kind: 'department', departmentId: dept.id })} title={dept.cwd}>
@@ -147,7 +150,13 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
           </div>
         </div>
         {intern ? null : (
-          <button type="button" className="ao-btn sm" onClick={() => officeActions().openPanel({ kind: 'wardrobe', staffId: staff.id })} data-testid="open-wardrobe">
+          <button
+            type="button"
+            className="ao-btn sm"
+            disabled={readOnly}
+            onClick={() => officeActions().openPanel({ kind: 'wardrobe', staffId: staff.id })}
+            data-testid="open-wardrobe"
+          >
             <Icon name="shirt" size={14} />
             {t('pf.wardrobe')}
           </button>
@@ -226,7 +235,7 @@ function RecentRow({ staff, record: r, now, locale, t }: { staff: StaffInfo; rec
 
 /* ------------------------------------------------------------------ name + title */
 
-function NameLine({ staff }: { staff: StaffInfo }): React.JSX.Element {
+function NameLine({ staff, readOnly }: { staff: StaffInfo; readOnly: boolean }): React.JSX.Element {
   const t = useT();
   const [editing, setEditing] = useState<'name' | 'title' | null>(null);
   const [draft, setDraft] = useState('');
@@ -299,11 +308,20 @@ function NameLine({ staff }: { staff: StaffInfo }): React.JSX.Element {
       <h2 className="ao-pf-name" data-testid="profile-name">
         {staff.name}
       </h2>
-      <button type="button" className="ao-icon-btn sm" onClick={() => start('name')} title={t('pf.rename')} aria-label={t('pf.rename')} data-testid="profile-rename">
-        <Icon name="pencil" size={14} />
-      </button>
+      {readOnly ? null : (
+        <button type="button" className="ao-icon-btn sm" onClick={() => start('name')} title={t('pf.rename')} aria-label={t('pf.rename')} data-testid="profile-rename">
+          <Icon name="pencil" size={14} />
+        </button>
+      )}
       <span className="ao-pf-sep">·</span>
-      <button type="button" className="ao-pf-title" onClick={() => start('title')} title={t('pf.editTitle')} data-testid="profile-title">
+      <button
+        type="button"
+        className="ao-pf-title"
+        disabled={readOnly}
+        onClick={() => start('title')}
+        title={readOnly ? undefined : t('pf.editTitle')}
+        data-testid="profile-title"
+      >
         {staff.title}
       </button>
     </div>

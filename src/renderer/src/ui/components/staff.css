@@ -311,7 +311,7 @@
   background: none;
   cursor: text;
 }
-.ao-pf-title:hover {
+.ao-pf-title:hover:not(:disabled) {
   color: var(--text);
   text-decoration: underline dotted;
   text-underline-offset: 3px;
@@ -580,7 +580,7 @@
   clip-path: var(--notch-2);
   cursor: pointer;
 }
-.ao-team-dept-name:hover {
+.ao-team-dept-name:hover:not(:disabled) {
   background: var(--surface-2);
 }
 .ao-team-dept-name b {
@@ -889,4 +889,10 @@
   .ao-team-tasks {
     display: none;
   }
+}
+
+/* (WP12) read-only staff record: the name and title are plain text, not edit entry points */
+.ao-team-dept-name:disabled,
+.ao-pf-title:disabled {
+  cursor: default;
 }

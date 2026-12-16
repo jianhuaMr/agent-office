@@ -16,6 +16,7 @@ import { useT } from '../hooks';
 import { Figure } from '../widget/Figure';
 import { Avatar } from './common';
 import { Icon } from './Icon';
+import { StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
 import { Modal } from './Modal';
 
 type Dim = 'hairStyle' | 'hair' | 'shirt' | 'pants' | 'shoes' | 'accessory' | 'accColor' | 'beard';
@@ -66,6 +67,7 @@ export function WardrobePanel({ staffId, level }: { staffId: string; level: 1 | 
   const [look, setLook] = useState<AppearanceOverride>(() => ({ ...(staff?.appearance ?? {}) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useStaffReadOnly();
   const close = (): void => officeActions().closePanel();
   const preview = useMemo(() => (Object.keys(look).length ? look : undefined), [look]);
 
@@ -102,7 +104,7 @@ export function WardrobePanel({ staffId, level }: { staffId: string; level: 1 | 
       <button type="button" className="ao-btn ghost" onClick={close}>
         {t('common.cancel')}
       </button>
-      <button type="button" className="ao-btn primary" onClick={() => void save()} disabled={busy} data-testid="wardrobe-save">
+      <button type="button" className="ao-btn primary" onClick={() => void save()} disabled={busy || readOnly} data-testid="wardrobe-save">
         {t('wd.save')}
       </button>
     </>
@@ -110,6 +112,7 @@ export function WardrobePanel({ staffId, level }: { staffId: string; level: 1 | 
 
   return (
     <Modal title={t('wd.title', { name: staff.name })} icon="shirt" onClose={close} width={640} level={level} footer={footer} className="ao-wardrobe" testId="wardrobe">
+      <StaffReadOnlyNote />
       <div className="ao-wd">
         <div className="ao-wd-preview" data-testid="wardrobe-preview">
           <div className="ao-wd-stage">

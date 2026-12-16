@@ -19,7 +19,7 @@ import {
 } from '../../../../src/renderer/src/store/delivery';
 import { presenceOf, recordStart, teamGroups, weekCounts, weekCutShort } from '../../../../src/renderer/src/store/staff';
 import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
-import { localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
+import { localizeError, localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
 import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
@@ -183,6 +183,15 @@ describe('save errors (profile, wardrobe)', () => {
     expect(other).toBe(translate('en', 'error.generic', { message: 'disk full' }));
     expect(other).not.toContain('invoking remote method');
   });
+
+  it('an unreadable staff record and a refused demo-department spot have their own lines (zh and en)', () => {
+    const wrap = (m: string) => new Error(`Error invoking remote method 'staff:edit': Error: ${m}`);
+    for (const locale of ['zh-CN', 'en'] as const) {
+      expect(localizeError(wrap('staff:unavailable'), locale)).toBe(translate(locale, 'error.staffUnavailable'));
+      expect(localizeError(wrap('staff:demo-area'), locale)).toBe(translate(locale, 'error.staffDemoArea'));
+    }
+    expect(translate('zh-CN', 'error.staffUnavailable')).toBe('员工记录暂时读不到，改动不会保存');
+  });
 });
 
 describe('dispatch preview', () => {
@@ -305,6 +314,21 @@ describe('mock directory (browser mock)', () => {
     expect(p.departmentName).toBeTruthy();
     expect(p.staffName).toBeTruthy();
     expect(mock.preview('/work/brand-new').staffName).toBeUndefined();
+  });
+});
+
+describe('mock read-only directory', () => {
+  it('says readOnly and refuses edits with staff:unavailable, so the panels can be tried', () => {
+    const cast: AgentSnapshot[] = [agent('a', { createdAt: NOW - DAY })];
+    const host = { agents: () => cast, locale: () => 'zh-CN' as const, now: () => NOW, renameAgent: () => undefined, emit: () => undefined };
+    expect(new StaffMock(host).directory().readOnly).toBeUndefined();
+    const mock = new StaffMock({ ...host, readOnly: () => true });
+    const dir = mock.directory();
+    expect(dir.readOnly).toBe(true);
+    const s = dir.staff[0]!;
+    expect(() => mock.editStaff(s.id, { name: '改名' })).toThrow(/staff:unavailable/);
+    expect(() => mock.editDepartment(dir.departments[0]!.id, { name: '新名' })).toThrow(/staff:unavailable/);
+    expect(mock.directory().staff.find((x) => x.id === s.id)!.name).toBe(s.name);
   });
 });
 

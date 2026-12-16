@@ -15,7 +15,7 @@ import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 import { Switch } from './common';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
-import { areaText } from './TeamPanel';
+import { areaText, StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
 
 /** The patch for the fields that changed (area is applied on click, not here). */
 export function departmentPatch(
@@ -55,6 +55,7 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
   const [theme, setTheme] = useState<DepartmentTheme | 'auto'>(d.themeSource === 'auto' ? 'auto' : d.theme);
   const [pinned, setPinned] = useState(d.pinned);
   const [busy, setBusy] = useState(false);
+  const readOnly = useStaffReadOnly();
   const close = (): void => officeActions().closePanel();
   const people = staffInDepartment(dir, d.id).filter((s) => s.kind === 'staff').length;
   const others = sortDepartments(dir?.departments ?? []).filter((x) => x.id !== d.id);
@@ -119,12 +120,15 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
           <button type="button" className="ao-btn ghost" onClick={close}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="ao-btn primary" disabled={busy} onClick={() => void save()} data-testid="dept-save">
+          <button type="button" className="ao-btn primary" disabled={busy || readOnly} onClick={() => void save()} data-testid="dept-save">
             {t('dept.save')}
           </button>
         </>
       }
     >
+      <StaffReadOnlyNote />
+      {/* read-only: every field and spot is disabled at once */}
+      <fieldset className="ao-fieldset" disabled={readOnly}>
       <div className="ao-dept-form">
         <label className="ao-field">
           <span className="ao-label">{t('dept.name')}</span>
@@ -238,6 +242,7 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
           </div>
         )}
       </div>
+      </fieldset>
     </Modal>
   );
 }

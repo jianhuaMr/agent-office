@@ -257,6 +257,9 @@ export const zhCN = {
   'error.NOT_OFFICE_AGENT': '只有办公室派出的员工才能这样操作。',
   'error.BUSY': '员工正忙，请稍后再试。',
   'error.CLI_TOO_OLD': '精准模式需要 Claude Code ≥ {version}，请先运行 `claude update`。',
+  'error.staffUnavailable': '员工记录暂时读不到，改动不会保存',
+  'error.staffDemoArea': '演示部门不能换到真实部门的位置',
+  'staff.readOnly': '员工记录暂时读不到，改动不会保存。',
   'error.generic': '操作失败：{message}',
 
   'dispatch.title': '派活',

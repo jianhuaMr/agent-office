@@ -255,6 +255,9 @@ export const en: Record<MessageKey, string> = {
   'error.NOT_OFFICE_AGENT': 'Only agents dispatched from the office support this.',
   'error.BUSY': 'The agent is busy — try again in a moment.',
   'error.CLI_TOO_OLD': 'Precise mode needs Claude Code ≥ {version}. Run `claude update` first.',
+  'error.staffUnavailable': 'The staff record can\'t be read right now, so changes won\'t be saved',
+  'error.staffDemoArea': 'A demo department can\'t take a real department\'s spot',
+  'staff.readOnly': 'The staff record can\'t be read right now. Changes won\'t be saved.',
   'error.generic': 'Something went wrong: {message}',
 
   'dispatch.title': 'Dispatch a task',

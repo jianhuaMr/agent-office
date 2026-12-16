@@ -31,6 +31,8 @@ export interface OfficeApiMockOptions {
   freeze?: boolean;
   /** pretend the Claude Code CLI is installed (default true) */
   cliFound?: boolean;
+  /** (WP12) the staff record cannot be read: `readOnly` directory, every edit refused ('staff:unavailable') */
+  staffReadOnly?: boolean;
   /** send `ui:returned` this many minutes after connecting (widget away digest) */
   awayMin?: number;
 }
@@ -119,7 +121,8 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     locale: () => resolvedLocale(),
     now: () => Date.now(),
     renameAgent: (agentId, name) => renameAgent(agentId, name),
-    emit: (dir) => deliver('staff:update', dir)
+    emit: (dir) => deliver('staff:update', dir),
+    readOnly: () => !!opts.staffReadOnly
   });
   const staffMock = staff;
   const renameAgent = (agentId: string, name: string | null): void => {
@@ -356,6 +359,7 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
       empty: p.empty,
       freeze: p.freeze || !!preset,
       cliFound: p.cliFound,
+      staffReadOnly: p.staffReadOnly,
       settings,
       awayMin: p.awayMin,
       ...(preset ? { agents: preset, living: false } : {}),
