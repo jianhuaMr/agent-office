@@ -61,7 +61,7 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
         {agent.lastText ? <LastTextCard text={agent.lastText} /> : null}
         <StatsCard agent={agent} />
         <InternsCard agent={agent} locale={locale} />
-        <TimelineCard timeline={timeline} locale={locale} />
+        <TimelineCard timeline={timeline} locale={locale} agent={agent} />
       </div>
       {canMessage ? <Composer agent={agent} locale={locale} /> : null}
     </div>
@@ -755,11 +755,15 @@ function useTimeline(agent: AgentSnapshot): { entries: TimelineEntry[] | null; f
 
 function TimelineCard({
   timeline: { entries, failed },
-  locale
+  locale,
+  agent
 }: {
   timeline: { entries: TimelineEntry[] | null; failed: boolean };
   locale: Locale;
+  agent: AgentSnapshot;
 }): React.JSX.Element {
+  // (WP9) tools without a result are "running" only within the agent's current, active turn
+  const activeSince = agent.status === 'working' || agent.status === 'waiting' ? (agent.turnStartedAt ?? 0) : Number.POSITIVE_INFINITY;
   const t = useT();
   const [showAll, setShowAll] = useState(false);
   const now = useNow(1000);
@@ -780,7 +784,7 @@ function TimelineCard({
       ) : (
         <ol className="ao-timeline">
           {visible.map((e) => (
-            <TimelineRow key={e.id} entry={e} locale={locale} now={now} />
+            <TimelineRow key={e.id} entry={e} locale={locale} now={now} active={e.at >= activeSince} />
           ))}
         </ol>
       )}
@@ -793,16 +797,20 @@ function TimelineCard({
   );
 }
 
-function TimelineRow({ entry: e, locale, now }: { entry: TimelineEntry; locale: Locale; now: number }): React.JSX.Element {
+function TimelineRow({ entry: e, locale, now, active }: { entry: TimelineEntry; locale: Locale; now: number; active: boolean }): React.JSX.Element {
   const t = useT();
   const tool = e.tool;
   const icon = tool ? (ACTIVITY_ICON[tool.activity] ?? 'gear') : TL_ICON[e.kind];
-  const isError = e.kind === 'error' || tool?.isError === true;
-  const running = tool && !tool.endedAt;
+  const denied = tool?.denied === true;
+  const isError = e.kind === 'error' || (tool?.isError === true && !denied);
+  // (WP9) a tool without a result is only "running" while its agent still works / waits
+  const running = !!tool && !tool.endedAt && active;
+  const unfinished = !!tool && !tool.endedAt && !active;
+  const outcome = denied ? t('tl.denied') : tool?.isError ? t('tl.failed') : unfinished ? t('tl.unfinished') : null;
   let text: ReactNode = e.text;
   if (e.kind === 'status' && e.status) text = t('tl.status', { status: statusLabel(e.status, locale) });
   return (
-    <li className={`tl-row kind-${e.kind}${isError ? ' is-error' : ''}${running ? ' is-running' : ''}`}>
+    <li className={`tl-row kind-${e.kind}${isError ? ' is-error' : ''}${denied ? ' is-denied' : ''}${running ? ' is-running' : ''}`}>
       <time className="tl-time" dateTime={new Date(e.at).toISOString()} title={formatDateTime(e.at, locale)}>
         {formatClock(e.at)}
       </time>
@@ -815,9 +823,10 @@ function TimelineRow({ entry: e, locale, now }: { entry: TimelineEntry; locale: 
             <div className="tl-tool">
               <code>{tool.name}</code>
               <span className="tl-dur">
-                {running ? formatDuration(now - tool.startedAt, locale) : tool.endedAt ? formatDuration(tool.endedAt - tool.startedAt, locale) : ''}
+                {running ? formatDuration(now - tool.startedAt, locale) : tool.endedAt && !denied ? formatDuration(tool.endedAt - tool.startedAt, locale) : ''}
               </span>
               {isError ? <Icon name="warning" size={7} className="tl-err" /> : null}
+              {outcome ? <span className={`tl-outcome${denied ? ' is-denied' : isError ? ' is-error' : ''}`} data-testid="tl-outcome">{outcome}</span> : null}
             </div>
             <div className="tl-text" title={tool.summary}>
               {tool.summary || e.text}

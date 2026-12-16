@@ -37,6 +37,31 @@ const ACTIVITY_BY_TOOL: Record<string, AgentActivity> = {
   AskUserQuestion: 'asking'
 };
 
+/**
+ * (WP9) Does a failed tool_result say the tool was refused (never ran), rather than that it ran
+ * and failed? The one place these texts live (docs/TRUST.md §2.1). Texts as written by Claude Code
+ * (checked in the CLI bundled with the installed Agent SDK) and by Agent Office's own approvals:
+ *   "The user doesn't want to proceed with this tool use. The tool use was rejected …"
+ *   "The user doesn't want to take this action right now."
+ *   "Permission to use <Tool> has been denied…" / "Permission for this tool use was denied…"
+ *   "Permission for this command / action was denied…", "User rejected tool use"
+ *   "The user denied this action in Agent Office." / "The request was cancelled." (sdkRunner)
+ * Only meaningful for results flagged `is_error`.
+ */
+const DENIED_RESULT = [
+  /^The user doesn't want to (?:proceed with this tool use|take this action)/i,
+  /^Permission to use \S+(?: with [^\n]*?)? (?:has been|was) denied/i,
+  /^Permission for this (?:tool use|command|action) (?:has been|was) denied/i,
+  /^User rejected tool use/i,
+  /^The user denied this action in Agent Office/i,
+  /^The request was cancelled\./i
+];
+
+export function isDeniedToolResult(text: string): boolean {
+  const t = text.trimStart();
+  return DENIED_RESULT.some((re) => re.test(t));
+}
+
 export function classifyTool(name: string): AgentActivity {
   const direct = ACTIVITY_BY_TOOL[name];
   if (direct) return direct;

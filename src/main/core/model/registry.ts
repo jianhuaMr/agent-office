@@ -311,6 +311,13 @@ interface AgentState {
    * deliver PostToolUse before PreToolUse for a fast tool, and that late start must not reopen it.
    */
   endedToolIds: BoundedSet;
+  /**
+   * (WP9) Results of tools whose end arrived before their start (async hooks): applied when the
+   * start shows up, so the tool still counts once it is known to have succeeded.
+   */
+  earlyEnds: Map<string, { at: number; isError: boolean; denied: boolean; preview?: string }>;
+  /** (WP9) input of open tools, to count their edits / files once they succeed */
+  toolInputs: Map<string, unknown>;
   usageIds: BoundedSet;
   lastPromptText?: string;
   lastPromptAt?: number;
@@ -661,7 +668,7 @@ export class AgentRegistry {
         this.onToolStart(a, ev, live);
         break;
       case 'tool.end':
-        this.onToolEnd(a, ev);
+        this.onToolEnd(a, ev, live);
         break;
       case 'usage':
         this.onUsage(a, ev);
@@ -722,6 +729,8 @@ export class AgentRegistry {
       open: new Map(),
       knownToolIds: new BoundedSet(5000),
       endedToolIds: new BoundedSet(64),
+      earlyEnds: new Map(),
+      toolInputs: new Map(),
       usageIds: new BoundedSet(5000),
       timeline: [],
       timelineSeq: 0,
@@ -867,8 +876,14 @@ export class AgentRegistry {
     const name = typeof e.name === 'string' && e.name ? e.name : 'unknown';
     if (!id || a.knownToolIds.has(id)) return; // idempotent across sources
     a.knownToolIds.add(id);
-    // already ended (async hooks: PostToolUse can overtake PreToolUse) → never open it
-    if (a.endedToolIds.has(id)) return;
+    // already ended (async hooks: PostToolUse can overtake PreToolUse) → record it as a finished
+    // call (so it counts exactly as if the events had come in order), but never open it
+    if (a.endedToolIds.has(id)) {
+      const end = a.earlyEnds.get(id);
+      a.earlyEnds.delete(id);
+      if (end) this.recordFinishedTool(a, id, name, e, end, live);
+      return;
+    }
     // a lagging source reporting a tool of an already closed turn: remember the id only
     if (this.isStale(a, e.at)) return;
     this.bumpActivity(a, e.at, 'tool.start');
@@ -876,27 +891,11 @@ export class AgentRegistry {
     this.clearWaiting(a, e, false);
     this.openTurnIfClosed(a, e.at);
 
-    const activity = classifyTool(name);
-    const tool: ToolCall = { id, name, activity, summary: summarizeToolInput(name, e.input), startedAt: e.at };
-    a.tools.set(id, tool);
-    if (a.tools.size > 400) {
-      const first = a.tools.keys().next();
-      if (!first.done && !a.open.has(first.value)) a.tools.delete(first.value);
-    }
+    const tool = this.addTool(a, id, name, e);
     a.open.set(id, tool);
+    a.toolInputs.set(id, e.input);
     a.currentTool = tool;
-    a.counters.toolCalls++;
-    if (activity === 'writing') a.counters.edits++;
-    if (activity === 'running') a.counters.commands++;
-    this.addToolToWork(a, name, activity, e.input);
-    if (e.at >= this.day.start) {
-      this.today.toolCalls++;
-      if (activity === 'writing') this.today.edits++;
-      if (activity === 'running') this.today.commands++;
-      this.statsDirty = true;
-    }
-    this.countSession(a, e.at);
-    this.addTimeline(a, 'tool', `${name}${tool.summary && tool.summary !== name ? ` ${tool.summary}` : ''}`, e.at, tool);
+    const activity = tool.activity;
 
     if (DELEGATION_TOOLS.has(name)) {
       const input = (e.input && typeof e.input === 'object' ? e.input : {}) as Record<string, unknown>;
@@ -918,24 +917,96 @@ export class AgentRegistry {
       a.activity = activity;
     }
 
-    if (live) {
-      if (revived) this.feedArrived(a, e.at, true);
-      if (activity === 'writing' && e.at - a.lastToolFeedAt >= REGISTRY_TIMING.toolFeedMs) {
-        a.lastToolFeedAt = e.at;
-        this.feed(a, 'tool', 'info', e.at, { tool: name, summary: tool.summary, activity });
-      }
+    // (WP9) no "edited X" here: the tool has only been proposed (it may still await approval,
+    // be refused or fail). The edit feed and the counts follow a successful tool.end.
+    if (live && revived) this.feedArrived(a, e.at, true);
+  }
+
+  /** (WP9) a tool call record: attempts count at start (`toolCalls`), timeline entry */
+  private addTool(a: AgentState, id: string, name: string, e: Extract<NormalizedEvent, { type: 'tool.start' }>): ToolCall {
+    const activity = classifyTool(name);
+    const tool: ToolCall = { id, name, activity, summary: summarizeToolInput(name, e.input), startedAt: e.at };
+    a.tools.set(id, tool);
+    if (a.tools.size > 400) {
+      const first = a.tools.keys().next();
+      if (!first.done && !a.open.has(first.value)) a.tools.delete(first.value);
+    }
+    a.counters.toolCalls++;
+    if (e.at >= this.day.start) {
+      this.today.toolCalls++;
+      this.statsDirty = true;
+    }
+    this.countSession(a, e.at);
+    this.addTimeline(a, 'tool', `${name}${tool.summary && tool.summary !== name ? ` ${tool.summary}` : ''}`, e.at, tool);
+    return tool;
+  }
+
+  /** (WP9) a tool whose end arrived before its start: record and settle it, state unchanged */
+  private recordFinishedTool(
+    a: AgentState,
+    id: string,
+    name: string,
+    e: Extract<NormalizedEvent, { type: 'tool.start' }>,
+    end: { at: number; isError: boolean; denied: boolean; preview?: string },
+    live: Live
+  ): void {
+    if (e.at > a.lastActivityAt) a.lastActivityAt = e.at;
+    const tool = this.addTool(a, id, name, e);
+    this.settleTool(a, tool, e.input, end.at, end.isError, end.denied, end.preview, live);
+  }
+
+  /**
+   * (WP9) Mark a tool ended. Only a success counts as an edit / command and enters the unit of
+   * work (delivery files) and today's stats; only a successful write produces "edited X".
+   */
+  private settleTool(
+    a: AgentState,
+    t: ToolCall,
+    input: unknown,
+    at: number,
+    isError: boolean,
+    denied: boolean,
+    preview: string | undefined,
+    live: Live
+  ): void {
+    t.endedAt = at;
+    t.isError = isError || denied;
+    if (denied) t.denied = true;
+    a.open.delete(t.id);
+    a.toolInputs.delete(t.id);
+    if (t.isError && !denied) a.counters.errors++;
+    this.updateToolTimeline(a, t, denied ? undefined : preview);
+    if (t.isError) return;
+    if (t.activity === 'writing') a.counters.edits++;
+    if (t.activity === 'running') a.counters.commands++;
+    this.addToolToWork(a, t.name, t.activity, input);
+    if (at >= this.day.start && (t.activity === 'writing' || t.activity === 'running')) {
+      if (t.activity === 'writing') this.today.edits++;
+      else this.today.commands++;
+      this.statsDirty = true;
+    }
+    if (live && t.activity === 'writing' && at - a.lastToolFeedAt >= REGISTRY_TIMING.toolFeedMs) {
+      a.lastToolFeedAt = at;
+      this.feed(a, 'tool', 'info', at, { tool: t.name, summary: t.summary, activity: t.activity });
     }
   }
 
-  private onToolEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'tool.end' }>): void {
-    if (typeof e.toolUseId === 'string' && e.toolUseId) a.endedToolIds.add(e.toolUseId);
+  private onToolEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'tool.end' }>, live: Live): void {
+    const denied = e.denied === true;
     const t = a.tools.get(e.toolUseId);
+    if (typeof e.toolUseId === 'string' && e.toolUseId) {
+      a.endedToolIds.add(e.toolUseId);
+      // its start may still come (async hooks): keep the result for it
+      if (!t && !a.knownToolIds.has(e.toolUseId)) {
+        a.earlyEnds.set(e.toolUseId, { at: e.at, isError: !!e.isError, denied, ...(e.preview ? { preview: e.preview } : {}) });
+        if (a.earlyEnds.size > 64) {
+          const first = a.earlyEnds.keys().next();
+          if (!first.done) a.earlyEnds.delete(first.value);
+        }
+      }
+    }
     if (!t || t.endedAt !== undefined) return; // unknown (its start may still come) / already ended
-    t.endedAt = e.at;
-    t.isError = !!e.isError;
-    a.open.delete(t.id);
-    if (t.isError) a.counters.errors++;
-    this.updateToolTimeline(a, t, e.preview);
+    this.settleTool(a, t, a.toolInputs.get(t.id), e.at, !!e.isError, denied, e.preview, live);
     if (a.status === 'offline') return;
     this.bumpActivity(a, e.at, 'tool.end');
     this.clearWaiting(a, e, false);
@@ -1170,6 +1241,7 @@ export class AgentRegistry {
 
   private closeOpenTools(a: AgentState): void {
     a.open.clear();
+    a.toolInputs.clear();
     a.currentTool = undefined;
   }
 

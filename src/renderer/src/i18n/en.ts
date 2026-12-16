@@ -181,6 +181,9 @@ export const en: Record<MessageKey, string> = {
   'composer.hint': '{shortcut} to send',
 
   'tl.status': 'Status changed to “{status}”',
+  'tl.denied': 'Not run (you denied it)',
+  'tl.failed': 'Failed',
+  'tl.unfinished': 'Unfinished (no result)',
   'tl.you': 'You',
 
   'feed.title': 'Activity',

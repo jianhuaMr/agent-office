@@ -12,6 +12,7 @@
  * Subagent traffic (parent_tool_use_id + agent_id) is attributed to `ref.subagentId`.
  */
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
+import { isDeniedToolResult } from '@shared/tools';
 import type { TodoItem, TokenUsage } from '@shared/types';
 import { thinkingText } from '../core/transcript/parser';
 
@@ -166,14 +167,16 @@ function mapUser(msg: Obj, ctx: SdkMapContext): NormalizedEvent[] {
     const toolUseId = str(block.tool_use_id);
     if (!toolUseId) continue;
     const preview = toolResultPreview(block.content);
+    const isError = block.is_error === true;
     out.push({
       ref,
       at,
       source: 'sdk',
       type: 'tool.end',
       toolUseId,
-      isError: block.is_error === true,
-      ...(preview ? { preview } : {})
+      isError,
+      ...(preview ? { preview } : {}),
+      ...(isError && preview && isDeniedToolResult(preview) ? { denied: true } : {})
     });
   }
   return out;

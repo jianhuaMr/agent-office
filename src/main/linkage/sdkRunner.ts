@@ -204,6 +204,8 @@ interface OfficeSession {
   starting: boolean;
   pending: Map<string, PendingApproval>;
   alwaysAllowed: Set<string>;
+  /** (WP9) tool_use ids this office refused (their tool_result is reported as `denied`) */
+  deniedToolIds: Set<string>;
   mapCtx: SdkMapContext;
   stderrTail: string;
   initTimer: ReturnType<typeof setTimeout> | null;
@@ -263,6 +265,7 @@ export class OfficeAgentRunner {
       starting: false,
       pending: new Map(),
       alwaysAllowed: new Set(),
+      deniedToolIds: new Set(),
       mapCtx: {
         sessionId,
         now: this.now,
@@ -585,6 +588,13 @@ export class OfficeAgentRunner {
     }
     if (m.type === 'result') session.turnActive = false;
     const events = mapSdkMessage(msg, session.mapCtx);
+    // (WP9) a tool this office refused never ran, whatever message the denial carried
+    for (const e of events) {
+      if (e.type === 'tool.end' && session.deniedToolIds.delete(e.toolUseId)) {
+        e.denied = true;
+        e.isError = true;
+      }
+    }
     if (events.length) this.deps.sink.emitMany(events);
   }
 
@@ -623,6 +633,7 @@ export class OfficeAgentRunner {
       return { behavior: 'allow', updatedInput: input, toolUseID: opts.toolUseID, decisionClassification: 'user_permanent' };
     }
     if (opts.signal.aborted || session.stopped) {
+      this.rememberDenied(session, opts.toolUseID);
       return { behavior: 'deny', message: 'The request was cancelled.', toolUseID: opts.toolUseID };
     }
 
@@ -666,6 +677,7 @@ export class OfficeAgentRunner {
 
     if (!session.stopped && !this.disposed) this.emit(session, { type: 'waiting.cleared' });
 
+    if (!decision || decision.behavior === 'deny') this.rememberDenied(session, opts.toolUseID);
     if (!decision) {
       return { behavior: 'deny', message: 'The request was cancelled.', toolUseID: opts.toolUseID };
     }
@@ -690,6 +702,15 @@ export class OfficeAgentRunner {
       toolUseID: opts.toolUseID,
       decisionClassification: 'user_reject'
     };
+  }
+
+  private rememberDenied(session: OfficeSession, toolUseId: string | undefined): void {
+    if (!toolUseId) return;
+    session.deniedToolIds.add(toolUseId);
+    if (session.deniedToolIds.size > 200) {
+      const first = session.deniedToolIds.values().next();
+      if (!first.done) session.deniedToolIds.delete(first.value);
+    }
   }
 
   private emit(session: OfficeSession, body: NormalizedEventBody): void {

@@ -448,6 +448,11 @@ describe('approvals (canUseTool)', () => {
     await tick();
     runner.respond(AGENT, waitingEvent().approval!.requestId, { behavior: 'deny' });
     await expect(p2).resolves.toMatchObject({ behavior: 'deny', message: 'The user denied this action in Agent Office.' });
+    // (WP9) the refused tools' results are reported as denied, whatever the message said
+    events.length = 0;
+    q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_Write', is_error: true, content: 'Do not touch env files' }] } });
+    await tick();
+    expect(events).toEqual([expect.objectContaining({ type: 'tool.end', toolUseId: 'toolu_Write', isError: true, denied: true })]);
   });
 
   it('rejects stale request ids and malformed decisions', async () => {

@@ -1629,6 +1629,19 @@ body.is-resizing * {
 .tl-err {
   color: var(--st-error);
 }
+/* (WP9) outcome of a tool that did not succeed: refused / failed / no result */
+.tl-outcome {
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.tl-outcome.is-error {
+  color: var(--st-error);
+}
+.tl-row.is-denied .tl-tool code {
+  text-decoration: line-through;
+  color: var(--text-dim);
+}
 .tl-text {
   color: var(--text-dim);
   font-size: 12px;

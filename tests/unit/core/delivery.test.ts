@@ -210,6 +210,8 @@ describe('delivery: production', () => {
     s.send({ type: 'tool.start', toolUseId: 'b1', name: 'Bash', input: { command: 'npm test' } });
     s.send({ type: 'tool.start', toolUseId: 'b2', name: 'Bash', input: { command: 'npm run lint' } });
     s.clock.advance(250 * SEC);
+    // (WP9) only tools that ended successfully count: everything here succeeded
+    for (const id of ['r', 'e1', 'e2', 'nb', 'b1', 'b2']) s.send({ type: 'tool.end', toolUseId: id, isError: false });
     s.send({ type: 'assistant.text', text: 'Refactored the parser.\nAll tests pass.\n\n- detail one\n- detail two' });
     s.clock.advance(SEC);
     expect(s.get().delivery).toBeUndefined();
@@ -265,6 +267,8 @@ describe('delivery: production', () => {
     s.send({ type: 'user.prompt', text: 'sub task' }, { sub: 'k1' });
     s.send({ type: 'tool.start', toolUseId: 'k-e', name: 'Write', input: { file_path: '/w/sub.ts' } }, { sub: 'k1' });
     s.send({ type: 'tool.start', toolUseId: 'k-b', name: 'Bash', input: { command: 'ls' } }, { sub: 'k1' });
+    s.send({ type: 'tool.end', toolUseId: 'k-e', isError: false }, { sub: 'k1' });
+    s.send({ type: 'tool.end', toolUseId: 'k-b', isError: false }, { sub: 'k1' });
     s.send({ type: 'assistant.text', text: 'Report: done' }, { sub: 'k1' });
     s.send({ type: 'turn.end', reason: 'end_turn' }, { sub: 'k1' });
     expect(s.get('s1/k1').delivery).toBeUndefined();
@@ -280,7 +284,10 @@ describe('delivery: production', () => {
     const s = setup();
     s.send({ type: 'user.prompt', text: 'many files' });
     const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'g.ts', 'c.ts'];
-    names.forEach((n, i) => s.send({ type: 'tool.start', toolUseId: `e${i}`, name: i % 2 ? 'Write' : 'Edit', input: { file_path: `/w/${i}/${n}` } }));
+    names.forEach((n, i) => {
+      s.send({ type: 'tool.start', toolUseId: `e${i}`, name: i % 2 ? 'Write' : 'Edit', input: { file_path: `/w/${i}/${n}` } });
+      s.send({ type: 'tool.end', toolUseId: `e${i}`, isError: false });
+    });
     s.send({ type: 'turn.end', reason: 'end_turn' });
     expect(s.get().delivery?.files).toEqual(['c.ts', 'g.ts', 'f.ts', 'e.ts', 'd.ts']);
     expect(s.get().delivery?.edits).toBe(8);

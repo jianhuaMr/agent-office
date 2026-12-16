@@ -183,6 +183,9 @@ export const zhCN = {
   'composer.hint': '{shortcut} 发送',
 
   'tl.status': '状态变为「{status}」',
+  'tl.denied': '未执行（你拒绝了）',
+  'tl.failed': '失败',
+  'tl.unfinished': '未完成（没有结果）',
   'tl.you': '你',
 
   'feed.title': '动态',

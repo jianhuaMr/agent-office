@@ -8,6 +8,7 @@
  * Format facts (verified on Claude Code 2.1.347): see docs/tasks/WP1.md and DESIGN §5.3.
  */
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind, TurnEndReason } from '@shared/events';
+import { isDeniedToolResult } from '@shared/tools';
 import type { TodoItem, TokenUsage } from '@shared/types';
 
 export interface ParseOptions {
@@ -383,6 +384,7 @@ function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
           isError: b.is_error === true
         };
         if (preview) body.preview = preview;
+        if (body.isError && isDeniedToolResult(preview)) body.denied = true;
         em.push(body);
       } else if (b.type === 'text' && typeof b.text === 'string') {
         handleUserText(b.text, ctx, em, meta);

@@ -333,7 +333,7 @@ describe('AgentRegistry: idempotency across sources', () => {
     expect(feed.map((f) => f.kind)).toEqual(['arrived', 'prompt', 'prompt']);
   });
 
-  it('ignores a tool.start whose tool already ended (async hooks: PostToolUse before PreToolUse)', () => {
+  it('never opens a tool whose end already came (async hooks: PostToolUse before PreToolUse), but records it once', () => {
     const { send, get, clock, reg } = setup();
     send({ type: 'user.prompt', text: 'go' }, { source: 'hook' });
     send({ type: 'tool.start', toolUseId: 'slow', name: 'Bash', input: { command: 'npm test' } }, { source: 'hook' });
@@ -349,8 +349,11 @@ describe('AgentRegistry: idempotency across sources', () => {
     send({ type: 'tool.end', toolUseId: 'slow', isError: false }, { source: 'hook' });
     expect(get().currentTool).toBeUndefined();
     expect(get().activity).toBe('thinking'); // nothing left open
-    expect(reg.timeline('s1').filter((t) => t.tool?.id === 'fast')).toHaveLength(0);
-    expect(get().counters.toolCalls).toBe(1);
+    // (WP9) recorded once as a finished call, exactly as if the events had come in order
+    const fast = reg.timeline('s1').filter((t) => t.tool?.id === 'fast');
+    expect(fast).toHaveLength(1);
+    expect(fast[0]!.tool).toMatchObject({ name: 'Read', endedAt: expect.any(Number), isError: false });
+    expect(get().counters.toolCalls).toBe(2);
     // a small per-agent memory: only the last 64 ended ids are kept
     for (let i = 0; i <= 64; i++) send({ type: 'tool.end', toolUseId: `gone-${i}`, isError: false }, { source: 'hook' });
     send({ type: 'tool.start', toolUseId: 'gone-64', name: 'Glob', input: {} }, { source: 'hook' });
@@ -531,6 +534,9 @@ describe('AgentRegistry: stats', () => {
     s.send({ type: 'tool.start', toolUseId: 'e', name: 'Edit', input: {} });
     s.send({ type: 'tool.start', toolUseId: 'b', name: 'Bash', input: {} });
     s.send({ type: 'tool.start', toolUseId: 'r', name: 'Read', input: {} });
+    // (WP9) edits / commands count once they succeeded
+    s.send({ type: 'tool.end', toolUseId: 'e', isError: false });
+    s.send({ type: 'tool.end', toolUseId: 'b', isError: false });
     s.send({ type: 'usage', messageId: 'm', usage: u });
     s.send({ type: 'usage', messageId: 'm', usage: u });
     s.send({ type: 'user.prompt', text: 'z' }, { session: 's2' });
@@ -542,6 +548,8 @@ describe('AgentRegistry: stats', () => {
     st = s.reg.stats();
     expect(st.today).toEqual({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, toolCalls: 0, sessions: 0, edits: 0, commands: 0, deliveries: 0 });
     s.send({ type: 'tool.start', toolUseId: 'e2', name: 'Write', input: {} });
+    expect(s.reg.stats().today).toMatchObject({ toolCalls: 1, edits: 0, sessions: 1 });
+    s.send({ type: 'tool.end', toolUseId: 'e2', isError: false });
     expect(s.reg.stats().today).toMatchObject({ toolCalls: 1, edits: 1, sessions: 1 });
   });
 });
@@ -662,10 +670,15 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
     for (let i = 0; i < 5; i++) {
       s.send({ type: 'tool.start', toolUseId: `w${i}`, name: 'Edit', input: { file_path: `/p/f${i}.ts` } });
       s.send({ type: 'tool.start', toolUseId: `r${i}`, name: 'Read', input: {} });
+      // (WP9) "edited X" only after the edit succeeded
+      expect(s.feed.filter((f) => f.kind === 'tool')).toHaveLength(i === 0 ? 0 : 1);
+      s.send({ type: 'tool.end', toolUseId: `w${i}`, isError: false });
+      s.send({ type: 'tool.end', toolUseId: `r${i}`, isError: false });
       s.clock.advance(SEC);
     }
     s.clock.advance(5 * SEC);
     s.send({ type: 'tool.start', toolUseId: 'w9', name: 'Write', input: { file_path: '/p/new.ts' } });
+    s.send({ type: 'tool.end', toolUseId: 'w9', isError: false });
     const tools = s.feed.filter((f) => f.kind === 'tool');
     expect(tools).toHaveLength(2);
     expect(tools[0]).toMatchObject({ params: { tool: 'Edit', summary: 'p/f0.ts', activity: 'writing' }, level: 'info' });

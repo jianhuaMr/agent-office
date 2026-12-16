@@ -73,7 +73,17 @@ export type NormalizedEventBody =
     }
   | { type: 'assistant.text'; text: string }
   | { type: 'tool.start'; toolUseId: string; name: string; input: unknown }
-  | { type: 'tool.end'; toolUseId: string; isError: boolean; preview?: string }
+  | {
+      type: 'tool.end';
+      toolUseId: string;
+      isError: boolean;
+      preview?: string;
+      /**
+       * (WP9) the tool never ran: the user or a permission rule refused it (see
+       * `isDeniedToolResult` in tools.ts). Implies `isError`.
+       */
+      denied?: boolean;
+    }
   | { type: 'usage'; messageId: string; usage: TokenUsage; model?: string }
   | { type: 'turn.end'; reason: TurnEndReason; error?: string }
   | {
