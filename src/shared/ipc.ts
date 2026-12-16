@@ -66,9 +66,11 @@ export interface DeliveryRef {
 /**
  * (WP10) `delivery:open` rejects with an Error whose message starts with one of these codes
  * (Electron keeps only the message across IPC): the path is not a verified item of that
- * delivery / history, the action is not allowed for the file type, the file is gone, demo data.
+ * delivery / history, the action is not allowed for the file type, the file is gone, demo data,
+ * or the file is there but the system could not open it (e.g. no application for the type —
+ * the UI offers "show in folder" instead; never word this one as "the file is gone").
  */
-export type DeliveryOpenError = 'delivery:not-allowed' | 'delivery:not-found' | 'delivery:demo';
+export type DeliveryOpenError = 'delivery:not-allowed' | 'delivery:not-found' | 'delivery:demo' | 'delivery:open-failed';
 
 /** (WP12) who would take a dispatched task in `cwd` (the dispatch dialog's preview) */
 export interface StaffPreview {
