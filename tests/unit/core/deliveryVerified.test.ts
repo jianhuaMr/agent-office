@@ -176,17 +176,93 @@ describe('verified deliveries', () => {
   it('a new prompt before the verification finished: the old result is not shown', async () => {
     const dir = project();
     let release: ((v: DeliveryItem[]) => void) | undefined;
-    const s = setup({ verifier: () => new Promise((r) => (release = r)) });
+    let calls = 0;
+    const s = setup({
+      verifier: () => {
+        calls++;
+        return new Promise((r) => (release = r));
+      }
+    });
     s.send({ type: 'session.meta', cwd: dir });
     s.send({ type: 'user.prompt', text: 'q' });
     s.tool('Write', { file_path: file(dir, 'a.md') });
     s.send({ type: 'turn.end', reason: 'end_turn' });
+    await waitFor(() => release !== undefined); // the first verification is running
+    s.send({ type: 'user.prompt', text: 'r' });
+    s.tool('Write', { file_path: file(dir, 'b.md') });
+    s.send({ type: 'turn.end', reason: 'end_turn' });
     s.clock.advance(SEC);
     s.send({ type: 'user.prompt', text: 'next' });
-    await waitFor(() => release !== undefined);
     release!(items([join(dir, 'a.md'), 'doc']));
     expect(await s.settled()).toBeUndefined();
     expect(s.get().status).toBe('working');
+    // (WP10) the second turn was superseded while it waited in line: never verified
+    expect(calls).toBe(1);
+  });
+
+  it('(WP10) history replay verifies only what is used: the latest turn per agent, nothing superseded', async () => {
+    const dir = project();
+    const start = Date.now();
+    const seen: number[] = [];
+    const s = setup({
+      loaded: false,
+      start,
+      verifier: async (req) => {
+        seen.push(req.turnEndedAt ?? -1);
+        return [];
+      }
+    });
+    for (let i = 0; i < 20; i++) {
+      const h = { historical: true, at: start - (60 - i) * 60 * SEC };
+      if (i === 0) s.send({ type: 'session.meta', cwd: dir }, h);
+      s.send({ type: 'user.prompt', text: `q${i}` }, h);
+      s.tool('Write', { file_path: join(dir, `${i}.md`) }, {}, h);
+      s.send({ type: 'assistant.text', text: `done ${i}` }, h);
+      s.send({ type: 'turn.end', reason: 'end_turn' }, h);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    expect(seen).toEqual([]); // nothing verified while the replay runs
+    s.reg.finishInitialLoad();
+    expect((await s.settled())?.text).toBe('done 19');
+    expect(seen).toEqual([start - 41 * 60 * SEC]);
+  });
+
+  it('(WP10) replayed turns not yet recorded by the staff directory are verified for the record, in order', async () => {
+    const dir = project();
+    const start = Date.now();
+    const seen: number[] = [];
+    const done: { endedAt: number; kind: string }[] = [];
+    const clock = new FakeClock(start);
+    const reg = new AgentRegistry({
+      now: clock.now,
+      locale: 'en',
+      timers: { setTimeout: () => 0, clearTimeout: () => {} },
+      verifyDelivery: async (req) => {
+        seen.push(req.turnEndedAt ?? -1);
+        return [];
+      },
+      staff: {
+        identify: () => undefined,
+        activity: () => {},
+        wantsTurn: (_id, endedAt) => endedAt >= start - 3 * 60 * 60 * SEC, // the last 3 turns are new
+        turnDone: (o) => void done.push({ endedAt: o.endedAt, kind: o.deliveryKind })
+      }
+    });
+    const send = (body: NormalizedEventBody, at: number): void =>
+      reg.ingest({ ...body, ref: { sessionId: 's1' }, at, source: 'transcript', historical: true } as NormalizedEvent);
+    const ends: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const at = start - (6 - i) * 60 * 60 * SEC;
+      if (i === 0) send({ type: 'session.meta', cwd: dir }, at - SEC);
+      send({ type: 'user.prompt', text: `q${i}` }, at - SEC);
+      send({ type: 'assistant.text', text: `see \`r${i}.md\`` }, at);
+      send({ type: 'turn.end', reason: 'end_turn' }, at);
+      ends.push(at);
+    }
+    reg.finishInitialLoad();
+    await reg.whenSettled();
+    expect(seen).toEqual(ends.slice(3));
+    expect(done.map((d) => d.endedAt)).toEqual(ends.slice(3));
   });
 
   it('history replay verifies too: a file that is gone now does not count', async () => {
@@ -197,7 +273,7 @@ describe('verified deliveries', () => {
     s.send({ type: 'session.meta', cwd: dir }, h);
     s.send({ type: 'user.prompt', text: 'q' }, h);
     s.tool('Write', { file_path: join(dir, 'deleted.xlsx') }, {}, h);
-    const kept = file(dir, 'kept.docx');
+    const kept = file(dir, 'kept.docx', start - 45 * SEC);
     s.tool('Write', { file_path: kept }, {}, h);
     s.send({ type: 'assistant.text', text: 'Done.' }, h);
     s.send({ type: 'turn.end', reason: 'end_turn' }, { historical: true, at: start - 30 * SEC });

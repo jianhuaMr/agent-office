@@ -416,6 +416,8 @@ export class AgentRegistry {
   private readonly hookSeen = new Map<string, number>();
 
   private initialLoaded = false;
+  /** (WP10) units of work that ended during the history replay, verified after it */
+  private readonly deferredPublish = new Map<AgentState, { w: TurnWork; revision: boolean }[]>();
 
   /* update throttling */
   private seq = 0;
@@ -498,6 +500,15 @@ export class AgentRegistry {
     this.ensureDay(now);
     this.applyTimers(now, false);
     this.initialLoaded = true;
+    // (WP10) deliveries of the replay, verified only now and only where it matters: the latest
+    // unit of work of each agent (shown if still due), earlier ones only to record them (staff)
+    const deferred = [...this.deferredPublish];
+    this.deferredPublish.clear();
+    for (const [a, list] of deferred) {
+      if (this.agents.get(a.id) !== a) continue;
+      a.pendingDeliveryAt = undefined;
+      list.forEach((x, i) => this.publishWork(a, x.w, x.revision, i < list.length - 1));
+    }
     for (const a of this.agents.values()) this.markDirty(a);
   }
 
@@ -1362,11 +1373,19 @@ export class AgentRegistry {
    * (unless seen / expired / superseded) and report the turn to the staff directory (unless
    * already counted). `revision`: the same turn again because its reply arrived late.
    */
-  private publishWork(a: AgentState, w: TurnWork, revision: boolean): void {
+  private publishWork(a: AgentState, w: TurnWork, revision: boolean, recordOnly = false): void {
     const at = w.endedAt;
     if (at === undefined) return;
+    if (!this.initialLoaded && this.verifier && a.origin !== 'demo') {
+      // (WP10) history replay: verify once the replay is done, and only what will be used
+      const list = this.deferredPublish.get(a) ?? [];
+      if (!list.some((x) => x.w === w && x.revision === revision)) list.push({ w, revision });
+      this.deferredPublish.set(a, list);
+      if (this.clock() - at < DELIVERY_KEEP_MS) a.pendingDeliveryAt = at; // keeps its seat meanwhile
+      return;
+    }
     const staff = a.origin !== 'demo' ? this.staff : undefined;
-    let show = this.clock() - at < DELIVERY_KEEP_MS && !this.isAcked(a, at);
+    let show = !recordOnly && this.clock() - at < DELIVERY_KEEP_MS && !this.isAcked(a, at);
     // a revision only replaces a delivery that is still on the desk (or not shown yet)
     if (revision && w.publishedAt === at && a.delivery?.at !== at) show = false;
     let report = false;
@@ -1419,16 +1438,25 @@ export class AgentRegistry {
     if (a.origin === 'demo') return apply(finish(demoItems(a.project.cwd, this.candidatesOf(w, at))));
     if (!this.verifier) return apply(finish([]));
     const verifier = this.verifier;
-    const req = { candidates: this.candidatesOf(w, at), cwd: a.project.cwd, turnStartedAt: w.startAt };
+    const req = { candidates: this.candidatesOf(w, at), cwd: a.project.cwd, turnStartedAt: w.startAt, turnEndedAt: at };
     if (show) a.pendingDeliveryAt = at;
+    // still worth verifying when its turn comes: recorded, or shown and not superseded meanwhile
+    const wanted = (): boolean => report || (show && this.agents.get(a.id) === a && a.work === w && w.verifyGen === gen && a.status !== 'offline');
     const prev = a.verifyChain ?? Promise.resolve();
     const job = prev
-      .then(() => (req.candidates.length ? verifier(req) : []))
+      .then(() => {
+        if (!wanted()) {
+          if (a.pendingDeliveryAt === at && w.verifyGen === gen) a.pendingDeliveryAt = undefined;
+          return undefined;
+        }
+        return req.candidates.length ? verifier(req) : [];
+      })
       .catch((err: unknown) => {
         console.warn('[registry] delivery verification failed', err);
         return [] as DeliveryItem[];
       })
       .then((items) => {
+        if (items === undefined) return; // superseded before it was verified
         if (a.pendingDeliveryAt === at && w.verifyGen === gen) a.pendingDeliveryAt = undefined;
         apply(finish(items));
       });
