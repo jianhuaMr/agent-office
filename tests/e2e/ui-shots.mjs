@@ -102,6 +102,19 @@ const SHOTS = [
     }
   ],
   [
+    'department-temp',
+    '',
+    async (p) => {
+      // a conversation from the Downloads folder works in the temporary project group
+      await p.evaluate(() => window.office.dispatch({ prompt: '整理一下下载的报价单', cwd: '/home/demo/Downloads', model: 'default', permissionMode: 'default' }));
+      await p.getByTestId('open-team').click();
+      const dept = p.locator('[data-testid="team-dept-open"]').last();
+      for (let i = 0; i < 50 && (await p.getByTestId('team-dept-open').count()) < 5; i++) await p.waitForTimeout(200);
+      await dept.click();
+      await p.getByTestId('department').waitFor();
+    }
+  ],
+  [
     'department',
     '',
     async (p) => {
