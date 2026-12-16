@@ -18,6 +18,7 @@ import type { Actor } from '../sim/sim';
 import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
 import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
 import { LightPool, type AreaView, type Drawable, type FrameInfo } from './frame';
+import { DELIVERY_BOX } from './deskItems';
 import { buildFurniture, deliveryAnchor, PLATE, smallSprites, type BuiltFurniture } from './furniture';
 import { LightLayer, type BeamSource } from './lighting';
 import { BUBBLE_H, headIconCanvas, ringCanvas, sweatCanvas, toolBadgeCanvas, zCanvases } from './icons';
@@ -556,8 +557,8 @@ export class SceneRenderer {
     const clear: number[] = [];
     for (const [spot, v] of f.desks) {
       if (!v.delivery) continue;
-      const a = deliveryAnchor(this.world, spot);
-      if (a) clear.push(a[0] - 11, a[1] - 11, a[0] + 11, a[1]);
+      const a = deliveryAnchor(this.world, spot, f.occ.has(spot));
+      if (a) clear.push(a[0] - DELIVERY_BOX.halfW, a[1] - DELIVERY_BOX.up, a[0] + DELIVERY_BOX.halfW, a[1] + DELIVERY_BOX.down);
     }
     this.keepClear = Float32Array.from(clear);
     let key = '';

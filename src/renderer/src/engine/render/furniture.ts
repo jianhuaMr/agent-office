@@ -183,14 +183,20 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
   const sl = d.slots;
   if (owned) drawAt(g, lampSprite(lampOn(f, d.spot.id)), sl.lamp);
   if (v) {
-    if (absent) g.globalAlpha = 0.72;
+    // the owner's things step back on an absent desk, and further where work waits to be seen
+    g.globalAlpha = (absent ? 0.72 : 1) * (v.delivery ? 0.55 : 1);
     if (v.accent !== null && v.items.length === 0) g.drawImage(s.mugs[v.accent % s.mugs.length]!, sl.signature[0] - 2, sl.signature[1] - 6);
     for (const it of v.items) {
       const sp = itemSprite(it);
       if (sp) drawAt(g, sp, slotOf(it, sl));
     }
     g.globalAlpha = 1;
-    if (v.delivery) drawDelivery(g, v.delivery.kind, v.delivery.count, sl.delivery, sl.delivery[0] > x + 16);
+    if (v.delivery) {
+      // front-centre and big; beside the monitor only while a bottom-row owner's back would hide it
+      const side = !top && f.occ.has(d.spot.id);
+      const at = side ? sl.deliverySide : sl.delivery;
+      drawDelivery(g, v.delivery.kind, v.delivery.count, at, { big: !side, badgeLeft: side && at[0] > x + 16 });
+    }
   }
 }
 
@@ -210,6 +216,11 @@ function deskLights(l: LightPool, d: DeskGeom, f: FrameInfo): void {
   if (lampOn(f, d.spot.id)) {
     const [lx, ly] = d.slots.lamp;
     l.add(lx, ly + 2, 26, LIGHT_COLORS.lamp, 0.95);
+  }
+  // an unviewed deliverable lies in a small, still pool of blue light (well below the waiting amber)
+  if (f.desks.get(d.spot.id)?.delivery) {
+    const [ax, ay] = !d.top && f.occ.has(d.spot.id) ? d.slots.deliverySide : d.slots.delivery;
+    l.add(ax, ay - 4, 13, '#9cc2ff', 0.55);
   }
 }
 
@@ -810,7 +821,7 @@ function hotDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
         }
         for (const sp of spots) {
           const dv = f.desks.get(sp.id)?.delivery;
-          if (dv) drawDelivery(g, dv.kind, dv.count, [sp.x + 3, Y0 + 13]);
+          if (dv) drawDelivery(g, dv.kind, dv.count, [sp.x + 3, Y0 + 13], { big: !f.occ.has(sp.id) });
         }
       },
       lights(l, f) {
@@ -1842,14 +1853,16 @@ export function deskRect(world: WorldDef, spotId: string): [number, number, numb
   return null;
 }
 
-/** bottom-centre anchor of the deliverable on a desk / hot-desk place / widget island desk */
-export function deliveryAnchor(world: WorldDef, spotId: string): [number, number] | null {
+/** bottom-centre anchor of the deliverable on a desk / hot-desk place / widget island desk
+ * (`seated`: its owner sits at it, which moves it aside on a bottom-row desk) */
+export function deliveryAnchor(world: WorldDef, spotId: string, seated = false): [number, number] | null {
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
     if (i < 0) continue;
     const top = i < 2;
     const x = pod.tx * TILE + (i % 2) * 32;
-    return deskSlots(x, top ? pod.ty * TILE - 8 : pod.ty * TILE + 8, top, i % 2 === 0).delivery;
+    const sl = deskSlots(x, top ? pod.ty * TILE - 8 : pod.ty * TILE + 8, top, i % 2 === 0);
+    return !top && seated ? sl.deliverySide : sl.delivery;
   }
   const sp = world.spots.find((s) => s.id === spotId);
   if (!sp) return null;

@@ -299,6 +299,34 @@ function deliveriesCrew(): AgentSnapshot[] {
   ];
 }
 
+/**
+ * Back from lunch, minus the behaviour: three desks hold a sheet, a document and a note while
+ * nobody sits at them. Delivered people stay at their desk today (the people lane owns that), so
+ * the playground hides those three (LUNCH_AWAY) and three colleagues idle in the lounge.
+ */
+const LUNCH_AWAY = ['ln-1', 'ln-2', 'ln-3'];
+
+function lunchCrew(): AgentSnapshot[] {
+  const F = DEMO_DEPARTMENTS[0]!.cwd;
+  return [
+    staffed('ln-1', '花花', 0, 'idle', { delivery: delivery(F, ['12月对账表.xlsx']) }, undefined, 1800),
+    staffed('ln-2', '小橙', 0, 'idle', { delivery: delivery(F, ['员工手册.docx', '入职指南.docx']) }, undefined, 1800),
+    staffed('ln-3', '阿蓝', 0, 'idle', { delivery: { ...delivery(F, []), kind: 'note', items: [] } }, undefined, 1800),
+    staffed('ln-4', 'Mochi', 1, 'idle', {}, undefined, 1800),
+    staffed('ln-5', 'Nova', 2, 'idle', {}, undefined, 1800),
+    staffed('ln-6', 'Kiki', 3, 'idle', {}, undefined, 1800)
+  ];
+}
+
+/** (playground only) take the lunch preset's delivered people out of the picture */
+function hideLunchAway(): void {
+  const sim = (engine as unknown as { sim?: { actors: Map<string, { hidden: boolean }> } } | null)?.sim;
+  for (const id of LUNCH_AWAY) {
+    const a = sim?.actors.get(id);
+    if (a) a.hidden = true;
+  }
+}
+
 function tenureCrew(): AgentSnapshot[] {
   return ['小米', 'Nova', '阿杰', 'Kiki'].map((name, i) => staffed(`tn-${i + 1}`, name, 0, 'working', {}, 'thinking'));
 }
@@ -567,8 +595,8 @@ function preset(name: string): void {
   directory = null;
   if (name === 'w1' || name === 'w5' || name === 'w20') agents = crew(Number(name.slice(1)));
   else if (name === 'crowd') agents = crowd();
-  else if (name === 'space' || name === 'deliveries' || name === 'tenure') {
-    const r = withDirectory(name === 'space' ? spaceCrew() : name === 'deliveries' ? deliveriesCrew() : tenureCrew());
+  else if (name === 'space' || name === 'deliveries' || name === 'tenure' || name === 'lunch') {
+    const r = withDirectory(name === 'space' ? spaceCrew() : name === 'deliveries' ? deliveriesCrew() : name === 'lunch' ? lunchCrew() : tenureCrew());
     agents = r.list;
     directory = r.dir;
   }
@@ -580,6 +608,7 @@ function preset(name: string): void {
   createEngine();
   if (params.get('meeting') === '1') (engine as unknown as { setMeetingLights?: (on: boolean) => void } | null)?.setMeetingLights?.(true);
   push();
+  if (name === 'lunch') hideLunchAway();
 }
 
 // ------------------------------------------------------------------ panel
@@ -652,7 +681,7 @@ function buildPanel(): HTMLElement {
         engine?.setLocale(locale);
       })
     ]),
-    el('div', { className: 'row' }, ['showcase', 'space', 'deliveries', 'tenure', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
+    el('div', { className: 'row' }, ['showcase', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
     el('h3', { textContent: 'Add agent' }),
     el('div', { className: 'row' }, [statusSel, actSel, projSel]),
     el('div', { className: 'row' }, [

@@ -14,6 +14,7 @@ import { autoFitK, manualK, maxZoomK, minZoomK, wheelZoomFactor, zoomScale } fro
 import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
 import type { DeskView, FrameInfo } from './render/frame';
+import { DELIVERY_BOX } from './render/deskItems';
 import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText } from './render/furniture';
 import { spaceStrings } from './render/spaceText';
 import {
@@ -744,10 +745,13 @@ export class Engine implements OfficeEngine {
   private readonly anchors = new Map<string, [number, number] | null>();
 
   private anchorOf(spotId: string): [number, number] | null {
-    let a = this.anchors.get(spotId);
+    // a bottom-row desk's deliverable moves aside while its owner sits there
+    const seated = this.frame.occ.has(spotId);
+    const key = seated ? `${spotId}|s` : spotId;
+    let a = this.anchors.get(key);
     if (a === undefined) {
-      a = deliveryAnchor(this.sim.world, spotId);
-      this.anchors.set(spotId, a);
+      a = deliveryAnchor(this.sim.world, spotId, seated);
+      this.anchors.set(key, a);
     }
     return a;
   }
@@ -759,7 +763,7 @@ export class Engine implements OfficeEngine {
       if (!v.delivery) continue;
       const a = this.anchorOf(spotId);
       if (!a) continue;
-      if (wx >= a[0] - 7 && wx < a[0] + 7 && wy >= a[1] - 11 && wy < a[1] + 2) return v.delivery.agentId;
+      if (wx >= a[0] - DELIVERY_BOX.halfW && wx < a[0] + DELIVERY_BOX.halfW && wy >= a[1] - DELIVERY_BOX.up && wy < a[1] + DELIVERY_BOX.down) return v.delivery.agentId;
     }
     return null;
   }
