@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NormalizedEvent } from '@shared/events';
 import type { AgentStatus } from '@shared/types';
+import { DEMO_DEPARTMENTS } from '@shared/demoStaff';
 import { DemoScenario } from '../../../src/main/core/model/demo';
 import { DemoSource } from '../../../src/main/core/demoSource';
 import { AgentRegistry } from '../../../src/main/core/model/registry';
@@ -48,7 +49,7 @@ describe('DemoScenario', () => {
     const metas = es.filter((e) => e.type === 'session.meta');
     expect(metas.every((m) => m.type !== 'session.meta' || m.origin === undefined || m.origin === 'demo')).toBe(true);
     const projects = new Set(metas.flatMap((m) => (m.type === 'session.meta' && m.cwd ? [m.cwd] : [])));
-    expect(projects.size).toBe(3);
+    expect([...projects].sort()).toEqual(DEMO_DEPARTMENTS.map((d) => d.cwd).sort());
     const tools = new Set(es.flatMap((e) => (e.type === 'tool.start' ? [e.name] : [])));
     for (const t of ['Read', 'Grep', 'Edit', 'Bash', 'WebSearch', 'TodoWrite', 'Agent']) expect(tools, t).toContain(t);
   });
@@ -164,6 +165,46 @@ describe('DemoScenario (WP8): every widget state on stage when the office opens'
     expect(maxDelivered).toBeGreaterThanOrEqual(3);
     expect(reg.stats().today.deliveries).toBeGreaterThanOrEqual(6);
   });
+});
+
+describe('DemoScenario (WP12): the four showcase departments deliver realistic kinds', () => {
+  for (const locale of ['zh-CN', 'en'] as const) {
+    it(`finance sheet, analytics chart/deck, docs, code and a plain note (${locale})`, () => {
+      const clock = new FakeClock(START);
+      const reg = new AgentRegistry({ now: clock.now, locale, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+      reg.finishInitialLoad(START);
+      const sc = new DemoScenario({ seed: 0x0ff1ce, startAt: START, locale });
+      const kinds = new Map<string, Set<string>>();
+      const cwds = new Map<string, string>();
+      for (let t = START; t <= START + 12 * MIN; t += SEC) {
+        clock.t = t;
+        reg.ingestMany(sc.advance(t));
+        reg.tick(t);
+        for (const a of reg.list()) {
+          if (a.kind !== 'main') continue;
+          cwds.set(a.id.replace(/-\d$/, ''), a.project.cwd);
+          const d = a.delivery;
+          if (!d?.kind) continue;
+          const id = a.id.replace(/-\d$/, '');
+          (kinds.get(id) ?? kinds.set(id, new Set()).get(id)!).add(d.kind);
+          for (const item of d.items ?? []) expect(item.path.startsWith('demo://'), item.path).toBe(true);
+          if (locale === 'en') expect(JSON.stringify(d), a.id).not.toMatch(/[一-鿿]/);
+        }
+      }
+      const has = (id: string, ...ks: string[]) => expect([...(kinds.get(id) ?? [])].some((k) => ks.includes(k)), `${id}: ${[...(kinds.get(id) ?? [])]}`).toBe(true);
+      has('demo-ops', 'sheet');
+      has('demo-flaky', 'image', 'slides');
+      has('demo-sleepy', 'sheet');
+      has('demo-writer', 'doc');
+      has('demo-coder', 'code');
+      has('demo-lead', 'code');
+      has('demo-visitor', 'note');
+      expect(cwds.get('demo-ops')).toBe('/work/finance-reports');
+      expect(cwds.get('demo-flaky')).toBe('/work/sales-analytics');
+      expect(cwds.get('demo-writer')).toBe('/work/handbook');
+      expect(cwds.get('demo-coder')).toBe('/work/pixel-shop');
+    });
+  }
 });
 
 describe('DemoSource', () => {

@@ -1,7 +1,7 @@
 /**
  * DemoScenario — deterministic (seeded) generator of NormalizedEvents that make the office
- * look alive without any real Claude Code session: 7 agents (+ a subagent) across 3 fake
- * projects with realistic sequences (prompts, thinking, Read/Grep/Edit/Bash/WebSearch/
+ * look alive without any real Claude Code session: 7 agents (+ a subagent) across the four
+ * showcase departments (Finance, Analytics, Docs, Engineering) with realistic sequences (prompts, thinking, Read/Grep/Edit/Bash/WebSearch/
  * TodoWrite, an Agent call spawning a subagent, a certain permission wait, an API error,
  * finished turns, idle -> resting, a visitor arriving and leaving). Loops forever.
  *
@@ -43,18 +43,36 @@ interface Project {
   branch: string;
 }
 
+/**
+ * (WP12) The four showcase departments of the demo staff directory (`DEMO_DEPARTMENTS` in
+ * @shared/demoStaff): Finance, Analytics, Docs and Engineering. Their deliverables are realistic
+ * kinds (a reconciliation sheet, a chart and a deck, documents, code, plain notes); demo paths
+ * become `demo://…` and are never checked on disk or opened.
+ */
 const PROJECTS = {
-  cafe: { cwd: '/home/demo/pixel-cafe', branch: 'main' },
-  orbit: { cwd: '/home/demo/orbit-api', branch: 'feat/auth' },
-  notes: { cwd: '/home/demo/notes-cli', branch: 'main' }
+  finance: { cwd: '/work/finance-reports', branch: 'main' },
+  analytics: { cwd: '/work/sales-analytics', branch: 'main' },
+  docs: { cwd: '/work/handbook', branch: 'main' },
+  shop: { cwd: '/work/pixel-shop', branch: 'feat/pickup' }
 } satisfies Record<string, Project>;
 
 type L10n = { en: string; 'zh-CN': string };
 type Pool = L10n[];
 
+/** deliverable file names, in the scenario's language (English text never carries CJK) */
+const F = {
+  reconciliation: { en: 'reconciliation-2026-12.xlsx', 'zh-CN': '12月对账表.xlsx' },
+  trendChart: { en: 'sales-trend.png', 'zh-CN': '销售趋势.png' },
+  reviewDeck: { en: 'quarterly-review.pptx', 'zh-CN': '季度分析.pptx' },
+  segments: { en: 'customer-segments.xlsx', 'zh-CN': '客户分层.xlsx' },
+  onboarding: { en: 'onboarding-guide.md', 'zh-CN': '入职指南.md' },
+  handbookSrc: { en: 'handbook.md', 'zh-CN': '员工手册.md' },
+  handbook: { en: 'employee-handbook.docx', 'zh-CN': '员工手册.docx' }
+} satisfies Record<string, L10n>;
+
 const T = {
   coderPrompts: [
-    { en: 'Add a dark mode toggle to the menu page', 'zh-CN': '给菜单页加一个深色模式开关' },
+    { en: 'Add a dark mode toggle to the product page', 'zh-CN': '给商品页加一个深色模式开关' },
     { en: 'The cart total is off by one cent, please fix it', 'zh-CN': '购物车总价差了一分钱，帮我修一下' },
     { en: 'Make the order list sortable by time', 'zh-CN': '让订单列表可以按时间排序' },
     { en: 'Refactor the price formatter and add tests', 'zh-CN': '重构价格格式化函数并补上测试' }
@@ -65,63 +83,80 @@ const T = {
     { en: 'Sorting works for both directions; I also kept the old default.', 'zh-CN': '排序正反向都可以用了，默认顺序保持不变。' }
   ],
   leadPrompts: [
-    { en: 'Plan and implement table reservations', 'zh-CN': '规划并实现餐桌预订功能' },
-    { en: 'Find where we load the menu and add caching', 'zh-CN': '找出加载菜单的地方并加上缓存' }
+    { en: 'Plan and implement store pickup time slots', 'zh-CN': '规划并实现到店自提的时间段功能' },
+    { en: 'Find where we load the product catalog and add caching', 'zh-CN': '找出加载商品目录的地方并加上缓存' }
   ],
   leadTexts: [
-    { en: 'Reservations are in: model, API route and a small form. Next step would be e-mail confirmations.', 'zh-CN': '预订功能完成：数据模型、接口和一个小表单。下一步可以做邮件确认。' },
-    { en: 'Menu loading is now cached for 5 minutes with a manual refresh button.', 'zh-CN': '菜单加载现在有 5 分钟缓存，还加了手动刷新按钮。' }
+    { en: 'Pickup slots are in: model, API route and a small form. Next step would be e-mail confirmations.', 'zh-CN': '自提时间段完成：数据模型、接口和一个小表单。下一步可以做邮件确认。' },
+    { en: 'Catalog loading is now cached for 5 minutes with a manual refresh button.', 'zh-CN': '商品目录现在有 5 分钟缓存，还加了手动刷新按钮。' }
   ],
-  subTask: { en: 'Explore the codebase and report where the menu data is loaded', 'zh-CN': '浏览代码库，报告菜单数据是在哪里加载的' },
+  subTask: { en: 'Explore the codebase and report where the catalog data is loaded', 'zh-CN': '浏览代码库，报告商品目录数据是在哪里加载的' },
   subDesc: [
-    { en: 'Explore menu loading', 'zh-CN': '调查菜单加载' },
-    { en: 'Survey reservation code', 'zh-CN': '梳理预订相关代码' }
+    { en: 'Explore catalog loading', 'zh-CN': '调查商品目录加载' },
+    { en: 'Survey checkout code', 'zh-CN': '梳理结账相关代码' }
   ],
   subTexts: [
-    { en: 'Menu data is fetched in `src/api/menu.ts` and used by `MenuPage` and `Cart`.', 'zh-CN': '菜单数据在 `src/api/menu.ts` 里获取，被 `MenuPage` 和 `Cart` 使用。' }
+    { en: 'Catalog data is fetched in `src/api/catalog.ts` and used by `ProductPage` and `Cart`.', 'zh-CN': '商品目录数据在 `src/api/catalog.ts` 里获取，被 `ProductPage` 和 `Cart` 使用。' }
   ],
   todos: [
     { en: 'Design the data model', 'zh-CN': '设计数据模型' },
     { en: 'Implement the API route', 'zh-CN': '实现接口' },
     { en: 'Build the form and wire it up', 'zh-CN': '做表单并接上接口' }
   ],
+  // finance: a reconciliation that needs permission to run its script
   opsPrompts: [
-    { en: 'Deploy the auth service to staging', 'zh-CN': '把认证服务部署到预发环境' },
-    { en: 'Rotate the staging database password', 'zh-CN': '轮换预发数据库的密码' }
+    { en: "Reconcile December's bank statement against the ledger", 'zh-CN': '把 12 月的银行流水和账本对一下账' },
+    { en: 'Redo the December reconciliation with the late invoices', 'zh-CN': '加上补来的发票，重新做一遍 12 月对账' }
   ],
   opsTexts: [
-    { en: 'Staging is updated and healthy (3/3 pods ready).', 'zh-CN': '预发环境已更新，运行正常（3/3 个 Pod 就绪）。' },
-    { en: 'Password rotated and the secret re-applied.', 'zh-CN': '密码已轮换，密钥也重新应用了。' }
+    {
+      en: 'Reconciliation done: all 1,284 December transactions matched except 3, listed on the "Differences" sheet of `reconciliation-2026-12.xlsx`.',
+      'zh-CN': '对账完成：12 月 1,284 笔流水只有 3 笔对不上，已列在 `12月对账表.xlsx` 的「差异」页。'
+    },
+    {
+      en: 'Updated `reconciliation-2026-12.xlsx`: the late invoices close two of the three differences.',
+      'zh-CN': '`12月对账表.xlsx` 已更新：补来的发票消掉了三笔差异里的两笔。'
+    }
   ],
+  // analytics: charts and a deck (its model is overloaded every other turn)
   flakyPrompts: [
-    { en: 'Check the OAuth provider docs for the new scopes', 'zh-CN': '查一下 OAuth 提供方文档里的新权限范围' },
-    { en: 'Summarize the token refresh RFC section', 'zh-CN': '总结一下令牌刷新那一节 RFC' }
+    { en: 'Chart the Q4 sales trend by week', 'zh-CN': '按周画一下第四季度的销售趋势' },
+    { en: 'Turn the quarter numbers into a short review deck', 'zh-CN': '把这个季度的数据做成一份简短的汇报 PPT' }
   ],
   flakyTexts: [
-    { en: 'Two new scopes are needed: `profile.read` and `orgs.list`.', 'zh-CN': '需要两个新的权限范围：`profile.read` 和 `orgs.list`。' }
+    { en: 'Q4 sales grew 12% over Q3; the weekly trend is in `sales-trend.png`.', 'zh-CN': '第四季度销售额环比增长 12%，按周的趋势图在 `销售趋势.png`。' },
+    { en: 'The review deck has 6 slides: summary, trend, top regions, risks. See `quarterly-review.pptx`.', 'zh-CN': '汇报 PPT 一共 6 页：总结、趋势、重点区域、风险。见 `季度分析.pptx`。' }
   ],
   writerPrompts: [
-    { en: 'Write a getting-started guide for the CLI', 'zh-CN': '给命令行工具写一份快速上手指南' },
-    { en: 'Update the README with the new sync command', 'zh-CN': '在 README 里补充新的 sync 命令' },
-    { en: 'Document the config file format', 'zh-CN': '写一下配置文件格式的文档' }
+    { en: 'Write an onboarding guide for new hires', 'zh-CN': '给新同事写一份入职指南' },
+    { en: 'Update the employee handbook with the new leave policy and export it to Word', 'zh-CN': '把新的请假制度写进员工手册，并导出成 Word' },
+    { en: 'Add a section on expense claims to the onboarding guide', 'zh-CN': '在入职指南里补一节报销流程' }
   ],
   writerTexts: [
-    { en: 'The guide is in `docs/guide.md` with three short examples.', 'zh-CN': '指南写在 `docs/guide.md`，附了三个小例子。' },
-    { en: 'README updated; I also fixed two broken links.', 'zh-CN': 'README 更新好了，顺手修了两个失效链接。' }
+    { en: 'The guide is in `onboarding-guide.md`: first day, accounts, who to ask, with a checklist.', 'zh-CN': '指南写好了，在 `入职指南.md`：第一天安排、账号开通、找谁帮忙，附一张清单。' },
+    { en: 'Handbook updated and exported as `employee-handbook.docx`; I also fixed two outdated links.', 'zh-CN': '员工手册已更新并导出为 `员工手册.docx`，顺手修了两个过期链接。' }
   ],
   sleepyPrompts: [
-    { en: 'Add a --json flag to the list command', 'zh-CN': '给 list 命令加一个 --json 参数' },
-    { en: 'Speed up note search', 'zh-CN': '加快笔记搜索速度' }
+    { en: 'Segment our customers by order frequency and value', 'zh-CN': '按下单频率和金额给客户分个层' },
+    { en: 'Refresh the customer segments with this month’s orders', 'zh-CN': '用本月订单刷新一下客户分层' }
   ],
   sleepyTexts: [
-    { en: 'Added `--json`; output is stable and covered by a snapshot test.', 'zh-CN': '加好了 `--json`，输出稳定，并有快照测试覆盖。' }
+    { en: 'Four segments: 8% loyal, 23% regular, 41% occasional, 28% dormant. Details in `customer-segments.xlsx`.', 'zh-CN': '分成四层：忠实 8%、常客 23%、偶尔 41%、沉睡 28%，明细见 `客户分层.xlsx`。' }
   ],
+  // visitors only answer in words (a plain note, no files)
   visitorPrompts: [
-    { en: 'Compare rate-limit strategies for our public API', 'zh-CN': '比较一下我们公开接口的限流策略' },
-    { en: 'Research how other apps handle offline sync', 'zh-CN': '调研一下别的应用怎么做离线同步' }
+    { en: 'How do other companies automate invoice matching?', 'zh-CN': '别的公司是怎么做发票自动匹配的？' },
+    { en: 'What should a good onboarding checklist include?', 'zh-CN': '一份好的入职清单应该包括哪些内容？' }
   ],
   visitorTexts: [
-    { en: 'Token bucket fits best: bursty clients, simple to reason about. Summary is in the notes.', 'zh-CN': '令牌桶最合适：允许突发、易于理解。总结已写进笔记。' }
+    {
+      en: 'Most match on amount + date ± 3 days, then fall back to the reference number; about 95% match automatically, the rest go to a review queue.',
+      'zh-CN': '大多先按金额加 ±3 天的日期匹配，再用单号兜底；约 95% 能自动对上，其余进人工复核队列。'
+    },
+    {
+      en: 'Accounts and equipment before day one, a named buddy, a 30-day plan, and a check-in after the first week.',
+      'zh-CN': '入职前开好账号和设备、指定一位伙伴、一份 30 天计划，第一周结束时聊一次。'
+    }
   ],
   // (WP8) live thoughts, per role
   coderThoughts: [
@@ -133,34 +168,34 @@ const T = {
   ],
   leadThoughts: [
     { en: 'Split this into model, API and form; delegate the code survey', 'zh-CN': '拆成数据模型、接口、表单三块，代码调研交给实习生' },
-    { en: 'The report says menu data comes from src/api/menu.ts — cache there', 'zh-CN': '报告说菜单数据来自 src/api/menu.ts，就在那里加缓存' },
-    { en: 'Reservations need a time slot check before saving', 'zh-CN': '预订保存前要先检查时间段冲突' },
+    { en: 'The report says catalog data comes from src/api/catalog.ts — cache there', 'zh-CN': '报告说商品目录来自 src/api/catalog.ts，就在那里加缓存' },
+    { en: 'Pickup slots need a capacity check before saving', 'zh-CN': '自提时间段保存前要先检查名额' },
     { en: 'Update the todo list, then write the form', 'zh-CN': '先更新待办，再写表单' }
   ],
   subThoughts: [
     { en: 'Start with a glob over src to find the API layer', 'zh-CN': '先用 glob 扫一遍 src，找到接口层' },
-    { en: 'fetchMenu is used in two pages; note both for the report', 'zh-CN': 'fetchMenu 在两个页面里用到，报告里都写上' }
+    { en: 'fetchCatalog is used in two pages; note both for the report', 'zh-CN': 'fetchCatalog 在两个页面里用到，报告里都写上' }
   ],
   opsThoughts: [
-    { en: 'Check the staging manifest before applying anything', 'zh-CN': '先检查预发的部署清单，再动手' },
-    { en: 'Applying needs kubectl — I have to ask for permission', 'zh-CN': '要执行 kubectl，得先请你授权' },
-    { en: 'Pods are rolling; wait for 3/3 ready', 'zh-CN': 'Pod 正在滚动更新，等 3/3 就绪' }
+    { en: 'Check the column names of the bank export first', 'zh-CN': '先看看银行导出文件的列名' },
+    { en: 'The script writes the workbook — I have to ask before running it', 'zh-CN': '对账脚本会写出表格，运行前得先请你授权' },
+    { en: 'Three transactions have no matching invoice; list them separately', 'zh-CN': '有三笔流水找不到对应发票，单独列出来' }
   ],
   flakyThoughts: [
-    { en: 'The provider docs list scopes on the reference page', 'zh-CN': '提供方文档的参考页列出了权限范围' },
-    { en: 'Compare the new scopes with what scopes.ts requests now', 'zh-CN': '对比一下新范围和 scopes.ts 现在申请的' }
+    { en: 'Weekly totals first, then the chart', 'zh-CN': '先算每周合计，再画图' },
+    { en: 'December has a holiday dip — call it out in the notes', 'zh-CN': '12 月有个节假日低谷，要在备注里说明' }
   ],
   writerThoughts: [
-    { en: 'A getting-started guide needs install, first run and one example', 'zh-CN': '快速上手要有安装、首次运行和一个例子' },
-    { en: 'Two README links point to the old wiki; fix them while here', 'zh-CN': 'README 里有两个链接指向旧 wiki，顺手修掉' },
-    { en: 'Keep the examples short enough to copy and paste', 'zh-CN': '例子要短，方便直接复制' }
+    { en: 'A guide for day one needs accounts, people and a checklist', 'zh-CN': '第一天的指南要讲账号、找谁、再加一张清单' },
+    { en: 'Two handbook links point to the old intranet; fix them while here', 'zh-CN': '手册里有两个链接指向旧内网，顺手修掉' },
+    { en: 'Keep each section short enough to read on a phone', 'zh-CN': '每一节都要短，手机上也能看完' }
   ],
   sleepyThoughts: [
-    { en: 'Search scans every note; an index would make it instant', 'zh-CN': '搜索每次都扫全部笔记，加个索引就快了' },
-    { en: 'The --json output must stay stable for scripts', 'zh-CN': '--json 的输出要稳定，脚本会依赖它' }
+    { en: 'Frequency and value split cleanly into four groups', 'zh-CN': '按频率和金额正好能分成四组' },
+    { en: 'Dormant means no order in 90 days — keep that definition stable', 'zh-CN': '沉睡定义为 90 天没下单，这个口径要保持不变' }
   ],
   visitorThoughts: [
-    { en: 'Token bucket vs sliding window: which handles bursts better?', 'zh-CN': '令牌桶和滑动窗口，哪个更能扛突发流量？' },
+    { en: 'Amount and date catch most matches; what about the rest?', 'zh-CN': '金额加日期能对上大部分，剩下的怎么办？' },
     { en: 'Two articles agree; one more source to be sure', 'zh-CN': '两篇文章结论一致，再找一个来源确认' }
   ],
   apiError: { en: 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}', 'zh-CN': 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}' }
@@ -363,40 +398,40 @@ export class DemoScenario {
 
   private plan(): void {
     const t0 = this.startAt;
-    this.coder(new Seq(this, { sessionId: 'demo-coder' }, t0 + 1 * SEC).meta(PROJECTS.cafe, 'claude-sonnet-4-5', 'acceptEdits', { title: 'Pixel Cafe UI' }).wait(1 * SEC).t);
-    this.lead(new Seq(this, { sessionId: 'demo-lead' }, t0 + 3 * SEC).meta(PROJECTS.cafe, 'claude-opus-4-5', 'default', { title: 'Reservations' }).wait(1 * SEC).t);
-    // ops: already waiting for permission when the office opens (hand raised)
+    this.coder(new Seq(this, { sessionId: 'demo-coder' }, t0 + 1 * SEC).meta(PROJECTS.shop, 'claude-sonnet-4-5', 'acceptEdits', { title: 'Pixel Shop UI' }).wait(1 * SEC).t);
+    this.lead(new Seq(this, { sessionId: 'demo-lead' }, t0 + 3 * SEC).meta(PROJECTS.shop, 'claude-opus-4-5', 'default', { title: 'Store pickup' }).wait(1 * SEC).t);
+    // finance: already waiting for permission when the office opens (hand raised)
     this.opsWaitingAtOpen(t0);
-    // flaky: its last turn failed just before the office opened (stopped by an error)
+    // analytics: its last turn failed just before the office opened (stopped by an error)
+    const a = PROJECTS.analytics.cwd;
     const failed = new Seq(this, { sessionId: 'demo-flaky' }, t0 - 70 * SEC, true)
-      .meta(PROJECTS.orbit, 'claude-haiku-4-5', 'default', { title: 'OAuth scopes' })
-      .prompt(this.l(this.pick(T.flakyPrompts)))
+      .meta(PROJECTS.analytics, 'claude-haiku-4-5', 'default', { title: 'Q4 sales' })
+      .prompt(this.l(T.flakyPrompts[0] as L10n))
       .think(3 * SEC, this.th(T.flakyThoughts))
-      .tool('WebFetch', { url: 'https://auth.example.com/docs/scopes', prompt: 'list scopes' }, 3 * SEC)
+      .tool('Read', { file_path: `${a}/data/sales-q4.csv` }, 3 * SEC)
       .think(2 * SEC)
       .end('error', this.l(T.apiError));
     this.flaky(Math.max(t0 + 40 * SEC, failed.t + this.between(70, 90) * SEC), false);
-    // writer: finished a turn ~3 minutes ago that the user has not looked at (holds a document)
+    // docs: finished a turn ~3 minutes ago that the user has not looked at (holds a document)
+    const d = PROJECTS.docs.cwd;
     const doc = new Seq(this, { sessionId: 'demo-writer' }, t0 - 4 * MIN, true)
-      .meta(PROJECTS.notes, 'claude-sonnet-4-5', 'acceptEdits', { title: 'CLI docs' })
+      .meta(PROJECTS.docs, 'claude-sonnet-4-5', 'acceptEdits', { title: 'Onboarding' })
       .prompt(this.l(T.writerPrompts[0] as L10n))
       .think(3 * SEC, this.th(T.writerThoughts))
-      .tool('Read', { file_path: `${PROJECTS.notes.cwd}/README.md` }, 2 * SEC)
-      .tool('Write', { file_path: `${PROJECTS.notes.cwd}/docs/guide.md`, content: '…' }, 6 * SEC)
-      .tool('Edit', { file_path: `${PROJECTS.notes.cwd}/README.md`, old_string: 'a', new_string: 'b' }, 3 * SEC)
-      .tool('Bash', { command: 'npm run docs:check', description: 'Check docs links' }, 4 * SEC)
+      .tool('Read', { file_path: `${d}/${this.l(F.handbookSrc)}` }, 2 * SEC)
+      .tool('Write', { file_path: `${d}/${this.l(F.onboarding)}`, content: '…' }, 6 * SEC)
       .think(2 * SEC)
       .text(this.l(T.writerTexts[0] as L10n))
       .end();
     this.writer(Math.max(t0 + 90 * SEC, doc.t + 60 * SEC));
-    // sleepy: finished a turn ~7.5 minutes ago (historical) -> resting with a delivery right away
+    // analytics: finished a turn ~7.5 minutes ago (historical) -> resting with a sheet right away
     const old = new Seq(this, { sessionId: 'demo-sleepy' }, t0 - 9 * MIN, true)
-      .meta(PROJECTS.notes, 'claude-opus-4-5', 'default', { title: 'Notes search' })
-      .prompt(this.l(this.pick(T.sleepyPrompts)))
+      .meta(PROJECTS.analytics, 'claude-opus-4-5', 'default', { title: 'Customer segments' })
+      .prompt(this.l(T.sleepyPrompts[0] as L10n))
       .think(4 * SEC, this.th(T.sleepyThoughts))
-      .tool('Read', { file_path: `${PROJECTS.notes.cwd}/src/search.ts` }, 3 * SEC)
-      .tool('Edit', { file_path: `${PROJECTS.notes.cwd}/src/search.ts`, old_string: 'a', new_string: 'b' }, 4 * SEC)
-      .tool('Bash', { command: 'npm test', description: 'Run tests' }, 6 * SEC)
+      .tool('Read', { file_path: `${a}/data/orders-2026.csv` }, 3 * SEC)
+      .tool('Edit', { file_path: `${a}/scripts/segment.py`, old_string: 'a', new_string: 'b' }, 4 * SEC)
+      .tool('Bash', { command: `python scripts/segment.py --out ${this.l(F.segments)}`, description: 'Build the segments' }, 6 * SEC)
       .think(5 * SEC, this.th(T.sleepyThoughts));
     old.wait(60 * SEC).text(this.l(this.pick(T.sleepyTexts))).end();
     this.sleepy(t0 + 4 * MIN);
@@ -405,8 +440,8 @@ export class DemoScenario {
 
   /** coding loop: Read -> Grep -> Edit -> Bash test */
   private coder(t: number): void {
-    const p = PROJECTS.cafe.cwd;
-    const file = this.pick(['src/components/Menu.tsx', 'src/cart/total.ts', 'src/orders/List.tsx', 'src/format/price.ts']);
+    const p = PROJECTS.shop.cwd;
+    const file = this.pick(['src/components/ProductPage.tsx', 'src/cart/total.ts', 'src/orders/List.tsx', 'src/format/price.ts']);
     const s = new Seq(this, { sessionId: 'demo-coder' }, t)
       .prompt(this.l(this.pick(T.coderPrompts)))
       .think(this.between(2, 4) * SEC, this.th(T.coderThoughts))
@@ -426,7 +461,7 @@ export class DemoScenario {
 
   /** planning + delegation to a subagent */
   private lead(t: number): void {
-    const p = PROJECTS.cafe.cwd;
+    const p = PROJECTS.shop.cwd;
     const todos = T.todos.map((x) => this.l(x));
     const mk = (doneCount: number): TodoItem[] =>
       todos.map((content, i) => ({
@@ -445,14 +480,14 @@ export class DemoScenario {
     const subId = `explorer-${this.subCycle++ % 3}`;
     const sub = new Seq(this, { sessionId: 'demo-lead', subagentId: subId }, s.t + 1 * SEC)
       .emit({ type: 'subagent.meta', description: desc, subagentType: 'Explore', parentToolUseId: agentToolId })
-      .emit({ type: 'session.meta', cwd: p, gitBranch: PROJECTS.cafe.branch, model: 'claude-haiku-4-5', version: '2.1.347', entrypoint: 'cli' })
+      .emit({ type: 'session.meta', cwd: p, gitBranch: PROJECTS.shop.branch, model: 'claude-haiku-4-5', version: '2.1.347', entrypoint: 'cli' })
       .prompt(this.l(T.subTask))
       .think(this.between(1, 2) * SEC, this.th(T.subThoughts))
       .tool('Glob', { pattern: 'src/**/*.ts' }, this.between(1, 2) * SEC)
-      .tool('Read', { file_path: `${p}/src/api/menu.ts` }, this.between(2, 3) * SEC)
+      .tool('Read', { file_path: `${p}/src/api/catalog.ts` }, this.between(2, 3) * SEC)
       .think(this.between(1, 2) * SEC)
-      .tool('Grep', { pattern: 'fetchMenu', path: `${p}/src` }, this.between(1, 2) * SEC)
-      .tool('Read', { file_path: `${p}/src/pages/MenuPage.tsx` }, this.between(2, 3) * SEC)
+      .tool('Grep', { pattern: 'fetchCatalog', path: `${p}/src` }, this.between(1, 2) * SEC)
+      .tool('Read', { file_path: `${p}/src/pages/ProductPage.tsx` }, this.between(2, 3) * SEC)
       .think(this.between(2, 3) * SEC, this.th(T.subThoughts))
       .text(this.l(this.pick(T.subTexts)))
       .end();
@@ -460,8 +495,8 @@ export class DemoScenario {
     s.emit({ type: 'tool.end', toolUseId: agentToolId, isError: false, preview: 'Report received' })
       .think(this.between(1, 2) * SEC, this.th(T.leadThoughts))
       .tool('TodoWrite', { todos: mk(1) }, 1 * SEC)
-      .tool('Edit', { file_path: `${p}/src/api/menu.ts`, old_string: 'a', new_string: 'b' }, this.between(3, 5) * SEC)
-      .tool('Write', { file_path: `${p}/src/reservations/form.tsx`, content: '…' }, this.between(3, 5) * SEC)
+      .tool('Edit', { file_path: `${p}/src/api/catalog.ts`, old_string: 'a', new_string: 'b' }, this.between(3, 5) * SEC)
+      .tool('Write', { file_path: `${p}/src/pickup/form.tsx`, content: '…' }, this.between(3, 5) * SEC)
       .tool('TodoWrite', { todos: mk(3) }, 1 * SEC)
       .think(this.between(1, 2) * SEC)
       .text(this.l(this.pick(T.leadTexts)))
@@ -470,108 +505,120 @@ export class DemoScenario {
       .then((next) => this.lead(next));
   }
 
-  /** a Bash call that waits for (certain) permission */
+  /** finance: a reconciliation script that waits for (certain) permission */
   private ops(t: number): void {
     this.opsTurn(new Seq(this, { sessionId: 'demo-ops' }, t), this.between(12, 18) * SEC);
   }
 
-  /** the first ops turn started before the office opened: it is waiting when the office opens */
+  /** the first finance turn started before the office opened: it is waiting when the office opens */
   private opsWaitingAtOpen(t0: number): void {
-    const s = new Seq(this, { sessionId: 'demo-ops' }, t0 - 45 * SEC, true).meta(PROJECTS.orbit, 'claude-sonnet-4-5', 'default', {
-      title: 'Staging deploys'
+    const s = new Seq(this, { sessionId: 'demo-ops' }, t0 - 45 * SEC, true).meta(PROJECTS.finance, 'claude-sonnet-4-5', 'default', {
+      title: 'December close'
     });
     this.opsTurn(s, this.between(30, 40) * SEC, t0);
   }
 
   /** `liveFrom`: events before this time are historical (already happened when the office opened) */
   private opsTurn(s: Seq, waitMs: number, liveFrom?: number): void {
+    const f = PROJECTS.finance.cwd;
+    const first = liveFrom !== undefined;
     s.wait(1 * SEC)
-      .prompt(this.l(this.pick(T.opsPrompts)))
+      .prompt(this.l((first ? T.opsPrompts[0] : this.pick(T.opsPrompts)) as L10n))
       .think(this.between(2, 4) * SEC, this.th(T.opsThoughts))
-      .tool('Read', { file_path: `${PROJECTS.orbit.cwd}/deploy/staging.yaml` }, this.between(1, 2) * SEC)
+      .tool('Read', { file_path: `${f}/data/bank-2026-12.csv` }, this.between(1, 2) * SEC)
       .think(this.between(1, 2) * SEC, this.l(T.opsThoughts[1] as L10n));
     const id = this.nextId('toolu');
-    const input = { command: 'kubectl apply -f deploy/staging.yaml', description: 'Deploy to staging' };
-    s.emit({ type: 'tool.start', toolUseId: id, name: 'Bash', input })
+    const command = `python scripts/reconcile.py --month 2026-12 --out ${this.l(F.reconciliation)}`;
+    s.emit({ type: 'tool.start', toolUseId: id, name: 'Bash', input: { command, description: 'Reconcile December' } })
       .wait(1 * SEC)
-      .emit({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: kubectl apply -f deploy/staging.yaml' });
+      .emit({ type: 'waiting', reason: 'permission', certain: true, message: `Bash: ${command}` });
     // the rest happens after the office opened (live)
     const rest = liveFrom !== undefined ? new Seq(this, s.ref, Math.max(liveFrom, s.t) + waitMs) : s.wait(waitMs);
     rest
       .emit({ type: 'waiting.cleared' })
       .wait(this.between(3, 5) * SEC)
-      .emit({ type: 'tool.end', toolUseId: id, isError: false, preview: 'deployment.apps/auth configured' })
+      .emit({ type: 'tool.end', toolUseId: id, isError: false, preview: '1284 rows, 3 differences' })
       .think(this.between(1, 2) * SEC, this.l(T.opsThoughts[2] as L10n))
-      .text(this.l(this.pick(T.opsTexts)))
+      .text(this.l((first ? T.opsTexts[0] : this.pick(T.opsTexts)) as L10n))
       .end()
       .wait(this.between(35, 60) * SEC)
       .then((next) => this.ops(next));
   }
 
-  /** alternates between an API error and a successful turn */
+  /** analytics: alternates between an API error and a chart or a deck */
   private flaky(t: number, fail: boolean): void {
+    const a = PROJECTS.analytics.cwd;
+    const deck = this.rand() < 0.5;
     const s = new Seq(this, { sessionId: 'demo-flaky' }, t)
-      .prompt(this.l(this.pick(T.flakyPrompts)))
+      .prompt(this.l((deck ? T.flakyPrompts[1] : T.flakyPrompts[0]) as L10n))
       .think(this.between(2, 3) * SEC, this.th(T.flakyThoughts))
-      .tool('WebFetch', { url: 'https://auth.example.com/docs/scopes', prompt: 'list scopes' }, this.between(2, 3) * SEC)
+      .tool('Read', { file_path: `${a}/data/sales-q4.csv` }, this.between(2, 3) * SEC)
       .think(this.between(1, 2) * SEC, this.th(T.flakyThoughts));
     if (fail) {
       s.end('error', this.l(T.apiError)).wait(this.between(30, 45) * SEC);
     } else {
-      s.tool('Read', { file_path: `${PROJECTS.orbit.cwd}/src/auth/scopes.ts` }, this.between(1, 2) * SEC)
-        .text(this.l(this.pick(T.flakyTexts)))
+      const out = this.l(deck ? F.reviewDeck : F.trendChart);
+      const script = deck ? 'scripts/deck.py' : 'scripts/trend.py';
+      s.tool('Bash', { command: `python ${script} --quarter Q4 --out ${out}`, description: deck ? 'Build the deck' : 'Draw the chart' }, this.between(3, 5) * SEC)
+        .text(this.l((deck ? T.flakyTexts[1] : T.flakyTexts[0]) as L10n))
         .end()
         .wait(this.between(40, 60) * SEC);
     }
     s.then((next) => this.flaky(next, !fail));
   }
 
-  /** documentation writer */
+  /** docs: guides in Markdown, the handbook exported to Word */
   private writer(t: number): void {
-    const p = PROJECTS.notes.cwd;
-    new Seq(this, { sessionId: 'demo-writer' }, t)
-      .prompt(this.l(this.pick(T.writerPrompts)))
+    const d = PROJECTS.docs.cwd;
+    const word = this.rand() < 0.5;
+    const s = new Seq(this, { sessionId: 'demo-writer' }, t)
+      .prompt(this.l((word ? T.writerPrompts[1] : this.pick([T.writerPrompts[0], T.writerPrompts[2]])) as L10n))
       .think(this.between(2, 4) * SEC, this.th(T.writerThoughts))
-      .tool('Read', { file_path: `${p}/README.md` }, this.between(1, 2) * SEC)
-      .tool('Glob', { pattern: 'docs/**/*.md' }, 1 * SEC)
-      .think(this.between(2, 3) * SEC, this.th(T.writerThoughts))
-      .tool('Write', { file_path: `${p}/docs/guide.md`, content: '…' }, this.between(4, 6) * SEC)
-      .tool('Edit', { file_path: `${p}/README.md`, old_string: 'a', new_string: 'b' }, this.between(2, 3) * SEC)
-      .text(this.l(this.pick(T.writerTexts)))
-      .end()
+      .tool('Read', { file_path: `${d}/${this.l(F.handbookSrc)}` }, this.between(1, 2) * SEC)
+      .tool('Glob', { pattern: '**/*.md' }, 1 * SEC)
+      .think(this.between(2, 3) * SEC, this.th(T.writerThoughts));
+    if (word) {
+      s.tool('Edit', { file_path: `${d}/${this.l(F.handbookSrc)}`, old_string: 'a', new_string: 'b' }, this.between(3, 5) * SEC)
+        .tool('Bash', { command: `pandoc ${this.l(F.handbookSrc)} -o ${this.l(F.handbook)}`, description: 'Export to Word' }, this.between(2, 3) * SEC)
+        .text(this.l(T.writerTexts[1] as L10n));
+    } else {
+      s.tool('Write', { file_path: `${d}/${this.l(F.onboarding)}`, content: '…' }, this.between(4, 6) * SEC).text(this.l(T.writerTexts[0] as L10n));
+    }
+    s.end()
       .wait(this.between(30, 50) * SEC)
       .then((next) => this.writer(next));
   }
 
-  /** rests for a long time between short bursts of work */
+  /** analytics: rests for a long time between short bursts of work */
   private sleepy(t: number): void {
-    const p = PROJECTS.notes.cwd;
+    const a = PROJECTS.analytics.cwd;
     new Seq(this, { sessionId: 'demo-sleepy' }, t)
-      .prompt(this.l(this.pick(T.sleepyPrompts)))
+      .prompt(this.l(T.sleepyPrompts[1] as L10n))
       .think(this.between(3, 5) * SEC, this.th(T.sleepyThoughts))
-      .tool('Read', { file_path: `${p}/src/commands/list.ts` }, this.between(2, 3) * SEC)
-      .tool('Edit', { file_path: `${p}/src/commands/list.ts`, old_string: 'a', new_string: 'b' }, this.between(3, 4) * SEC)
-      .tool('Bash', { command: 'npm test', description: 'Run tests' }, this.between(5, 8) * SEC)
+      .tool('Read', { file_path: `${a}/data/orders-2026.csv` }, this.between(2, 3) * SEC)
+      .tool('Edit', { file_path: `${a}/scripts/segment.py`, old_string: 'a', new_string: 'b' }, this.between(3, 4) * SEC)
+      .tool('Bash', { command: `python scripts/segment.py --out ${this.l(F.segments)}`, description: 'Build the segments' }, this.between(5, 8) * SEC)
       .text(this.l(this.pick(T.sleepyTexts)))
       .end()
       .wait(this.between(6, 8) * MIN)
       .then((next) => this.sleepy(next));
   }
 
-  /** a researcher who arrives, works briefly and leaves (alternating identities) */
+  /** a researcher who arrives, answers in words (a plain note) and leaves (alternating identities) */
   private visitor(t: number): void {
     const id = `demo-visitor-${this.visitorCycle++ % 2}`;
-    const proj = this.visitorCycle % 2 === 1 ? PROJECTS.orbit : PROJECTS.notes;
+    const finance = this.visitorCycle % 2 === 1;
+    const proj = finance ? PROJECTS.finance : PROJECTS.docs;
     new Seq(this, { sessionId: id }, t)
       .meta(proj, 'claude-opus-4-5', 'plan', { title: 'Research' })
       .wait(1 * SEC)
-      .prompt(this.l(this.pick(T.visitorPrompts)))
+      .prompt(this.l((finance ? T.visitorPrompts[0] : T.visitorPrompts[1]) as L10n))
       .think(this.between(2, 4) * SEC, this.th(T.visitorThoughts))
-      .tool('WebSearch', { query: this.pick(['rate limiting token bucket', 'offline sync CRDT']) }, this.between(2, 3) * SEC)
+      .tool('WebSearch', { query: finance ? 'automated invoice matching' : 'onboarding checklist' }, this.between(2, 3) * SEC)
       .tool('WebFetch', { url: 'https://example.org/articles/1', prompt: 'summarize' }, this.between(2, 4) * SEC)
       .think(this.between(1, 2) * SEC, this.th(T.visitorThoughts))
       .tool('WebFetch', { url: 'https://example.org/articles/2', prompt: 'summarize' }, this.between(2, 3) * SEC)
-      .text(this.l(this.pick(T.visitorTexts)))
+      .text(this.l((finance ? T.visitorTexts[0] : T.visitorTexts[1]) as L10n))
       .end()
       .wait(this.between(15, 25) * SEC)
       .emit({ type: 'session.end', reason: 'exit' })
