@@ -1,4 +1,4 @@
-/** Agent list: search, project groups (collapsible, counts), subagents nested, offline group. */
+/** Agent list: search, department groups (collapsible, counts), subagents nested, offline group. */
 import { memo, useEffect, useMemo, useRef } from 'react';
 import type { AgentSnapshot, Locale } from '@shared/types';
 import { agentPhrase } from '../../i18n/agentText';
@@ -8,6 +8,7 @@ import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { AgentAvatar, OriginBadge, StatusDot } from './common';
 import { Icon } from './Icon';
+import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 
 export function AgentList({ compact }: { compact: boolean }): React.JSX.Element {
   const t = useT();
@@ -20,7 +21,8 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const groups = useMemo(() => buildGroups(agents, order, search, locale), [agents, order, search, locale]);
+  const staff = useOffice((s) => s.staff);
+  const groups = useMemo(() => buildGroups(agents, order, search, locale, staff), [agents, order, search, locale, staff]);
   const total = order.length;
 
   // keep the selected row visible (selection may come from the office, a toast or the tray)
@@ -119,7 +121,14 @@ function Group({
         aria-label={t('list.toggleGroup', { name: title })}
       >
         <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} className="ao-group-chevron" />
-        <Icon name={group.offline ? 'door' : 'folder'} size={14} className="ao-group-icon" />
+        {group.theme ? (
+          // the department's theme icon (OFFICE.md §1.7); its folders are in the tooltip
+          <span className="ao-group-icon" style={{ color: THEME_COLOR[group.theme] }}>
+            <Icon name={THEME_ICON[group.theme]} size={14} />
+          </span>
+        ) : (
+          <Icon name={group.offline ? 'door' : 'folder'} size={14} className="ao-group-icon" />
+        )}
         <span className="ao-group-name">{title}</span>
         {/* counted like the top bar (TRUST.md §2.6): certain waits, errors, guessed waits, working; never "unconfirmed" as working */}
         {group.waiting > 0 ? (

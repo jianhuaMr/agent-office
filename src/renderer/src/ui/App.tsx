@@ -66,7 +66,7 @@ function useKeyboard(narrow: boolean): void {
           break;
         case '[':
         case ']': {
-          const groups = buildGroups(s.agents, s.order, s.ui.search, s.locale);
+          const groups = buildGroups(s.agents, s.order, s.ui.search, s.locale, s.staff);
           const next = neighborId(navigableIds(groups, s.ui.collapsedGroups), s.selectedId, e.key === ']' ? 1 : -1);
           if (next) {
             s.select(next, { focus: true });

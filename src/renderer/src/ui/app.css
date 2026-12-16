@@ -729,6 +729,10 @@ body.is-resizing * {
 .ao-group-icon {
   color: #c79a6a;
 }
+span.ao-group-icon {
+  display: inline-flex;
+  flex: none;
+}
 .ao-group.is-offline .ao-group-icon {
   color: var(--text-faint);
 }

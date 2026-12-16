@@ -20,6 +20,7 @@ import {
 import { presenceOf, recordStart, teamGroups, weekCounts, weekCutShort } from '../../../../src/renderer/src/store/staff';
 import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
 import { localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
+import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
@@ -131,6 +132,26 @@ describe('demo directory', () => {
     expect(fin?.interns.length).toBeGreaterThan(0);
     expect(fin?.present).toBe(fin?.staff.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length);
     expect(translate('zh-CN', 'team.subInterns', { n: 2 })).toBe('2 位实习生');
+  });
+});
+
+describe('office list groups', () => {
+  it('are departments: the department name and theme, the folders in the tooltip; a rename follows', () => {
+    const a = agent('a', { status: 'working', displayName: '小午' });
+    const b = agent('b', { status: 'idle', displayName: '布丁', project: { key: `${FIN}/sub`, cwd: `${FIN}/sub`, name: 'sub' } });
+    const { directory, byAgent } = buildDemoDirectory([a], NOW, 'zh-CN');
+    const dept = directory.departments.find((d) => d.cwd === FIN)!;
+    const agents = { a: { ...a, departmentId: byAgent.a!.departmentId }, b: { ...b, departmentId: dept.id } };
+    const [g] = buildGroups(agents, ['a', 'b'], '', 'zh-CN', directory);
+    expect(g?.name).toBe(dept.name);
+    expect(g?.theme).toBe(dept.theme);
+    expect(g?.rows).toHaveLength(2);
+    expect(g?.cwd.split('\n')).toEqual([FIN, `${FIN}/sub`]);
+    const renamed = { ...directory, departments: directory.departments.map((d) => (d.id === dept.id ? { ...d, name: '账房' } : d)) };
+    expect(buildGroups(agents, ['a', 'b'], '', 'zh-CN', renamed)[0]?.name).toBe('账房');
+    expect(buildGroups(agents, ['a', 'b'], '账房', 'zh-CN', renamed)[0]?.rows).toHaveLength(2);
+    // unknown to the directory: by project, as before
+    expect(buildGroups(agents, ['a', 'b'], '', 'zh-CN', null).map((x) => x.name)).toEqual(['finance', 'sub']);
   });
 });
 

@@ -2,10 +2,12 @@
  * Derived data for the agent list (pure; unit-tested).
  */
 import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
+import type { DepartmentInfo, DepartmentTheme, StaffDirectory } from '@shared/staff';
 import { statusLabel } from '@shared/tools';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import { translate } from '../i18n';
 import { agentPhrase } from '../i18n/agentText';
+import { departmentById, staffOfAgent } from './staff';
 
 export const OFFLINE_GROUP = '__offline__';
 
@@ -17,10 +19,12 @@ export interface ListRow {
 
 export interface ListGroup {
   key: string;
-  /** project name; empty for the offline group (UI renders a localized title) */
+  /** department name (else the project name); empty for the offline group (UI renders a localized title) */
   name: string;
-  /** project cwd (tooltip) */
+  /** the folders of the agents in it, one per line (tooltip) */
   cwd: string;
+  /** (v0.2.0) the department's theme (its icon); undefined = no department known, a plain folder */
+  theme?: DepartmentTheme;
   offline: boolean;
   rows: ListRow[];
   /** (WP9) by attention level (TRUST.md §2.4): working for real (not "unconfirmed") */
@@ -52,27 +56,34 @@ export function matchesQuery(a: AgentSnapshot, query: string, locale: Locale): b
 }
 
 /**
- * Group agents by project (first-seen order), subagents directly under their parent,
- * offline agents in a trailing "clocked out today" group.
+ * Group agents by department (first-seen order; by project when the directory does not know the
+ * agent yet), subagents directly under their parent, offline agents in a trailing "clocked out
+ * today" group. A renamed department renames its group; the folders go to the tooltip.
  */
 export function buildGroups(
   agents: Record<AgentId, AgentSnapshot>,
   order: AgentId[],
   query: string,
-  locale: Locale
+  locale: Locale,
+  dir: StaffDirectory | null = null
 ): ListGroup[] {
   const list = order.map((id) => agents[id]).filter((a): a is AgentSnapshot => !!a);
-  const visible = list.filter((a) => matchesQuery(a, query, locale));
+  const deptOf = (a: AgentSnapshot): DepartmentInfo | undefined => departmentById(dir, a.departmentId ?? staffOfAgent(dir, a)?.departmentId);
+  const visible = list.filter((a) => matchesQuery(a, query, locale) || matchesQuery({ ...a, project: { ...a.project, name: deptOf(a)?.name ?? '' } }, query, locale));
   const visibleIds = new Set(visible.map((a) => a.id));
 
   const groups = new Map<string, ListGroup>();
   const offline: ListGroup = { key: OFFLINE_GROUP, name: '', cwd: '', offline: true, rows: [], working: 0, waiting: 0, maybe: 0, error: 0, unconfirmed: 0 };
   const groupOf = (a: AgentSnapshot): ListGroup => {
     if (a.status === 'offline') return offline;
-    let g = groups.get(a.project.key);
+    const d = deptOf(a);
+    const key = d ? `dept:${d.id}` : a.project.key;
+    let g = groups.get(key);
     if (!g) {
-      g = { key: a.project.key, name: a.project.name, cwd: a.project.cwd, offline: false, rows: [], working: 0, waiting: 0, maybe: 0, error: 0, unconfirmed: 0 };
-      groups.set(a.project.key, g);
+      g = d
+        ? { key, name: d.name, cwd: '', theme: d.theme, offline: false, rows: [], working: 0, waiting: 0, maybe: 0, error: 0, unconfirmed: 0 }
+        : { key, name: a.project.name, cwd: '', offline: false, rows: [], working: 0, waiting: 0, maybe: 0, error: 0, unconfirmed: 0 };
+      groups.set(key, g);
     }
     return g;
   };
@@ -100,6 +111,7 @@ export function buildGroups(
   const result = [...groups.values()].filter((g) => g.rows.length > 0);
   // (v0.2.0) badges count like the top bar (TRUST.md §2.6): a lead and their interns are one person
   for (const g of result) {
+    g.cwd = [...new Set(g.rows.map((r) => r.agent.project.cwd))].join('\n');
     const c = countAttention(buildRoster(g.rows.map((r) => r.agent)));
     g.working = c.working;
     g.waiting = c.waiting;
