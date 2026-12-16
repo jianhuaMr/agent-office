@@ -846,7 +846,8 @@ export class AgentRegistry {
       lastActivityAt: a.lastActivityAt,
       cwd: a.project.cwd,
       avatarSeed: a.avatarSeed,
-      displayName: this.nameOf(a)
+      displayName: this.nameOf(a),
+      baseName: this.nicknames[a.id] ?? a.metaName ?? a.generatedName
     };
     if (a.role) p.role = a.role;
     if (a.parentId) p.parentId = a.parentId;

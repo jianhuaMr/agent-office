@@ -347,6 +347,36 @@ describe('StaffService with the registry', () => {
     expect(saved?.staff ?? []).toEqual([]); // nothing of the demo is persisted
   });
 
+  it('(WP12) the demo directory follows the locale, and resetting a renamed demo person reverts it', async () => {
+    const b = await boot(userData(), T0);
+    const o = { session: 'demo-x', source: 'demo' as const };
+    b.send({ type: 'session.meta', cwd: '/work/finance-reports' }, o);
+    b.send({ type: 'user.prompt', text: 'demo work' }, o);
+    b.staff.reconcile();
+    const id = b.reg.get('demo-x')!.staffId!;
+    const person = () => b.staff.directory().staff.find((s) => s.id === id)!;
+    const zh = person().name;
+    expect(zh).toMatch(/[一-鿿]/);
+
+    b.locale.value = 'en';
+    b.reg.setLocale('en');
+    b.staff.setLocale();
+    const en = person().name;
+    expect(en).not.toMatch(/[一-鿿]/);
+    expect(b.reg.get('demo-x')!.displayName).toBe(en);
+
+    b.staff.edit(id, { name: 'Custom' });
+    expect(b.reg.get('demo-x')!.displayName).toBe('Custom');
+    // a demo turn ends (the directory is rebuilt), then the name is reset
+    b.send({ type: 'assistant.text', text: 'Done.' }, o);
+    b.send({ type: 'turn.end', reason: 'end_turn' }, o);
+    await b.reg.whenSettled();
+    b.staff.reconcile();
+    b.staff.edit(id, { name: null });
+    expect(person()).toMatchObject({ name: en, customName: false });
+    expect(b.reg.get('demo-x')!.displayName).toBe(en);
+  });
+
   it('demo departments yield their area to real departments', async () => {
     const b = await boot(userData(), T0);
     b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'r' });

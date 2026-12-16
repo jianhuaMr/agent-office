@@ -551,10 +551,19 @@ export class StaffService implements StaffHooks {
       }
       return;
     }
-    const agents = this.registry.list().filter((a) => a.origin === 'demo' && a.status !== 'offline');
+    // built from the demo agents as they are without a demo identity (their own names and seeds,
+    // in the current locale) — never from snapshots that already carry the previous build's names
+    const base = new Map(all.map((p) => [p.id, p] as const));
+    const agents = this.registry
+      .list()
+      .filter((a) => a.origin === 'demo' && a.status !== 'offline')
+      .map((a) => {
+        const p = base.get(a.id);
+        return p ? { ...a, displayName: p.baseName, avatarSeed: p.avatarSeed } : a;
+      });
     const sig = JSON.stringify([
       locale,
-      agents.map((a) => [a.id, a.kind, a.role ?? '', a.project.cwd, a.createdAt, a.delivery?.at ?? 0, a.avatarSeed])
+      agents.map((a) => [a.id, a.kind, a.role ?? '', a.project.cwd, a.createdAt, a.delivery?.at ?? 0, a.avatarSeed, a.displayName])
     ]);
     if (this.demo?.sig !== sig) {
       this.demoEpoch ??= this.clock();
