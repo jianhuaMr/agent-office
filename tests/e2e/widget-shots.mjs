@@ -75,7 +75,12 @@ const SHOTS = [
   ['v020-quick-delivery', 'mock=wdlv&form=roster&quick=0'],
   ['v020-away-deliveries', 'mock=wdlv&form=roster&away=32'],
   ['v020-pill-deliveries', 'mock=wdlv&form=pill'],
-  ['v020-office-deliveries', 'mock=wdlv&form=office']
+  ['v020-office-deliveries', 'mock=wdlv&form=office'],
+  // (v0.2.0 review) the pill and "+N" take the most urgent colour; "+N" names hidden deliveries
+  ['v020-pill-error', 'mock=werr&form=pill'],
+  ['v020-pill-maybe', 'mock=wmaybe&form=pill'],
+  ['v020-pill-waiting', 'mock=w5&form=pill'],
+  ['v020-more-deliveries', 'mock=wdlv12&form=roster']
 ];
 
 const rs = await startRendererServer();

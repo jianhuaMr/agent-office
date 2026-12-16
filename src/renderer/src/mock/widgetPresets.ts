@@ -16,8 +16,8 @@ import type { AgentSnapshot, Delivery, LiveText } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 import { PROJECTS, tool } from './scenario';
 
-export type WidgetPreset = 'w1' | 'w1wait' | 'w5' | 'w20' | 'w20hot' | 'trust' | 'w1unc' | 'wdlv';
-export const WIDGET_PRESETS: readonly WidgetPreset[] = ['w1', 'w1wait', 'w5', 'w20', 'w20hot', 'trust', 'w1unc', 'wdlv'];
+export type WidgetPreset = 'w1' | 'w1wait' | 'w5' | 'w20' | 'w20hot' | 'trust' | 'w1unc' | 'wdlv' | 'werr' | 'wmaybe' | 'wdlv12';
+export const WIDGET_PRESETS: readonly WidgetPreset[] = ['w1', 'w1wait', 'w5', 'w20', 'w20hot', 'trust', 'w1unc', 'wdlv', 'werr', 'wmaybe', 'wdlv12'];
 
 export function isWidgetPreset(v: string | null | undefined): v is WidgetPreset {
   return !!v && (WIDGET_PRESETS as readonly string[]).includes(v);
@@ -261,6 +261,26 @@ export function buildWidgetPreset(preset: WidgetPreset, now: number, english = f
         { name: 'Mochi', level: 'working', min: 2 },
         { name: 'Pixel', level: 'delivered', min: 22 }
       ];
+      break;
+    case 'werr':
+      // (TRUST.md §2.6) an error and nobody certainly waiting: the pill is red
+      specs = [
+        { name: '布丁', level: 'error', min: 6 },
+        { name: '小橙', level: 'working', min: 4 },
+        { name: 'Pixel', level: 'delivered', min: 12 }
+      ];
+      break;
+    case 'wmaybe':
+      // only a guessed wait: the pill is pale amber
+      specs = [
+        { name: 'Kiko', level: 'maybeWaiting', min: 2 },
+        { name: '小橙', level: 'working', min: 4 },
+        { name: '团子', level: 'working', min: 9 }
+      ];
+      break;
+    case 'wdlv12':
+      // (WIDGET.md §1) nobody needs the user, more people than cards: "+N" names the hidden deliveries
+      specs = NAMES.slice(0, 16).map((name, i) => ({ name, level: i < 11 ? 'delivered' : i < 13 ? 'unconfirmed' : 'working', min: 2 + i }));
       break;
     case 'w20hot':
       specs = NAMES.map((name, i) => ({
