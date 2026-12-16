@@ -1282,6 +1282,10 @@ export class AgentRegistry {
 
   private onWaiting(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting' }>, live: Live): void {
     if (a.status === 'offline' && e.at < a.statusSince) return; // stale
+    // (WP9, TRUST.md §4 scenario 11) "waiting for your input" after the turn already ended is the
+    // CLI's idle reminder (Notification `idle_prompt`), not a request: the finished turn already
+    // says so (delivered / idle). It must never turn into a wait, let alone a permission wait.
+    if (e.reason === 'input' && !a.turnOpen && !e.approval) return;
     this.bumpActivity(a, e.at, 'waiting');
     const revived = this.reviveIfOffline(a, e.at, live);
     if (live && revived) this.feedArrived(a, e.at, true);
