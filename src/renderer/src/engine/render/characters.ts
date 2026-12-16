@@ -139,6 +139,18 @@ function stretchAnim(view: View, base: Partial<FrameDef>, face: FaceId = 'blink'
 
 type PoseTable = Partial<Record<Pose, AnimDef>>;
 
+/** typing standing up (the hands on the laptop of a standing desk) */
+function standTyping(ms: number): readonly (readonly [FD, number])[] {
+  return [
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type1 }, ms],
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type2 }, ms],
+    [{ torso: TF.type0 }, ms],
+    [{ torso: TF.type1, face: 'open' }, ms]
+  ];
+}
+
 const STAND_FRONT: PoseTable = {
   idle: anim('front', { legs: LF.stand }, [
     [{ torso: TF.down }, 900],
@@ -192,6 +204,20 @@ const STAND_FRONT: PoseTable = {
     [{ torso: TF.headHands, hy: 1 }, 380]
   ]),
   read: anim('front', { legs: LF.stand, face: 'lookDown' }, [[{ torso: TF.hold, props: [[PROP_BOOK_FRONT, 0, 0]] }, 1000]]),
+  // (WP12) working at a standing desk: typing on the laptop, thinking, on a call (the desk is drawn in front)
+  type: anim('front', { legs: LF.stand, face: 'lookDown' }, standTyping(150)),
+  typeFast: anim('front', { legs: LF.stand, face: 'lookDown' }, standTyping(85)),
+  think: anim('front', { legs: LF.stand, face: 'up' }, [
+    [{ torso: TF.chin }, 1400],
+    [{ torso: TF.chin, hy: 1 }, 1200],
+    [{ torso: TF.chin, face: 'blink' }, 140]
+  ]),
+  phoneCall: anim('front', { legs: LF.stand, face: 'talk' }, [
+    [{ torso: TF.phoneEar }, 300],
+    [{ torso: TF.phoneEar, face: 'open' }, 300],
+    [{ torso: TF.phoneEar }, 300],
+    [{ torso: TF.phoneEar, face: 'happy' }, 600]
+  ]),
   // (WP12) a book on a break: turns a page now and then
   book: anim('front', { legs: LF.stand, face: 'lookDown' }, [
     [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 0]] }, 2400],

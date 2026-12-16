@@ -217,6 +217,18 @@ describe('(WP10) the delivery ritual in the office', () => {
     expect(['idle', 'sofa']).toContain(a.spot?.kind);
   });
 
+  it('nobody stands alone in the chat corner, even when it is the only free spot', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    for (const k of ['idle', 'sofa'] as const) {
+      for (const s of sim.seating.spots(k)) if (s.prop !== 'chat') sim.seating.reserveTemp(`hold:${s.id}`, [k], () => s);
+    }
+    sim.setAgents([snap('a', { status: 'idle', activity: 'none', statusSince: NOW - 120_000 })], NOW);
+    const a = sim.actors.get('a')!;
+    run(sim, 20_000);
+    expect(a.spot?.prop).not.toBe('chat');
+    expect(a.spot?.kind).toBe('desk');
+  });
+
   it('opening the deliverable does not call a person back from the break (idle time counts from the turn end)', () => {
     const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
     const a = finishTurn(sim, 'a');
@@ -341,14 +353,14 @@ describe('(WP12) personality', () => {
   });
 
   it('rest habits: a napper sleeps on the sofa, the others rest their own way in the lounge', () => {
-    const expected: Record<RestHabit, string[]> = { nap: ['sleep'], read: ['book'], phone: ['phone'], stretch: ['stretch', 'look', 'drink', 'idle'] };
+    const expected: Record<RestHabit, string[]> = { nap: ['sleep'], read: ['book'], phone: ['phone'], stretch: ['stretch'] };
     for (const habit of ['nap', 'read', 'phone', 'stretch'] as const) {
       const seed = seedWith((t) => t.restHabit === habit);
       const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 2 });
       sim.setAgents([snap('a', { avatarSeed: seed, status: 'resting', activity: 'none', statusSince: NOW - 600_000 })], NOW);
       const a = sim.actors.get('a')!;
       const seen = new Set<string>();
-      run(sim, 40_000, () => {
+      run(sim, habit === 'stretch' ? 180_000 : 40_000, () => {
         if (a.atSpot && a.spot?.kind !== 'desk') seen.add(a.pose);
       });
       expect(a.spot?.kind === 'sofa' || a.spot?.kind === 'idle').toBe(true);
@@ -356,6 +368,37 @@ describe('(WP12) personality', () => {
       expect([...seen].some((p) => expected[habit].includes(p))).toBe(true);
       expect(seen.has('type')).toBe(false);
     }
+  });
+
+  it('a habit pose only at a break spot: at the desk (island, focus mode) a resting person sits idle', () => {
+    for (const habit of ['stretch', 'read', 'phone'] as const) {
+      const seed = seedWith((t) => t.restHabit === habit);
+      const r = snap('a', { avatarSeed: seed, status: 'resting', activity: 'none', statusSince: NOW - 600_000 });
+      for (const sim of [new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 2 }), new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 2, focus: true })]) {
+        sim.setAgents([r], NOW);
+        const a = sim.actors.get('a')!;
+        let habitAtDesk = 0;
+        let frames = 0;
+        run(sim, 60_000, () => {
+          if (!a.atSpot || a.spot?.kind !== 'desk') return;
+          frames++;
+          if (a.pose === 'book' || a.pose === 'phone' || (a.pose === 'stretch' && a.gesture !== 'stretch')) habitAtDesk++;
+        });
+        expect(frames).toBeGreaterThan(0);
+        expect(habitAtDesk).toBe(0);
+      }
+    }
+  });
+
+  it('working at a standing desk looks like work (typing / reading), never the phone of a break', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    const crew = Array.from({ length: 44 }, (_, i) => snap(`p${i}`, { activity: 'writing' }));
+    sim.setAgents(crew, NOW);
+    run(sim, 1000);
+    const standing = sim.list.filter((a) => a.spot?.id.startsWith('extra:'));
+    expect(standing.length).toBeGreaterThan(0);
+    for (const a of standing) expect(a.pose).toBe(a.beh.pose);
+    for (const a of sim.list) expect(a.pose).not.toBe('phone');
   });
 
   it('StaffInfo.traits wins over the seed', () => {
@@ -375,23 +418,49 @@ describe('(WP12) personality', () => {
 });
 
 describe('(WP12) a wardrobe override dresses the person without interrupting them', () => {
-  it('a new appearance makes a new sprite; phase, target, path and pose are kept', () => {
-    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
-    sim.setAgents([snap('a')], NOW);
-    sim.setAgents([snap('a'), snap('b', { statusSince: NOW - 1000 })], NOW);
-    const b = sim.actors.get('b')!;
-    run(sim, 1500);
-    expect(b.phase).toBe('walking');
-    const before = { phase: b.phase, spot: b.spot?.id, path: b.path.slice(), pose: b.pose, x: b.x, y: b.y };
-    const oldSprites = spritesFor(b.app, b.accent);
-    const app = appearanceFor(b.snap.avatarSeed, 'main', { shirt: (b.app.shirt + 1) % SHIRT_COLORS.length, pants: (b.app.pants + 1) % PANTS_COLORS.length });
-    expect(appearanceKey(app)).not.toBe(appearanceKey(b.app));
-    b.app = app;
-    expect(spritesFor(b.app, b.accent)).not.toBe(oldSprites);
-    expect({ phase: b.phase, spot: b.spot?.id, path: b.path.slice(), pose: b.pose, x: b.x, y: b.y }).toEqual(before);
-    run(sim, STEP);
-    expect(b.phase).toBe('walking');
-    expect(b.spot?.id).toBe(before.spot);
+  /** the real engine in node: stub canvases, a hidden document (no rendering, no frames) */
+  async function engineInNode() {
+    const ctx = new Proxy({}, { get: () => () => ({ width: 0, data: new Uint8ClampedArray(4) }), set: () => true });
+    const mk = (): unknown => ({ getContext: () => ctx, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({ width: 960, height: 600 }), width: 0, height: 0, style: {} });
+    (globalThis as { document?: unknown }).document = { hidden: true, addEventListener() {}, removeEventListener() {}, createElement: () => mk() };
+    const { createOfficeEngine } = await import('../../../../src/renderer/src/engine');
+    const engine = createOfficeEngine({ canvas: mk() as HTMLCanvasElement, scene: 'office', locale: 'zh-CN', now: () => NOW });
+    return { engine, sim: (engine as unknown as { sim: OfficeSim }).sim };
+  }
+
+  it('setStaff with a new override: a new sprite, while the walk goes on (same target, path and progress)', async () => {
+    const { engine, sim } = await engineInNode();
+    try {
+      const cwd = DEMO_DEPARTMENTS[0]!.cwd;
+      const proj = { key: cwd, cwd, name: 'demo' };
+      const first = snap('a', { project: proj });
+      const walker = snap('b', { project: proj, statusSince: NOW - 1000 });
+      const { directory, byAgent } = buildDemoDirectory([first, walker], NOW, 'zh-CN');
+      const bind = (x: AgentSnapshot): AgentSnapshot => ({ ...x, ...byAgent[x.id]! });
+      engine.setStaff(directory);
+      engine.setAgents([bind(first)]);
+      engine.setAgents([bind(first), bind(walker)]);
+      const b = sim.actors.get('b')!;
+      run(sim, 1500);
+      expect(b.phase).toBe('walking');
+      const before = { spot: b.spot?.id, path: b.path.slice(), pathI: b.pathI, x: b.x, y: b.y };
+      const oldKey = appearanceKey(b.app);
+      const oldSprites = spritesFor(b.app, b.accent);
+      const st = directory.staff.find((x) => x.id === byAgent['b']!.staffId)!;
+      const override = { shirt: (b.app.shirt + 1) % SHIRT_COLORS.length, pants: (b.app.pants + 1) % PANTS_COLORS.length };
+      const dressed = { ...directory, staff: directory.staff.map((x) => (x === st ? { ...x, appearance: override } : x)) };
+      engine.setStaff(dressed);
+      expect(appearanceKey(b.app)).not.toBe(oldKey);
+      expect(spritesFor(b.app, b.accent)).not.toBe(oldSprites);
+      expect({ spot: b.spot?.id, path: b.path.slice(), pathI: b.pathI, x: b.x, y: b.y }).toEqual(before);
+      run(sim, 300);
+      expect(b.phase).toBe('walking');
+      expect(b.spot?.id).toBe(before.spot);
+      expect(b.pathI).toBeGreaterThanOrEqual(before.pathI);
+      expect(appearanceKey(b.app)).toBe(appearanceKey(appearanceFor(b.snap.avatarSeed, 'main', override)));
+    } finally {
+      engine.destroy();
+    }
   });
 });
 

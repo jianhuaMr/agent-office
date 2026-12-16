@@ -186,6 +186,14 @@ function deskLike(s: SpotDef | null | undefined): boolean {
   return !!s && (s.kind === 'desk' || s.kind === 'laptop' || s.id.startsWith('extra:'));
 }
 
+/** the break kinds of spot */
+const BREAK_KINDS: readonly SpotDef['kind'][] = ['idle', 'sofa'];
+
+/** (WP12) what a resting person does at the desk: the habit (book, phone, stretch) is for break spots */
+function deskRest(p: Pose): Pose {
+  return p === 'book' || p === 'phone' || p === 'stretch' ? 'idle' : p;
+}
+
 /** (WP11b) a meeting participant that walks to a chair: working or waiting (not unconfirmed, not stuck) */
 function wantsChair(row: MeetingRow): boolean {
   return row.state === 'working' || row.state === 'waiting' || row.state === 'maybe';
@@ -702,17 +710,17 @@ export class OfficeSim {
         if (cur && a.loungeUntil > 0 && this.time > a.loungeUntil && a.atSpot && a.spot === cur) {
           // move on to another spot from time to time (still by preference)
           this.seating.releaseTemp(a.id);
-          const next = this.seating.reserveTemp(a.id, ['idle', 'sofa'], (free) => this.pickBreak(a, free.filter((s) => s.id !== cur.id)) ?? cur);
+          const next = this.reserveBreak(a, BREAK_KINDS, cur.id) ?? this.reserveBreak(a, BREAK_KINDS);
           a.loungeUntil = this.time + 45_000 + a.rnd() * 45_000;
           return next ?? home;
         }
-        const t = this.seating.reserveTemp(a.id, ['idle', 'sofa'], (free) => this.pickBreak(a, free));
+        const t = this.reserveBreak(a, BREAK_KINDS);
         if (t && a.loungeUntil === 0) a.loungeUntil = this.time + 45_000 + a.rnd() * 45_000;
         return t ?? home;
       }
       case 'sofa': {
         // a long break, napping: a free sofa seat (else at the desk)
-        const t = this.seating.reserveTemp(a.id, ['sofa'], (free) => this.pickBreak(a, free));
+        const t = this.reserveBreak(a, ['sofa']);
         return t ?? home;
       }
       case 'exit':
@@ -731,6 +739,20 @@ export class OfficeSim {
   private pickBreak(a: Actor, free: SpotDef[]): SpotDef | undefined {
     const pool = free.filter((s) => s.prop !== 'chat' || this.chatPartner(s, a.id) !== null);
     return pickBreakSpot(pool, preferredSpots(this.world.breakSpots, a.traits.breakSpot), a.rnd);
+  }
+
+  /**
+   * (WP12) Reserve a break spot by preference (`pickBreak`); null when no spot suits — the chat
+   * corner with nobody to chat with is no fallback (the person stays at the desk).
+   */
+  private reserveBreak(a: Actor, kinds: readonly SpotDef['kind'][], skip?: string): SpotDef | null {
+    const cur = this.seating.tempOf(a.id);
+    if (cur && kinds.includes(cur.kind) && cur.id !== skip) return cur;
+    this.seating.releaseTemp(a.id);
+    const free: SpotDef[] = [];
+    for (const k of kinds) for (const s of this.seating.spots(k)) if (s.id !== skip && this.seating.isFree(s.id)) free.push(s);
+    const pick = this.pickBreak(a, free);
+    return pick ? this.seating.reserveTemp(a.id, kinds, () => pick) : null;
   }
 
   /** someone else standing in the chat corner (null: nobody) */
@@ -771,7 +793,7 @@ export class OfficeSim {
     const home = this.seating.homeOf(a.id) ?? null;
     if (a.wanderUntil > this.time && home?.kind === 'desk' && calmLevel(a.level) && a.ritual === 'none' && !this.focus) {
       // (WP10) a delivered person may go too: the deliverable stays on the kept desk
-      const t = this.seating.reserveTemp(a.id, ['idle', 'sofa'], (free) => this.pickBreak(a, free));
+      const t = this.reserveBreak(a, BREAK_KINDS);
       if (t) return t;
     }
     a.wanderUntil = 0;
@@ -995,7 +1017,7 @@ export class OfficeSim {
           a.gesture = g;
           a.gestureUntil = this.time + min + a.rnd() * spread;
         } else a.micro = a.rnd() < 0.5 ? 'sip' : 'look';
-      } else if (calm && a.beh.pose === 'idle') {
+      } else if (calm && deskRest(a.beh.pose) === 'idle') {
         // idle at the desk: look around, sip, now and then a seated stretch
         a.micro = r < 0.4 ? 'look' : r < 0.75 ? 'sip' : 'none';
         if (r >= 0.88 && !this.reduced) {
@@ -1043,7 +1065,8 @@ export class OfficeSim {
     if (a.gesture !== 'none' && this.time >= a.gestureUntil) a.gesture = 'none';
     if (this.focus || this.time < a.nextLifeAt || this.time < this.lifeBusyUntil || a.ritual !== 'none') return;
     const home = this.seating.homeOf(a.id);
-    if (!a.atSpot || !calmLevel(a.level) || (a.beh.pose !== 'idle' && a.beh.pose !== 'drink') || !home || home.kind !== 'desk' || a.spot !== home) return;
+    const rest = deskRest(a.beh.pose);
+    if (!a.atSpot || !calmLevel(a.level) || (rest !== 'idle' && rest !== 'drink') || !home || home.kind !== 'desk' || a.spot !== home) return;
     const r = a.rnd();
     if (r < 0.35 && (this.seating.isFree('idle:coffee') || this.world.breakSpots.sofa.some((id) => this.seating.isFree(id)))) {
       a.wanderUntil = this.time + 7000 + a.rnd() * 4000;
@@ -1111,20 +1134,29 @@ export class OfficeSim {
         case 'raiseHalf':
         case 'celebrate':
         case 'error':
-        case 'stretch':
         case 'putDown':
         case 'still':
           return b.pose;
-        case 'sleep':
-        case 'idle':
-          return a.gesture === 'stretch' ? 'stretch' : 'idle';
+        case 'stretch':
+          // the ritual's stretch; a habit's stretch is for breaks
+          return a.ritual === 'stretch' || a.gesture === 'stretch' ? 'stretch' : 'idle';
+        case 'type':
+        case 'typeFast':
+        case 'read':
+        case 'think':
+        case 'phoneCall':
+          // (WP12) at a standing desk: the work itself; elsewhere standing: reading, thinking, a call
+          if (spot?.id.startsWith('extra:')) return b.pose;
+          return b.pose === 'think' || b.pose === 'phoneCall' ? b.pose : 'read';
         default:
-          return 'phone';
+          // idle standing (a habit's book or phone only at a break spot, handled above)
+          return a.gesture === 'stretch' ? 'stretch' : 'idle';
       }
     }
     if (a.seat === 'sofa') return b.pose === 'sleep' ? 'sleep' : b.pose === 'still' ? 'still' : 'idle';
     if (a.gesture === 'stretch' && b.pose === 'idle') return 'stretch';
-    return b.pose;
+    // (WP12) at the desk a resting person sits idle: the habit (book, phone, stretch) is for breaks
+    return a.ritual === 'stretch' ? b.pose : deskRest(b.pose);
   }
 
   // ---------------------------------------------------------------- (WP10) the deliverable
