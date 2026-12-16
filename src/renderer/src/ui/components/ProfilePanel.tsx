@@ -19,8 +19,9 @@ import { deskIndexOf, PERMANENT_AREAS, type DeliveryRecord, type StaffInfo } fro
 import type { Locale } from '@shared/types';
 import { formatClock, formatDateTime } from '../../i18n/format';
 import type { MessageKey, TFunction } from '../../i18n';
-import { agentOfStaff, departmentById, KIND_ORDER, localDate, presenceOf, recordStart, staffById, weekCounts } from '../../store/staff';
-import { officeActions, useOffice } from '../../store/store';
+import { agentOfStaff, departmentById, KIND_ORDER, localDate, presenceOf, recordStart, staffById, weekCounts, weekCutShort } from '../../store/staff';
+import { officeActions, officeStore, useOffice } from '../../store/store';
+import { localizeStaffError } from '../lib/errors';
 import { useNow, useT } from '../hooks';
 import { openRecordDelivery } from '../lib/deliveries';
 import { THEME_COLOR, THEME_ICON } from '../lib/themes';
@@ -86,7 +87,8 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
   const week = weekCounts(staff, now);
   const weekText = countsLine(t, locale, week.counts);
   const allTime = countsLine(t, locale, staff.kindCounts);
-  const since = localDate(recordStart(staff, dir));
+  const start = recordStart(staff, dir);
+  const since = localDate(start);
 
   return (
     <Modal
@@ -157,6 +159,8 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
           <dt>{t('pf.week')}</dt>
           <dd data-testid="profile-week" title={week.atLeast ? t('pf.weekHint') : undefined}>
             {week.total === 0 ? <span className="ao-dim">{t('pf.weekNone')}</span> : week.atLeast ? t('pf.atLeast', { what: weekText }) : weekText}
+            {/* the records start inside the week: say so, the numbers cover less than 7 days */}
+            {weekCutShort(start, now) ? <span className="ao-dim"> · {t('pf.weekSince', { date: localDate(start).slice(5).replace('-', '/') })}</span> : null}
           </dd>
           {allTime ? (
             <>
@@ -216,12 +220,6 @@ function RecentRow({ staff, record: r, now, locale, t }: { staff: StaffInfo; rec
 
 /* ------------------------------------------------------------------ name + title */
 
-function errorText(err: unknown, t: TFunction): string {
-  const msg = err instanceof Error ? err.message : String(err ?? '');
-  if (msg.includes('staff:name-taken')) return t('pf.nameTaken');
-  return t('pf.saveFailed', { message: msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
-}
-
 function NameLine({ staff }: { staff: StaffInfo }): React.JSX.Element {
   const t = useT();
   const [editing, setEditing] = useState<'name' | 'title' | null>(null);
@@ -251,7 +249,7 @@ function NameLine({ staff }: { staff: StaffInfo }): React.JSX.Element {
       setEditing(null);
       if (what === 'name' && v) officeActions().pushToast({ level: 'success', text: t('pf.renamed', { name: v }) });
     } catch (err) {
-      setError(errorText(err, t));
+      setError(localizeStaffError(err, officeStore.getState().locale));
     }
   };
 

@@ -10,7 +10,8 @@ import type { AppearanceOverride } from '@shared/staff';
 import { APPEARANCE_CHOICES } from '../../engine';
 import type { MessageKey, TFunction } from '../../i18n';
 import { staffById } from '../../store/staff';
-import { officeActions, useOffice } from '../../store/store';
+import { officeActions, officeStore, useOffice } from '../../store/store';
+import { localizeStaffError } from '../lib/errors';
 import { useT } from '../hooks';
 import { Figure } from '../widget/Figure';
 import { Avatar } from './common';
@@ -84,7 +85,7 @@ export function WardrobePanel({ staffId, level }: { staffId: string; level: 1 | 
       officeActions().pushToast({ level: 'success', text: t('wd.saved') });
       close();
     } catch (err) {
-      setError(t('pf.saveFailed', { message: err instanceof Error ? err.message : String(err) }));
+      setError(localizeStaffError(err, officeStore.getState().locale));
     } finally {
       setBusy(false);
     }

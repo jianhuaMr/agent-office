@@ -140,3 +140,8 @@ export function localDate(at: number): string {
 export function recordStart(s: Pick<StaffInfo, 'hiredAt'>, dir: Pick<StaffDirectory, 'recordingSince'> | null): number {
   return Math.max(s.hiredAt, dir?.recordingSince ?? 0);
 }
+
+/** The records start inside the last 7 days: the week's numbers cover less than a week ("自 12/14 起"). */
+export function weekCutShort(start: number, now: number): boolean {
+  return start > now - 7 * 86_400_000;
+}

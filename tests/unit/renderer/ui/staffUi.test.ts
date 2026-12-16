@@ -17,8 +17,9 @@ import {
   openFailureOf,
   previewLines
 } from '../../../../src/renderer/src/store/delivery';
-import { presenceOf, recordStart, teamGroups, weekCounts } from '../../../../src/renderer/src/store/staff';
+import { presenceOf, recordStart, teamGroups, weekCounts, weekCutShort } from '../../../../src/renderer/src/store/staff';
 import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
+import { localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
@@ -129,6 +130,26 @@ describe('demo directory', () => {
     expect(fin?.interns.length).toBeGreaterThan(0);
     expect(fin?.present).toBe(fin?.staff.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length);
     expect(translate('zh-CN', 'team.subInterns', { n: 2 })).toBe('2 位实习生');
+  });
+});
+
+describe('profile week', () => {
+  it('a record that starts inside the week says since when; an empty week says so plainly', () => {
+    expect(weekCutShort(NOW - 2 * DAY, NOW)).toBe(true);
+    expect(weekCutShort(NOW - 30 * DAY, NOW)).toBe(false);
+    expect(translate('zh-CN', 'pf.weekNone')).toBe('最近 7 天没有交付');
+    expect(translate('zh-CN', 'pf.weekSince', { date: '12/14' })).toBe('自 12/14 起');
+  });
+});
+
+describe('save errors (profile, wardrobe)', () => {
+  it('go through localizeError, without Electron\'s invoke prefix; a taken name has its own line', () => {
+    const wrap = (m: string) => new Error(`Error invoking remote method 'staff:edit': Error: ${m}`);
+    expect(localizeStaffError(wrap('staff:name-taken'), 'zh-CN')).toBe(translate('zh-CN', 'pf.nameTaken'));
+    expect(localizeStaffError(wrap('NOT_FOUND: s-9'), 'zh-CN')).toBe(translate('zh-CN', 'error.NOT_FOUND'));
+    const other = localizeStaffError(wrap('disk full'), 'en');
+    expect(other).toBe(translate('en', 'error.generic', { message: 'disk full' }));
+    expect(other).not.toContain('invoking remote method');
   });
 });
 

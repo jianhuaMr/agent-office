@@ -19,8 +19,11 @@ export type ErrorCode = (typeof KNOWN_ERROR_CODES)[number];
 
 const CODE_RE = /^\s*(?:Error:\s*)?([A-Z][A-Z0-9_]{2,}):\s*([\s\S]*)$/;
 
+/** Electron wraps a main-process rejection: "Error invoking remote method 'x': Error: CODE: …". */
+const INVOKE_PREFIX_RE = /^\s*Error invoking remote method '[^']*':\s*(?:Error:\s*)?/;
+
 export function parseError(err: unknown): { code: string | null; detail: string } {
-  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '');
+  const raw = (err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '')).replace(INVOKE_PREFIX_RE, '');
   const m = CODE_RE.exec(raw);
   if (m) return { code: m[1] ?? null, detail: (m[2] ?? '').trim() };
   return { code: null, detail: raw.trim() };
@@ -38,4 +41,13 @@ export function localizeError(err: unknown, locale: Locale): string {
   const { code, detail } = parseError(err);
   if (isKnownCode(code)) return translate(locale, `error.${code}` as MessageKey, { version: detail || MIN_HOOKS_CLI_VERSION });
   return translate(locale, 'error.generic', { message: detail || translate(locale, 'common.unknown') });
+}
+
+/**
+ * (WP12) Saving a profile or a wardrobe: a taken name gets its own short line; everything else
+ * goes through `localizeError` (known codes friendly, never Electron's "Error invoking remote method").
+ */
+export function localizeStaffError(err: unknown, locale: Locale): string {
+  if (parseError(err).detail.includes('staff:name-taken')) return translate(locale, 'pf.nameTaken');
+  return localizeError(err, locale);
 }
