@@ -5,6 +5,8 @@
  *   w5     1 waiting · 1 maybe-waiting · 1 error · 2 delivered
  *   w20    the same five + 15 working (one with two interns)
  *   w20hot 10 people need the user (more than the roster shows: the "+N" card turns amber)
+ *   trust  (WP9) 1 waiting · 1 maybe-waiting · 1 "unconfirmed" (silent for 5 min) · 2 working
+ *   w1unc  (WP9) one employee whose state cannot be confirmed right now
  * plus the live-thought phrases and delivery generator used by the living simulation.
  * All names, projects and texts are made up.
  */
@@ -12,8 +14,8 @@ import type { AgentSnapshot, Delivery, LiveText } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 import { PROJECTS, tool } from './scenario';
 
-export type WidgetPreset = 'w1' | 'w1wait' | 'w5' | 'w20' | 'w20hot';
-export const WIDGET_PRESETS: readonly WidgetPreset[] = ['w1', 'w1wait', 'w5', 'w20', 'w20hot'];
+export type WidgetPreset = 'w1' | 'w1wait' | 'w5' | 'w20' | 'w20hot' | 'trust' | 'w1unc';
+export const WIDGET_PRESETS: readonly WidgetPreset[] = ['w1', 'w1wait', 'w5', 'w20', 'w20hot', 'trust', 'w1unc'];
 
 export function isWidgetPreset(v: string | null | undefined): v is WidgetPreset {
   return !!v && (WIDGET_PRESETS as readonly string[]).includes(v);
@@ -92,7 +94,7 @@ const PROJ = [PROJECTS.office, PROJECTS.shop, PROJECTS.docs];
 
 interface Spec {
   name: string;
-  level: 'waiting' | 'maybeWaiting' | 'error' | 'delivered' | 'working';
+  level: 'waiting' | 'maybeWaiting' | 'error' | 'delivered' | 'working' | 'unconfirmed';
   /** minutes the state has lasted */
   min: number;
 }
@@ -155,6 +157,21 @@ function agentFrom(spec: Spec, i: number, now: number, english: boolean): AgentS
         },
         now
       );
+    case 'unconfirmed':
+      // (WP9) still "working" by its last evidence, but nothing new for `min` minutes
+      // (unconfirmed 3 min after the last evidence, as the registry does for a non-long activity)
+      return makeFakeAgent(
+        {
+          ...base,
+          status: 'working',
+          activity: 'thinking',
+          title: english ? 'Migrate the image pipeline' : '迁移图片处理流程',
+          lastActivityAt: since,
+          unconfirmedSince: now - Math.max(0, spec.min - 3) * M,
+          entrypoint: 'cli'
+        },
+        now
+      );
     case 'delivered':
       return makeFakeAgent(
         {
@@ -205,6 +222,18 @@ export function buildWidgetPreset(preset: WidgetPreset, now: number, english = f
       break;
     case 'w5':
       specs = five;
+      break;
+    case 'trust':
+      specs = [
+        { name: '阿蓝', level: 'waiting', min: 3 },
+        { name: 'Kiko', level: 'maybeWaiting', min: 2 },
+        { name: '栗子', level: 'unconfirmed', min: 5 },
+        { name: '小橙', level: 'working', min: 4 },
+        { name: '团子', level: 'working', min: 9 }
+      ];
+      break;
+    case 'w1unc':
+      specs = [{ name: '栗子', level: 'unconfirmed', min: 5 }];
       break;
     case 'w20hot':
       specs = NAMES.map((name, i) => ({

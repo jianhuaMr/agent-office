@@ -2,6 +2,7 @@
 /**
  * WP8 widget UI screenshots (docs/WIDGET.md §9) from the browser mock — no Electron, no build:
  *   node tests/e2e/widget-shots.mjs [--out artifacts/screenshots/wp8] [--only ui-roster-w5] [--small]
+ *   node tests/e2e/widget-shots.mjs --out artifacts/screenshots/wp9 --only wp9- --small   (WP9 trust shots)
  *
  * Every shot is a transparent PNG of the widget frame at device scale 2 (`ui-*.png`); `--small`
  * also writes the same view at 25 % (`small/ui-*.png`) for the "glance for two seconds" check.
@@ -55,7 +56,18 @@ const SHOTS = [
   ['ui-wall-dark-roster', 'mock=w20&form=roster&wall=dark', { full: true }],
   ['ui-wall-photo-pill', 'mock=w5&form=pill&wall=photo', { full: true }],
   ['ui-wall-light-office', 'mock=w5&form=office&wall=light', { full: true }],
-  ['ui-wall-dark-pill', 'mock=w20&form=pill&wall=dark&pillOpen=1', { full: true }]
+  ['ui-wall-dark-pill', 'mock=w20&form=pill&wall=dark&pillOpen=1', { full: true }],
+  // (WP9) docs/TRUST.md: "unconfirmed" in every form, sure and guessed waits counted apart
+  ['wp9-office-trust', 'mock=trust&form=office'],
+  ['wp9-roster-trust', 'mock=trust&form=roster'],
+  ['wp9-pill-trust', 'mock=trust&form=pill'],
+  ['wp9-pill-unconfirmed', 'mock=w1unc&form=pill'],
+  ['wp9-office-unconfirmed', 'mock=w1unc&form=office'],
+  ['wp9-roster-unconfirmed', 'mock=w1unc&form=roster'],
+  ['wp9-hover-unconfirmed', 'mock=trust&form=roster&hover=2'],
+  ['wp9-hover-maybe', 'mock=trust&form=roster&hover=1'],
+  ['wp9-away-trust', 'mock=trust&form=roster&away=32'],
+  ['wp9-away-pill-trust', 'mock=trust&form=pill&away=32']
 ];
 
 const rs = await startRendererServer();
