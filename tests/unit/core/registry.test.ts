@@ -625,6 +625,8 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
   it('projects: normalized keys', () => {
     expect(projectFromCwd('/a/b/')).toEqual({ key: '/a/b', cwd: '/a/b', name: 'b' });
     expect(projectFromCwd('C:\\Work\\Proj\\', 'win32')).toEqual({ key: 'c:\\work\\proj', cwd: 'C:\\Work\\Proj', name: 'Proj' });
+    expect(projectFromCwd('c:/work/proj', 'win32').key).toBe('c:\\work\\proj'); // same project, either slash
+    expect(projectFromCwd('D:\\', 'win32')).toMatchObject({ key: 'd:\\', name: 'D:' });
     expect(projectFromCwd('/')).toMatchObject({ key: '/', name: '/' });
   });
 

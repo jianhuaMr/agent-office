@@ -30,11 +30,16 @@ import { OfficeAgentRunner, codedError, type LaunchOptions, type SdkModule } fro
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const log = (line: string): void => console.log(`[linkage] ${line}`);
 
-/** `$CLAUDE_CONFIG_DIR` or `~/.claude` (where the user-level settings.json lives). */
+/**
+ * `$CLAUDE_CONFIG_DIR` or `~/.claude` (Windows: `%USERPROFILE%\.claude`), where the user-level
+ * settings.json lives. `~`, `~/` and `~\` are expanded and a relative value is taken from the
+ * home dir, exactly as core/configDirs.ts does, so the dir we write is the dir we watch.
+ */
 export function primaryConfigDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  if (fromEnv) return resolve(fromEnv.startsWith('~/') ? join(home, fromEnv.slice(2)) : fromEnv);
-  return join(home, '.claude');
+  if (!fromEnv) return join(home, '.claude');
+  const expanded = fromEnv === '~' ? home : /^~[\\/]/.test(fromEnv) ? join(home, fromEnv.slice(2)) : fromEnv;
+  return resolve(home, expanded);
 }
 
 /** Dev only: the SDK's own platform CLI package (not shipped in packaged builds). */

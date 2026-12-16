@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, mkdirSync, promises as fsPromises } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookTransport } from '../../../src/shared/types';
 import {
   HooksInstaller,
@@ -17,6 +17,7 @@ import {
   inspectHooks,
   isOurHookUrl,
   ourCommandPort,
+  renameReplacing,
   resolveHookTransport,
   stringifySettings
 } from '../../../src/main/linkage/hooks/installer';
@@ -497,5 +498,38 @@ describe('HooksInstaller: command transport and file style', () => {
     expect(detectJsonStyle('{\n   "a": {\n\t"b": 1}}\n')).toMatchObject({ indent: '   ', finalNewline: true });
     expect(detectJsonStyle('{\n\t"a": 1\n}')).toMatchObject({ indent: '\t', finalNewline: false });
     expect(stringifySettings({ a: [1] }, detectJsonStyle('{\r\n    "x": 0\r\n}'))).toBe('{\r\n    "a": [\r\n        1\r\n    ]\r\n}');
+  });
+});
+
+describe('renameReplacing (Windows: a scanner may hold the file for a moment)', () => {
+  const busy = (code: string) => Object.assign(new Error(`${code}: busy`), { code });
+
+  it('retries EPERM / EACCES / EBUSY on win32, then succeeds', async () => {
+    const real = fsPromises.rename.bind(fsPromises);
+    let calls = 0;
+    const spy = vi.spyOn(fsPromises, 'rename').mockImplementation(async (a, b) => {
+      calls++;
+      if (calls === 1) throw busy('EPERM');
+      if (calls === 2) throw busy('EBUSY');
+      return real(a, b);
+    });
+    writeFileSync(join(dir, 'a.tmp'), 'new');
+    writeFileSync(join(dir, 'a.json'), 'old');
+    await renameReplacing(join(dir, 'a.tmp'), join(dir, 'a.json'), 'win32');
+    expect(calls).toBe(3);
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('new');
+    spy.mockRestore();
+  });
+
+  it('fails at once elsewhere and for other errors', async () => {
+    let calls = 0;
+    vi.spyOn(fsPromises, 'rename').mockImplementation(async () => {
+      calls++;
+      throw busy(calls === 1 ? 'EPERM' : 'ENOENT');
+    });
+    await expect(renameReplacing('/x', '/y', 'linux')).rejects.toThrow(/EPERM/);
+    expect(calls).toBe(1);
+    await expect(renameReplacing('/x', '/y', 'win32')).rejects.toThrow(/ENOENT/);
+    expect(calls).toBe(2);
   });
 });

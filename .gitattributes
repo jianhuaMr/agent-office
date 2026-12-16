@@ -1,0 +1,5 @@
+# LF everywhere, also in Windows checkouts (runners and dev machines default to core.autocrlf=true):
+# transcript fixtures, snapshots and the byte-for-byte settings.json tests expect LF.
+* text=auto eol=lf
+*.png binary
+*.ico binary

@@ -155,6 +155,25 @@ export function hooksVersionError(cliVersion: string | undefined): string | unde
   return undefined;
 }
 
+/**
+ * `fs.rename` over an existing file. On Windows a virus scanner or the search indexer can briefly
+ * hold a file that was just written (EPERM / EACCES / EBUSY): retry for up to ~2 s there, the way
+ * graceful-fs does, instead of failing the install. Other errors and platforms fail at once.
+ */
+export async function renameReplacing(from: string, to: string, platform: string = process.platform): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fsp.rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      const transient = platform === 'win32' && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY');
+      if (!transient || attempt >= 10) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+    }
+  }
+}
+
 /** Pattern added to an existing `allowedHttpHookUrls` list (any port). */
 export function allowedUrlPattern(token: string): string {
   return `http://127.0.0.1:*/hooks/${token}`;
@@ -542,7 +561,7 @@ export class HooksInstaller {
     const tmp = join(dir, `.${basename(settingsPath)}.agent-office-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
     try {
       await fsp.writeFile(tmp, afterText, { encoding: 'utf8', mode: mode ?? 0o644 });
-      await fsp.rename(tmp, settingsPath);
+      await renameReplacing(tmp, settingsPath);
     } catch (err) {
       await fsp.rm(tmp, { force: true }).catch(() => undefined);
       throw err;

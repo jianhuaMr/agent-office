@@ -25,6 +25,17 @@ export function registerToggleShortcut(toggle: () => void, log: (line: string) =
   };
 }
 
+/**
+ * The executable to register on Windows. The portable build runs from a temporary copy
+ * (`process.execPath` is gone after exit); electron-builder passes the exe the user started in
+ * PORTABLE_EXECUTABLE_FILE. Undefined → Electron's default (`process.execPath`).
+ */
+export function loginItemPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string | undefined {
+  if (platform !== 'win32') return undefined;
+  const portable = env.PORTABLE_EXECUTABLE_FILE?.trim();
+  return portable || undefined;
+}
+
 /** Applies settings.launchAtLogin (no-op on Linux and in unpackaged dev/E2E builds). */
 export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void): void {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return;
@@ -33,8 +44,10 @@ export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void
     return;
   }
   try {
-    if (app.getLoginItemSettings().openAtLogin === enabled) return;
-    app.setLoginItemSettings({ openAtLogin: enabled });
+    const path = loginItemPath(process.platform, process.env);
+    const target = path ? { path } : {};
+    if (app.getLoginItemSettings(target).openAtLogin === enabled) return;
+    app.setLoginItemSettings({ openAtLogin: enabled, ...target });
   } catch (err) {
     log(`launch at login failed: ${err instanceof Error ? err.message : String(err)}`);
   }

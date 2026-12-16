@@ -152,11 +152,11 @@ function nextLocalMidnight(t: number): number {
   return d.getTime();
 }
 
-/** Normalize a cwd into ProjectInfo (key: no trailing slash, lower-case on win32). */
+/** Normalize a cwd into ProjectInfo (key: no trailing slash; on win32 lower-case, backslashes only). */
 export function projectFromCwd(cwd: string, platform = 'linux'): ProjectInfo {
   let c = cwd.trim();
   while (c.length > 1 && /[\\/]$/.test(c) && !/^[A-Za-z]:[\\/]$/.test(c)) c = c.slice(0, -1);
-  const key = platform === 'win32' ? c.toLowerCase() : c;
+  const key = platform === 'win32' ? c.replace(/\//g, '\\').toLowerCase() : c;
   const parts = c.split(/[\\/]+/).filter(Boolean);
   const name = parts[parts.length - 1] ?? c;
   return { key, cwd: c, name };
