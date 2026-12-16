@@ -684,15 +684,74 @@ describe('StaffService with the registry', () => {
     b.staff.reconcile();
     const deps = b.staff.directory().departments;
     expect(deps.filter((d) => d.area === 0).map((d) => d.name)).toEqual(['demo-docs']);
-    // (WP12) moving a demo department while real ones hold areas is refused, not faked
+    // (WP12) a demo department cannot take the area a real department holds: refused, not faked
     const demoDept = b.reg.get('demo-1')!.departmentId!;
     expect(demoDept).toMatch(/^demo-/);
     const before = b.staff.directory();
+    expect(before.departments.find((d) => d.id === demoDept)?.area).toBe(4); // drawn aside, in the temporary group
     expect(() => b.staff.editDepartment(demoDept, { area: 0 })).toThrow('staff:demo-area');
-    expect(() => b.staff.editDepartment(demoDept, { area: null })).toThrow('staff:demo-area');
     expect(b.staff.directory()).toEqual(before);
+    // a free area is fine; area:null places it where the office would (the first free area)
+    expect(b.staff.editDepartment(demoDept, { area: 2 }).departments.find((d) => d.id === demoDept)?.area).toBe(2);
+    const others = new Set(b.staff.directory().departments.filter((d) => d.id !== demoDept).map((d) => d.area));
+    const firstFree = [0, 1, 2, 3].find((a) => !others.has(a));
+    expect(b.staff.editDepartment(demoDept, { area: null }).departments.find((d) => d.id === demoDept)?.area).toBe(firstFree);
+    expect(b.staff.directory().departments.find((d) => d.area === 0)?.name).toBe('demo-docs'); // untouched
     // other demo edits still work (in memory)
     const after = b.staff.editDepartment(demoDept, { name: '演示部' });
     expect(after.departments.find((d) => d.id === demoDept)?.name).toBe('演示部');
+  });
+
+  it('(WP12) demo departments swap areas among themselves while a real department holds another', async () => {
+    const b = await boot(userData(), T0);
+    b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'r' });
+    b.send({ type: 'user.prompt', text: 'x' }, { session: 'r' });
+    await bound(b, 'r');
+    for (const [id, cwd] of [['demo-1', '/work/handbook'], ['demo-2', '/work/pixel-shop']] as const) {
+      b.send({ type: 'session.meta', cwd }, { session: id, source: 'demo' });
+      b.send({ type: 'user.prompt', text: 'demo work' }, { session: id, source: 'demo' });
+    }
+    b.staff.reconcile();
+    const areas = (): Map<string, number | undefined> => new Map(b.staff.directory().departments.map((d) => [d.id, d.area] as const));
+    const real = b.staff.directory().departments.find((d) => !d.id.startsWith('demo-'))!;
+    expect(real.area).toBe(0);
+    const mover = b.reg.get('demo-1')!.departmentId!;
+    const from = areas().get(mover)!;
+    const target = [1, 2, 3].find((a) => a !== from && [...areas()].some(([id, x]) => id.startsWith('demo-') && x === a))!;
+    expect(target).toBeDefined(); // another demo department holds it
+    const holder = [...areas()].find(([id, x]) => id.startsWith('demo-') && x === target)![0];
+    b.staff.editDepartment(mover, { area: target });
+    expect(areas().get(mover)).toBe(target);
+    expect(areas().get(holder)).toBe(from); // swapped, as for real departments
+    expect(areas().get(real.id)).toBe(0);
+  });
+
+  it('(WP12) area:null for a demo department is refused when the office would take an idle real department\'s area', async () => {
+    const ud = userData();
+    const old = emptyStaffFile(T0 - 60 * DAY);
+    const dept = (n: number, lastActiveAt: number): StoredDepartment => ({
+      id: `d-real-${n}`,
+      folderName: `repo-${n}`,
+      projectKey: `/work/repo-${n}`,
+      cwd: `/work/repo-${n}`,
+      theme: 'general',
+      themeSource: 'auto',
+      area: n,
+      pinned: false,
+      temporary: false,
+      createdAt: T0 - 60 * DAY,
+      lastActiveAt
+    });
+    old.departments.push(dept(0, T0 - HOUR), dept(1, T0 - HOUR), dept(2, T0 - 30 * DAY), dept(3, T0 - HOUR));
+    writeFileSync(join(ud, STAFF_FILE), JSON.stringify(old));
+    const b = await boot(ud, T0);
+    b.send({ type: 'session.meta', cwd: '/work/finance-reports' }, { session: 'demo-1', source: 'demo' });
+    b.send({ type: 'user.prompt', text: 'demo work' }, { session: 'demo-1', source: 'demo' });
+    b.staff.reconcile();
+    const demoDept = b.reg.get('demo-1')!.departmentId!;
+    const before = b.staff.directory();
+    expect(() => b.staff.editDepartment(demoDept, { area: null })).toThrow('staff:demo-area');
+    expect(b.staff.directory()).toEqual(before);
+    expect(before.departments.find((d) => d.id === 'd-real-2')?.area).toBe(2);
   });
 });

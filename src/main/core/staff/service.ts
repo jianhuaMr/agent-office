@@ -791,14 +791,14 @@ export class StaffService implements StaffHooks {
   private editDemoDepartment(id: string, patch: unknown): void {
     const dir = this.demoDirectory();
     if (!dir || !dir.departments.some((d) => d.id === id)) throw new Error('NOT_FOUND: no such department');
-    // real departments own the areas they hold (directory() moves demo ones aside): a demo move
-    // could only be reported, never shown — refuse it rather than claim a move that did not happen
-    const p = patch as { area?: unknown } | null;
-    if (p && typeof p === 'object' && p.area !== undefined && this.file.departments.some((d) => d.area !== undefined && d.area < PERMANENT_AREAS)) {
-      throw new Error('staff:demo-area');
-    }
+    // played on a scratch copy of the office as shown: the demo departments where they are drawn
+    // (moved aside from the areas real departments hold) next to the real ones, so a swap with
+    // another demo department or a free area is real, and area:null picks what the office would
+    const shown = new Map(this.buildDirectory().departments.map((d) => [d.id, d] as const));
     const scratch = emptyStaffFile(1);
-    for (const d of dir.departments) {
+    for (const d of this.file.departments) scratch.departments.push({ ...d });
+    for (const base of dir.departments) {
+      const d = shown.get(base.id) ?? base;
       const sd: StoredDepartment = {
         id: d.id,
         folderName: d.folderName,
@@ -816,14 +816,22 @@ export class StaffService implements StaffHooks {
       scratch.departments.push(sd);
     }
     editDepartment(scratch, id, patch, this.clock());
-    for (const sd of scratch.departments) {
-      const before = dir.departments.find((d) => d.id === sd.id)!;
+    // real departments own the areas they hold: a demo move that would take one (a swap with a
+    // real holder, or area:null landing on an idle real department's area) could only be
+    // reported, never shown — refuse it rather than claim a move that did not happen
+    for (const real of this.file.departments) {
+      if (scratch.departments.find((x) => x.id === real.id)?.area !== real.area) throw new Error('staff:demo-area');
+    }
+    for (const base of dir.departments) {
+      const sd = scratch.departments.find((x) => x.id === base.id)!;
+      const before = shown.get(base.id) ?? base;
       const after: Partial<DepartmentInfo> = { name: departmentName(sd), theme: sd.theme, themeSource: sd.themeSource, pinned: sd.pinned, area: sd.area };
       if (after.name !== before.name || after.theme !== before.theme || after.area !== before.area || after.pinned !== before.pinned || after.themeSource !== before.themeSource) {
         this.demoDeptEdits.set(sd.id, { ...(this.demoDeptEdits.get(sd.id) ?? {}), ...after });
       }
     }
   }
+
 }
 
 function requireId(v: unknown, what: string): string {
