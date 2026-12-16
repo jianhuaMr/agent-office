@@ -16,7 +16,7 @@ import type { FigureOptions, FigurePose } from '../api';
 import { appearanceFromSeed, type Appearance } from '../core/appearance';
 import { ACCENTS, PAL } from '../core/palette';
 import type { Pose } from '../sim/director';
-import { animFor, characterColors, composeFrame, frameIndex, quietTyping, type AnimDef } from './characters';
+import { animFor, characterColors, composeFrame, frameIndex, frozen, quietTyping, type AnimDef } from './characters';
 import { stampMarker, type FigureMarker } from './icons';
 import { packKeys, PixBuf } from './pixbuf';
 
@@ -39,6 +39,8 @@ const POSE_ANIM: Record<FigurePose, Pose> = {
 
 export function figureAnim(pose: FigurePose, uncertain: boolean): AnimDef {
   if (pose === 'raiseHand' && uncertain) return animFor('deskBehind', 'down', 'raiseHalf');
+  // (WP9) unconfirmed: sits still (the idle look, frozen)
+  if (pose === 'idle' && uncertain) return frozen(animFor('deskBehind', 'down', 'idle'));
   const a = animFor('deskBehind', 'down', POSE_ANIM[pose] ?? 'idle');
   return pose === 'work' ? quietTyping(a, false) : a;
 }
@@ -53,6 +55,8 @@ export function figureMarker(pose: FigurePose, uncertain: boolean): FigureMarker
       return 'file';
     case 'sleep':
       return 'zz';
+    case 'idle':
+      return uncertain ? 'unknown' : null;
     default:
       return null;
   }
@@ -112,7 +116,7 @@ export function composeFigure(app: Appearance, accent: number, opts: FigureOptio
     FIGURE_W
   );
   if (opts.pose === 'work' || opts.pose === 'think') out.stamp([22, ['.........okKKKKko.......']], desk, 0, 0, false, FIGURE_W);
-  if (opts.pose === 'idle') out.stamp([18, ['..................omo...', '..................omMo..', '..................omo...']], desk, 0, 0, false, FIGURE_W);
+  if (opts.pose === 'idle' && !uncertain) out.stamp([18, ['..................omo...', '..................omMo..', '..................omo...']], desk, 0, 0, false, FIGURE_W);
   // the character (already clipped below its row 20)
   for (let y = 0; y < ch.h; y++) {
     for (let x = 0; x < ch.w; x++) {

@@ -2,7 +2,7 @@
  * Office simulation (pure, no DOM): actors, movement, spot reservations, lifecycle
  * (arrive → work → lounge/sofa → report → leave). Fixed-timestep friendly: `update(dt)`.
  */
-import { ATTENTION_RANK, attentionOf, buildRoster, needsMe, type AttentionLevel, type RosterEntry } from '../../../../shared/attention';
+import { ATTENTION_RANK, attentionOf, buildRoster, levelSince, needsMe, type AttentionLevel, type RosterEntry } from '../../../../shared/attention';
 import type { AgentId, AgentSnapshot, AgentStatus } from '../../../../shared/types';
 import { appearanceFromSeed, type Appearance } from '../core/appearance';
 import { ACCENTS } from '../core/palette';
@@ -134,7 +134,7 @@ function levelStart(simNow: number, wallNow: number, since: number): number {
 
 /** wall-clock start of an agent's own level (delivered: the delivery time) */
 function ownLevelSince(snap: AgentSnapshot, level: AttentionLevel): number {
-  return level === 'delivered' ? (snap.delivery?.at ?? snap.statusSince) : snap.statusSince;
+  return levelSince(level, snap);
 }
 
 export class OfficeSim {
@@ -149,6 +149,8 @@ export class OfficeSim {
   hiddenCount = 0;
   /** (WP8) widget: how many of the folded ("+N") agents need the user */
   hiddenNeedsMe = 0;
+  /** (WP9) of those, how many only may be waiting (a guess: counted and worded apart) */
+  hiddenMaybe = 0;
   /** (WP8) widget: main agents in priority order (subagents rolled up), as last fed */
   roster: RosterEntry[] = [];
   /** (WP8) focus mode: no wandering, idle gestures or celebrations */
@@ -787,6 +789,8 @@ export class OfficeSim {
         case 'celebrate':
         case 'error':
           return b.pose;
+        case 'still':
+          return 'still';
         case 'sleep':
         case 'idle':
           return 'idle';
@@ -794,7 +798,7 @@ export class OfficeSim {
           return 'phone';
       }
     }
-    if (a.seat === 'sofa') return b.pose === 'sleep' ? 'sleep' : 'idle';
+    if (a.seat === 'sofa') return b.pose === 'sleep' ? 'sleep' : b.pose === 'still' ? 'still' : 'idle';
     return b.pose;
   }
 
@@ -818,12 +822,14 @@ export class OfficeSim {
     const toSeat: Actor[] = [];
     let hidden = 0;
     let hiddenNeed = 0;
+    let hiddenMaybe = 0;
     for (const c of order) {
       const a = this.actors.get(c.id)!;
       const tier = plan.get(c.id)?.tier ?? null;
       if (tier === null) {
         hidden++;
         if (needsMe(a.level)) hiddenNeed++;
+        if (a.level === 'maybeWaiting') hiddenMaybe++;
       }
       const home = this.seating.homeOf(a.id);
       const homeTier = home ? (home.kind === 'desk' ? 'desk' : 'lounge') : null;
@@ -857,6 +863,7 @@ export class OfficeSim {
     }
     this.hiddenCount = hidden;
     this.hiddenNeedsMe = hiddenNeed;
+    this.hiddenMaybe = hiddenMaybe;
   }
 
   /** a free desk, preferring the one the agent had last */

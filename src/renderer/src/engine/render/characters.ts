@@ -431,6 +431,8 @@ export function postureOf(seat: SeatKind, seated: boolean): Posture {
 
 /** Resolve the animation for posture/facing/pose with sensible fallbacks. Allocation free. */
 export function animFor(posture: Posture, facing: Facing, pose: Pose): AnimDef {
+  // (WP9) unconfirmed: the idle look, frozen on its first frame
+  if (pose === 'still') return frozen(animFor(posture, facing, 'idle'));
   const dir = facing === 'left' || facing === 'right' ? 'side' : facing;
   const byPosture = TABLE[posture];
   const table = byPosture[dir] ?? byPosture.down ?? byPosture.up;
@@ -446,6 +448,19 @@ export function animFor(posture: Posture, facing: Facing, pose: Pose): AnimDef {
   }
   const st = TABLE.stand[dir] ?? STAND_FRONT;
   return st[pose] ?? st.idle ?? STAND_FRONT.idle!;
+}
+
+const stills = new Map<AnimDef, AnimDef>();
+
+/** (WP9) the first frame of an animation, held (cached per source) */
+export function frozen(src: AnimDef): AnimDef {
+  let a = stills.get(src);
+  if (!a) {
+    const frames = src.frames.slice(0, 1);
+    a = { frames, durations: [1000], total: 1000 };
+    stills.set(src, a);
+  }
+  return a;
 }
 
 const calmTyping = new Map<AnimDef, AnimDef>();

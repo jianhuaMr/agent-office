@@ -99,6 +99,8 @@ export type RenderAvatar = (
  * (`src/shared/attention.ts`): waiting / maybeWaiting -> 'raiseHand', error -> 'error',
  * delivered -> 'holdFile', working -> 'work' (or 'think' while the activity is thinking),
  * calm -> 'idle' (or 'sleep' while resting).
+ * (WP9) unconfirmed -> 'idle' with `uncertain: true`: the idle look held still (no motion, no
+ * mug), with a grey "?" marker — a still pose of its own without a new FigurePose value.
  */
 export type FigurePose = 'work' | 'think' | 'raiseHand' | 'holdFile' | 'error' | 'idle' | 'sleep';
 
@@ -110,7 +112,10 @@ export interface FigureOptions {
   colorHint?: number;
   /** draw the pose's head marker ("!" / "?" / "×" / document / "zZ"); default true */
   marker?: boolean;
-  /** 'maybeWaiting' draws "?" instead of "!" on 'raiseHand' */
+  /**
+   * 'maybeWaiting' draws "?" instead of "!" on 'raiseHand'; (WP9) on 'idle' it means unconfirmed:
+   * a still figure with a grey "?"
+   */
   uncertain?: boolean;
   /** focus mode / reduced motion: hold a still frame except for 'raiseHand' */
   still?: boolean;

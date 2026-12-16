@@ -20,6 +20,7 @@ export type Pose =
   | 'holdFile' // (WP8) delivered: holds the finished work until the user has looked at it
   | 'celebrate' // done: stand up & stretch
   | 'idle' // relaxed
+  | 'still' // (WP9) unconfirmed: sits still (the first idle frame, no motion at all)
   | 'phoneCall' // delegating
   | 'sleep' // resting
   | 'error' // hands on head, sweat
@@ -30,7 +31,8 @@ export type Pose =
   | 'handOver' // intern handing a report to its parent
   | 'walk';
 
-export type HeadIcon = 'dots' | 'exclaim' | 'question' | 'check' | 'zz' | 'cross' | 'file' | null;
+/** (WP9) 'unknown': the grey "?" of an unconfirmed agent (no raised hand; see docs/TRUST.md §2.3) */
+export type HeadIcon = 'dots' | 'exclaim' | 'question' | 'unknown' | 'check' | 'zz' | 'cross' | 'file' | null;
 export type ToolIcon = 'pencil' | 'book' | 'magnifier' | 'terminal' | 'globe' | 'phone' | 'note' | 'gear' | 'bulb' | null;
 export type ScreenMode =
   | 'off'
@@ -119,6 +121,10 @@ export function behaviourFor(input: DirectorInput): Behaviour {
     case 'error':
       status = 'error';
       break;
+    case 'unconfirmed':
+      // (WP9) working, but no evidence for minutes: stop every motion that would claim work is
+      // happening (no typing, no scrolling screen, no tool badge) and show a grey "?"
+      return { zone: 'desk', pose: 'still', headIcon: 'unknown', toolIcon: null, screen: 'dim', lamp: 'on', hurry: false, sweat: false };
     case 'delivered':
       // finished work the user has not seen: stays at the desk holding it (WIDGET.md §1.1)
       return input.celebrating

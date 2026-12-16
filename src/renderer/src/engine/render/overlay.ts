@@ -5,17 +5,19 @@
  * Text measurement / ellipsizing is cached so steady frames do not allocate.
  */
 import type { AgentStatus } from '../../../../shared/types';
+import { LEGEND_COLOR, LEGEND_INK } from '../../../../shared/legend';
 import { PAL } from '../core/palette';
 
 export const FONT_STACK = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';
 
+/** name-tag status dot (WP9: the shared legend, src/shared/legend.ts) */
 export const STATUS_COLOR: Record<AgentStatus, string> = {
-  working: '#4ad6c4',
-  waiting: '#ffd23f',
-  done: '#8be37a',
-  idle: '#ff9e4a',
-  resting: '#9b8cff',
-  error: '#ff5d73',
+  working: LEGEND_COLOR.working,
+  waiting: LEGEND_COLOR.waiting,
+  done: LEGEND_COLOR.delivered,
+  idle: LEGEND_COLOR.calm,
+  resting: LEGEND_COLOR.calm,
+  error: LEGEND_COLOR.error,
   offline: '#8a8296'
 };
 
@@ -115,6 +117,8 @@ export interface TagText {
   name: string;
   detail: string;
   status: AgentStatus;
+  /** (WP9) dot colour override (unconfirmed: grey) */
+  dot?: string;
 }
 
 /**
@@ -139,7 +143,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, cx: number, bottom: n
   tail(ctx, cx, y + h, u, PAL.ink, '#3b2a3f');
   // status dot
   const ds = Math.round(7 * d);
-  ctx.fillStyle = STATUS_COLOR[t.status];
+  ctx.fillStyle = t.dot ?? STATUS_COLOR[t.status];
   ctx.fillRect(x + padX, y + Math.round(7 * d), ds, ds);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -148,7 +152,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, cx: number, bottom: n
   ctx.fillText(name, x + padX + 12 * d, y + Math.round(11 * d));
   if (detail) {
     ctx.font = f2;
-    ctx.fillStyle = '#9fe6d6';
+    ctx.fillStyle = '#c9e6cf';
     ctx.fillText(detail, x + padX, y + Math.round(26.5 * d));
   }
   return y;
@@ -226,13 +230,15 @@ export interface HudStyle {
 }
 
 export const HUD_STYLE = {
-  waiting: { fill: '#ffd23f', text: PAL.ink, glyph: '!', glyphFill: PAL.ink, glyphInk: '#ffd23f' },
-  maybeWaiting: { fill: '#fff0a6', text: PAL.ink, glyph: '?', glyphFill: PAL.ink, glyphInk: '#fff0a6' },
-  error: { fill: '#ff5d73', text: '#fffaf0', glyph: '×', glyphFill: PAL.ink, glyphInk: '#ff8a97' },
-  delivered: { fill: '#9fe6d6', text: PAL.ink, glyph: 'doc', glyphFill: PAL.ink, glyphInk: '#4ad6c4' },
+  waiting: { fill: LEGEND_COLOR.waiting, text: LEGEND_INK.waiting, glyph: '!', glyphFill: PAL.ink, glyphInk: LEGEND_COLOR.waiting },
+  maybeWaiting: { fill: LEGEND_COLOR.maybeWaiting, text: LEGEND_INK.maybeWaiting, glyph: '?', glyphFill: PAL.ink, glyphInk: LEGEND_COLOR.maybeWaiting },
+  error: { fill: LEGEND_COLOR.error, text: LEGEND_INK.error, glyph: '×', glyphFill: PAL.ink, glyphInk: '#ff8a97' },
+  delivered: { fill: LEGEND_COLOR.delivered, text: LEGEND_INK.delivered, glyph: 'doc', glyphFill: PAL.ink, glyphInk: LEGEND_COLOR.delivered },
+  /** (WP9) grey "?" — we cannot confirm it is still working (no raised hand, no amber) */
+  unconfirmed: { fill: LEGEND_COLOR.unconfirmed, text: LEGEND_INK.unconfirmed, glyph: '?', glyphFill: PAL.ink, glyphInk: '#d4d2de' },
   working: { fill: '#fffaf0', text: PAL.ink, glyph: '', glyphFill: '', glyphInk: '' },
   /** caption strip while it rotates through working agents */
-  strip: { fill: '#3b2a3f', text: '#f4ead8', glyph: 'live', glyphFill: '#3b2a3f', glyphInk: '#4ad6c4' },
+  strip: { fill: '#3b2a3f', text: '#f4ead8', glyph: 'live', glyphFill: '#3b2a3f', glyphInk: LEGEND_COLOR.working },
   quiet: { fill: '#3b2a3f', text: '#b9a7c9', glyph: '', glyphFill: '', glyphInk: '' }
 } as const satisfies Record<string, HudStyle>;
 
@@ -347,7 +353,7 @@ export function drawStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w
   if (name) {
     const n = fitText(ctx, fb, name, Math.max(20 * d, (right - cx) * 0.45));
     ctx.font = fb;
-    ctx.fillStyle = st === HUD_STYLE.strip ? '#9fe6d6' : st.text;
+    ctx.fillStyle = st === HUD_STYLE.strip ? LEGEND_COLOR.working : st.text;
     ctx.fillText(n, cx, cy);
     cx += textWidth(ctx, fb, n);
   }

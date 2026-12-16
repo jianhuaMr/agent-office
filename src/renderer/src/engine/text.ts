@@ -20,12 +20,19 @@ interface Strings {
   colon: string;
   waitReason: Record<WaitingReason, string>;
   maybeWaiting: string;
+  /** (WP9) unconfirmed: head, "no new activity for {d}", "(last: {x})", "process still running" */
+  unconfirmed: string;
+  silentFor: (d: string) => string;
+  lastAt: (x: string) => string;
+  processRunning: string;
   error: string;
   delivered: string;
   calm: string;
   empty: string;
   /** "+N" chip suffix when folded agents need the user */
   foldedNeed: (n: number) => string;
+  /** (WP9) "+N" chip: folded agents that only may be waiting */
+  foldedMaybe: (n: number) => string;
 }
 
 const STRINGS: Record<Locale, Strings> = {
@@ -50,11 +57,16 @@ const STRINGS: Record<Locale, Strings> = {
     colon: '：',
     waitReason: { permission: '等你授权', question: '有问题问你', input: '等你回复', unknown: '在等你' },
     maybeWaiting: '可能在等你',
+    unconfirmed: '暂时无法确认',
+    silentFor: (d) => `已 ${d}没有新动静`,
+    lastAt: (x) => `（最后在：${x}）`,
+    processRunning: '进程仍在运行',
     error: '出错了',
     delivered: '交付了',
     calm: '大家都在休息',
     empty: '办公室空着，等你派活',
-    foldedNeed: (n) => `${n} 人等你`
+    foldedNeed: (n) => `${n} 人等你`,
+    foldedMaybe: (n) => `${n} 人可能在等你`
   },
   en: {
     verb: {
@@ -77,11 +89,16 @@ const STRINGS: Record<Locale, Strings> = {
     colon: ': ',
     waitReason: { permission: 'needs approval', question: 'has a question', input: 'awaits your reply', unknown: 'is waiting for you' },
     maybeWaiting: 'may be waiting for you',
+    unconfirmed: 'Unconfirmed',
+    silentFor: (d) => `no new activity for ${d}`,
+    lastAt: (x) => ` (last: ${x})`,
+    processRunning: 'process still running',
     error: 'hit an error',
     delivered: 'delivered',
     calm: 'Everyone is taking a break',
     empty: 'The office is empty',
-    foldedNeed: (n) => `${n} need you`
+    foldedNeed: (n) => `${n} need you`,
+    foldedMaybe: (n) => `${n} may need you`
   }
 };
 
@@ -181,6 +198,32 @@ export function activityLine(a: AgentSnapshot, nowMs: number, locale: Locale): s
   return target ? `${S.verb[act]} ${target} · ${dur}` : `${S.verb[act]} · ${dur}`;
 }
 
+/** (WP9) what the agent was last seen doing, without a duration: "运行 npm test" / "思考中" */
+export function lastActivityPhrase(a: AgentSnapshot, locale: Locale): string {
+  const S = engineStrings(locale);
+  const tool = a.currentTool;
+  if (!tool || a.activity === 'thinking') return S.thinking;
+  const target = oneLine(shortTarget(tool.activity, tool.summary || tool.name));
+  return target ? `${S.verb[tool.activity]} ${target}` : S.verb[tool.activity];
+}
+
+/**
+ * (WP9) docs/TRUST.md §2.3 — an unconfirmed agent, honestly:
+ *   short  "暂时无法确认 · 已 6 分钟没有新动静"
+ *   full   "暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test） · 进程仍在运行"
+ * The process clause is only added for office agents whose process the office knows runs.
+ * Never "正在 X": nothing here claims work is happening.
+ */
+export function unconfirmedLine(a: AgentSnapshot, nowMs: number, locale: Locale, full = false): string {
+  const S = engineStrings(locale);
+  const m = Math.max(1, Math.floor((nowMs - a.lastActivityAt) / 60_000));
+  let line = `${S.unconfirmed} · ${S.silentFor(S.min(m))}`;
+  if (!full) return line;
+  line += S.lastAt(lastActivityPhrase(a, locale));
+  if (a.processRunning) line += ` · ${S.processRunning}`;
+  return line;
+}
+
 /** live text if there is any, else the activity line — never a bare "…" */
 export function workingLine(a: AgentSnapshot, nowMs: number, locale: Locale): string {
   const live = a.liveText?.text ? oneLine(a.liveText.text) : '';
@@ -198,6 +241,7 @@ export function waitingDetail(a: AgentSnapshot): string {
  *   maybeWaiting  "可能在等你：npm publish"
  *   error         "出错了：<lastError>"
  *   delivered     "交付了：<summary>"
+ *   unconfirmed   "暂时无法确认 · 已 6 分钟没有新动静"
  *   working/calm  live text or activity line
  * `who` is the snapshot the level came from (a subagent when it escalated its parent).
  */
@@ -213,6 +257,8 @@ export function levelLine(level: AttentionLevel, who: AgentSnapshot, nowMs: numb
       return join(S.error, oneLine(who.lastError ?? ''));
     case 'delivered':
       return join(S.delivered, oneLine(who.delivery?.summary ?? ''));
+    case 'unconfirmed':
+      return unconfirmedLine(who, nowMs, locale);
     default:
       return workingLine(who, nowMs, locale);
   }

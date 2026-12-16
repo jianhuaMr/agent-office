@@ -1,4 +1,5 @@
 /** Head icons (thought bubbles) and tool badges, as pixel maps baked once. */
+import { LEGEND_COLOR } from '../../../../shared/legend';
 import { PAL } from '../core/palette';
 import type { HeadIcon, ToolIcon } from '../sim/director';
 import { PixBuf, packKeys, type Map2 } from './pixbuf';
@@ -12,19 +13,23 @@ const GLYPH: Record<Exclude<HeadIcon, null | 'zz'>, Map2> = {
   dots: [4, ['..x..x..x..']],
   exclaim: [1, ['.....x.....', '....xxx....', '....xxx....', '.....x.....', '...........', '.....x.....']],
   question: [1, ['....xxx....', '...x...x...', '......x....', '.....x.....', '...........', '.....x.....']],
+  // (WP9) unconfirmed: the same "?" in grey (no raised hand)
+  unknown: [1, ['....xxx....', '...x...x...', '......x....', '.....x.....', '...........', '.....x.....']],
   check: [1, ['........x..', '.......xx..', '..x...xx...', '..xx.xx....', '...xxx.....', '....x......']],
   cross: [1, ['...x...x...', '....x.x....', '.....x.....', '....x.x....', '...x...x...']],
-  // (WP8) a document (delivered work); drawn white on teal with ink lines, see bakeBubble
+  // (WP8) a document (delivered work); drawn white on blue (WP9 legend) with ink lines, see bakeBubble
   file: [1, ['...xxxx....', '...x..xx...', '...x...x...', '...x.x.x...', '...x...x...', '...xxxxx...']]
 };
 
+/** (WP9) bubble fills follow the status legend (src/shared/legend.ts) */
 const BUBBLE_FILL: Record<Exclude<HeadIcon, null | 'zz'>, [string, string]> = {
   dots: [PAL.white, PAL.grey1],
-  exclaim: [PAL.yellow, PAL.ink],
-  question: [PAL.yellow1, PAL.ink],
+  exclaim: [LEGEND_COLOR.waiting, PAL.ink],
+  question: [LEGEND_COLOR.maybeWaiting, PAL.ink],
+  unknown: [LEGEND_COLOR.unconfirmed, PAL.ink],
   check: [PAL.green2, PAL.white],
-  cross: [PAL.red, PAL.white],
-  file: [PAL.teal2, PAL.ink]
+  cross: [LEGEND_COLOR.error, PAL.white],
+  file: [LEGEND_COLOR.delivered, PAL.ink]
 };
 
 export const BUBBLE_W = 11;
@@ -159,7 +164,8 @@ export function ringCanvas(rx: number, ry: number, color: string): HTMLCanvasEle
 
 // ------------------------------------------------------------------ (WP8) figure markers
 
-export type FigureMarker = 'exclaim' | 'question' | 'cross' | 'file' | 'zz';
+/** (WP9) 'unknown': the grey "?" of an unconfirmed agent */
+export type FigureMarker = 'exclaim' | 'question' | 'unknown' | 'cross' | 'file' | 'zz';
 
 /** compact head markers for `renderFigure` (7 × 9 px incl. outline), as pixel maps */
 export const MARKER_W = 7;
@@ -169,14 +175,16 @@ const MARKER_BOX: Map2 = [0, ['.ooooo.', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFF
 const MARKER_GLYPH: Record<Exclude<FigureMarker, 'zz'>, Map2> = {
   exclaim: [2, ['...x...', '...x...', '...x...', '.......', '...x...']],
   question: [2, ['..xxx..', '.x...x.', '....x..', '...x...', '.......', '...x...']],
+  unknown: [2, ['..xxx..', '.x...x.', '....x..', '...x...', '.......', '...x...']],
   cross: [2, ['.xx.xx.', '..xxx..', '...x...', '..xxx..', '.xx.xx.']],
   file: [1, ['.wwww..', '.wXXww.', '.wwwww.', '.wXXXw.', '.wwwww.', '.wwwww.']]
 };
 const MARKER_FILL: Record<Exclude<FigureMarker, 'zz'>, [string, string]> = {
-  exclaim: [PAL.yellow, PAL.ink],
-  question: [PAL.yellow1, PAL.ink],
-  cross: [PAL.red, PAL.white],
-  file: [PAL.teal2, PAL.ink]
+  exclaim: [LEGEND_COLOR.waiting, PAL.ink],
+  question: [LEGEND_COLOR.maybeWaiting, PAL.ink],
+  unknown: [LEGEND_COLOR.unconfirmed, PAL.ink],
+  cross: [LEGEND_COLOR.error, PAL.white],
+  file: [LEGEND_COLOR.delivered, PAL.ink]
 };
 
 /** stamp a figure marker into a pixel buffer at (x, y) */

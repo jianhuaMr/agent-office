@@ -2,7 +2,8 @@
  * The pixel office engine: owns the simulation, the scene renderer, the camera, input and the
  * frame loop. Implements the `OfficeEngine` contract from ./api.ts.
  */
-import { countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
+import { attentionOf, countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
+import { LEGEND_COLOR } from '../../../shared/legend';
 import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../shared/types';
 import { activityLabel, statusLabel } from '../../../shared/tools';
 import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
@@ -29,7 +30,7 @@ import { BUBBLE_H } from './render/icons';
 import { actorBox, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
 import { CaptionRotator, pickBubbles, type BubbleCandidate, type CaptionCandidate } from './sim/hud';
 import { OfficeSim, type Actor } from './sim/sim';
-import { bubbleBudget, clipUnits, engineStrings, levelLine } from './text';
+import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine } from './text';
 import { SoundFx } from './sound';
 import { OFFICE_WORLD } from './world/officeMap';
 import { TILE } from './world/types';
@@ -62,6 +63,8 @@ function hudStyleOf(level: AttentionLevel): HudStyle {
       return HUD_STYLE.error;
     case 'delivered':
       return HUD_STYLE.delivered;
+    case 'unconfirmed':
+      return HUD_STYLE.unconfirmed;
     default:
       return HUD_STYLE.working;
   }
@@ -809,7 +812,7 @@ export class Engine implements OfficeEngine {
       if (a.atSpot && a.spot) f.occ.set(a.spot.id, a);
       const home = sim.seating.homeOf(a.id);
       if (home) f.homes.set(home.id, a);
-      if (a.snap.status === 'working') {
+      if (a.snap.status === 'working' && a.level !== 'unconfirmed') {
         if (a.snap.activity === 'running') running++;
         if (a.atSpot && (a.pose === 'type' || a.pose === 'typeFast')) typing = true;
       }
@@ -915,6 +918,13 @@ export class Engine implements OfficeEngine {
       c.tag.name = s.displayName;
       c.tag.detail = tool ? `${what} · ${tool}` : what;
       c.tag.status = s.status;
+      c.tag.dot = undefined;
+      if (attentionOf(s) === 'unconfirmed') {
+        // (WP9) never "正在 X" without evidence: say we cannot confirm, and what was last seen
+        const S = engineStrings(this.locale);
+        c.tag.detail = `${S.unconfirmed}${S.lastAt(lastActivityPhrase(s, this.locale))}`;
+        c.tag.dot = LEGEND_COLOR.unconfirmed;
+      }
       c.snap = s;
       c.locale = this.locale;
     }
@@ -1142,12 +1152,15 @@ export class Engine implements OfficeEngine {
       rects.push({ id: null, x: stripX, y: stripY, w: stripW, h: stripH });
     }
 
-    // --- badges (top right): needs me (amber), errors (red), deliveries (teal); hidden at 0
+    // --- badges (top right): waits for me (amber "!"), may wait (pale amber "?", counted apart:
+    // a guess is never added to the certain count, TRUST.md §2.4), errors (red), deliveries
+    // (blue); hidden at 0
     const c = countAttention(this.sim.roster);
     const right = Math.round((L.ox + WIDGET_ISLAND.w + 6) * K + this.offX());
     let top = Math.round((L.oy + 1) * K + this.offY());
     const items: [number, HudStyle][] = [
-      [c.waiting + c.maybeWaiting, HUD_STYLE.waiting],
+      [c.waiting, HUD_STYLE.waiting],
+      [c.maybeWaiting, HUD_STYLE.maybeWaiting],
       [c.error, HUD_STYLE.error],
       [c.delivered, HUD_STYLE.delivered]
     ];
@@ -1163,10 +1176,14 @@ export class Engine implements OfficeEngine {
     const hidden = this.sim.hiddenCount;
     if (hidden > 0) {
       const need = this.sim.hiddenNeedsMe;
-      const key = `${hidden}|${need}|${this.locale}`;
+      const maybe = this.sim.hiddenMaybe;
+      const key = `${hidden}|${need}|${maybe}|${this.locale}`;
       if (key !== this.chipKey) {
         this.chipKey = key;
-        this.chipText = need > 0 ? `+${hidden} · ${S.foldedNeed(need)}` : `+${hidden}`;
+        const parts = [`+${hidden}`];
+        if (need - maybe > 0) parts.push(S.foldedNeed(need - maybe));
+        if (maybe > 0) parts.push(S.foldedMaybe(maybe));
+        this.chipText = parts.join(' · ');
       }
       drawChip(ctx, this.chipText, this.sx(1), this.sy(WIDGET_ISLAND.h + 7), d, this.chip, need > 0, true);
       this.chipVisible = true;
