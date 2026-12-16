@@ -106,6 +106,66 @@ describe('DemoScenario', () => {
   });
 });
 
+describe('DemoScenario (WP8): every widget state on stage when the office opens', () => {
+  for (const locale of ['zh-CN', 'en'] as const) {
+    it(`waiting, error, two deliveries and live thoughts at first sight (${locale})`, () => {
+      const clock = new FakeClock(START);
+      const reg = new AgentRegistry({ now: clock.now, locale, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+      reg.finishInitialLoad(START);
+      const sc = new DemoScenario({ seed: 0x0ff1ce, startAt: START, locale });
+      // the office has been open for 10 s
+      for (let t = START; t <= START + 10 * SEC; t += SEC) {
+        clock.t = t;
+        reg.ingestMany(sc.advance(t));
+        reg.tick(t);
+      }
+      const main = reg.list().filter((a) => a.kind === 'main');
+      const waiting = main.filter((a) => a.status === 'waiting' && a.waiting?.certain);
+      const errors = main.filter((a) => a.status === 'error');
+      const delivered = main.filter((a) => a.delivery && a.status !== 'working');
+      const working = main.filter((a) => a.status === 'working');
+      expect(waiting.map((a) => a.id)).toEqual(['demo-ops']);
+      expect(errors.map((a) => a.id)).toEqual(['demo-flaky']);
+      expect(delivered.map((a) => a.id).sort()).toEqual(['demo-sleepy', 'demo-writer']);
+      expect(working.length).toBeGreaterThanOrEqual(2);
+      for (const d of delivered) {
+        expect(d.delivery?.summary, d.id).toBeTruthy();
+        expect(d.delivery?.files?.length, d.id).toBeGreaterThan(0);
+        expect(d.delivery?.durationSec, d.id).toBeGreaterThan(0);
+      }
+      const cjk = /[一-鿿]/;
+      // the waiting agent explains itself; workers think out loud
+      expect(waiting[0]?.liveText?.text).toBeTruthy();
+      const thoughts = reg.list().flatMap((a) => (a.liveText ? [a.liveText] : []));
+      expect(thoughts.some((t) => t.kind === 'thinking')).toBe(true);
+      for (const t of thoughts) {
+        expect(t.text.length).toBeGreaterThan(4);
+        expect(t.text).not.toMatch(/^[.…\s]+$/);
+        if (locale === 'zh-CN') expect(t.text).toMatch(cjk);
+        else expect(t.text).not.toMatch(cjk);
+      }
+      // the historical part made no noise
+      expect(reg.stats().today.deliveries).toBeGreaterThanOrEqual(2);
+    });
+  }
+
+  it('deliveries keep appearing as the team works (5 simulated minutes)', () => {
+    const clock = new FakeClock(START);
+    const reg = new AgentRegistry({ now: clock.now, locale: 'zh-CN', timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    reg.finishInitialLoad(START);
+    const sc = new DemoScenario({ seed: 0x0ff1ce, startAt: START, locale: 'zh-CN' });
+    let maxDelivered = 0;
+    for (let t = START; t <= START + 5 * MIN; t += SEC) {
+      clock.t = t;
+      reg.ingestMany(sc.advance(t));
+      reg.tick(t);
+      maxDelivered = Math.max(maxDelivered, reg.list().filter((a) => a.delivery).length);
+    }
+    expect(maxDelivered).toBeGreaterThanOrEqual(3);
+    expect(reg.stats().today.deliveries).toBeGreaterThanOrEqual(6);
+  });
+});
+
 describe('DemoSource', () => {
   function setup(mode: 'off' | 'on' | 'auto', real = { v: false }) {
     const clock = new FakeClock(START);

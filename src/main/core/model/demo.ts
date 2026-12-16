@@ -5,6 +5,10 @@
  * TodoWrite, an Agent call spawning a subagent, a certain permission wait, an API error,
  * finished turns, idle -> resting, a visitor arriving and leaving). Loops forever.
  *
+ * (WP8) Thinking blocks carry short, realistic thoughts (live text), and the office opens with
+ * every widget state on stage: one agent waiting for permission (hand raised), one stopped by an
+ * error, two holding a finished delivery (with summary and files), the rest at work.
+ *
  * Driven by `advance(now)` which returns every event due at or before `now` (event `at`
  * is the scheduled time). Given the same seed and start time the produced event stream is
  * identical regardless of how often `advance` is called.
@@ -119,6 +123,46 @@ const T = {
   visitorTexts: [
     { en: 'Token bucket fits best: bursty clients, simple to reason about. Summary is in the notes.', 'zh-CN': '令牌桶最合适：允许突发、易于理解。总结已写进笔记。' }
   ],
+  // (WP8) live thoughts, per role
+  coderThoughts: [
+    { en: 'Let me look at how the component reads the theme first…', 'zh-CN': '先看看组件是怎么读取主题的…' },
+    { en: 'The rounding happens before the discount, that explains the cent', 'zh-CN': '四舍五入发生在打折之前，难怪差一分钱' },
+    { en: 'I should keep the old default order so nothing else breaks', 'zh-CN': '保留原来的默认排序，免得别处出问题' },
+    { en: 'Tests are green; one more pass over the edge cases', 'zh-CN': '测试通过了，再过一遍边界情况' },
+    { en: 'Grep shows two call sites — both need the new argument', 'zh-CN': '搜到两处调用，都要补上新参数' }
+  ],
+  leadThoughts: [
+    { en: 'Split this into model, API and form; delegate the code survey', 'zh-CN': '拆成数据模型、接口、表单三块，代码调研交给实习生' },
+    { en: 'The report says menu data comes from src/api/menu.ts — cache there', 'zh-CN': '报告说菜单数据来自 src/api/menu.ts，就在那里加缓存' },
+    { en: 'Reservations need a time slot check before saving', 'zh-CN': '预订保存前要先检查时间段冲突' },
+    { en: 'Update the todo list, then write the form', 'zh-CN': '先更新待办，再写表单' }
+  ],
+  subThoughts: [
+    { en: 'Start with a glob over src to find the API layer', 'zh-CN': '先用 glob 扫一遍 src，找到接口层' },
+    { en: 'fetchMenu is used in two pages; note both for the report', 'zh-CN': 'fetchMenu 在两个页面里用到，报告里都写上' }
+  ],
+  opsThoughts: [
+    { en: 'Check the staging manifest before applying anything', 'zh-CN': '先检查预发的部署清单，再动手' },
+    { en: 'Applying needs kubectl — I have to ask for permission', 'zh-CN': '要执行 kubectl，得先请你授权' },
+    { en: 'Pods are rolling; wait for 3/3 ready', 'zh-CN': 'Pod 正在滚动更新，等 3/3 就绪' }
+  ],
+  flakyThoughts: [
+    { en: 'The provider docs list scopes on the reference page', 'zh-CN': '提供方文档的参考页列出了权限范围' },
+    { en: 'Compare the new scopes with what scopes.ts requests now', 'zh-CN': '对比一下新范围和 scopes.ts 现在申请的' }
+  ],
+  writerThoughts: [
+    { en: 'A getting-started guide needs install, first run and one example', 'zh-CN': '快速上手要有安装、首次运行和一个例子' },
+    { en: 'Two README links point to the old wiki; fix them while here', 'zh-CN': 'README 里有两个链接指向旧 wiki，顺手修掉' },
+    { en: 'Keep the examples short enough to copy and paste', 'zh-CN': '例子要短，方便直接复制' }
+  ],
+  sleepyThoughts: [
+    { en: 'Search scans every note; an index would make it instant', 'zh-CN': '搜索每次都扫全部笔记，加个索引就快了' },
+    { en: 'The --json output must stay stable for scripts', 'zh-CN': '--json 的输出要稳定，脚本会依赖它' }
+  ],
+  visitorThoughts: [
+    { en: 'Token bucket vs sliding window: which handles bursts better?', 'zh-CN': '令牌桶和滑动窗口，哪个更能扛突发流量？' },
+    { en: 'Two articles agree; one more source to be sure', 'zh-CN': '两篇文章结论一致，再找一个来源确认' }
+  ],
   apiError: { en: 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}', 'zh-CN': 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}' }
 } satisfies Record<string, Pool | L10n>;
 
@@ -174,8 +218,9 @@ class Seq {
     return this.emit({ type: 'user.prompt', text });
   }
 
-  think(ms: number): this {
-    this.emit({ type: 'assistant.thinking' });
+  /** a thinking block; with `thought` it carries readable text (live text in the widget) */
+  think(ms: number, thought?: string): this {
+    this.emit(thought ? { type: 'assistant.thinking', text: thought } : { type: 'assistant.thinking' });
     this.usage();
     return this.wait(ms);
   }
@@ -311,21 +356,49 @@ export class DemoScenario {
     return a + this.rand() * (b - a);
   }
 
+  /** a random thought of a pool, in the scenario's language */
+  private th(pool: Pool): string {
+    return this.l(this.pick(pool));
+  }
+
   private plan(): void {
     const t0 = this.startAt;
     this.coder(new Seq(this, { sessionId: 'demo-coder' }, t0 + 1 * SEC).meta(PROJECTS.cafe, 'claude-sonnet-4-5', 'acceptEdits', { title: 'Pixel Cafe UI' }).wait(1 * SEC).t);
     this.lead(new Seq(this, { sessionId: 'demo-lead' }, t0 + 3 * SEC).meta(PROJECTS.cafe, 'claude-opus-4-5', 'default', { title: 'Reservations' }).wait(1 * SEC).t);
-    this.ops(new Seq(this, { sessionId: 'demo-ops' }, t0 + 5 * SEC).meta(PROJECTS.orbit, 'claude-sonnet-4-5', 'default', { title: 'Staging deploys' }).wait(2 * SEC).t);
-    this.flaky(new Seq(this, { sessionId: 'demo-flaky' }, t0 + 7 * SEC).meta(PROJECTS.orbit, 'claude-haiku-4-5', 'default', { title: 'OAuth scopes' }).wait(3 * SEC).t, true);
-    this.writer(new Seq(this, { sessionId: 'demo-writer' }, t0 + 9 * SEC).meta(PROJECTS.notes, 'claude-sonnet-4-5', 'acceptEdits', { title: 'CLI docs' }).wait(5 * SEC).t);
-    // sleepy: finished a turn ~7.5 minutes ago (historical) -> resting right away
+    // ops: already waiting for permission when the office opens (hand raised)
+    this.opsWaitingAtOpen(t0);
+    // flaky: its last turn failed just before the office opened (stopped by an error)
+    const failed = new Seq(this, { sessionId: 'demo-flaky' }, t0 - 70 * SEC, true)
+      .meta(PROJECTS.orbit, 'claude-haiku-4-5', 'default', { title: 'OAuth scopes' })
+      .prompt(this.l(this.pick(T.flakyPrompts)))
+      .think(3 * SEC, this.th(T.flakyThoughts))
+      .tool('WebFetch', { url: 'https://auth.example.com/docs/scopes', prompt: 'list scopes' }, 3 * SEC)
+      .think(2 * SEC)
+      .end('error', this.l(T.apiError));
+    this.flaky(Math.max(t0 + 40 * SEC, failed.t + this.between(70, 90) * SEC), false);
+    // writer: finished a turn ~3 minutes ago that the user has not looked at (holds a document)
+    const doc = new Seq(this, { sessionId: 'demo-writer' }, t0 - 4 * MIN, true)
+      .meta(PROJECTS.notes, 'claude-sonnet-4-5', 'acceptEdits', { title: 'CLI docs' })
+      .prompt(this.l(T.writerPrompts[0] as L10n))
+      .think(3 * SEC, this.th(T.writerThoughts))
+      .tool('Read', { file_path: `${PROJECTS.notes.cwd}/README.md` }, 2 * SEC)
+      .tool('Write', { file_path: `${PROJECTS.notes.cwd}/docs/guide.md`, content: '…' }, 6 * SEC)
+      .tool('Edit', { file_path: `${PROJECTS.notes.cwd}/README.md`, old_string: 'a', new_string: 'b' }, 3 * SEC)
+      .tool('Bash', { command: 'npm run docs:check', description: 'Check docs links' }, 4 * SEC)
+      .think(2 * SEC)
+      .text(this.l(T.writerTexts[0] as L10n))
+      .end();
+    this.writer(Math.max(t0 + 90 * SEC, doc.t + 60 * SEC));
+    // sleepy: finished a turn ~7.5 minutes ago (historical) -> resting with a delivery right away
     const old = new Seq(this, { sessionId: 'demo-sleepy' }, t0 - 9 * MIN, true)
       .meta(PROJECTS.notes, 'claude-opus-4-5', 'default', { title: 'Notes search' })
       .prompt(this.l(this.pick(T.sleepyPrompts)))
-      .think(4 * SEC)
+      .think(4 * SEC, this.th(T.sleepyThoughts))
       .tool('Read', { file_path: `${PROJECTS.notes.cwd}/src/search.ts` }, 3 * SEC)
-      .think(5 * SEC);
-    old.wait(80 * SEC).text(this.l(this.pick(T.sleepyTexts))).end();
+      .tool('Edit', { file_path: `${PROJECTS.notes.cwd}/src/search.ts`, old_string: 'a', new_string: 'b' }, 4 * SEC)
+      .tool('Bash', { command: 'npm test', description: 'Run tests' }, 6 * SEC)
+      .think(5 * SEC, this.th(T.sleepyThoughts));
+    old.wait(60 * SEC).text(this.l(this.pick(T.sleepyTexts))).end();
     this.sleepy(t0 + 4 * MIN);
     this.visitor(t0 + 70 * SEC);
   }
@@ -336,15 +409,15 @@ export class DemoScenario {
     const file = this.pick(['src/components/Menu.tsx', 'src/cart/total.ts', 'src/orders/List.tsx', 'src/format/price.ts']);
     const s = new Seq(this, { sessionId: 'demo-coder' }, t)
       .prompt(this.l(this.pick(T.coderPrompts)))
-      .think(this.between(2, 4) * SEC)
+      .think(this.between(2, 4) * SEC, this.th(T.coderThoughts))
       .tool('Read', { file_path: `${p}/${file}` }, this.between(1.5, 3) * SEC)
       .think(this.between(1, 2) * SEC)
       .tool('Grep', { pattern: this.pick(['useTheme', 'cartTotal', 'sortBy', 'formatPrice']), path: `${p}/src` }, this.between(1, 2) * SEC)
-      .think(this.between(1, 3) * SEC)
+      .think(this.between(1, 3) * SEC, this.th(T.coderThoughts))
       .tool('Edit', { file_path: `${p}/${file}`, old_string: 'a', new_string: 'b' }, this.between(2, 4) * SEC);
     if (this.rand() < 0.6) s.tool('Edit', { file_path: `${p}/src/App.tsx`, old_string: 'a', new_string: 'b' }, this.between(2, 3) * SEC);
     s.tool('Bash', { command: 'npm test -- --run', description: 'Run unit tests' }, this.between(4, 8) * SEC, { preview: '✓ 42 tests passed' })
-      .think(this.between(1, 2) * SEC)
+      .think(this.between(1, 2) * SEC, this.th(T.coderThoughts))
       .text(this.l(this.pick(T.coderTexts)))
       .end()
       .wait(this.between(25, 60) * SEC)
@@ -364,9 +437,9 @@ export class DemoScenario {
     const desc = this.l(this.pick(T.subDesc));
     const s = new Seq(this, { sessionId: 'demo-lead' }, t)
       .prompt(this.l(this.pick(T.leadPrompts)))
-      .think(this.between(3, 5) * SEC)
+      .think(this.between(3, 5) * SEC, this.th(T.leadThoughts))
       .tool('TodoWrite', { todos: mk(0) }, 1 * SEC)
-      .think(this.between(1, 2) * SEC);
+      .think(this.between(1, 2) * SEC, this.th(T.leadThoughts));
     const agentToolId = this.nextId('toolu');
     s.emit({ type: 'tool.start', toolUseId: agentToolId, name: 'Agent', input: { description: desc, subagent_type: 'Explore', prompt: this.l(T.subTask) } });
     const subId = `explorer-${this.subCycle++ % 3}`;
@@ -374,18 +447,18 @@ export class DemoScenario {
       .emit({ type: 'subagent.meta', description: desc, subagentType: 'Explore', parentToolUseId: agentToolId })
       .emit({ type: 'session.meta', cwd: p, gitBranch: PROJECTS.cafe.branch, model: 'claude-haiku-4-5', version: '2.1.347', entrypoint: 'cli' })
       .prompt(this.l(T.subTask))
-      .think(this.between(1, 2) * SEC)
+      .think(this.between(1, 2) * SEC, this.th(T.subThoughts))
       .tool('Glob', { pattern: 'src/**/*.ts' }, this.between(1, 2) * SEC)
       .tool('Read', { file_path: `${p}/src/api/menu.ts` }, this.between(2, 3) * SEC)
       .think(this.between(1, 2) * SEC)
       .tool('Grep', { pattern: 'fetchMenu', path: `${p}/src` }, this.between(1, 2) * SEC)
       .tool('Read', { file_path: `${p}/src/pages/MenuPage.tsx` }, this.between(2, 3) * SEC)
-      .think(this.between(2, 3) * SEC)
+      .think(this.between(2, 3) * SEC, this.th(T.subThoughts))
       .text(this.l(this.pick(T.subTexts)))
       .end();
     s.t = sub.t + 1 * SEC;
     s.emit({ type: 'tool.end', toolUseId: agentToolId, isError: false, preview: 'Report received' })
-      .think(this.between(1, 2) * SEC)
+      .think(this.between(1, 2) * SEC, this.th(T.leadThoughts))
       .tool('TodoWrite', { todos: mk(1) }, 1 * SEC)
       .tool('Edit', { file_path: `${p}/src/api/menu.ts`, old_string: 'a', new_string: 'b' }, this.between(3, 5) * SEC)
       .tool('Write', { file_path: `${p}/src/reservations/form.tsx`, content: '…' }, this.between(3, 5) * SEC)
@@ -399,21 +472,36 @@ export class DemoScenario {
 
   /** a Bash call that waits for (certain) permission */
   private ops(t: number): void {
-    const s = new Seq(this, { sessionId: 'demo-ops' }, t)
+    this.opsTurn(new Seq(this, { sessionId: 'demo-ops' }, t), this.between(12, 18) * SEC);
+  }
+
+  /** the first ops turn started before the office opened: it is waiting when the office opens */
+  private opsWaitingAtOpen(t0: number): void {
+    const s = new Seq(this, { sessionId: 'demo-ops' }, t0 - 45 * SEC, true).meta(PROJECTS.orbit, 'claude-sonnet-4-5', 'default', {
+      title: 'Staging deploys'
+    });
+    this.opsTurn(s, this.between(30, 40) * SEC, t0);
+  }
+
+  /** `liveFrom`: events before this time are historical (already happened when the office opened) */
+  private opsTurn(s: Seq, waitMs: number, liveFrom?: number): void {
+    s.wait(1 * SEC)
       .prompt(this.l(this.pick(T.opsPrompts)))
-      .think(this.between(2, 4) * SEC)
+      .think(this.between(2, 4) * SEC, this.th(T.opsThoughts))
       .tool('Read', { file_path: `${PROJECTS.orbit.cwd}/deploy/staging.yaml` }, this.between(1, 2) * SEC)
-      .think(this.between(1, 2) * SEC);
+      .think(this.between(1, 2) * SEC, this.l(T.opsThoughts[1] as L10n));
     const id = this.nextId('toolu');
     const input = { command: 'kubectl apply -f deploy/staging.yaml', description: 'Deploy to staging' };
     s.emit({ type: 'tool.start', toolUseId: id, name: 'Bash', input })
       .wait(1 * SEC)
-      .emit({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: kubectl apply -f deploy/staging.yaml' })
-      .wait(this.between(12, 18) * SEC)
+      .emit({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: kubectl apply -f deploy/staging.yaml' });
+    // the rest happens after the office opened (live)
+    const rest = liveFrom !== undefined ? new Seq(this, s.ref, Math.max(liveFrom, s.t) + waitMs) : s.wait(waitMs);
+    rest
       .emit({ type: 'waiting.cleared' })
       .wait(this.between(3, 5) * SEC)
       .emit({ type: 'tool.end', toolUseId: id, isError: false, preview: 'deployment.apps/auth configured' })
-      .think(this.between(1, 2) * SEC)
+      .think(this.between(1, 2) * SEC, this.l(T.opsThoughts[2] as L10n))
       .text(this.l(this.pick(T.opsTexts)))
       .end()
       .wait(this.between(35, 60) * SEC)
@@ -424,9 +512,9 @@ export class DemoScenario {
   private flaky(t: number, fail: boolean): void {
     const s = new Seq(this, { sessionId: 'demo-flaky' }, t)
       .prompt(this.l(this.pick(T.flakyPrompts)))
-      .think(this.between(2, 3) * SEC)
+      .think(this.between(2, 3) * SEC, this.th(T.flakyThoughts))
       .tool('WebFetch', { url: 'https://auth.example.com/docs/scopes', prompt: 'list scopes' }, this.between(2, 3) * SEC)
-      .think(this.between(1, 2) * SEC);
+      .think(this.between(1, 2) * SEC, this.th(T.flakyThoughts));
     if (fail) {
       s.end('error', this.l(T.apiError)).wait(this.between(30, 45) * SEC);
     } else {
@@ -443,10 +531,10 @@ export class DemoScenario {
     const p = PROJECTS.notes.cwd;
     new Seq(this, { sessionId: 'demo-writer' }, t)
       .prompt(this.l(this.pick(T.writerPrompts)))
-      .think(this.between(2, 4) * SEC)
+      .think(this.between(2, 4) * SEC, this.th(T.writerThoughts))
       .tool('Read', { file_path: `${p}/README.md` }, this.between(1, 2) * SEC)
       .tool('Glob', { pattern: 'docs/**/*.md' }, 1 * SEC)
-      .think(this.between(2, 3) * SEC)
+      .think(this.between(2, 3) * SEC, this.th(T.writerThoughts))
       .tool('Write', { file_path: `${p}/docs/guide.md`, content: '…' }, this.between(4, 6) * SEC)
       .tool('Edit', { file_path: `${p}/README.md`, old_string: 'a', new_string: 'b' }, this.between(2, 3) * SEC)
       .text(this.l(this.pick(T.writerTexts)))
@@ -460,7 +548,7 @@ export class DemoScenario {
     const p = PROJECTS.notes.cwd;
     new Seq(this, { sessionId: 'demo-sleepy' }, t)
       .prompt(this.l(this.pick(T.sleepyPrompts)))
-      .think(this.between(3, 5) * SEC)
+      .think(this.between(3, 5) * SEC, this.th(T.sleepyThoughts))
       .tool('Read', { file_path: `${p}/src/commands/list.ts` }, this.between(2, 3) * SEC)
       .tool('Edit', { file_path: `${p}/src/commands/list.ts`, old_string: 'a', new_string: 'b' }, this.between(3, 4) * SEC)
       .tool('Bash', { command: 'npm test', description: 'Run tests' }, this.between(5, 8) * SEC)
@@ -478,10 +566,10 @@ export class DemoScenario {
       .meta(proj, 'claude-opus-4-5', 'plan', { title: 'Research' })
       .wait(1 * SEC)
       .prompt(this.l(this.pick(T.visitorPrompts)))
-      .think(this.between(2, 4) * SEC)
+      .think(this.between(2, 4) * SEC, this.th(T.visitorThoughts))
       .tool('WebSearch', { query: this.pick(['rate limiting token bucket', 'offline sync CRDT']) }, this.between(2, 3) * SEC)
       .tool('WebFetch', { url: 'https://example.org/articles/1', prompt: 'summarize' }, this.between(2, 4) * SEC)
-      .think(this.between(1, 2) * SEC)
+      .think(this.between(1, 2) * SEC, this.th(T.visitorThoughts))
       .tool('WebFetch', { url: 'https://example.org/articles/2', prompt: 'summarize' }, this.between(2, 3) * SEC)
       .text(this.l(this.pick(T.visitorTexts)))
       .end()
