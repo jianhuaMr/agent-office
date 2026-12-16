@@ -37,6 +37,8 @@ interface Strings {
   foldedNeed: (n: number) => string;
   /** (WP9) "+N" chip: folded agents that only may be waiting */
   foldedMaybe: (n: number) => string;
+  /** (WP9) "+N" chip: folded agents in error (not "waiting for you") */
+  foldedError: (n: number) => string;
 }
 
 const STRINGS: Record<Locale, Strings> = {
@@ -84,7 +86,8 @@ const STRINGS: Record<Locale, Strings> = {
     calm: '大家都在休息',
     empty: '办公室空着，等你派活',
     foldedNeed: (n) => `${n} 人等你`,
-    foldedMaybe: (n) => `${n} 人可能在等你`
+    foldedMaybe: (n) => `${n} 人可能在等你`,
+    foldedError: (n) => `${n} 人出错`
   },
   en: {
     verb: {
@@ -130,7 +133,8 @@ const STRINGS: Record<Locale, Strings> = {
     calm: 'Everyone is taking a break',
     empty: 'The office is empty',
     foldedNeed: (n) => `${n} need you`,
-    foldedMaybe: (n) => `${n} may need you`
+    foldedMaybe: (n) => `${n} may need you`,
+    foldedError: (n) => `${n} failed`
   }
 };
 

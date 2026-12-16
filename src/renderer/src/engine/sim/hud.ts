@@ -97,3 +97,28 @@ export class CaptionRotator {
     return this.since;
   }
 }
+
+/** (WP9) the colour of a hot "+N" chip: the most urgent folded level (TRUST.md §2.6) */
+export type ChipHeat = 'waiting' | 'error' | 'maybeWaiting';
+
+export interface FoldedCounts {
+  hidden: number;
+  waiting: number;
+  error: number;
+  maybe: number;
+}
+
+/**
+ * (WP9) The island's "+N" chip, worded like the roster's "+N" line: certain waits, errors and
+ * guessed waits apart ("+3 · 1 人等你 · 1 人出错 · 1 人可能在等你"); coloured by the most urgent
+ * of them — amber for a certain wait, else red for an error, else pale amber for a guess; null =
+ * a quiet chip (nobody folded needs the user).
+ */
+export function foldedChip(c: FoldedCounts, s: { foldedNeed(n: number): string; foldedError(n: number): string; foldedMaybe(n: number): string }): { text: string; heat: ChipHeat | null } {
+  const parts = [`+${c.hidden}`];
+  if (c.waiting > 0) parts.push(s.foldedNeed(c.waiting));
+  if (c.error > 0) parts.push(s.foldedError(c.error));
+  if (c.maybe > 0) parts.push(s.foldedMaybe(c.maybe));
+  const heat: ChipHeat | null = c.waiting > 0 ? 'waiting' : c.error > 0 ? 'error' : c.maybe > 0 ? 'maybeWaiting' : null;
+  return { text: parts.join(' · '), heat };
+}

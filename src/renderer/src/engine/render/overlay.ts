@@ -194,22 +194,25 @@ export function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number
 
 /**
  * "+N" chip; anchor = (left or right edge, bottom). `hot` = some of the folded agents need the
- * user (amber), else a quiet cream chip. Returns [x, y, w, h].
+ * user: true / 'waiting' amber, (WP9) 'error' red, 'maybeWaiting' pale amber (the most urgent
+ * folded level, TRUST.md §2.6); false / null a quiet cream chip. Returns [x, y, w, h].
  */
-export function drawChip(ctx: CanvasRenderingContext2D, text: string, edge: number, bottom: number, d: number, out: Float32Array, hot = true, anchorLeft = false): Float32Array {
+export function drawChip(ctx: CanvasRenderingContext2D, text: string, edge: number, bottom: number, d: number, out: Float32Array, hot: boolean | 'waiting' | 'error' | 'maybeWaiting' | null = true, anchorLeft = false): Float32Array {
   const u = Math.max(1, Math.round(d));
   const f = font(11 * d, true);
   const w = Math.ceil(textWidth(ctx, f, text) + 12 * d);
   const h = Math.round(18 * d);
   const x = Math.round(anchorLeft ? edge : edge - w);
   const y = Math.round(bottom - h);
-  pixelBox(ctx, x, y, w, h, u, PAL.ink, hot ? PAL.yellow : PAL.cream2);
-  ctx.fillStyle = hot ? PAL.yellow1 : PAL.white;
+  const level = hot === true ? 'waiting' : hot || null;
+  const fill = level === 'waiting' ? PAL.yellow : level ? LEGEND_COLOR[level] : PAL.cream2;
+  pixelBox(ctx, x, y, w, h, u, PAL.ink, fill);
+  ctx.fillStyle = level === 'waiting' ? PAL.yellow1 : level ? 'rgba(255,255,255,0.35)' : PAL.white;
   ctx.fillRect(x + 2 * u, y + u, w - 4 * u, u);
   ctx.font = f;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
-  ctx.fillStyle = PAL.ink;
+  ctx.fillStyle = level && level !== 'waiting' ? LEGEND_INK[level] : PAL.ink;
   ctx.fillText(text, x + w / 2, y + h / 2 + 0.5 * d);
   out[0] = x;
   out[1] = y;

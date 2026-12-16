@@ -241,7 +241,9 @@ export class OfficeSim {
   hiddenCount = 0;
   /** (WP8) widget: how many of the folded ("+N") agents need the user */
   hiddenNeedsMe = 0;
-  /** (WP9) of those, how many only may be waiting (a guess: counted and worded apart) */
+  /** (WP9) of those: certain waits, errors and guessed waits, each counted and worded apart */
+  hiddenWaiting = 0;
+  hiddenError = 0;
   hiddenMaybe = 0;
   /** (WP8) widget: main agents in priority order (subagents rolled up), as last fed */
   roster: RosterEntry[] = [];
@@ -1416,6 +1418,8 @@ export class OfficeSim {
     const toSeat: Actor[] = [];
     let hidden = 0;
     let hiddenNeed = 0;
+    let hiddenWaiting = 0;
+    let hiddenError = 0;
     let hiddenMaybe = 0;
     for (const c of order) {
       const a = this.actors.get(c.id)!;
@@ -1423,7 +1427,9 @@ export class OfficeSim {
       if (tier === null) {
         hidden++;
         if (needsMe(a.level)) hiddenNeed++;
-        if (a.level === 'maybeWaiting') hiddenMaybe++;
+        if (a.level === 'waiting') hiddenWaiting++;
+        else if (a.level === 'error') hiddenError++;
+        else if (a.level === 'maybeWaiting') hiddenMaybe++;
       }
       const home = this.seating.homeOf(a.id);
       const homeTier = home ? (home.kind === 'desk' ? 'desk' : 'lounge') : null;
@@ -1457,6 +1463,8 @@ export class OfficeSim {
     }
     this.hiddenCount = hidden;
     this.hiddenNeedsMe = hiddenNeed;
+    this.hiddenWaiting = hiddenWaiting;
+    this.hiddenError = hiddenError;
     this.hiddenMaybe = hiddenMaybe;
   }
 

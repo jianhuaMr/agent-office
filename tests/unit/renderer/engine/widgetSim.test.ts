@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
+import { foldedChip } from '../../../../src/renderer/src/engine/sim/hud';
 import { OfficeSim } from '../../../../src/renderer/src/engine/sim/sim';
+import { engineStrings } from '../../../../src/renderer/src/engine/text';
 import { WIDGET_WORLD } from '../../../../src/renderer/src/engine/world/widgetMap';
 
 const NOW = 1_765_000_000_000;
@@ -158,6 +160,33 @@ describe('widget motion budget and focus mode (WIDGET.md §3)', () => {
     expect(sim.hiddenCount).toBe(3);
     expect(sim.hiddenNeedsMe).toBe(2);
     expect(sim.actors.get('worker')!.hidden).toBe(true);
+  });
+});
+
+describe('(WP9) the island "+N" chip says what the folded people are, coloured by the most urgent', () => {
+  const W = { status: 'waiting' as const, waiting: { reason: 'permission' as const, certain: true } };
+  const chipOf = (sim: OfficeSim, locale: 'zh-CN' | 'en' = 'zh-CN') =>
+    foldedChip({ hidden: sim.hiddenCount, waiting: sim.hiddenWaiting, error: sim.hiddenError, maybe: sim.hiddenMaybe }, engineStrings(locale));
+
+  it('a folded error is "出错" in red, never "等你" in amber; a guess alone is pale amber', () => {
+    const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 6 });
+    const crew = Array.from({ length: 9 }, (_, i) => snap(`n${i}`, W));
+    crew.push(snap('err', { status: 'error' }), snap('guess', { status: 'waiting', waiting: { reason: 'permission', certain: false } }));
+    sim.setAgents(crew, NOW);
+    run(sim, 3000);
+    expect(sim.hiddenCount).toBe(2);
+    expect([sim.hiddenWaiting, sim.hiddenError, sim.hiddenMaybe]).toEqual([0, 1, 1]);
+    expect(chipOf(sim)).toEqual({ text: '+2 · 1 人出错 · 1 人可能在等你', heat: 'error' });
+    expect(chipOf(sim, 'en')).toEqual({ text: '+2 · 1 failed · 1 may need you', heat: 'error' });
+    // only the guess folded: pale amber
+    sim.setAgents(crew.filter((a) => a.id !== 'err'), NOW + 3000);
+    run(sim, 3000);
+    expect(chipOf(sim)).toEqual({ text: '+1 · 1 人可能在等你', heat: 'maybeWaiting' });
+  });
+
+  it('a certain wait among them makes it amber; the parts follow the roster\'s order', () => {
+    expect(foldedChip({ hidden: 4, waiting: 1, error: 1, maybe: 1 }, engineStrings('zh-CN'))).toEqual({ text: '+4 · 1 人等你 · 1 人出错 · 1 人可能在等你', heat: 'waiting' });
+    expect(foldedChip({ hidden: 3, waiting: 0, error: 0, maybe: 0 }, engineStrings('zh-CN'))).toEqual({ text: '+3', heat: null });
   });
 });
 

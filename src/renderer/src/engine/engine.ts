@@ -38,7 +38,7 @@ import {
 } from './render/overlay';
 import { BUBBLE_H } from './render/icons';
 import { actorBox, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
-import { CaptionRotator, pickBubbles, type BubbleCandidate, type CaptionCandidate } from './sim/hud';
+import { CaptionRotator, foldedChip, pickBubbles, type BubbleCandidate, type CaptionCandidate, type ChipHeat } from './sim/hud';
 import { OfficeSim, type Actor } from './sim/sim';
 import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine } from './text';
 import { SoundFx } from './sound';
@@ -188,6 +188,8 @@ export class Engine implements OfficeEngine {
   private chipVisible = false;
   private chipKey = '';
   private chipText = '';
+  /** (WP9) the chip's colour: the most urgent folded level (null = quiet) */
+  private chipHeat: ChipHeat | null = null;
   private ox0 = 0;
   private oy0 = 0;
   private readonly board = (OFFICE_WORLD.furniture.find((fd) => fd.kind === 'whiteboard') ?? null);
@@ -1638,21 +1640,19 @@ export class Engine implements OfficeEngine {
       top += r[3]! + 2 * d;
     }
 
-    // --- "+N" chip (bottom left): amber when some of the folded agents need the user
+    // --- "+N" chip (bottom left): (WP9) waits, errors and guesses worded apart, coloured by the most urgent
     this.chipVisible = false;
-    const hidden = this.sim.hiddenCount;
+    const sim = this.sim;
+    const hidden = sim.hiddenCount;
     if (hidden > 0) {
-      const need = this.sim.hiddenNeedsMe;
-      const maybe = this.sim.hiddenMaybe;
-      const key = `${hidden}|${need}|${maybe}|${this.locale}`;
+      const key = `${hidden}|${sim.hiddenWaiting}|${sim.hiddenError}|${sim.hiddenMaybe}|${this.locale}`;
       if (key !== this.chipKey) {
         this.chipKey = key;
-        const parts = [`+${hidden}`];
-        if (need - maybe > 0) parts.push(S.foldedNeed(need - maybe));
-        if (maybe > 0) parts.push(S.foldedMaybe(maybe));
-        this.chipText = parts.join(' · ');
+        const chip = foldedChip({ hidden, waiting: sim.hiddenWaiting, error: sim.hiddenError, maybe: sim.hiddenMaybe }, S);
+        this.chipText = chip.text;
+        this.chipHeat = chip.heat;
       }
-      drawChip(ctx, this.chipText, this.sx(1), this.sy(WIDGET_ISLAND.h + 7), d, this.chip, need > 0, true);
+      drawChip(ctx, this.chipText, this.sx(1), this.sy(WIDGET_ISLAND.h + 7), d, this.chip, this.chipHeat, true);
       this.chipVisible = true;
     }
   }
