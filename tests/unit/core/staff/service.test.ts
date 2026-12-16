@@ -165,6 +165,64 @@ describe('StaffService with the registry', () => {
     expect(p3.slot).toBe(2);
   });
 
+  it('(WP12) a persisted binding always wins: sessions that shared a person while the other was away keep it after a restart', async () => {
+    const ud = userData();
+    type Ev = { session: string; at: number; body: NormalizedEventBody };
+    const turn = (session: string, at: number, meta = false): Ev[] => [
+      ...(meta ? [{ session, at, body: { type: 'session.meta', cwd: '/work/demo-finance' } as NormalizedEventBody }] : []),
+      { session, at, body: { type: 'user.prompt', text: 'placeholder task' } },
+      { session, at: at + 30_000, body: { type: 'assistant.text', text: 'Done.' } },
+      { session, at: at + MIN, body: { type: 'turn.end', reason: 'end_turn' } }
+    ];
+    // A works, leaves; B uses the free seat, leaves; A comes back later (its span now covers B's)
+    const log: Ev[] = [...turn('sess-a', T0 + MIN, true), ...turn('sess-b', T0 + 45 * MIN, true), ...turn('sess-a', T0 + 100 * MIN)];
+
+    const first = await boot(ud, T0);
+    await first.staff.preview('/work/demo-finance'); // the folder is known: binding is synchronous
+    for (const e of log) {
+      first.clock.t = e.at;
+      first.reg.tick(e.at);
+      first.send(e.body, { session: e.session, at: e.at });
+      if (e.body.type === 'turn.end') {
+        await first.reg.whenSettled();
+        first.reg.acknowledge(e.session); // seen: the agent may leave
+      }
+      first.staff.reconcile();
+    }
+    await first.reg.whenSettled();
+    expect(first.reg.get('sess-b')!.status).toBe('offline');
+    const x = first.reg.get('sess-a')!.staffId!;
+    expect(first.reg.get('sess-b')!.staffId).toBe(x);
+    expect(first.staff.directory().staff).toEqual([expect.objectContaining({ id: x, tasksDone: 3 })]);
+    await first.staff.flush();
+
+    for (const at of [T0 + 3 * HOUR, T0 + 4 * HOUR]) {
+      const again = await boot(ud, at, {
+        replay: (r) => {
+          for (const e of log) r.send(e.body, { session: e.session, at: e.at, historical: true });
+        }
+      });
+      expect(again.reg.get('sess-a')!.staffId).toBe(x);
+      expect(again.reg.get('sess-b')!.staffId).toBe(x);
+      const dir = again.staff.directory();
+      expect(dir.staff.map((p) => [p.id, p.tasksDone])).toEqual([[x, 3]]); // nobody hired, nothing counted twice
+      await again.staff.flush();
+      const saved = parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'))!;
+      expect(saved.bindings['sess-b']?.staffId).toBe(x);
+    }
+  });
+
+  it('(WP12) two sessions present at once on one person: the later arrival gets another seat', async () => {
+    const b = await boot(userData(), T0);
+    await b.staff.preview('/work/demo-finance');
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p1' });
+    b.send({ type: 'user.prompt', text: 'one' }, { session: 'p1' });
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p2' });
+    b.send({ type: 'user.prompt', text: 'two' }, { session: 'p2' });
+    b.staff.reconcile();
+    expect(b.reg.get('p1')!.staffId).not.toBe(b.reg.get('p2')!.staffId);
+  });
+
   it('a session in an unknown folder is bound once its department is found', async () => {
     const b = await boot(userData(), T0);
     b.send({ type: 'session.meta', cwd: '/work/demo-docs/chapters' }, { session: 'x' });

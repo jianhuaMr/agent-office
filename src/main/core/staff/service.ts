@@ -34,7 +34,9 @@ import {
   localDayKey,
   migrate,
   nextFreeStaff,
+  DAY_MS,
   pruneFile,
+  turnCountable,
   recordActivity,
   recordTurn,
   refreshAutoTheme,
@@ -94,6 +96,8 @@ export class StaffService implements StaffHooks {
 
   /** agent -> person, for the agents of this run */
   private readonly bound = new Map<AgentId, string>();
+  /** agents whose persisted person was taken by an agent present before them: bind anew */
+  private readonly reseat = new Set<AgentId>();
   /** when each bound agent was last seen arriving in the office (who keeps a contested person) */
   private readonly presentSince = new Map<AgentId, number>();
   private presentMap = new Map<string, AgentId>();
@@ -141,7 +145,10 @@ export class StaffService implements StaffHooks {
   activity(id: AgentId, at: number): void {
     if (!Number.isFinite(at) || at < this.file.recordingSince) return;
     const sid = this.bound.get(id);
-    if (sid) return this.recordAct(sid, at);
+    if (sid) {
+      this.touchBinding(id, at);
+      return this.recordAct(sid, at);
+    }
     let days = this.pendingDays.get(id);
     if (!days) this.pendingDays.set(id, (days = new Map()));
     const key = localDayKey(at);
@@ -149,9 +156,7 @@ export class StaffService implements StaffHooks {
   }
 
   wantsTurn(id: AgentId, endedAt: number): boolean {
-    if (!Number.isFinite(endedAt) || endedAt < this.file.recordingSince) return false;
-    const mark = this.file.counted[id];
-    return mark === undefined || endedAt > mark;
+    return turnCountable(this.file, id, endedAt);
   }
 
   turnDone(o: TurnOutcome): void {
@@ -187,6 +192,7 @@ export class StaffService implements StaffHooks {
     for (const m of [this.pendingDays, this.pendingTurns, this.presentSince] as Map<AgentId, unknown>[]) {
       for (const id of [...m.keys()]) if (!ids.has(id)) m.delete(id);
     }
+    for (const id of [...this.reseat]) if (!ids.has(id)) this.reseat.delete(id);
     this.reconcileDemo(all);
 
     const real = all.filter((a) => a.origin !== 'demo');
@@ -203,7 +209,10 @@ export class StaffService implements StaffHooks {
     for (const a of present) {
       const sid = this.bound.get(a.id)!;
       if (!holder.has(sid)) holder.set(sid, a.id);
-      else this.bound.delete(a.id);
+      else {
+        this.bound.delete(a.id);
+        this.reseat.add(a.id); // its persisted person is taken by someone present: another seat
+      }
     }
 
     const unbound = real
@@ -332,6 +341,21 @@ export class StaffService implements StaffHooks {
       this.scheduleReconcile(INTERN_TYPE_WAIT_MS);
       return undefined;
     }
+    // a session that already has a person keeps it (OFFICE §1.2): never recomputed, whatever
+    // happened while the app was closed — unless someone present holds that person right now
+    const prev = this.file.bindings[a.id];
+    const known = prev ? findStaff(this.file, prev.staffId) : undefined;
+    if (known && !(this.reseat.has(a.id) && this.occupiedFor(a, all).has(known.id))) {
+      prev!.at = Math.max(prev!.at, now);
+      this.reseat.delete(a.id);
+      this.bound.set(a.id, known.id);
+      this.flushPending(a.id, known.id);
+      const d = findDepartment(this.file, known.departmentId);
+      if (d) assignArea(this.file, d, now);
+      this.store.changed();
+      this.changed();
+      return this.identityOf(known);
+    }
     const key = this.keyNow(a.cwd);
     if (!key) return undefined;
     const { dept } = ensureDepartment(this.file, key, now);
@@ -350,6 +374,7 @@ export class StaffService implements StaffHooks {
     );
     assignArea(this.file, dept, now);
     refreshAutoTheme(this.file, dept);
+    this.reseat.delete(a.id);
     this.bound.set(a.id, staff.id);
     this.flushPending(a.id, staff.id);
     this.store.changed();
@@ -357,16 +382,24 @@ export class StaffService implements StaffHooks {
     return this.identityOf(staff);
   }
 
-  /** people bound to other agents whose time in the office overlaps this agent's */
+  /** people bound to other agents that are in the office now (only they can block a seat) */
   private occupiedFor(a: AgentPresence, all: readonly AgentPresence[]): Set<string> {
-    const end = (x: AgentPresence): number => (x.status === 'offline' ? x.lastActivityAt : Number.POSITIVE_INFINITY);
     const out = new Set<string>();
     for (const y of all) {
-      if (y.id === a.id) continue;
+      if (y.id === a.id || y.status === 'offline') continue;
       const sid = this.bound.get(y.id);
-      if (sid && y.createdAt <= end(a) && a.createdAt <= end(y)) out.add(sid);
+      if (sid) out.add(sid);
     }
     return out;
+  }
+
+  /** the binding is in use (pruning keeps bindings — and their counted marks — that are used) */
+  private touchBinding(agentId: AgentId, at: number): void {
+    const b = this.file.bindings[agentId];
+    if (b && at > b.at + DAY_MS) {
+      b.at = at;
+      this.store.changed();
+    }
   }
 
   private identityOf(s: StoredStaff): AgentIdentity {
@@ -394,6 +427,7 @@ export class StaffService implements StaffHooks {
   }
 
   private applyTurn(staffId: string, o: TurnOutcome): void {
+    this.touchBinding(o.agentId, o.endedAt);
     const rec = { endedAt: o.endedAt, kind: o.deliveryKind, ...(o.summary ? { summary: o.summary } : {}), ...(o.items ? { items: o.items } : {}) };
     const done = o.revision ? reviseTurn(this.file, staffId, o.agentId, rec) : recordTurn(this.file, staffId, o.agentId, rec);
     if (!done) return;

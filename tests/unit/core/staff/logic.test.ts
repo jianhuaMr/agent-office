@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { findDepartmentKey, isTemporaryDir, normalizeDir, type DepartmentKey, type DepartmentKeyEnv } from '../../../../src/main/core/staff/departments';
-import { emptyStaffFile, type StaffFile } from '../../../../src/main/core/staff/file';
+import { emptyStaffFile, parseStaffFile, type StaffFile } from '../../../../src/main/core/staff/file';
 import {
   AREA_IDLE_MS,
   DAY_MS,
@@ -381,6 +381,33 @@ describe('pruning', () => {
     expect(pruneFile(file, T0 + 100 * DAY_MS)).toBe(true);
     expect(file.bindings).toEqual({});
     expect(file.counted).toEqual({});
+    expect(file.countedFloor).toBe(T0); // the forgotten mark survives as the floor
     expect(file.staff).toEqual([s]); // people are never forgotten
+  });
+
+  it('(WP12) counted marks live as long as their binding; a replay or resumed transcript never counts twice', () => {
+    const { file, dept } = setup();
+    const s = bindStaff(file, { agentId: 'sess-a', departmentId: dept('/work/a'), kind: 'staff', seed: 1 }, new Set(), T0).staff;
+    const turns = [1, 2, 3, 4, 5].map((i) => T0 + i * HOUR);
+    for (const at of turns) expect(recordTurn(file, s.id, 'sess-a', { endedAt: at, kind: 'note' })).toBe(true);
+    // 31 days later the binding still exists: its mark stays, a replay counts nothing
+    expect(pruneFile(file, T0 + 31 * DAY_MS)).toBe(false);
+    for (const at of turns) expect(recordTurn(file, s.id, 'sess-a', { endedAt: at, kind: 'note' })).toBe(false);
+    expect(s.tasksDone).toBe(5);
+    // the binding is pruned months later: the mark goes with it, into the floor
+    pruneFile(file, T0 + 200 * DAY_MS);
+    expect(file.bindings['sess-a']).toBeUndefined();
+    expect(file.counted['sess-a']).toBeUndefined();
+    expect(parseStaffFile(JSON.stringify(file))?.countedFloor).toBe(turns[4]); // saved
+    // the transcript is replayed again (binds fresh): its old turns stay counted once
+    const again = bindStaff(file, { agentId: 'sess-a', departmentId: dept('/work/a'), kind: 'staff', seed: 1 }, new Set(), T0 + 200 * DAY_MS).staff;
+    for (const at of turns) expect(recordTurn(file, again.id, 'sess-a', { endedAt: at, kind: 'note' })).toBe(false);
+    // `claude --resume` months later: the new turn counts, once
+    const resumed = T0 + 201 * DAY_MS;
+    expect(recordTurn(file, again.id, 'sess-a', { endedAt: resumed, kind: 'note' })).toBe(true);
+    expect(recordTurn(file, again.id, 'sess-a', { endedAt: resumed, kind: 'note' })).toBe(false);
+    expect(s.tasksDone + (again === s ? 0 : again.tasksDone)).toBe(6);
+    // a brand-new session's turns count normally
+    expect(recordTurn(file, s.id, 'sess-new', { endedAt: T0 + 202 * DAY_MS, kind: 'note' })).toBe(true);
   });
 });

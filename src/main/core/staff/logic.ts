@@ -27,8 +27,20 @@ export const DAY_MS = 86_400_000;
 export const AREA_IDLE_MS = 14 * DAY_MS;
 /** session → person bindings unused this long are forgotten */
 export const BINDING_TTL_MS = 90 * DAY_MS;
-/** "counted up to" marks older than this are forgotten (far outside any history replay) */
-export const COUNTED_TTL_MS = 30 * DAY_MS;
+/**
+ * The "counted up to" mark of a session: its own, else the floor of forgotten marks. A turn
+ * counts only when it ends after this (and at or after `recordingSince`).
+ */
+export function countedMark(file: StaffFile, agentId: AgentId): number | undefined {
+  return file.counted[agentId] ?? file.countedFloor;
+}
+
+/** would a turn of `agentId` ending at `endedAt` be counted now? */
+export function turnCountable(file: StaffFile, agentId: AgentId, endedAt: number): boolean {
+  if (!Number.isFinite(endedAt) || endedAt < file.recordingSince) return false;
+  const mark = countedMark(file, agentId);
+  return mark === undefined || endedAt > mark;
+}
 export const MAX_BINDINGS = 5000;
 const LOCALES: readonly Locale[] = ['zh-CN', 'en'];
 
@@ -312,9 +324,7 @@ export interface TurnRecord {
  * replay). Interns only count tasks (their report belongs to the parent's delivery).
  */
 export function recordTurn(file: StaffFile, staffId: string, agentId: AgentId, t: TurnRecord): boolean {
-  if (!Number.isFinite(t.endedAt) || t.endedAt < file.recordingSince) return false;
-  const mark = file.counted[agentId];
-  if (mark !== undefined && t.endedAt <= mark) return false;
+  if (!turnCountable(file, agentId, t.endedAt)) return false;
   const s = findStaff(file, staffId);
   if (!s) return false;
   file.counted[agentId] = t.endedAt;
@@ -360,23 +370,27 @@ function toRecord(t: TurnRecord): DeliveryRecord {
 /** Forget old bindings and counted marks (keeps the file small). Returns true when changed. */
 export function pruneFile(file: StaffFile, now: number): boolean {
   let changed = false;
-  for (const [id, b] of Object.entries(file.bindings)) {
-    if (now - b.at > BINDING_TTL_MS || !findStaff(file, b.staffId)) {
-      delete file.bindings[id];
-      changed = true;
+  // a counted mark never disappears on its own: it goes with its binding, into the floor
+  const forget = (id: string): void => {
+    delete file.bindings[id];
+    const mark = file.counted[id];
+    if (mark !== undefined) {
+      file.countedFloor = Math.max(file.countedFloor ?? Number.NEGATIVE_INFINITY, mark);
+      delete file.counted[id];
     }
+    changed = true;
+  };
+  for (const [id, b] of Object.entries(file.bindings)) {
+    if (now - b.at > BINDING_TTL_MS || !findStaff(file, b.staffId)) forget(id);
   }
   const ids = Object.keys(file.bindings);
   if (ids.length > MAX_BINDINGS) {
     ids.sort((a, b) => file.bindings[a]!.at - file.bindings[b]!.at);
-    for (const id of ids.slice(0, ids.length - MAX_BINDINGS)) delete file.bindings[id];
-    changed = true;
+    for (const id of ids.slice(0, ids.length - MAX_BINDINGS)) forget(id);
   }
+  // marks without a binding (older files): only once they are as old as a pruned binding
   for (const [id, at] of Object.entries(file.counted)) {
-    if (now - at > COUNTED_TTL_MS) {
-      delete file.counted[id];
-      changed = true;
-    }
+    if (!file.bindings[id] && now - at > BINDING_TTL_MS) forget(id);
   }
   const keys = Object.keys(file.cwdKeys);
   if (keys.length > MAX_BINDINGS) {

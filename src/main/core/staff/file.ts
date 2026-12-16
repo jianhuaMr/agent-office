@@ -71,8 +71,17 @@ export interface StaffFile {
   staff: StoredStaff[];
   /** AgentId -> person (main sessions and subagents) */
   bindings: Record<string, StaffBinding>;
-  /** AgentId -> end time (epoch ms) of the last turn counted into the person's stats */
+  /**
+   * AgentId -> end time (epoch ms) of the last turn counted into the person's stats. Kept as long
+   * as the session's binding; dropped only together with it, folded into `countedFloor`.
+   */
   counted: Record<string, number>;
+  /**
+   * The newest mark ever forgotten: a session without its own mark (its binding was pruned, or it
+   * is new) counts only turns that end after this — a replayed or resumed old transcript can
+   * never count its turns twice.
+   */
+  countedFloor?: number;
   /** cwd -> project key, so a known folder binds synchronously (no flash of a wrong name) */
   cwdKeys: Record<string, string>;
 }
@@ -253,6 +262,8 @@ export function parseStaffFile(content: string): StaffFile | undefined {
       if (k.length <= ID_MAX && t !== undefined) file.counted[k] = t;
     }
   }
+  const floor = time(raw.countedFloor);
+  if (floor !== undefined) file.countedFloor = floor;
   if (isObj(raw.cwdKeys)) {
     for (const [k, key] of Object.entries(raw.cwdKeys)) {
       const t = text(key, PATH_MAX);
