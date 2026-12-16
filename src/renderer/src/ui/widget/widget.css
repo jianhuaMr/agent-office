@@ -287,9 +287,12 @@ body {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.ao-wsolo.lv-waiting b,
-.ao-wsolo.lv-maybeWaiting b {
+.ao-wsolo.lv-waiting b {
   color: var(--amber);
+}
+/* a guessed wait is pale amber, like the card beside it (TRUST.md §2.6) */
+.ao-wsolo.lv-maybeWaiting b {
+  color: var(--amber-pale);
 }
 .ao-wsolo.lv-error b {
   color: #ff8589;
