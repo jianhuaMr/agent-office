@@ -6,6 +6,7 @@
  * the monitor content and the head icon. Only slow transitions change the zone.
  */
 import type { AttentionLevel } from '../../../../shared/attention';
+import type { RestHabit } from '../../../../shared/staff';
 import type { AgentActivity, AgentKind, AgentStatus } from '../../../../shared/types';
 
 export type Zone = 'desk' | 'lounge' | 'sofa' | 'exit';
@@ -17,8 +18,8 @@ export type Pose =
   | 'think' // hand on chin
   | 'raiseHand' // waiting for the user
   | 'raiseHalf' // (WP8) maybe waiting for the user: a smaller raise
-  | 'holdFile' // (WP8) delivered: holds the finished work until the user has looked at it
-  | 'celebrate' // done: stand up & stretch
+  | 'holdFile' // (WP8) a figure holding its finished work (renderFigure API only since WP10)
+  | 'celebrate' // cheering, both arms up (sprite sheet / figures)
   | 'stretch' // (WP10) end of a turn / a break habit: both hands up, leaning back a little
   | 'putDown' // (WP10) puts the finished work down on the desk
   | 'idle' // relaxed
@@ -41,6 +42,13 @@ export type Pose =
 export function isWalkPose(p: Pose): boolean {
   return p === 'walk' || p === 'walkBrisk' || p === 'walkBouncy' || p === 'walkSlow';
 }
+
+/**
+ * (WP10) The end-of-turn ritual of docs/OFFICE.md §2.2: 'pending' until the person is back at
+ * their desk, then a stretch (~1.2 s) and a small put-down, after which the deliverable lies on
+ * the desk. Skipped in focus mode and with reduced motion (the deliverable appears at once).
+ */
+export type Ritual = 'pending' | 'stretch' | 'putDown';
 
 /** (WP9) 'unknown': the grey "?" of an unconfirmed agent (no raised hand; see docs/TRUST.md §2.3) */
 export type HeadIcon = 'dots' | 'exclaim' | 'question' | 'unknown' | 'check' | 'zz' | 'cross' | 'file' | null;
@@ -87,8 +95,10 @@ export interface DirectorInput {
    * status can be calmer than its level).
    */
   level?: AttentionLevel;
-  /** (WP8) the one-off "just finished" celebration is playing */
-  celebrating?: boolean;
+  /** (WP10) the end-of-turn ritual in progress (delivered only) */
+  ritual?: Ritual;
+  /** (WP12) what the person does on a long break (resting): naps on the sofa, or reads / looks at the phone / stretches */
+  habit?: RestHabit;
 }
 
 /** idle agents wander to the lounge after this many seconds */
@@ -117,6 +127,11 @@ export const WORKING_LOOK: Record<AgentActivity, ActivityLook> = {
   asking: { pose: 'raiseHand', tool: null, screen: 'question', head: 'question' }
 };
 
+const CALM_DESK: Behaviour = { zone: 'desk', pose: 'idle', headIcon: null, toolIcon: null, screen: 'idle', lamp: 'off', hurry: false, sweat: false };
+
+/** (WP12) the pose of a long break by habit (a napper sleeps on the sofa instead) */
+const HABIT_POSE: Record<RestHabit, Pose> = { nap: 'sleep', read: 'book', phone: 'phone', stretch: 'stretch' };
+
 export function behaviourFor(input: DirectorInput): Behaviour {
   const { activity } = input;
   let status = input.status;
@@ -137,10 +152,12 @@ export function behaviourFor(input: DirectorInput): Behaviour {
       // happening (no typing, no scrolling screen, no tool badge) and show a grey "?"
       return { zone: 'desk', pose: 'still', headIcon: 'unknown', toolIcon: null, screen: 'dim', lamp: 'on', hurry: false, sweat: false };
     case 'delivered':
-      // finished work the user has not seen: stays at the desk holding it (WIDGET.md §1.1)
-      return input.celebrating
-        ? { zone: 'desk', pose: 'celebrate', headIcon: 'check', toolIcon: null, screen: 'idle', lamp: 'on', hurry: false, sweat: false }
-        : { zone: 'desk', pose: 'holdFile', headIcon: 'file', toolIcon: null, screen: 'idle', lamp: 'on', hurry: false, sweat: false };
+      // (WP10, docs/OFFICE.md §2.2) the work lies on the desk, the person is free: back at the
+      // desk they stretch and put it down, then the normal idle rules apply (lounge, nap)
+      if (input.ritual === 'stretch') return { ...CALM_DESK, pose: 'stretch', lamp: 'on' };
+      if (input.ritual === 'putDown') return { ...CALM_DESK, pose: 'putDown', lamp: 'on' };
+      if (input.ritual === 'pending') return CALM_DESK;
+      break;
     default:
       break;
   }
@@ -163,17 +180,17 @@ export function behaviourFor(input: DirectorInput): Behaviour {
       };
     }
     case 'done':
-      // without a delivery (interrupted turn, or no `delivery` data): one short celebration, then idle
-      return input.celebrating === false
-        ? { zone: 'desk', pose: 'idle', headIcon: null, toolIcon: null, screen: 'idle', lamp: 'off', hurry: false, sweat: false }
-        : { zone: 'desk', pose: 'celebrate', headIcon: 'check', toolIcon: null, screen: 'idle', lamp: 'on', hurry: false, sweat: false };
     case 'idle':
-      if (sub || age < IDLE_TO_LOUNGE_S) {
-        return { zone: 'desk', pose: 'idle', headIcon: null, toolIcon: null, screen: 'idle', lamp: 'off', hurry: false, sweat: false };
-      }
+      // (WP10) a finished turn is idle time: no celebration (the stretch is the delivered ritual)
+      if (sub || age < IDLE_TO_LOUNGE_S) return CALM_DESK;
       return { zone: 'lounge', pose: 'drink', headIcon: null, toolIcon: null, screen: 'off', lamp: 'off', hurry: false, sweat: false };
-    case 'resting':
-      return { zone: sub ? 'desk' : 'sofa', pose: 'sleep', headIcon: 'zz', toolIcon: null, screen: 'off', lamp: 'off', hurry: false, sweat: false };
+    case 'resting': {
+      if (sub) return { zone: 'desk', pose: 'sleep', headIcon: 'zz', toolIcon: null, screen: 'off', lamp: 'off', hurry: false, sweat: false };
+      // (WP12) a napper sleeps on the sofa; everyone else spends the long break their own way
+      const habit = input.habit ?? 'nap';
+      if (habit === 'nap') return { zone: 'sofa', pose: 'sleep', headIcon: 'zz', toolIcon: null, screen: 'off', lamp: 'off', hurry: false, sweat: false };
+      return { zone: 'lounge', pose: HABIT_POSE[habit], headIcon: null, toolIcon: null, screen: 'off', lamp: 'off', hurry: false, sweat: false };
+    }
     case 'error':
       return { zone: 'desk', pose: 'error', headIcon: 'cross', toolIcon: null, screen: 'error', lamp: 'on', hurry: true, sweat: true };
     case 'offline':

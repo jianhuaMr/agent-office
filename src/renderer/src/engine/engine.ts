@@ -221,7 +221,7 @@ export class Engine implements OfficeEngine {
     this.sound = new SoundFx(opts.sound ?? false);
     const world = opts.scene === 'widget' ? WIDGET_WORLD : OFFICE_WORLD;
     this.focusMode = opts.focusMode ?? false;
-    this.sim = new OfficeSim(world, { seed: opts.seed ?? 1, scene: opts.scene, focus: this.focusMode });
+    this.sim = new OfficeSim(world, { seed: opts.seed ?? 1, scene: opts.scene, focus: this.focusMode, reduced: this.reduced });
     this.renderer = new SceneRenderer(world);
     const hour0 = localHour(this.now());
     this.frame = {
@@ -379,6 +379,7 @@ export class Engine implements OfficeEngine {
     }
     if (opts.reducedMotion !== undefined) {
       this.reduced = opts.reducedMotion;
+      this.sim.setReducedMotion(opts.reducedMotion);
       this.frame.reduced = opts.reducedMotion;
     }
     if (opts.sound !== undefined) this.sound.enabled = opts.sound;
@@ -955,13 +956,17 @@ export class Engine implements OfficeEngine {
     const ev = this.sim.events;
     if (ev.length === 0) return;
     const t = this.sim.time;
+    let placed = false;
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i]!;
       if (e.type === 'done') this.sound.chime(t);
       else if (e.type === 'waiting') this.sound.ping(t);
+      else if (e.type === 'placed') placed = true;
     }
     ev.length = 0;
     if (this.sim.list.length !== this.listLen) this.refreshPods();
+    // (WP10) a deliverable was just put down: the desks show it now
+    if (placed) this.refreshSpace();
   }
 
   // ------------------------------------------------------------------ frame state
@@ -1010,7 +1015,8 @@ export class Engine implements OfficeEngine {
         desks.set(home.id, v);
       }
       const d = a.snap.delivery;
-      if (d && a.snap.kind !== 'subagent') v.delivery = { agentId: a.id, kind: deliveryKind(d), count: d.items?.length ?? 0 };
+      // (WP10) only once the person has put it down (the stretch and put-down come first)
+      if (d && a.snap.kind !== 'subagent' && a.placed) v.delivery = { agentId: a.id, kind: deliveryKind(d), count: d.items?.length ?? 0 };
     }
     // departments in the areas
     const areas = f.areas;

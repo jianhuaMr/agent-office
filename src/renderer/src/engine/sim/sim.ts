@@ -1,8 +1,15 @@
 /**
  * Office simulation (pure, no DOM): actors, movement, spot reservations, lifecycle
  * (arrive → work → lounge/sofa → report → leave). Fixed-timestep friendly: `update(dt)`.
+ *
+ * (WP10) A finished turn: back at the desk the person stretches (~1.2 s) and puts the
+ * deliverable down (`Actor.placed`: only then does the desk show it), then lives by the normal
+ * idle rules — lounge after ~30 s, a nap or their habit on a long break. The deliverable stays
+ * on the desk until the user has looked at it, wherever the person is.
+ * (WP12) Each person walks and rests their own way (`StaffTraits`, sim/life.ts).
  */
 import { ATTENTION_RANK, attentionOf, buildRoster, levelSince, needsMe, type AttentionLevel, type RosterEntry } from '../../../../shared/attention';
+import { traitsOf, type StaffTraits } from '../../../../shared/staff';
 import type { AgentId, AgentSnapshot, AgentStatus } from '../../../../shared/types';
 import { appearanceFromSeed, type Appearance } from '../core/appearance';
 import { ACCENTS } from '../core/palette';
@@ -11,7 +18,8 @@ import { buildGrid, findPath, isWalkable, type Grid } from '../world/pathfinding
 import { TILE, type Facing, type SeatKind, type SpotDef, type WorldDef } from '../world/types';
 import { clipUnits } from '../text';
 import { WIDGET_LOUNGE_SPOTS } from '../world/widgetMap';
-import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose } from './director';
+import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose, type Ritual } from './director';
+import { GESTURE_MS, nextGesture, pickBreakSpot, preferredSpots, WALK_POSE, WALK_SPEED_MUL, type Gesture } from './life';
 import { Seating } from './seating';
 import { planWidgetSeats, type SeatCandidate, type SeatState } from './widgetSeats';
 
@@ -20,8 +28,12 @@ export const HURRY_SPEED = 4 * TILE;
 /** agents first seen with a status older than this are placed directly (no parade) */
 export const PLACE_DIRECTLY_AFTER_MS = 10_000;
 const BUBBLE_MS = 5200;
-/** (WP8) the one-off "just finished" celebration */
-export const CELEBRATE_MS = 1500;
+/** (WP10) the stretch at the end of a turn … */
+export const STRETCH_MS = 1200;
+/** … and the small put-down after which the deliverable lies on the desk */
+export const PUTDOWN_MS = 700;
+/** (WP10) a ritual still waiting for its person to reach the desk after this long: place directly */
+const RITUAL_TIMEOUT_MS = 60_000;
 /** (WP8) widget life budget: one idle gesture / coffee walk per agent every 40–90 s … */
 export const LIFE_MIN_MS = 40_000;
 export const LIFE_SPREAD_MS = 50_000;
@@ -32,7 +44,8 @@ const OFFICE_BUBBLE_UNITS = 40;
 const REPORT_MS = 1900;
 const FADE_MS = 350;
 
-export type SimEventType = 'done' | 'waiting' | 'arrive' | 'leave';
+/** (WP10) 'placed': a deliverable was just put down on a desk (the desks must be redrawn) */
+export type SimEventType = 'done' | 'waiting' | 'arrive' | 'leave' | 'placed';
 export interface SimEvent {
   type: SimEventType;
   id: AgentId;
@@ -102,8 +115,21 @@ export interface Actor {
   levelSnap: AgentSnapshot;
   /** (WP8) present subagents rolled up into this widget entry */
   children: number;
-  /** (WP8) sim time the one-off celebration ends (0 = none) */
-  celebrateUntil: number;
+  /** (WP10) end-of-turn ritual ('none' = not in one) */
+  ritual: Ritual | 'none';
+  /** sim time the current ritual step ends / the ritual started ('pending') */
+  ritualUntil: number;
+  ritualSince: number;
+  /** (WP10) the deliverable is on the desk (put down, or there already when first seen) */
+  placed: boolean;
+  /** `delivery.at` of the delivery handled last (0 = none) */
+  deliveryAt: number;
+  /** (WP12) personality: walk, break spot, rest habit (staff directory or the seed) */
+  traits: StaffTraits;
+  traitsKey: string;
+  /** (WP12) a habit gesture at a break spot (or a seated stretch at the desk) */
+  gesture: Gesture;
+  gestureUntil: number;
   /** (WP8) widget: walking out to the elevator because it was folded into "+N" */
   folding: boolean;
   /** (WP8) widget: on a coffee walk until this sim time (0 = none) */
@@ -121,6 +147,13 @@ export interface SimOptions {
   scene: 'office' | 'widget';
   /** (WP8) focus mode at start (see `OfficeSim.setFocus`) */
   focus?: boolean;
+  /** (WP10) reduced motion at start (see `OfficeSim.setReducedMotion`) */
+  reduced?: boolean;
+}
+
+/** idle people (nothing unseen, or a deliverable on the desk): the only ones with a life */
+export function calmLevel(level: AttentionLevel): boolean {
+  return level === 'calm' || level === 'delivered';
 }
 
 export function statusAgeMs(snap: AgentSnapshot, nowMs: number): number {
@@ -153,8 +186,11 @@ export class OfficeSim {
   hiddenMaybe = 0;
   /** (WP8) widget: main agents in priority order (subagents rolled up), as last fed */
   roster: RosterEntry[] = [];
-  /** (WP8) focus mode: no wandering, idle gestures or celebrations */
+  /** (WP8) focus mode: no wandering, idle gestures or rituals */
   focus: boolean;
+  /** (WP10) reduced motion: no stretch / put-down (the deliverable appears at once), plain walks */
+  reduced: boolean;
+  private readonly chatSpots: readonly SpotDef[];
   private seatPlan = new Map<AgentId, SeatState>();
   private lastPlanAt = 0;
   /** (WP8) widget: the one idle gesture / coffee walk allowed at a time ends at this sim time */
@@ -178,6 +214,14 @@ export class OfficeSim {
     this.doorSpot = door;
     this.occupiedCost = new Float32Array(world.cols * world.rows);
     this.focus = opts.focus ?? false;
+    this.reduced = opts.reduced ?? false;
+    this.chatSpots = world.spots.filter((s) => s.prop === 'chat');
+  }
+
+  /** (WP10) reduced motion: rituals in progress end at once (the deliverables appear) */
+  setReducedMotion(on: boolean): void {
+    this.reduced = on;
+    if (on) for (const a of this.list) if (a.ritual !== 'none') this.place(a);
   }
 
   /** (WP8) focus mode: ambient life stops at once (walks back, no gestures, no celebration) */
@@ -186,10 +230,11 @@ export class OfficeSim {
     this.focus = on;
     if (!on) return;
     for (const a of this.list) {
-      if (a.wanderUntil > 0 || a.celebrateUntil > 0 || a.micro !== 'none' || a.beh.zone === 'lounge') a.dirty = true;
+      if (a.wanderUntil > 0 || a.micro !== 'none' || a.gesture !== 'none' || a.beh.zone === 'lounge') a.dirty = true;
+      if (a.ritual !== 'none') this.place(a);
       a.wanderUntil = 0;
-      a.celebrateUntil = 0;
       a.micro = 'none';
+      a.gesture = 'none';
     }
     this.lifeBusyUntil = 0;
   }
@@ -294,7 +339,7 @@ export class OfficeSim {
       path: [],
       pathI: 0,
       speed: WALK_SPEED,
-      beh: behaviourFor({ status: snap.status, activity: snap.activity, kind: snap.kind, statusAge: age / 1000, certain: snap.waiting?.certain, level, celebrating: false }),
+      beh: behaviourFor({ status: snap.status, activity: snap.activity, kind: snap.kind, statusAge: age / 1000, certain: snap.waiting?.certain, level }),
       pose: 'walk',
       seat: 'stand',
       alpha: 0,
@@ -326,7 +371,15 @@ export class OfficeSim {
       levelSince: levelStart(this.time, nowMs, levelSinceMs),
       levelSnap,
       children: 0,
-      celebrateUntil: 0,
+      ritual: 'none',
+      ritualUntil: 0,
+      ritualSince: 0,
+      placed: false,
+      deliveryAt: 0,
+      traits: traitsOf(snap.avatarSeed),
+      traitsKey: '',
+      gesture: 'none',
+      gestureUntil: 0,
       folding: false,
       wanderUntil: 0,
       nextLifeAt: 0,
@@ -338,6 +391,8 @@ export class OfficeSim {
     a.nextLifeAt = this.time + 8000 + a.rnd() * LIFE_MIN_MS;
     this.actors.set(a.id, a);
     this.list.push(a);
+    // a deliverable that exists when the person is first seen is already on the desk
+    this.syncDelivery(a, snap, true);
     const direct = this.first || age > PLACE_DIRECTLY_AFTER_MS;
     if (this.widget) {
       // widget allocation decides visibility; place directly unless it is a fresh arrival
@@ -403,12 +458,13 @@ export class OfficeSim {
     if (level !== prevLevel) {
       a.level = level;
       a.dirty = true;
-      if (level !== 'calm') a.wanderUntil = 0;
-      // one short celebration when a turn just finished (WIDGET.md §4), never in focus mode
-      const finished = level === 'delivered' || (snap.status === 'done' && prev.status !== 'done');
-      if (finished && prevLevel !== 'delivered' && !this.focus && !a.hidden) a.celebrateUntil = this.time + CELEBRATE_MS;
-      else if (level !== 'delivered' && level !== 'calm') a.celebrateUntil = 0;
+      if (level !== 'calm' && level !== 'delivered') {
+        // life is for idle people only: anything else ends a walk or a gesture at once
+        a.wanderUntil = 0;
+        a.gesture = 'none';
+      }
     }
+    this.syncDelivery(a, snap, false);
     if (a.removed && snap.status !== 'offline') {
       // came back before despawning
       a.removed = false;
@@ -470,10 +526,18 @@ export class OfficeSim {
   /** where the actor should be right now */
   private targetFor(a: Actor): SpotDef | null {
     const snap = a.snap;
-    const age = (a.statusAgeAtSeen + (this.time - a.statusSeenAt)) / 1000;
+    this.refreshTraits(a);
     const status: AgentStatus = a.leaving ? 'offline' : snap.status;
-    const celebrating = a.celebrateUntil > this.time;
-    a.beh = behaviourFor({ status, activity: snap.activity, kind: snap.kind, statusAge: age, certain: snap.waiting?.certain, level: a.leaving ? 'offline' : a.level, celebrating });
+    a.beh = behaviourFor({
+      status,
+      activity: snap.activity,
+      kind: snap.kind,
+      statusAge: this.calmAge(a),
+      certain: snap.waiting?.certain,
+      level: a.leaving ? 'offline' : a.level,
+      ritual: a.ritual === 'none' ? undefined : a.ritual,
+      habit: a.traits.restHabit
+    });
     if (a.leaving) {
       if (!a.reported && snap.kind === 'subagent' && !this.widget) {
         const r = this.reportSpot(a);
@@ -492,24 +556,21 @@ export class OfficeSim {
           a.loungeUntil = 0;
           return home;
         }
-        if (a.loungeUntil > 0 && this.time > a.loungeUntil && a.atSpot) {
-          // rotate to another hang-out spot from time to time
-          const cur = this.seating.tempOf(a.id);
+        const cur = this.seating.tempOf(a.id);
+        if (cur && a.loungeUntil > 0 && this.time > a.loungeUntil && a.atSpot && a.spot === cur) {
+          // move on to another spot from time to time (still by preference)
           this.seating.releaseTemp(a.id);
-          const next = this.seating.reserveTemp(a.id, ['idle'], (free) => {
-            const others = free.filter((s) => s.id !== cur?.id);
-            const pool = others.length ? others : free;
-            return pool[Math.floor(a.rnd() * pool.length)];
-          });
+          const next = this.seating.reserveTemp(a.id, ['idle', 'sofa'], (free) => this.pickBreak(a, free.filter((s) => s.id !== cur.id)) ?? cur);
           a.loungeUntil = this.time + 45_000 + a.rnd() * 45_000;
           return next ?? home;
         }
-        const t = this.seating.reserveTemp(a.id, ['idle'], (free) => free[Math.floor(a.rnd() * free.length)]);
+        const t = this.seating.reserveTemp(a.id, ['idle', 'sofa'], (free) => this.pickBreak(a, free));
         if (t && a.loungeUntil === 0) a.loungeUntil = this.time + 45_000 + a.rnd() * 45_000;
         return t ?? home;
       }
       case 'sofa': {
-        const t = this.seating.reserveTemp(a.id, ['sofa'], (free) => free[0]);
+        // a long break, napping: a free sofa seat (else at the desk)
+        const t = this.seating.reserveTemp(a.id, ['sofa'], (free) => this.pickBreak(a, free));
         return t ?? home;
       }
       case 'exit':
@@ -521,15 +582,53 @@ export class OfficeSim {
     }
   }
 
-  /** (WP8) widget: the seat from the priority plan, a coffee walk, or the elevator when folded */
+  /**
+   * (WP12) A break spot by preference (~60% the person's favourite kind of place, sim/life.ts).
+   * The chat corner only when somebody is already there to chat with.
+   */
+  private pickBreak(a: Actor, free: SpotDef[]): SpotDef | undefined {
+    const pool = free.filter((s) => s.prop !== 'chat' || this.chatPartner(s, a.id) !== null);
+    return pickBreakSpot(pool, preferredSpots(this.world.breakSpots, a.traits.breakSpot), a.rnd);
+  }
+
+  /** someone else standing in the chat corner (null: nobody) */
+  private chatPartner(s: SpotDef, self: AgentId): AgentId | null {
+    for (const c of this.chatSpots) {
+      if (c.id === s.id) continue;
+      const who = this.seating.occupantOf(c.id);
+      if (who && who !== self) return who;
+    }
+    return null;
+  }
+
+  /** (WP12) traits from the person (staff directory), else from the seed — same function */
+  private refreshTraits(a: Actor): void {
+    const st = this.seating.staffOf(a.id);
+    const key = st ? `s:${st.id}` : `a:${a.snap.avatarSeed}`;
+    if (key === a.traitsKey) return;
+    a.traitsKey = key;
+    a.traits = st?.traits ?? traitsOf(a.snap.avatarSeed);
+  }
+
+  /**
+   * Seconds of idle time for the director's lounge rule: since the turn ended for a delivered
+   * person (the deliverable's time), else since the status began.
+   */
+  private calmAge(a: Actor): number {
+    if (a.level === 'delivered') return Math.max(0, this.time - a.levelSince) / 1000;
+    return (a.statusAgeAtSeen + (this.time - a.statusSeenAt)) / 1000;
+  }
+
+  /** (WP8) widget: the seat from the priority plan, a break walk, or the elevator when folded */
   private widgetTarget(a: Actor): SpotDef | null {
     if (a.folding) {
       this.seating.releaseTemp(a.id);
       return this.doorSpot;
     }
     const home = this.seating.homeOf(a.id) ?? null;
-    if (a.wanderUntil > this.time && home?.kind === 'desk' && a.level === 'calm' && !this.focus) {
-      const t = this.seating.reserveTemp(a.id, ['idle'], (free) => free[0]);
+    if (a.wanderUntil > this.time && home?.kind === 'desk' && calmLevel(a.level) && a.ritual === 'none' && !this.focus) {
+      // (WP10) a delivered person may go too: the deliverable stays on the kept desk
+      const t = this.seating.reserveTemp(a.id, ['idle', 'sofa'], (free) => this.pickBreak(a, free));
       if (t) return t;
     }
     a.wanderUntil = 0;
@@ -576,16 +675,14 @@ export class OfficeSim {
       a.spot = null;
       a.dirty = true;
     }
-    if (a.celebrateUntil > 0 && this.time >= a.celebrateUntil) {
-      a.celebrateUntil = 0;
-      a.dirty = true;
-    }
+    if (a.ritual !== 'none') this.stepRitual(a);
     if (a.wanderUntil > 0 && this.time >= a.wanderUntil) {
       a.wanderUntil = 0;
       a.dirty = true;
     }
-    if (!a.leaving && a.snap.status === 'idle') {
-      const lounge = a.statusAgeAtSeen + (this.time - a.statusSeenAt) >= IDLE_TO_LOUNGE_S * 1000;
+    const st = a.snap.status;
+    if (!a.leaving && (st === 'idle' || st === 'done')) {
+      const lounge = this.calmAge(a) >= IDLE_TO_LOUNGE_S;
       if (lounge !== a.wasLounge) {
         a.wasLounge = lounge;
         a.dirty = true;
@@ -637,10 +734,12 @@ export class OfficeSim {
     }
     pts.push(target.x, target.y);
     if (target.id === this.world.doorSpot) pts.push(this.world.doorX, this.world.doorY);
-    a.speed = a.beh.hurry && !a.leaving && a.phase !== 'arriving' ? HURRY_SPEED : WALK_SPEED;
+    a.speed = (a.beh.hurry && !a.leaving && a.phase !== 'arriving' ? HURRY_SPEED : WALK_SPEED) * WALK_SPEED_MUL[a.traits.walk];
     a.spot = target;
     a.atSpot = false;
     a.seat = 'stand';
+    a.gesture = 'none';
+    a.micro = 'none';
     a.phase = a.leaving ? 'leaving' : 'walking';
   }
 
@@ -721,85 +820,211 @@ export class OfficeSim {
   private onArrived(a: Actor): void {
     a.nextMicroAt = this.time + 1500 + a.rnd() * 5000;
     a.micro = 'none';
+    a.gesture = 'none';
   }
 
   private animate(a: Actor): void {
     if (this.widget) this.widgetLife(a);
     // micro behaviours (seeded); the widget runs its own budget (widgetLife), focus mode none
-    else if (this.focus) a.micro = 'none';
-    else if (a.atSpot && this.time >= a.nextMicroAt) {
+    else if (this.focus) {
+      a.micro = 'none';
+      a.gesture = 'none';
+    } else if (a.atSpot && this.time >= a.nextMicroAt && a.ritual === 'none') {
       const r = a.rnd();
       const standing = a.seat === 'stand';
-      if (a.beh.pose === 'idle' || a.beh.zone === 'lounge' || a.beh.pose === 'drink') {
-        a.micro = r < 0.4 ? 'look' : r < 0.7 ? 'sip' : 'stretch';
+      const calm = calmLevel(a.level);
+      a.micro = 'none';
+      if (calm && this.onBreak(a) && (a.beh.pose === 'book' || a.beh.pose === 'phone' || a.beh.pose === 'sleep')) {
+        // (WP12) a long break held by the habit (a book, the phone, a nap): no looking round,
+        // which would turn the person away from what they are holding
+      } else if (calm && this.onBreak(a)) {
+        // (WP12) at a break spot: the person's own habit about half the time, else a sip / a look
+        const g = nextGesture(a.traits.restHabit, r);
+        if (g !== 'none') {
+          const [min, spread] = GESTURE_MS[g];
+          a.gesture = g;
+          a.gestureUntil = this.time + min + a.rnd() * spread;
+        } else a.micro = a.rnd() < 0.5 ? 'sip' : 'look';
+      } else if (calm && a.beh.pose === 'idle') {
+        // idle at the desk: look around, sip, now and then a seated stretch
+        a.micro = r < 0.4 ? 'look' : r < 0.75 ? 'sip' : 'none';
+        if (r >= 0.88) {
+          a.gesture = 'stretch';
+          a.gestureUntil = this.time + GESTURE_MS.stretch[0];
+        }
       } else if (a.beh.pose === 'think' || a.beh.pose === 'read') {
         a.micro = r < 0.5 ? 'look' : 'none';
-      } else a.micro = 'none';
-      if (a.micro === 'look') {
-        a.lookFacing = standing ? (a.rnd() < 0.5 ? 'left' : 'right') : a.rnd() < 0.5 ? 'left' : 'right';
       }
+      if (a.micro === 'look') a.lookFacing = standing ? (a.rnd() < 0.5 ? 'left' : 'right') : a.rnd() < 0.5 ? 'left' : 'right';
       a.microUntil = this.time + 900 + a.rnd() * 1300;
-      a.nextMicroAt = a.microUntil + 3000 + a.rnd() * 7000;
+      a.nextMicroAt = Math.max(a.microUntil, a.gesture !== 'none' ? a.gestureUntil : 0) + 3000 + a.rnd() * 7000;
     }
     if (a.micro !== 'none' && this.time >= a.microUntil) a.micro = 'none';
+    if (a.gesture !== 'none' && (this.time >= a.gestureUntil || !calmLevel(a.level) || !a.atSpot)) a.gesture = 'none';
     if (a.bubble && this.time >= a.bubbleUntil) a.bubble = null;
-    a.pose = this.poseOf(a);
+    const pose = this.poseOf(a);
+    // one-shot gestures play from their first frame (arms up first, then the happy hold)
+    if (pose !== a.pose && (pose === 'stretch' || pose === 'putDown')) a.t = 0;
+    a.pose = pose;
+    // (WP12) a habit is shown to the room: standing at a break spot, the person turns round for it
+    if (a.atSpot && a.spot && a.seat === 'stand' && a.spot.kind === 'idle') {
+      const show = a.pose === 'book' || a.pose === 'phone' || a.pose === 'stretch';
+      a.facing = show ? 'down' : a.spot.facing;
+    }
+  }
+
+  /** at a break spot (lounge / sofa / an idle spot of the island) */
+  private onBreak(a: Actor): boolean {
+    const k = a.spot?.kind;
+    return a.atSpot && (k === 'idle' || k === 'sofa');
   }
 
   /**
-   * (WP8) widget life budget (WIDGET.md §3): a calm agent at its desk does one idle gesture (sip,
-   * stretch, look around) or a coffee walk at most every 40–90 s, and only one agent on the whole
-   * island does so at a time. Nothing in focus mode.
+   * (WP8) widget life budget (WIDGET.md §3): an idle agent at its desk does one idle gesture (sip,
+   * stretch, look around) or a break walk at most every 40–90 s, and only one agent on the whole
+   * island does so at a time. Nothing in focus mode. (WP10) A delivered person too — after the
+   * stretch and the put-down; the deliverable stays on the desk.
    */
   private widgetLife(a: Actor): void {
-    if (a.micro !== 'none' && (this.focus || a.level !== 'calm')) a.micro = 'none';
-    if (this.focus || this.time < a.nextLifeAt || this.time < this.lifeBusyUntil) return;
+    if ((a.micro !== 'none' || a.gesture !== 'none') && (this.focus || !calmLevel(a.level))) {
+      a.micro = 'none';
+      a.gesture = 'none';
+    }
+    if (a.gesture !== 'none' && this.time >= a.gestureUntil) a.gesture = 'none';
+    if (this.focus || this.time < a.nextLifeAt || this.time < this.lifeBusyUntil || a.ritual !== 'none') return;
     const home = this.seating.homeOf(a.id);
-    if (!a.atSpot || a.level !== 'calm' || (a.beh.pose !== 'idle' && a.beh.pose !== 'drink') || !home || home.kind !== 'desk' || a.spot !== home) return;
+    if (!a.atSpot || !calmLevel(a.level) || (a.beh.pose !== 'idle' && a.beh.pose !== 'drink') || !home || home.kind !== 'desk' || a.spot !== home) return;
     const r = a.rnd();
-    if (r < 0.35 && this.seating.isFree('idle:coffee')) {
+    if (r < 0.35 && (this.seating.isFree('idle:coffee') || this.world.breakSpots.sofa.some((id) => this.seating.isFree(id)))) {
       a.wanderUntil = this.time + 7000 + a.rnd() * 4000;
       this.lifeBusyUntil = a.wanderUntil + 6000;
       a.dirty = true;
     } else {
-      a.micro = r < 0.6 ? 'sip' : r < 0.82 ? 'stretch' : 'look';
-      if (a.micro === 'look') a.lookFacing = a.rnd() < 0.5 ? 'left' : 'right';
+      a.micro = 'none';
+      if (r < 0.6) a.micro = 'sip';
+      else if (r < 0.82) {
+        a.gesture = 'stretch';
+        a.gestureUntil = this.time + GESTURE_MS.stretch[0];
+      } else {
+        a.micro = 'look';
+        a.lookFacing = a.rnd() < 0.5 ? 'left' : 'right';
+      }
       a.microUntil = this.time + 1500 + a.rnd() * 1000;
-      this.lifeBusyUntil = a.microUntil;
+      this.lifeBusyUntil = Math.max(a.microUntil, a.gesture !== 'none' ? a.gestureUntil : 0);
     }
     a.nextLifeAt = this.time + LIFE_MIN_MS + a.rnd() * LIFE_SPREAD_MS;
   }
 
+  /** (WP12) the walk of the person's style (plain in focus mode / reduced motion) */
+  private walkPose(a: Actor): Pose {
+    return this.reduced || this.focus ? 'walk' : WALK_POSE[a.traits.walk];
+  }
+
   private poseOf(a: Actor): Pose {
     if (a.phase === 'reporting') return 'handOver';
-    if (!a.atSpot) return 'walk';
+    if (!a.atSpot) return this.walkPose(a);
     const b = a.beh;
+    const spot = a.spot;
+    if (calmLevel(a.level) && this.onBreak(a) && spot) {
+      // (WP12) a break: the long break's habit, a gesture, or what the place invites
+      if (b.pose === 'sleep') return 'sleep';
+      if (a.gesture !== 'none') return a.gesture;
+      if (b.pose === 'book' || b.pose === 'phone') return b.pose;
+      if (spot.kind === 'sofa') return 'idle';
+      const prop = spot.prop;
+      if (prop === 'coffee' || prop === 'water') return 'drink';
+      if (prop === 'chat') return this.chatPartner(spot, a.id) ? 'chat' : 'look';
+      if (prop === 'books' || prop === 'window') return 'look';
+      return this.widget ? 'drink' : 'phone';
+    }
     if (a.seat === 'stand') {
-      const prop = a.spot?.prop;
-      if (b.zone === 'lounge' || (this.widget && a.spot?.kind === 'idle' && a.level === 'calm')) {
-        if (prop === 'coffee' || prop === 'water') return 'drink';
-        if (prop === 'books' || prop === 'window') return 'look';
-        if (prop === 'chat') return 'chat';
-        return 'phone';
-      }
       switch (b.pose) {
         case 'raiseHand':
         case 'raiseHalf':
-        case 'holdFile':
         case 'celebrate':
         case 'error':
-          return b.pose;
+        case 'stretch':
+        case 'putDown':
         case 'still':
-          return 'still';
+          return b.pose;
         case 'sleep':
         case 'idle':
-          return 'idle';
+          return a.gesture === 'stretch' ? 'stretch' : 'idle';
         default:
           return 'phone';
       }
     }
     if (a.seat === 'sofa') return b.pose === 'sleep' ? 'sleep' : b.pose === 'still' ? 'still' : 'idle';
+    if (a.gesture === 'stretch' && b.pose === 'idle') return 'stretch';
     return b.pose;
+  }
+
+  // ---------------------------------------------------------------- (WP10) the deliverable
+
+  /**
+   * A new deliverable starts the ritual (stretch + put-down at the desk); one that is there when
+   * the person is first seen, in focus mode, with reduced motion or out of sight is placed at once.
+   */
+  private syncDelivery(a: Actor, snap: AgentSnapshot, first: boolean): void {
+    const d = snap.kind === 'subagent' ? undefined : snap.delivery;
+    const at = d ? d.at || 1 : 0;
+    if (at === a.deliveryAt) return;
+    a.deliveryAt = at;
+    if (!d) {
+      a.ritual = 'none';
+      a.placed = false;
+      return;
+    }
+    a.placed = false;
+    if (first || this.focus || this.reduced || a.hidden) {
+      this.place(a);
+      return;
+    }
+    a.ritual = 'pending';
+    a.ritualSince = this.time;
+    a.ritualUntil = 0;
+    a.gesture = 'none';
+    a.micro = 'none';
+    a.dirty = true;
+  }
+
+  private stepRitual(a: Actor): void {
+    if (a.level !== 'delivered' || a.leaving || this.focus || this.reduced || a.hidden) {
+      // a new turn, the user needed, leaving, out of sight: no ritual (a deliverable lies there)
+      if (a.deliveryAt) this.place(a);
+      else a.ritual = 'none';
+      return;
+    }
+    if (a.ritual === 'pending') {
+      const home = this.seating.homeOf(a.id);
+      if (!home || this.time - a.ritualSince > RITUAL_TIMEOUT_MS) {
+        this.place(a);
+        return;
+      }
+      if (!a.atSpot || a.spot?.id !== home.id) return;
+      a.ritual = 'stretch';
+      a.ritualUntil = this.time + STRETCH_MS;
+      a.dirty = true;
+      return;
+    }
+    if (this.time < a.ritualUntil) return;
+    if (a.ritual === 'stretch') {
+      a.ritual = 'putDown';
+      a.ritualUntil = this.time + PUTDOWN_MS;
+      a.dirty = true;
+      return;
+    }
+    this.place(a);
+  }
+
+  /** the deliverable is on the desk now */
+  private place(a: Actor): void {
+    a.ritual = 'none';
+    a.ritualUntil = 0;
+    a.dirty = true;
+    if (a.placed || !a.deliveryAt) return;
+    a.placed = true;
+    this.events.push({ type: 'placed', id: a.id });
   }
 
   // ---------------------------------------------------------------- widget allocation

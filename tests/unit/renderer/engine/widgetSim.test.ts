@@ -40,7 +40,7 @@ function watch(sim: OfficeSim, ms: number): { moved: boolean; life: boolean } {
     for (const a of sim.list) {
       const h = home.get(a.id)!;
       if (Math.abs(a.x - h[0]!) > 0.5 || Math.abs(a.y - h[1]!) > 0.5) moved = true;
-      if (a.micro !== 'none' || a.wanderUntil > sim.time) life = true;
+      if (a.micro !== 'none' || a.gesture !== 'none' || a.wanderUntil > sim.time) life = true;
     }
   }
   return { moved, life };
@@ -54,7 +54,7 @@ describe('widget motion budget and focus mode (WIDGET.md §3)', () => {
     let any = false;
     for (let t = 0; t < 240_000; t += STEP) {
       sim.update(STEP);
-      const busy = sim.list.filter((a) => a.micro !== 'none' || a.wanderUntil > sim.time).length;
+      const busy = sim.list.filter((a) => a.micro !== 'none' || a.gesture !== 'none' || a.wanderUntil > sim.time).length;
       maxBusy = Math.max(maxBusy, busy);
       if (busy) any = true;
     }
@@ -71,35 +71,46 @@ describe('widget motion budget and focus mode (WIDGET.md §3)', () => {
   it('switching focus on cancels a running life action', () => {
     const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 4 });
     sim.setAgents(calmCrew(), NOW);
-    for (let t = 0; t < 240_000 && !sim.list.some((a) => a.micro !== 'none' || a.wanderUntil > sim.time); t += STEP) sim.update(STEP);
+    for (let t = 0; t < 240_000 && !sim.list.some((a) => a.micro !== 'none' || a.gesture !== 'none' || a.wanderUntil > sim.time); t += STEP) sim.update(STEP);
     sim.setFocus(true);
-    expect(sim.list.every((a) => a.micro === 'none' && a.wanderUntil === 0)).toBe(true);
+    expect(sim.list.every((a) => a.micro === 'none' && a.gesture === 'none' && a.wanderUntil === 0)).toBe(true);
   });
 
-  it('a delivery celebrates once (≈1.5 s), then the agent holds the file at the desk without wandering', () => {
+  it('(WP10) a delivery: one stretch, the put-down, then the deliverable is on the desk', () => {
     const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 2 });
     sim.setAgents([snap('d')], NOW);
     sim.setAgents([snap('d', { status: 'done', activity: 'none', statusSince: NOW + 100, delivery })], NOW + 100);
     const a = sim.actors.get('d')!;
-    sim.update(STEP);
-    expect(a.celebrateUntil).toBeGreaterThan(sim.time);
-    for (let t = 0; t < 2000; t += STEP) sim.update(STEP);
-    expect(a.pose).toBe('holdFile');
     const desk = a.spot;
     expect(desk?.kind).toBe('desk');
-    expect(watch(sim, 180_000).moved).toBe(false);
-    expect(a.spot).toBe(desk);
-    expect(a.pose).toBe('holdFile');
+    expect(a.placed).toBe(false);
+    const poses: string[] = [];
+    for (let t = 0; t < 2500; t += STEP) {
+      sim.update(STEP);
+      if (poses[poses.length - 1] !== a.pose) poses.push(a.pose);
+    }
+    expect(poses).toEqual(['stretch', 'putDown', 'idle']);
+    expect(a.placed).toBe(true);
+    expect(sim.events.some((e) => e.type === 'placed' && e.id === 'd')).toBe(true);
+    // the desk stays theirs while they live their idle life (a break walk may happen)
+    for (let t = 0; t < 180_000; t += STEP) {
+      sim.update(STEP);
+      expect(sim.seating.homeOf('d')).toBe(desk);
+    }
+    expect(a.placed).toBe(true);
   });
 
-  it('focus mode: a delivery does not celebrate', () => {
+  it('focus mode: no stretch, the deliverable appears at once', () => {
     const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 2, focus: true });
     sim.setAgents([snap('d')], NOW);
     sim.setAgents([snap('d', { status: 'done', activity: 'none', statusSince: NOW + 100, delivery })], NOW + 100);
-    sim.update(STEP);
     const a = sim.actors.get('d')!;
-    expect(a.celebrateUntil).toBeLessThanOrEqual(sim.time);
-    expect(a.pose).toBe('holdFile');
+    expect(a.placed).toBe(true);
+    for (let t = 0; t < 2000; t += STEP) {
+      sim.update(STEP);
+      expect(a.pose).not.toBe('stretch');
+      expect(a.pose).not.toBe('putDown');
+    }
   });
 
   it('maybe waiting = small raise, waiting = full raise', () => {

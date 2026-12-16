@@ -1,0 +1,297 @@
+import { describe, expect, it } from 'vitest';
+import type { AgentSnapshot } from '@shared/types';
+import { buildDemoDirectory, DEMO_DEPARTMENTS } from '@shared/demoStaff';
+import { traitsOf, type BreakSpot, type RestHabit, type StaffTraits, type WalkStyle } from '@shared/staff';
+import { appearanceFor, appearanceKey, PANTS_COLORS, SHIRT_COLORS } from '../../../../src/renderer/src/engine/core/appearance';
+import { spritesFor } from '../../../../src/renderer/src/engine/render/characters';
+import { pickBreakSpot, PREFERRED_BREAK_SHARE, WALK_SPEED_MUL } from '../../../../src/renderer/src/engine/sim/life';
+import { OfficeSim, type Actor } from '../../../../src/renderer/src/engine/sim/sim';
+import { planWidgetSeats } from '../../../../src/renderer/src/engine/sim/widgetSeats';
+import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMap';
+import { WIDGET_WORLD } from '../../../../src/renderer/src/engine/world/widgetMap';
+
+/* (WP10 / WP12) the people: the delivery ritual, personality on the way to a break, wardrobe */
+
+const NOW = 1_765_000_000_000;
+const STEP = 1000 / 30;
+
+function snap(id: string, patch: Partial<AgentSnapshot> = {}): AgentSnapshot {
+  return {
+    id,
+    sessionId: id,
+    kind: 'main',
+    origin: 'cli',
+    displayName: id,
+    avatarSeed: id.length * 7919 + id.charCodeAt(0),
+    project: { key: '/work/demo-a', cwd: '/work/demo-a', name: 'demo-a' },
+    status: 'working',
+    activity: 'thinking',
+    statusSince: NOW - 60_000,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 },
+    createdAt: NOW - 100_000,
+    lastActivityAt: NOW,
+    capabilities: { canMessage: false, canInterrupt: false, canApprove: false },
+    ...patch
+  };
+}
+
+const delivered = (at: number) => ({ at, durationSec: 120, summary: 'report.xlsx', edits: 2, commands: 1 });
+
+function run(sim: OfficeSim, ms: number, each?: () => void): void {
+  for (let t = 0; t < ms; t += STEP) {
+    sim.update(STEP);
+    each?.();
+  }
+}
+
+/** a seed whose derived traits match */
+function seedWith(pred: (t: StaffTraits) => boolean, from = 100): number {
+  for (let s = from; s < from + 100_000; s++) if (pred(traitsOf(s))) return s;
+  throw new Error('no seed');
+}
+
+/** mulberry32, a fixed sequence for the distribution checks */
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** a working agent at its desk whose turn ends now with a deliverable */
+function finishTurn(sim: OfficeSim, id: string, extra: Partial<AgentSnapshot> = {}): Actor {
+  sim.setAgents([snap(id, extra)], NOW);
+  run(sim, 2000);
+  sim.setAgents([snap(id, { ...extra, status: 'done', activity: 'none', statusSince: NOW + 2000, delivery: delivered(NOW + 2000) })], NOW + 2000);
+  return sim.actors.get(id)!;
+}
+
+describe('(WP10) the delivery ritual in the office', () => {
+  it('stretch, put-down, then the deliverable lies on the desk; after ~30 s the person goes on a break and it stays', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    const a = finishTurn(sim, 'a');
+    const home = sim.seating.homeOf('a')!;
+    expect(a.placed).toBe(false);
+    const poses: string[] = [];
+    run(sim, 3000, () => {
+      if (poses[poses.length - 1] !== a.pose) poses.push(a.pose);
+    });
+    expect(poses).toEqual(['stretch', 'putDown', 'idle']);
+    expect(a.placed).toBe(true);
+    expect(sim.events.filter((e) => e.type === 'placed' && e.id === 'a')).toHaveLength(1);
+    // still at the desk for the first half minute
+    run(sim, 20_000);
+    expect(a.spot?.id).toBe(home.id);
+    // then a break: the person leaves, the deliverable stays on the desk (and the desk stays theirs)
+    run(sim, 30_000);
+    expect(a.spot?.id).not.toBe(home.id);
+    expect(['idle', 'sofa']).toContain(a.spot?.kind);
+    expect(a.placed).toBe(true);
+    expect(sim.seating.homeOf('a')?.id).toBe(home.id);
+  });
+
+  it('focus mode and reduced motion: no stretch, the deliverable is there at once', () => {
+    for (const opts of [{ focus: true }, { reduced: true }]) {
+      const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3, ...opts });
+      const a = finishTurn(sim, 'a');
+      expect(a.placed).toBe(true);
+      const poses = new Set<string>();
+      run(sim, 3000, () => poses.add(a.pose));
+      expect(poses.has('stretch')).toBe(false);
+      expect(poses.has('putDown')).toBe(false);
+    }
+  });
+
+  it('switching reduced motion on mid-ritual puts the deliverable down at once', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    const a = finishTurn(sim, 'a');
+    run(sim, 400);
+    expect(a.ritual).toBe('stretch');
+    sim.setReducedMotion(true);
+    expect(a.placed).toBe(true);
+    expect(a.ritual).toBe('none');
+  });
+
+  it('a deliverable seen on the first frame is already on the desk (no ritual replayed)', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    sim.setAgents([snap('a', { status: 'idle', activity: 'none', statusSince: NOW - 600_000, delivery: delivered(NOW - 600_000) })], NOW);
+    const a = sim.actors.get('a')!;
+    expect(a.placed).toBe(true);
+    expect(a.ritual).toBe('none');
+  });
+
+  it('a new prompt during the stretch: the deliverable is put down, the person gets to work', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    const a = finishTurn(sim, 'a');
+    run(sim, 400);
+    sim.setAgents([snap('a', { status: 'working', statusSince: NOW + 2400, delivery: delivered(NOW + 2000) })], NOW + 2400);
+    run(sim, 200);
+    expect(a.placed).toBe(true);
+    expect(a.ritual).toBe('none');
+    expect(['type', 'think', 'read', 'idle']).toContain(a.pose);
+  });
+});
+
+describe('(WP10) widget island: the kept desk', () => {
+  it('a delivered person may take a break while the desk (and its deliverable) stays theirs', () => {
+    const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 5 });
+    sim.setAgents([snap('d', { status: 'idle', activity: 'none', statusSince: NOW - 600_000, delivery: delivered(NOW - 600_000) })], NOW);
+    const a = sim.actors.get('d')!;
+    const home = sim.seating.homeOf('d')!;
+    expect(home.kind).toBe('desk');
+    let away = false;
+    run(sim, 600_000, () => {
+      if (a.spot && a.spot.id !== home.id) away = true;
+      expect(sim.seating.homeOf('d')?.id).toBe(home.id);
+    });
+    expect(away).toBe(true);
+    expect(a.placed).toBe(true);
+  });
+
+  it('priority seating: working newcomers do not take the desk of an unseen deliverable', () => {
+    const seats = [
+      { id: 'd', rank: 3 },
+      { id: 'w', rank: 5 }
+    ];
+    const prev = new Map([['d', { tier: 'desk' as const, since: 0 }]]);
+    const plan = planWidgetSeats(seats, prev, { desks: 1, lounge: 0, now: 600_000 });
+    expect(plan.get('d')?.tier).toBe('desk');
+    expect(plan.get('w')?.tier).toBe(null);
+  });
+});
+
+describe('(WP12) personality', () => {
+  it('about 60% of breaks go to the preferred spot (fixed seed)', () => {
+    const free = ['idle:coffee', 'idle:window0', 'idle:books', 'idle:water', 'sofa:0', 'sofa:1'].map((id) => ({ id }));
+    const pref = new Set(['idle:coffee']);
+    const r = rng(42);
+    let hit = 0;
+    const N = 4000;
+    for (let i = 0; i < N; i++) if (pref.has(pickBreakSpot(free, pref, r)!.id)) hit++;
+    expect(hit / N).toBeGreaterThan(PREFERRED_BREAK_SHARE - 0.04);
+    expect(hit / N).toBeLessThan(PREFERRED_BREAK_SHARE + 0.04);
+    // only preferred spots free, or none of them: always a spot
+    expect(pickBreakSpot([{ id: 'idle:coffee' }], pref, r)?.id).toBe('idle:coffee');
+    expect(pickBreakSpot([{ id: 'idle:books' }], pref, r)?.id).toBe('idle:books');
+  });
+
+  it('in the office, the preferred break spot wins about 60% of breaks', () => {
+    const seed = seedWith((t) => t.breakSpot === 'coffee');
+    let hit = 0;
+    let n = 0;
+    for (let s = 1; s <= 40; s++) {
+      const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: s });
+      sim.setAgents([snap('a', { avatarSeed: seed, status: 'idle', activity: 'none', statusSince: NOW - 60_000 })], NOW);
+      const a = sim.actors.get('a')!;
+      run(sim, 20_000);
+      if (a.spot?.kind !== 'idle' && a.spot?.kind !== 'sofa') continue;
+      n++;
+      if (a.spot.id === 'idle:coffee') hit++;
+    }
+    expect(n).toBeGreaterThan(30);
+    expect(hit / n).toBeGreaterThan(0.4);
+    expect(hit / n).toBeLessThan(0.85);
+  });
+
+  it('walking styles: brisk is faster than steady, leisurely slower; each has its own walk cycle', () => {
+    const times = new Map<WalkStyle, number>();
+    const poses = new Map<WalkStyle, Set<string>>();
+    for (const style of ['brisk', 'steady', 'bouncy', 'leisurely'] as const) {
+      const seed = seedWith((t) => t.walk === style);
+      const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+      sim.setAgents([snap('a', { avatarSeed: seed })], NOW);
+      // later: arrives from the elevator and walks to the desk
+      sim.setAgents([snap('a', { avatarSeed: seed }), snap('b', { avatarSeed: seed, statusSince: NOW - 1000 })], NOW);
+      const b = sim.actors.get('b')!;
+      const seen = new Set<string>();
+      let t = 0;
+      while (!b.atSpot && t < 60_000) {
+        sim.update(STEP);
+        t += STEP;
+        if (b.phase === 'walking') seen.add(b.pose);
+      }
+      times.set(style, t);
+      poses.set(style, seen);
+    }
+    expect(times.get('brisk')!).toBeLessThan(times.get('steady')!);
+    expect(times.get('leisurely')!).toBeGreaterThan(times.get('steady')!);
+    expect([...poses.get('brisk')!]).toEqual(['walkBrisk']);
+    expect([...poses.get('steady')!]).toEqual(['walk']);
+    expect([...poses.get('bouncy')!]).toEqual(['walkBouncy']);
+    expect([...poses.get('leisurely')!]).toEqual(['walkSlow']);
+    expect(WALK_SPEED_MUL.brisk).toBeLessThan(1.4);
+    expect(WALK_SPEED_MUL.leisurely).toBeGreaterThan(0.6);
+  });
+
+  it('reduced motion: everybody walks the plain cycle', () => {
+    const seed = seedWith((t) => t.walk === 'bouncy');
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1, reduced: true });
+    sim.setAgents([snap('a')], NOW);
+    sim.setAgents([snap('a'), snap('b', { avatarSeed: seed, statusSince: NOW - 1000 })], NOW);
+    const b = sim.actors.get('b')!;
+    const seen = new Set<string>();
+    run(sim, 3000, () => {
+      if (b.phase === 'walking') seen.add(b.pose);
+    });
+    expect([...seen]).toEqual(['walk']);
+  });
+
+  it('rest habits: a napper sleeps on the sofa, the others rest their own way in the lounge', () => {
+    const expected: Record<RestHabit, string[]> = { nap: ['sleep'], read: ['book'], phone: ['phone'], stretch: ['stretch', 'look', 'drink', 'idle'] };
+    for (const habit of ['nap', 'read', 'phone', 'stretch'] as const) {
+      const seed = seedWith((t) => t.restHabit === habit);
+      const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 2 });
+      sim.setAgents([snap('a', { avatarSeed: seed, status: 'resting', activity: 'none', statusSince: NOW - 600_000 })], NOW);
+      const a = sim.actors.get('a')!;
+      const seen = new Set<string>();
+      run(sim, 40_000, () => {
+        if (a.atSpot && a.spot?.kind !== 'desk') seen.add(a.pose);
+      });
+      expect(a.spot?.kind === 'sofa' || a.spot?.kind === 'idle').toBe(true);
+      if (habit === 'nap') expect(a.spot?.kind).toBe('sofa');
+      expect([...seen].some((p) => expected[habit].includes(p))).toBe(true);
+      expect(seen.has('type')).toBe(false);
+    }
+  });
+
+  it('StaffInfo.traits wins over the seed', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 2 });
+    const seed = seedWith((t) => t.breakSpot !== 'window' && t.restHabit !== 'nap');
+    const base = snap('a', { avatarSeed: seed, project: { key: DEMO_DEPARTMENTS[0]!.cwd, cwd: DEMO_DEPARTMENTS[0]!.cwd, name: 'demo' }, status: 'resting', activity: 'none', statusSince: NOW - 600_000 });
+    const { directory, byAgent } = buildDemoDirectory([base], NOW, 'zh-CN');
+    const st = directory.staff.find((s) => s.id === byAgent['a']!.staffId)!;
+    st.traits = { ...st.traits, breakSpot: 'window' as BreakSpot, restHabit: 'nap' };
+    sim.seating.setStaff(directory);
+    sim.setAgents([{ ...base, ...byAgent['a']! }], NOW);
+    const a = sim.actors.get('a')!;
+    run(sim, 40_000);
+    expect(a.traits.restHabit).toBe('nap');
+    expect(a.spot?.kind).toBe('sofa');
+  });
+});
+
+describe('(WP12) a wardrobe override dresses the person without interrupting them', () => {
+  it('a new appearance makes a new sprite; phase, target, path and pose are kept', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([snap('a')], NOW);
+    sim.setAgents([snap('a'), snap('b', { statusSince: NOW - 1000 })], NOW);
+    const b = sim.actors.get('b')!;
+    run(sim, 1500);
+    expect(b.phase).toBe('walking');
+    const before = { phase: b.phase, spot: b.spot?.id, path: b.path.slice(), pose: b.pose, x: b.x, y: b.y };
+    const oldSprites = spritesFor(b.app, b.accent);
+    const app = appearanceFor(b.snap.avatarSeed, 'main', { shirt: (b.app.shirt + 1) % SHIRT_COLORS.length, pants: (b.app.pants + 1) % PANTS_COLORS.length });
+    expect(appearanceKey(app)).not.toBe(appearanceKey(b.app));
+    b.app = app;
+    expect(spritesFor(b.app, b.accent)).not.toBe(oldSprites);
+    expect({ phase: b.phase, spot: b.spot?.id, path: b.path.slice(), pose: b.pose, x: b.x, y: b.y }).toEqual(before);
+    run(sim, STEP);
+    expect(b.phase).toBe('walking');
+    expect(b.spot?.id).toBe(before.spot);
+  });
+});

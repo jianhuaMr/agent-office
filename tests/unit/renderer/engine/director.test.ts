@@ -47,8 +47,9 @@ describe('director: status × activity → behaviour (DESIGN §4.3)', () => {
     const w = behaviourFor({ status: 'waiting', activity: 'running', certain: true });
     expect([w.zone, w.pose, w.headIcon, w.lamp, w.hurry]).toEqual(['desk', 'raiseHand', 'exclaim', 'blink', true]);
     expect(behaviourFor({ status: 'waiting', activity: 'none', certain: false }).headIcon).toBe('question');
+    // (WP10) a finished turn is idle time at the desk (the stretch belongs to the delivered ritual)
     const d = behaviourFor({ status: 'done', activity: 'none' });
-    expect([d.zone, d.pose, d.headIcon]).toEqual(['desk', 'celebrate', 'check']);
+    expect([d.zone, d.pose, d.headIcon]).toEqual(['desk', 'idle', null]);
     expect(behaviourFor({ status: 'idle', activity: 'none', statusAge: IDLE_TO_LOUNGE_S - 1 }).zone).toBe('desk');
     expect(behaviourFor({ status: 'idle', activity: 'none', statusAge: IDLE_TO_LOUNGE_S + 1 }).zone).toBe('lounge');
     expect(behaviourFor({ status: 'idle', activity: 'none', kind: 'subagent', statusAge: 999 }).zone).toBe('desk');
