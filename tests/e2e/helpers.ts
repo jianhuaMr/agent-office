@@ -99,7 +99,14 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     claudeConfigDir,
     logs,
     async mainWindow() {
-      const page = await electronApp.firstWindow();
+      // the widget window can open first when it is enabled at startup: pick the main page by URL
+      const isMain = (p: Page): boolean => !/widget\.html/.test(p.url());
+      let page = electronApp.windows().find(isMain);
+      while (!page) {
+        const next = await electronApp.waitForEvent('window');
+        await next.waitForLoadState('domcontentloaded').catch(() => {});
+        page = electronApp.windows().find(isMain);
+      }
       await page.waitForLoadState('domcontentloaded');
       return page;
     },
