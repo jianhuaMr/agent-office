@@ -436,6 +436,7 @@ export const zhCN = {
   'wdg.level.error': '出错了',
   'wdg.level.maybeWaiting': '可能在等你',
   'wdg.level.delivered': '交付待看',
+  'wdg.level.deliveredSeen': '已交付',
   'wdg.level.working': '工作中',
   'wdg.level.calm': '空闲',
   'wdg.level.offline': '已下班',

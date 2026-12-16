@@ -80,7 +80,11 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
         <b>{staff?.name ?? a.displayName}</b>
         <span>{dept?.name ?? a.project.name}</span>
       </div>
-      <LevelTag level={shown.level} t={t} />
+      {shown === entry ? (
+        <LevelTag level={shown.level} t={t} />
+      ) : (
+        <span className="ao-wtag lv-delivered">{t('wdg.level.deliveredSeen')}</span>
+      )}
     </div>
   );
 }

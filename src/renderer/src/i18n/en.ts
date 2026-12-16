@@ -434,6 +434,7 @@ export const en: Record<MessageKey, string> = {
   'wdg.level.error': 'Failed',
   'wdg.level.maybeWaiting': 'May need you',
   'wdg.level.delivered': 'To review',
+  'wdg.level.deliveredSeen': 'Delivered',
   'wdg.level.working': 'Working',
   'wdg.level.calm': 'Idle',
   'wdg.level.offline': 'Left',
