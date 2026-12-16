@@ -1,14 +1,15 @@
 /**
- * Global shortcut (CmdOrCtrl+Shift+O toggles the main window), launch at login (macOS /
+ * Global shortcut (CmdOrCtrl+Alt+Shift+O toggles the main window; Ctrl+Shift+O is taken by
+ * VS Code's Go to Symbol and Chrome's bookmark manager), launch at login (macOS /
  * Windows, packaged builds only) and the macOS dock badge (waiting count).
  */
 import { app, globalShortcut } from 'electron';
 import type { Disposer } from '../contracts';
 
-export const TOGGLE_SHORTCUT = 'CommandOrControl+Shift+O';
+export const TOGGLE_SHORTCUT = 'CommandOrControl+Alt+Shift+O';
 
 export function shortcutLabel(): string {
-  return process.platform === 'darwin' ? '⌘⇧O' : 'Ctrl+Shift+O';
+  return process.platform === 'darwin' ? '⌘⌥⇧O' : 'Ctrl+Alt+Shift+O';
 }
 
 export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {

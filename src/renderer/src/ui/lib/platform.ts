@@ -40,10 +40,16 @@ export function shellQuote(path: string, platform: string): string {
   return `'${path.replace(/'/g, `'\\''`)}'`;
 }
 
-/** `cd '<cwd>' && claude --resume <sessionId>` (Windows: `cd /d "<cwd>" && …`). */
+/**
+ * `cd '<cwd>' && claude --resume <sessionId>`. Windows: PowerShell syntax (the default shell of
+ * Windows Terminal; works in Windows PowerShell 5.1 and pwsh):
+ * `Set-Location -LiteralPath '<cwd>'; claude --resume <sessionId>`.
+ */
 export function resumeCommand(agent: Pick<AgentSnapshot, 'sessionId' | 'project'>, platform: string): string {
-  const cd = platform === 'win32' ? 'cd /d' : 'cd';
-  return `${cd} ${shellQuote(agent.project.cwd, platform)} && claude --resume ${agent.sessionId}`;
+  if (platform === 'win32') {
+    return `Set-Location -LiteralPath '${agent.project.cwd.replace(/'/g, "''")}'; claude --resume ${agent.sessionId}`;
+  }
+  return `cd ${shellQuote(agent.project.cwd, platform)} && claude --resume ${agent.sessionId}`;
 }
 
 /** Shorten a home-relative path for display: /Users/me/code/x → ~/code/x. */

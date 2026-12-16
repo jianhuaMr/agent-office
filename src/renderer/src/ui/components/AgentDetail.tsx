@@ -231,7 +231,8 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
       if (res.ok) {
         officeActions().pushToast({ level: 'success', text: t('detail.resumeOpened') });
       } else {
-        const command = res.command || resumeCommand(a, platform);
+        // the renderer's copy (PowerShell on Windows), not the cmd line main tried to launch
+        const command = resumeCommand(a, platform);
         await window.office.copyText(command).catch(() => undefined);
         officeActions().pushToast({ level: 'warning', text: t('detail.resumeFailed', { command }) });
       }

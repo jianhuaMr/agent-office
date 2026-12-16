@@ -157,7 +157,10 @@ describe('platform helpers', () => {
   it('builds resume commands with safe quoting', () => {
     const a = { sessionId: 'abc-123', project: { key: 'k', cwd: "/Users/mia/it's here", name: 'x' } };
     expect(resumeCommand(a, 'darwin')).toBe(`cd '/Users/mia/it'\\''s here' && claude --resume abc-123`);
-    expect(resumeCommand({ ...a, project: { ...a.project, cwd: 'C:\\code\\app' } }, 'win32')).toBe('cd /d "C:\\code\\app" && claude --resume abc-123');
+    expect(resumeCommand({ ...a, project: { ...a.project, cwd: 'C:\\code\\app' } }, 'win32')).toBe("Set-Location -LiteralPath 'C:\\code\\app'; claude --resume abc-123");
+    expect(resumeCommand({ ...a, project: { ...a.project, cwd: "C:\\Bob's code" } }, 'win32')).toBe(
+      "Set-Location -LiteralPath 'C:\\Bob''s code'; claude --resume abc-123"
+    );
     expect(shellQuote('/plain/path', 'linux')).toBe("'/plain/path'");
   });
 
