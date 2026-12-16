@@ -7,10 +7,18 @@
  *         1 error, 2 delivered, the rest working with Chinese live text (w1: one agent, &lone=
  *         working|waiting|delivered) · &focus=1 focus mode · &bg=0 transparent page background ·
  *         &preset=figures — every renderFigure pose for a few looks (&still=1 frozen)
+ * (WP11) &preset=space — the demo departments (finance / data / docs / engineering) with a staff
+ *         directory: 2 working, 1 waiting, 1 idle with a deliverable, absent veterans' desks
+ *         (&temp=1 adds someone at the temporary group, &meeting=1 lights the meeting room)
+ *       &preset=deliveries — the six deliverable kinds on desks ("×N" badges)
+ *       &preset=tenure — desks after 0 / 3 / 10 / 30 work days (+ piles of finished work)
  * Exposes `window.__engine`, `window.__playground`; sets `window.__playgroundReady` after the
  * first frame. `preset=crowd` logs the average frame time over 5 s (`window.__perf`).
  */
-import type { AgentActivity, AgentSnapshot, AgentStatus, Locale, OfficeStats, ToolCall } from '@shared/types';
+import type { AgentActivity, AgentSnapshot, AgentStatus, Delivery, Locale, OfficeStats, ToolCall } from '@shared/types';
+import { deliveryKindOf, primaryKind, type DeliveryItem, type DeliveryKind } from '@shared/delivery';
+import { buildDemoDirectory, DEMO_DEPARTMENTS, demoPath } from '@shared/demoStaff';
+import type { StaffDirectory } from '@shared/staff';
 import { hashSeed, makeFakeAgent } from './mock/fakeAgents';
 import { createOfficeEngine, FIGURE_SIZE, renderAvatarDataUrl, renderFigure } from './engine';
 import type { FigurePose, OfficeEngine, SceneKind } from './engine/api';
@@ -232,7 +240,8 @@ function crowd(): AgentSnapshot[] {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  for (let i = 0; i < 20; i++) {
+  const n = Math.max(1, Math.min(60, num('n') ?? 20));
+  for (let i = 0; i < n; i++) {
     const roll = rnd();
     const status: AgentStatus = roll < 0.55 ? 'working' : roll < 0.65 ? 'waiting' : roll < 0.72 ? 'done' : roll < 0.85 ? 'idle' : roll < 0.93 ? 'resting' : 'error';
     const activity = WORKING[Math.floor(rnd() * WORKING.length)]!;
@@ -243,6 +252,76 @@ function crowd(): AgentSnapshot[] {
   list[list.length - 1]!.project = list[0]!.project;
   return list;
 }
+
+// ------------------------------------------------------------------ (WP11) the staffed office
+
+function delivery(cwd: string, files: readonly string[], kind?: DeliveryKind): Delivery {
+  const items: DeliveryItem[] = files.map((name) => ({ path: demoPath(cwd, name), name, kind: deliveryKindOf(name) }));
+  return { at: clock() - 4 * 60_000, durationSec: 95, edits: files.length, commands: 1, kind: kind ?? primaryKind(items), items, summary: files[0] ?? '' };
+}
+
+/** an agent of a demo department (cwd of DEMO_DEPARTMENTS[dept]) */
+function staffed(id: string, name: string, dept: number, status: AgentStatus, extra: Partial<AgentSnapshot> = {}, activity?: AgentActivity, age = 60): AgentSnapshot {
+  const d = DEMO_DEPARTMENTS[dept]!;
+  const a = mk({ id, name, status, activity, age, extra });
+  const folder = d.cwd.split('/').pop()!;
+  a.project = { key: d.cwd, cwd: d.cwd, name: folder };
+  a.createdAt = clock() - 3_600_000 + Number(id.replace(/\D/g, '') || 0) * 1000;
+  return a;
+}
+
+function spaceCrew(): AgentSnapshot[] {
+  const F = DEMO_DEPARTMENTS[0]!.cwd;
+  const list = [
+    staffed('sp-1', '花花', 0, 'working', {}, 'writing'),
+    staffed('sp-2', '小橙', 0, 'idle', { delivery: delivery(F, ['12月对账表.xlsx']) }, undefined, 240),
+    staffed('sp-3', '阿蓝', 1, 'waiting', { waiting: { reason: 'permission', message: 'Bash: python report.py', certain: true } }, undefined, 150),
+    staffed('sp-4', 'Mochi', 2, 'working', {}, 'reading')
+  ];
+  if (params.get('temp') === '1') {
+    const t = mk({ id: 'sp-5', name: 'Nova', status: 'working', activity: 'running' });
+    t.project = { key: '/work/demo-scratch', cwd: '/work/demo-scratch', name: 'demo-scratch' };
+    list.push(t);
+  }
+  return list;
+}
+
+function deliveriesCrew(): AgentSnapshot[] {
+  const F = DEMO_DEPARTMENTS[0]!.cwd;
+  const D = DEMO_DEPARTMENTS[1]!.cwd;
+  return [
+    staffed('dl-1', '花花', 0, 'idle', { delivery: delivery(F, ['12月对账表.xlsx']) }, undefined, 240),
+    staffed('dl-2', '小橙', 0, 'idle', { delivery: delivery(F, ['员工手册.docx', '入职指南.docx', '流程说明.pdf']) }, undefined, 240),
+    staffed('dl-3', '阿蓝', 0, 'idle', { delivery: delivery(F, ['季度分析.pptx']) }, undefined, 240),
+    staffed('dl-4', 'Mochi', 0, 'idle', { delivery: delivery(F, ['销售趋势.png', '客户分层.png']) }, undefined, 240),
+    staffed('dl-5', '豆豆', 1, 'idle', { delivery: delivery(D, ['checkout.ts']) }, undefined, 240),
+    staffed('dl-6', 'Pixel', 1, 'idle', { delivery: { ...delivery(D, []), kind: 'note', items: [] } }, undefined, 240)
+  ];
+}
+
+function tenureCrew(): AgentSnapshot[] {
+  return ['小米', 'Nova', '阿杰', 'Kiki'].map((name, i) => staffed(`tn-${i + 1}`, name, 0, 'working', {}, 'thinking'));
+}
+
+/** bind the agents to the demo directory (staffId / departmentId on the snapshots) */
+function withDirectory(list: AgentSnapshot[]): { list: AgentSnapshot[]; dir: StaffDirectory } {
+  const { directory, byAgent } = buildDemoDirectory(list, clock(), locale);
+  if (currentPreset === 'tenure') {
+    // desks after 0 / 3 / 10 / 30 work days, with 0 / 5 / 20 / 60 finished tasks
+    const days = [0, 3, 10, 30];
+    const tasks = [0, 5, 20, 60];
+    for (const st of directory.staff) {
+      const i = list.findIndex((a) => a.id === st.presentAgentId);
+      if (i >= 0) {
+        st.workDays = days[i] ?? 0;
+        st.tasksDone = tasks[i] ?? 0;
+      }
+    }
+  }
+  return { list: list.map((a) => ({ ...a, ...(byAgent[a.id] ?? {}) })), dir: directory };
+}
+
+let directory: StaffDirectory | null = null;
 
 // ------------------------------------------------------------------ (WP8) widget crews
 
@@ -293,6 +372,7 @@ function crew(n: number): AgentSnapshot[] {
   const error = mk({ id: 'crew-error', name: '小米', project: 2, status: 'error', age: 50, extra: { lastError: 'API Error: 529 overloaded' } });
   const delivered = (k: number): AgentSnapshot => {
     const at = now - (k === 0 ? 4 : 19) * 60_000;
+    const files = k === 0 ? ['parser.ts', 'parser.test.ts', 'errors.ts'] : ['README.md'];
     return mk({
       id: `crew-delivered-${k}`,
       name: k === 0 ? 'Mochi' : '糖糖',
@@ -301,12 +381,13 @@ function crew(n: number): AgentSnapshot[] {
       age: (now - at) / 1000,
       extra: {
         delivery: {
+          ...delivery(PROJECTS[3 + k]!.cwd, files),
           at,
           durationSec: k === 0 ? 252 : 96,
           summary: k === 0 ? '重构了 parser 的错误处理，并补上 6 个测试' : 'Updated the README install section',
           edits: k === 0 ? 3 : 1,
           commands: k === 0 ? 5 : 0,
-          files: k === 0 ? ['parser.ts', 'parser.test.ts', 'errors.ts'] : ['README.md']
+          files
         }
       }
     });
@@ -446,6 +527,7 @@ let currentPreset = presetParam;
 
 function push(): void {
   if (!engine) return;
+  if (directory) engine.setStaff(directory);
   engine.setAgents(agents.slice());
   engine.setStats(statsFor(agents));
   refreshAgentSelect();
@@ -472,6 +554,9 @@ function createEngine(): void {
     if (agentSelect && id) agentSelect.value = id;
   });
   engine.on('activate', (id) => engine?.follow(id));
+  engine.on('openDelivery', (id) => console.log(`[pg] openDelivery ${id}`));
+  engine.on('openDepartment', (id) => console.log(`[pg] openDepartment ${id}`));
+  engine.on('openStaff', (id) => console.log(`[pg] openStaff ${id}`));
 }
 
 let selectedId: string | null = null;
@@ -479,14 +564,21 @@ let selectedId: string | null = null;
 function preset(name: string): void {
   currentPreset = name;
   story = null;
+  directory = null;
   if (name === 'w1' || name === 'w5' || name === 'w20') agents = crew(Number(name.slice(1)));
   else if (name === 'crowd') agents = crowd();
+  else if (name === 'space' || name === 'deliveries' || name === 'tenure') {
+    const r = withDirectory(name === 'space' ? spaceCrew() : name === 'deliveries' ? deliveriesCrew() : tenureCrew());
+    agents = r.list;
+    directory = r.dir;
+  }
   else if (name === 'empty') agents = [];
   else if (name === 'story') {
     agents = [mk({ id: 'story-bg1', name: 'Mochi', project: 1, status: 'working', activity: 'writing' }), mk({ id: 'story-bg2', name: '阿蓝', project: 1, status: 'working', activity: 'reading' })];
     story = { start: performance.now(), steps: storySteps(), next: 0 };
   } else agents = showcase();
   createEngine();
+  if (params.get('meeting') === '1') (engine as unknown as { setMeetingLights?: (on: boolean) => void } | null)?.setMeetingLights?.(true);
   push();
 }
 
@@ -560,7 +652,7 @@ function buildPanel(): HTMLElement {
         engine?.setLocale(locale);
       })
     ]),
-    el('div', { className: 'row' }, ['showcase', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
+    el('div', { className: 'row' }, ['showcase', 'space', 'deliveries', 'tenure', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
     el('h3', { textContent: 'Add agent' }),
     el('div', { className: 'row' }, [statusSel, actSel, projSel]),
     el('div', { className: 'row' }, [
@@ -697,6 +789,7 @@ function bootFigures(): void {
   const still = params.get('still') === '1';
   const zoom = num('zoom') ?? 4;
   const rows: [FigurePose, boolean, string][] = [
+    ['holdFile', false, 'deskItem'],
     ['work', false, 'work'],
     ['think', false, 'think'],
     ['raiseHand', false, 'raiseHand !'],
@@ -709,7 +802,8 @@ function bootFigures(): void {
   const seeds = [0, 1, 2, 3, 4, 5].map((i) => hashSeed(`figure-${i}`));
   const wrap = el('div', { id: 'pg-figures' });
   const table = el('table');
-  const cells: { c: HTMLCanvasElement; seed: number; pose: FigurePose; uncertain: boolean; kind: 'main' | 'subagent' }[] = [];
+  const cells: { c: HTMLCanvasElement; seed: number; pose: FigurePose; uncertain: boolean; kind: 'main' | 'subagent'; deskItem?: DeliveryKind }[] = [];
+  const DESK_ITEMS: DeliveryKind[] = ['sheet', 'doc', 'slides', 'image', 'code', 'note'];
   for (const [pose, uncertain, label] of rows) {
     const tr = el('tr', {}, [el('th', { textContent: label })]);
     seeds.forEach((seed, i) => {
@@ -718,7 +812,7 @@ function bootFigures(): void {
       c.height = FIGURE_SIZE.height * zoom;
       c.style.width = `${(FIGURE_SIZE.width * zoom) / devicePixelRatio}px`;
       c.style.height = `${(FIGURE_SIZE.height * zoom) / devicePixelRatio}px`;
-      cells.push({ c, seed, pose, uncertain, kind: i === 5 ? 'subagent' : 'main' });
+      cells.push({ c, seed, pose, uncertain, kind: i === 5 ? 'subagent' : 'main', deskItem: label === 'deskItem' ? DESK_ITEMS[i] : undefined });
       tr.append(el('td', {}, [c]));
     });
     table.append(tr);
@@ -733,7 +827,7 @@ function bootFigures(): void {
       const g = cell.c.getContext('2d');
       if (!g) continue;
       g.clearRect(0, 0, cell.c.width, cell.c.height);
-      renderFigure(g, cell.seed, 0, 0, zoom, { pose: cell.pose, t, uncertain: cell.uncertain, kind: cell.kind, still });
+      renderFigure(g, cell.seed, 0, 0, zoom, { pose: cell.pose, t, uncertain: cell.uncertain, kind: cell.kind, still, deskItem: cell.deskItem });
     }
   };
   draw();
