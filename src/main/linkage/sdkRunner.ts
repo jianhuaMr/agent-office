@@ -285,6 +285,7 @@ export class OfficeAgentRunner {
       {
         type: 'session.meta',
         sessionStart: true,
+        processRunning: true,
         origin: 'office',
         entrypoint: 'sdk-ts',
         cwd: spec.cwd,
@@ -318,6 +319,7 @@ export class OfficeAgentRunner {
       {
         type: 'session.meta',
         sessionStart: true,
+        processRunning: true,
         origin: 'office',
         cwd: session.spec.cwd,
         permissionMode: session.spec.permissionMode,
@@ -632,6 +634,8 @@ export class OfficeAgentRunner {
       session.pending.delete(id);
       p.settle(null);
     }
+    // (WP9) the office knows its own process is gone: "unconfirmed" must not claim it still runs
+    if (query && !this.disposed) this.emit(session, { type: 'session.meta', processRunning: false });
   }
 
   private async canUseTool(

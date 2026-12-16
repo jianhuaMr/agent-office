@@ -145,6 +145,11 @@ export interface AgentSnapshot {
    * evidence. Attention level 'unconfirmed': the UI must not claim the agent is doing anything.
    */
   unconfirmedSince?: number;
+  /**
+   * (WP9) Office agents only: whether the Claude Code process the office started for this agent
+   * is still running — a fact the "unconfirmed" text may add ("the process is still running").
+   */
+  processRunning?: boolean;
   currentTool?: ToolCall;
   waiting?: WaitingInfo;
   /** last error message (API error / failed turn), cleared on the next activity; <= 300 chars */

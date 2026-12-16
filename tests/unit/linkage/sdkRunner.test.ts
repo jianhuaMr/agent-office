@@ -78,6 +78,12 @@ class FakeQuery implements RunnerQuery {
 
 let cwd: string;
 let events: NormalizedEvent[];
+/** (WP9) the runner's "process stopped" bookkeeping, kept apart so the sequences below stay readable */
+let processStops: NormalizedEvent[];
+const isProcessStop = (e: NormalizedEvent): boolean => e.type === 'session.meta' && e.processRunning === false;
+const record = (e: NormalizedEvent): void => {
+  (isProcessStop(e) ? processStops : events).push(e);
+};
 let queries: FakeQuery[];
 let settings: Settings;
 let uuidCounter: number;
@@ -88,7 +94,7 @@ let launch: LaunchOptions;
 
 function makeRunner(extra: Partial<ConstructorParameters<typeof OfficeAgentRunner>[0]> = {}): OfficeAgentRunner {
   return new OfficeAgentRunner({
-    sink: { emit: (e) => events.push(e), emitMany: (es) => events.push(...es) },
+    sink: { emit: record, emitMany: (es) => es.forEach(record) },
     settings: {
       get: () => settings,
       update: (patch: DeepPartial<Settings>) => (settings = sanitizeSettings(patch, settings))
@@ -126,6 +132,7 @@ const last = (): FakeQuery => {
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'ao-runner-'));
   events = [];
+  processStops = [];
   queries = [];
   settings = defaultSettings();
   uuidCounter = 0;
@@ -170,6 +177,7 @@ describe('dispatch', () => {
         source: 'sdk',
         type: 'session.meta',
         sessionStart: true,
+        processRunning: true,
         origin: 'office',
         entrypoint: 'sdk-ts',
         cwd,
@@ -570,6 +578,23 @@ describe('follow-ups, interrupt, stop, resume', () => {
     events.length = 0;
     await runner.stop(AGENT);
     expect(types()).toEqual(['session.end']);
+  });
+
+  it('(WP9) reports when its process stops: on stop, and when the query ends on its own', async () => {
+    const runner = makeRunner();
+    await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
+    expect(events[0]).toMatchObject({ type: 'session.meta', processRunning: true });
+    expect(processStops).toEqual([]);
+    await runner.stop(AGENT);
+    expect(processStops).toHaveLength(1);
+    await runner.stop(AGENT);
+    expect(processStops).toHaveLength(1);
+
+    await runner.send(AGENT, 'again');
+    expect(events.at(-2)).toMatchObject({ type: 'session.meta', sessionStart: true, processRunning: true });
+    last().end();
+    await tick();
+    expect(processStops).toHaveLength(2);
   });
 
   it('send after stop resumes the session with `resume`', async () => {

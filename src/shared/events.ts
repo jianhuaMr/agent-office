@@ -59,6 +59,11 @@ export type NormalizedEventBody =
        * whose session ended (docs/TRUST.md §2.2).
        */
       sessionStart?: boolean;
+      /**
+       * (WP9) office agents: whether the Claude Code process the office started is running
+       * (bookkeeping from the dispatch runner, not evidence of work by itself).
+       */
+      processRunning?: boolean;
     }
   | {
       type: 'subagent.meta';

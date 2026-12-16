@@ -7,6 +7,7 @@ import type { Options, PermissionResult, SDKMessage, SDKUserMessage } from '@ant
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { attentionOf } from '@shared/attention';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind } from '@shared/events';
 import { defaultSettings } from '@shared/settings';
 import type { FeedItem } from '@shared/types';
@@ -122,6 +123,19 @@ describe('TRUST §1 root cause 3: "session ended" but the agent comes back think
   });
 });
 
+describe('TRUST §1 root cause 4: "still working" minutes after the evidence stopped', () => {
+  it('a working agent without new evidence for 3 minutes becomes unconfirmed', () => {
+    const { send, tick, get } = setup();
+    send({ type: 'user.prompt', text: 'think hard' });
+    send({ type: 'assistant.thinking' });
+    tick(2 * MIN + 59 * SEC);
+    expect(attentionOf(get())).toBe('working');
+    tick(2 * SEC);
+    expect(get().unconfirmedSince).toBe(T0 + 3 * MIN);
+    expect(attentionOf(get())).toBe('unconfirmed');
+  });
+});
+
 /* ------------------------------------------------------------------ runner */
 
 class FakeQuery implements RunnerQuery {
@@ -179,7 +193,11 @@ describe('TRUST §1 root cause 3 (runner): stop() settled the approval before ki
     await runner.stop(agentId);
     expect(processAbortedAtSettle).toBe(true);
     await expect(pending).resolves.toMatchObject({ behavior: 'deny', interrupt: true });
-    expect(events.map((e) => e.type)).toEqual(['turn.end', 'session.end']);
-    expect(events[0]).toMatchObject({ reason: 'interrupted' });
+    expect(events.map((e) => (e.type === 'session.meta' ? `process ${String(e.processRunning)}` : e.type))).toEqual([
+      'process false',
+      'turn.end',
+      'session.end'
+    ]);
+    expect(events[1]).toMatchObject({ reason: 'interrupted' });
   });
 });

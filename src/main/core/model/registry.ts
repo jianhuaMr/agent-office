@@ -81,8 +81,18 @@ export const REGISTRY_TIMING = {
   /** `tool` feed items (writing) at most once per agent per window */
   toolFeedMs: 5_000,
   /** timer transitions whose threshold was crossed longer ago than this produce no feed */
-  catchUpMs: 10_000
+  catchUpMs: 10_000,
+  /**
+   * (WP9) a working agent without new evidence for this long is 'unconfirmed' (thinking, or a
+   * tool that is normally quick) …
+   */
+  unconfirmedMs: 3 * 60_000,
+  /** … or this long while a tool that may legitimately run long is open (running / browsing / delegating) */
+  unconfirmedLongToolMs: 10 * 60_000
 } as const;
+
+/** (WP9) activities whose tools may run for many minutes without any transcript growth */
+const LONG_ACTIVITIES: ReadonlySet<AgentActivity> = new Set(['running', 'browsing', 'delegating']);
 
 export interface TimerFns {
   setTimeout(fn: () => void, ms: number): unknown;
@@ -298,6 +308,10 @@ interface AgentState {
    * `user.prompt` or a session (re)start brings the agent back (docs/TRUST.md §2.2).
    */
   endedAt?: number;
+  /** (WP9) see AgentSnapshot.unconfirmedSince */
+  unconfirmedSince?: number;
+  /** (WP9) see AgentSnapshot.processRunning (office agents) */
+  processRunning?: boolean;
   claudeVersion?: string;
   entrypoint?: string;
   configDir?: string;
@@ -712,9 +726,62 @@ export class AgentRegistry {
         break;
     }
 
+    // (WP9) every event of the session is evidence it is alive (TRUST.md §2.3) — except its end
+    // and the runner's "process stopped" bookkeeping
+    if (ev.type !== 'session.end' && !(ev.type === 'session.meta' && ev.processRunning === false) && at > a.lastActivityAt) {
+      a.lastActivityAt = at;
+    }
     if (ev.configDir && !a.configDir) a.configDir = ev.configDir;
     if (created) this.afterCreate(a, live, ev);
+    // fresh evidence clears "unconfirmed" at once (for the agent and its parent: a subagent at
+    // work means its parent is waiting for it)
+    this.clearUnconfirmedIfFresh(a);
+    if (a.parentId) {
+      const parent = this.agents.get(a.parentId);
+      if (parent) this.clearUnconfirmedIfFresh(parent);
+    }
     this.markDirty(a);
+  }
+
+  /* ------------------------------ (WP9) evidence ------------------------------ */
+
+  /** newest evidence of an agent: its own, or any present subagent's */
+  private evidenceAt(a: AgentState): number {
+    let t = a.lastActivityAt;
+    if (a.kind === 'main') {
+      for (const c of this.agents.values()) {
+        if (c.parentId === a.id && c.status !== 'offline' && c.lastActivityAt > t) t = c.lastActivityAt;
+      }
+    }
+    return t;
+  }
+
+  /** how long a working agent may go without evidence before it is 'unconfirmed' */
+  private staleAfterMs(a: AgentState): number {
+    for (const t of a.open.values()) if (LONG_ACTIVITIES.has(t.activity)) return REGISTRY_TIMING.unconfirmedLongToolMs;
+    return REGISTRY_TIMING.unconfirmedMs;
+  }
+
+  /** set / clear `unconfirmedSince` for `now` (TRUST.md §2.3) */
+  private refreshUnconfirmed(a: AgentState, now: number): void {
+    let next: number | undefined;
+    if (a.status === 'working') {
+      const evidence = this.evidenceAt(a);
+      const limit = this.staleAfterMs(a);
+      if (now - evidence >= limit) next = evidence + limit;
+    }
+    if (next !== a.unconfirmedSince) {
+      a.unconfirmedSince = next;
+      this.markDirty(a);
+    }
+  }
+
+  private clearUnconfirmedIfFresh(a: AgentState): void {
+    if (a.unconfirmedSince === undefined) return;
+    if (a.status !== 'working' || this.evidenceAt(a) + this.staleAfterMs(a) > a.unconfirmedSince) {
+      a.unconfirmedSince = undefined;
+      this.markDirty(a);
+    }
   }
 
   private createAgent(e: NormalizedEvent): AgentState {
@@ -834,6 +901,7 @@ export class AgentRegistry {
     if (str(e.firstPrompt) && !a.firstPrompt) a.firstPrompt = clip(e.firstPrompt as string, 500);
     if (str(e.role)) a.role = e.role;
     if (str(e.displayName)) a.metaName = clip(e.displayName as string, 40);
+    if (typeof e.processRunning === 'boolean') a.processRunning = e.processRunning;
     const origin = e.origin ?? (e.source === 'sdk' ? 'office' : e.source === 'demo' ? 'demo' : undefined);
     if (origin) this.mergeOrigin(a, origin);
     // (WP9) the session (re)started (SessionStart hook, office dispatch / resume): it is back
@@ -1395,6 +1463,7 @@ export class AgentRegistry {
     if (a.status === status) return;
     a.status = status;
     a.statusSince = at;
+    if (status !== 'working') a.unconfirmedSince = undefined;
     if (status !== 'working' && status !== 'waiting') a.activity = 'none';
     // the error is history once the agent does something again (going offline keeps it)
     if (status !== 'error' && status !== 'offline') a.lastError = undefined;
@@ -1560,6 +1629,7 @@ export class AgentRegistry {
         this.markDirty(a);
       }
       if (a.status === 'working') this.applyPermissionHeuristic(a, now, live);
+      this.refreshUnconfirmed(a, now);
     }
   }
 
@@ -1575,6 +1645,10 @@ export class AgentRegistry {
       candidate = t;
     }
     if (!candidate) return;
+    // (WP9) hooks were live when this tool started: a permission prompt for it would arrive as a
+    // hook event, so a long silence is a long tool (see "unconfirmed"), not a hidden prompt
+    const hookAt = this.hookSeen.get(a.ref.sessionId);
+    if (hookAt !== undefined && hookAt >= candidate.startedAt - REGISTRY_TIMING.hookSuppressMs) return;
     const threshold = mode === 'auto' ? REGISTRY_TIMING.autoModePermissionWaitMs : REGISTRY_TIMING.permissionWaitMs;
     if (now - a.lastActivityAt < threshold) return;
     const message = candidate.summary && candidate.summary !== candidate.name ? `${candidate.name}: ${candidate.summary}` : candidate.name;
@@ -1751,6 +1825,8 @@ export class AgentRegistry {
     if (a.entrypoint) s.entrypoint = a.entrypoint;
     if (a.configDir) s.configDir = a.configDir;
     if (a.liveText) s.liveText = { ...a.liveText };
+    if (a.unconfirmedSince !== undefined && a.status === 'working') s.unconfirmedSince = a.unconfirmedSince;
+    if (a.processRunning !== undefined && a.origin === 'office' && a.kind === 'main') s.processRunning = a.processRunning;
     if (a.delivery) s.delivery = { ...a.delivery, ...(a.delivery.files ? { files: [...a.delivery.files] } : {}) };
     a.snapCache = s;
     return s;
