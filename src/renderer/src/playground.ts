@@ -300,12 +300,10 @@ function deliveriesCrew(): AgentSnapshot[] {
 }
 
 /**
- * Back from lunch, minus the behaviour: three desks hold a sheet, a document and a note while
- * nobody sits at them. Delivered people stay at their desk today (the people lane owns that), so
- * the playground hides those three (LUNCH_AWAY) and three colleagues idle in the lounge.
+ * Back from lunch: three people put a sheet, a document and a note down on their desks and went
+ * off for a break (the real behaviour: run with a long `step` so they have walked away), three
+ * colleagues idle elsewhere.
  */
-const LUNCH_AWAY = ['ln-1', 'ln-2', 'ln-3'];
-
 function lunchCrew(): AgentSnapshot[] {
   const F = DEMO_DEPARTMENTS[0]!.cwd;
   return [
@@ -316,15 +314,6 @@ function lunchCrew(): AgentSnapshot[] {
     staffed('ln-5', 'Nova', 2, 'idle', {}, undefined, 1800),
     staffed('ln-6', 'Kiki', 3, 'idle', {}, undefined, 1800)
   ];
-}
-
-/** (playground only) take the lunch preset's delivered people out of the picture */
-function hideLunchAway(): void {
-  const sim = (engine as unknown as { sim?: { actors: Map<string, { hidden: boolean }> } } | null)?.sim;
-  for (const id of LUNCH_AWAY) {
-    const a = sim?.actors.get(id);
-    if (a) a.hidden = true;
-  }
 }
 
 function tenureCrew(): AgentSnapshot[] {
@@ -608,7 +597,6 @@ function preset(name: string): void {
   createEngine();
   if (params.get('meeting') === '1') (engine as unknown as { setMeetingLights?: (on: boolean) => void } | null)?.setMeetingLights?.(true);
   push();
-  if (name === 'lunch') hideLunchAway();
 }
 
 // ------------------------------------------------------------------ panel
