@@ -9,6 +9,7 @@
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
+import { buildDemoDirectory } from '@shared/demoStaff';
 import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
@@ -252,6 +253,18 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     acknowledge: async (agentId) => {
       sim.acknowledge(agentId);
     },
+    // (WP12) contract stubs over the synthetic demo directory; the UI lane makes them live
+    getStaff: async () => buildDemoDirectory([...sim.agents.values()], Date.now(), resolvedLocale()).directory,
+    editStaff: async (staffId) => {
+      const s = buildDemoDirectory([...sim.agents.values()], Date.now(), resolvedLocale()).directory.staff.find((x) => x.id === staffId);
+      if (!s) throw new Error(`NOT_FOUND: no staff ${staffId}`);
+      return s;
+    },
+    editDepartment: async () => buildDemoDirectory([...sim.agents.values()], Date.now(), resolvedLocale()).directory,
+    previewStaff: async (cwd) => ({ departmentName: cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd }),
+    openDelivery: async () => {
+      throw new Error('delivery:demo');
+    },
 
     // a browser can't self-update: pretend a check finds nothing new
     getUpdateStatus: async () => updateStatus,
@@ -276,7 +289,8 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onOpenSettings: (cb) => on('ui:openSettings', cb),
     onUpdateStatus: (cb) => on('update:status', cb),
     onReturned: (cb) => on('ui:returned', cb),
-    onWidgetAnchor: (cb) => on('widget:anchor', cb)
+    onWidgetAnchor: (cb) => on('widget:anchor', cb),
+    onStaff: (cb) => on('staff:update', cb)
   };
 }
 

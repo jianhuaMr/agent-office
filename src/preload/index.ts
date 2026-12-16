@@ -48,6 +48,11 @@ const api: OfficeAPI = {
   getTimeline: (agentId) => invoke('agents:timeline', agentId),
   renameAgent: (agentId, name) => invoke('agents:rename', agentId, name),
   acknowledge: (agentId) => invoke('agents:acknowledge', agentId),
+  getStaff: () => invoke('staff:get'),
+  editStaff: (staffId, patch) => invoke('staff:edit', staffId, patch),
+  editDepartment: (departmentId, patch) => invoke('departments:edit', departmentId, patch),
+  previewStaff: (cwd) => invoke('staff:preview', cwd),
+  openDelivery: (ref, path, action) => invoke('delivery:open', ref, path, action),
 
   getSettings: () => invoke('settings:get'),
   updateSettings: (patch) => invoke('settings:update', patch),
@@ -90,7 +95,8 @@ const api: OfficeAPI = {
   onOpenSettings: (cb) => subscribe('ui:openSettings', cb),
   onUpdateStatus: (cb) => subscribe('update:status', cb),
   onReturned: (cb) => subscribe('ui:returned', cb),
-  onWidgetAnchor: (cb) => subscribe('widget:anchor', cb)
+  onWidgetAnchor: (cb) => subscribe('widget:anchor', cb),
+  onStaff: (cb) => subscribe('staff:update', cb)
 };
 
 if (process.contextIsolated) {

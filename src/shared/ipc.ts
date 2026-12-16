@@ -8,6 +8,7 @@
  * The preload maps `OfficeAPI` 1:1 onto these channels and exposes it as `window.office`.
  * Main-side modules register handlers with the typed helpers in `src/main/ipc.ts`.
  */
+import type { AppearanceOverride, DepartmentTheme, StaffDirectory, StaffInfo } from './staff';
 import type {
   AgentId,
   AgentsUpdate,
@@ -36,6 +37,44 @@ export interface InitialState {
   /** resolved UI locale */
   locale: Locale;
   appVersion: string;
+  /** (WP12) the staff directory; absent only from a main process that predates it */
+  staff?: StaffDirectory;
+}
+
+/** (WP12) `staff:edit` patch: null = back to automatic (generated name / auto title / seed look) */
+export interface StaffPatch {
+  name?: string | null;
+  title?: string | null;
+  appearance?: AppearanceOverride | null;
+}
+
+/** (WP12) `departments:edit` patch. `area` swaps with the department holding it; null = let the
+ *  office choose. `name: null` = the folder name; `theme: 'auto'` = guessed again. */
+export interface DepartmentPatch {
+  name?: string | null;
+  theme?: DepartmentTheme | 'auto';
+  area?: number | null;
+  pinned?: boolean;
+}
+
+/** (WP10) whose deliverable is being opened: the agent's current delivery, or a person's history */
+export interface DeliveryRef {
+  agentId?: AgentId;
+  staffId?: string;
+}
+
+/**
+ * (WP10) `delivery:open` rejects with an Error whose message starts with one of these codes
+ * (Electron keeps only the message across IPC): the path is not a verified item of that
+ * delivery / history, the action is not allowed for the file type, the file is gone, demo data.
+ */
+export type DeliveryOpenError = 'delivery:not-allowed' | 'delivery:not-found' | 'delivery:demo';
+
+/** (WP12) who would take a dispatched task in `cwd` (the dispatch dialog's preview) */
+export interface StaffPreview {
+  departmentName: string;
+  /** absent = a new person would be hired */
+  staffName?: string;
 }
 
 export interface ResumeResult {
@@ -52,6 +91,13 @@ export interface IpcInvoke {
   'agents:rename': { args: [agentId: AgentId, name: string | null]; ret: void };
   /** (WP8) the user has seen this agent's delivery ('all' = every agent's); clears `delivery` */
   'agents:acknowledge': { args: [agentId: AgentId | 'all']; ret: void };
+  /** (WP12) the staff directory (docs/OFFICE.md §6.2) */
+  'staff:get': { args: []; ret: StaffDirectory };
+  'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
+  'departments:edit': { args: [departmentId: string, patch: DepartmentPatch]; ret: StaffDirectory };
+  'staff:preview': { args: [cwd: string]; ret: StaffPreview };
+  /** (WP10) open / reveal a verified deliverable (validated in main, docs/OFFICE.md §2.5) */
+  'delivery:open': { args: [ref: DeliveryRef, path: string, action: 'open' | 'reveal']; ret: void };
   'settings:get': { args: []; ret: Settings };
   'settings:update': { args: [patch: DeepPartial<Settings>]; ret: Settings };
   'env:get': { args: [refresh?: boolean]; ret: ClaudeEnvInfo };
@@ -113,6 +159,8 @@ export interface IpcEvents {
   'ui:returned': { awayMs: number; since: number };
   /** (WP8) widget: where it is anchored now (the renderer lays content out from that corner) */
   'widget:anchor': import('./types').WidgetAnchor;
+  /** (WP12) the staff directory changed (throttled, <= 2 Hz) */
+  'staff:update': StaffDirectory;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
@@ -132,6 +180,11 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'agents:timeline',
   'agents:rename',
   'agents:acknowledge',
+  'staff:get',
+  'staff:edit',
+  'departments:edit',
+  'staff:preview',
+  'delivery:open',
   'settings:get',
   'settings:update',
   'env:get',
@@ -172,7 +225,8 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'ui:openSettings',
   'update:status',
   'ui:returned',
-  'widget:anchor'
+  'widget:anchor',
+  'staff:update'
 ];
 
 export type Unsubscribe = () => void;
@@ -187,6 +241,16 @@ export interface OfficeAPI {
   renameAgent(agentId: AgentId, name: string | null): Promise<void>;
   /** (WP8) */
   acknowledge(agentId: AgentId | 'all'): Promise<void>;
+  /** (WP12) */
+  getStaff(): Promise<StaffDirectory>;
+  /** (WP12) */
+  editStaff(staffId: string, patch: StaffPatch): Promise<StaffInfo>;
+  /** (WP12) */
+  editDepartment(departmentId: string, patch: DepartmentPatch): Promise<StaffDirectory>;
+  /** (WP12) */
+  previewStaff(cwd: string): Promise<StaffPreview>;
+  /** (WP10) rejects with a `DeliveryOpenError` code in the message */
+  openDelivery(ref: DeliveryRef, path: string, action: 'open' | 'reveal'): Promise<void>;
 
   getSettings(): Promise<Settings>;
   updateSettings(patch: DeepPartial<Settings>): Promise<Settings>;
@@ -236,6 +300,8 @@ export interface OfficeAPI {
   onReturned(cb: (r: { awayMs: number; since: number }) => void): Unsubscribe;
   /** (WP8) */
   onWidgetAnchor(cb: (a: import('./types').WidgetAnchor) => void): Unsubscribe;
+  /** (WP12) */
+  onStaff(cb: (dir: StaffDirectory) => void): Unsubscribe;
 }
 
 declare global {
