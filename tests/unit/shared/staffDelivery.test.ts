@@ -58,8 +58,17 @@ describe('themes and titles', () => {
   });
 
   it('autoTheme: short English keywords only match whole words', () => {
-    for (const name of ['quickstart', 'smart-home', 'shopping-cart', 'party-planner', 'gui-tools', 'heredoc-lint', 'combine'])
+    for (const name of [
+      'quickstart', 'smart-home', 'shopping-cart', 'party-planner', 'gui-tools', 'heredoc-lint', 'combine',
+      'user-accounts-api', 'account-service', 'crash-reporter', 'metadata-service', 'redesigned-cli', 'notesync'
+    ])
       expect(autoTheme(name, {}), name).toBe('general');
+    expect(autoTheme('crash-reporter', { code: 4 })).toBe('engineering');
+    expect(autoTheme('monthly-reports', {})).toBe('data');
+    expect(autoTheme('Sales_Data', {})).toBe('data');
+    expect(autoTheme('accounting-2026', {})).toBe('finance');
+    expect(autoTheme('team-invoices', {})).toBe('finance');
+    expect(autoTheme('product-design', {})).toBe('design');
     expect(autoTheme('quickstart', { code: 3 })).toBe('engineering');
     expect(autoTheme('pixel_art', {})).toBe('design');
     expect(autoTheme('ui-kit', {})).toBe('design');

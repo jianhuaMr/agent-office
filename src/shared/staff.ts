@@ -221,13 +221,15 @@ export function deskItemsOf(s: Pick<StaffInfo, 'kind' | 'seed' | 'traits' | 'wor
 
 /* ------------------------------------------------------------ themes/titles */
 
-// Short English words only count as whole words (no letter on either side), so 'quickstart',
-// 'smart-home', 'gui-tools' or 'heredoc' don't pick a theme by accident.
+// English keywords only count as whole words (no letter on either side), so 'quickstart',
+// 'gui-tools', 'heredoc', 'crash-reporter' or 'metadata-service' don't pick a theme by accident.
+// Chinese keywords stay substrings: Chinese folder names have no word breaks.
+const word = (alts: string): string => `(?<![a-z])(?:${alts})(?![a-z])`;
 const THEME_WORDS: readonly [DepartmentTheme, RegExp][] = [
-  ['finance', /财务|会计|账|报销|发票|finance|account|ledger|invoice|budget|billing/i],
-  ['data', /数据|分析|报表|统计|data|analytic|report|metric|dashboard|(?<![a-z])bi(?![a-z])/i],
-  ['docs', /文档|文案|写作|翻译|(?<![a-z])docs?(?![a-z])|documentation|writing|wiki|notes|blog/i],
-  ['design', /设计|视觉|design|figma|(?<![a-z])(?:ui|ux|arts?|artwork)(?![a-z])/i]
+  ['finance', new RegExp(`财务|会计|账|报销|发票|${word('finance|accounting|accountant|ledgers?|invoices?|invoicing|budgets?|billing|bookkeeping|expenses?')}`, 'i')],
+  ['data', new RegExp(`数据|分析|报表|统计|${word('data|analytics?|analysis|reports?|reporting|metrics?|dashboards?|bi')}`, 'i')],
+  ['docs', new RegExp(`文档|文案|写作|翻译|${word('docs?|documentation|writing|wiki|notes|blog|manuals?|handbook')}`, 'i')],
+  ['design', new RegExp(`设计|视觉|${word('design|designs|figma|ui|ux|arts?|artwork')}`, 'i')]
 ];
 
 /**
