@@ -10,7 +10,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
-import type { IpcEvents, ResumeResult } from '@shared/ipc';
+import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
 import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { ShellDeps, ShellHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } from '../ipc';
@@ -268,10 +268,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     for (const win of windows.allWindows()) sendTo(win.webContents, channel, payload);
   }
 
-  function showMain(focusAgentId?: AgentId): void {
+  function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab): void {
     if (disposed) return;
     const win = windows.showMain();
     if (win && focusAgentId) windows.sendToMain('ui:focusAgent', focusAgentId);
+    if (win && settingsTab) windows.sendToMain('ui:openSettings', settingsTab);
   }
 
   function openDispatch(): void {
@@ -358,7 +359,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     core.registry.onUpdate((u) => {
       broadcast('agents:update', u);
       tray?.refresh();
-      setDockBadge(countAttention(buildRoster(core.registry.list())).needsMe);
+      // (WP9) a bare number cannot say "maybe": the badge counts certain needs only (TRUST.md §2.4)
+      const c = countAttention(buildRoster(core.registry.list()));
+      setDockBadge(c.needsMe - c.maybeWaiting);
     }),
     core.registry.onFeed((f) => {
       broadcast('feed:item', f);
@@ -415,11 +418,14 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       clipboard.writeText(text);
     }),
     handle('shell:resumeInTerminal', (_e, agentId) => resumeInTerminal(requireString(agentId, 'agentId', 200))),
-    handle('shell:showMain', (_e, focusAgentId) => {
+    handle('shell:showMain', (_e, focusAgentId, opts) => {
       if (focusAgentId !== undefined && focusAgentId !== null && typeof focusAgentId !== 'string') {
         throw new Error('INVALID_ARGS: invalid agent id');
       }
-      showMain(typeof focusAgentId === 'string' && focusAgentId ? focusAgentId.slice(0, 200) : undefined);
+      // (WP9) optional settings tab to open (the widget's "precise mode" link); unknown tabs are ignored
+      const tab = opts && typeof opts === 'object' ? (opts as { settingsTab?: unknown }).settingsTab : undefined;
+      const settingsTab = SHOW_MAIN_SETTINGS_TABS.find((x) => x === tab);
+      showMain(typeof focusAgentId === 'string' && focusAgentId ? focusAgentId.slice(0, 200) : undefined, settingsTab);
     }),
     handle('shell:setWidgetEnabled', (_e, enabled) => {
       if (typeof enabled !== 'boolean') throw new Error('INVALID_ARGS: enabled must be a boolean');

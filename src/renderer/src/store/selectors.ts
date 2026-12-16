@@ -1,6 +1,7 @@
 /**
  * Derived data for the agent list (pure; unit-tested).
  */
+import { attentionOf } from '@shared/attention';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import { agentPhrase } from '../i18n/agentText';
 
@@ -118,4 +119,50 @@ export function presentCount(agents: Record<AgentId, AgentSnapshot>): number {
 export function firstWaiting(agents: Record<AgentId, AgentSnapshot>, order: AgentId[]): AgentId | null {
   for (const id of order) if (agents[id]?.status === 'waiting') return id;
   return null;
+}
+
+/** (WP9) top-bar counters by attention level: certain and guessed waits apart (TRUST.md §2.4) */
+export interface LevelCounters {
+  working: number;
+  waiting: number;
+  maybeWaiting: number;
+  unconfirmed: number;
+  idle: number;
+}
+
+export function levelCounters(agents: Record<AgentId, AgentSnapshot>): LevelCounters {
+  const c: LevelCounters = { working: 0, waiting: 0, maybeWaiting: 0, unconfirmed: 0, idle: 0 };
+  for (const a of Object.values(agents)) {
+    switch (attentionOf(a)) {
+      case 'working':
+        c.working++;
+        break;
+      case 'waiting':
+        c.waiting++;
+        break;
+      case 'maybeWaiting':
+        c.maybeWaiting++;
+        break;
+      case 'unconfirmed':
+        c.unconfirmed++;
+        break;
+      case 'delivered':
+      case 'calm':
+        c.idle++;
+        break;
+      default:
+        break;
+    }
+  }
+  return c;
+}
+
+/**
+ * (WP9) CSS tone of an agent in the office (`st-…`): its status, except the two looks that only
+ * exist as attention levels — a guessed wait ('maybeWaiting') and 'unconfirmed'.
+ */
+export function toneOf(a: AgentSnapshot): AgentSnapshot['status'] | 'maybeWaiting' | 'unconfirmed' {
+  if (a.status === 'waiting' && a.waiting && !a.waiting.certain) return 'maybeWaiting';
+  if (a.status === 'working' && a.unconfirmedSince !== undefined) return 'unconfirmed';
+  return a.status;
 }

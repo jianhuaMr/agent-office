@@ -65,10 +65,11 @@ describe('roster layout', () => {
 });
 
 describe('pill', () => {
-  it('calm: working + deliveries; hot: who needs me and who failed', () => {
+  it('calm: working + deliveries; hot: who needs me (certain and maybe apart) and who failed', () => {
     const w5 = buildRoster(buildWidgetPreset('w5', NOW));
-    expect(pillText(countAttention(w5), 'zh-CN')).toEqual({ hot: true, text: '2 人等你 · 1 人出错' });
-    expect(pillText(countAttention(w5), 'en')).toEqual({ hot: true, text: '2 need you · 1 failed' });
+    // (WP9) a guessed wait is never added to the certain count (TRUST.md §2.4)
+    expect(pillText(countAttention(w5), 'zh-CN')).toEqual({ hot: true, text: '1 人等你 · 1 人可能在等你 · 1 人出错' });
+    expect(pillText(countAttention(w5), 'en')).toEqual({ hot: true, text: '1 need you · 1 may be waiting · 1 failed' });
     expect(pillHeads(w5).map((e) => e.level)).toEqual(['waiting', 'error', 'maybeWaiting']);
     const calm = buildRoster([
       ...cast(5),
@@ -181,7 +182,8 @@ describe('away digest', () => {
     const agents = buildWidgetPreset('w20', NOW);
     const d = awayDigest(agents, NOW - 32 * M, 32 * M, NOW);
     expect(d?.delivered.map((e) => e.agent.displayName)).toEqual(['Pixel', 'Mochi']);
-    expect(d?.waiting.map((e) => e.level)).toEqual(['waiting', 'maybeWaiting']);
+    expect(d?.waiting.map((e) => e.level)).toEqual(['waiting']);
+    expect(d?.maybe.map((e) => e.level)).toEqual(['maybeWaiting']);
     expect(d?.errors).toHaveLength(1);
     expect(d?.working).toHaveLength(15);
     expect(d?.longestWaitMs).toBe(3 * M);

@@ -49,10 +49,15 @@ function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entr
 
 function MoreTile({ more, t }: { more: MoreCard; t: TFunction }): React.JSX.Element {
   const hot = more.needsMe > 0;
+  // (WP9) certain and guessed waits are worded apart: "含 1 人等你 · 1 人可能在等你"
+  const sure = more.needsMe - more.maybe;
   const sub = hot
-    ? more.needsMe === more.count
-      ? t('wdg.more.allNeed', { n: more.needsMe })
-      : t('wdg.more.needs', { n: more.needsMe })
+    ? [
+        sure > 0 ? (more.needsMe === more.count && more.maybe === 0 ? t('wdg.more.allNeed', { n: sure }) : t('wdg.more.needs', { n: sure })) : '',
+        more.maybe > 0 ? t('wdg.more.maybe', { n: more.maybe }) : ''
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : more.counts.working === more.count
       ? t('wdg.more.working', { n: more.count })
       : more.counts.calm === more.count

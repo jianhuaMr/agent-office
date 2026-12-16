@@ -26,6 +26,24 @@ interface Common {
   locale: Locale;
   now: number;
   still: boolean;
+  /**
+   * (WP9) precise mode (hooks) is known to be off: a guessed wait says how it becomes certain,
+   * with a link to the settings (TRUST.md §2.4). Absent = on, or not known yet.
+   */
+  precise?: { off: boolean; open(): void };
+}
+
+/** (WP9) "开启精准模式后，这里会是确定的。" + a link to the hooks settings */
+function PreciseHint({ precise, t }: { precise: Common['precise']; t: TFunction }): React.JSX.Element | null {
+  if (!precise?.off) return null;
+  return (
+    <p className="ao-wline is-muted ao-wprecise" data-testid="widget-precise-hint">
+      {t('wdg.preciseHint')}{' '}
+      <button type="button" className="ao-wlink" onClick={precise.open}>
+        {t('wdg.preciseLink')}
+      </button>
+    </p>
+  );
 }
 
 function LevelTag({ level, t }: { level: RosterEntry['level']; t: TFunction }): React.JSX.Element {
@@ -52,7 +70,8 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
 }
 
 /** Body lines shared by the hover and the quick card. */
-function Details({ entry, delivery, t, locale, now }: Common & { entry: RosterEntry; delivery?: Delivery }): React.JSX.Element {
+function Details(p: Common & { entry: RosterEntry; delivery?: Delivery }): React.JSX.Element {
+  const { entry, delivery, t, locale, now } = p;
   const a = entry.agent;
   const ref = refAgent(entry);
   const d = delivery ?? a.delivery;
@@ -77,6 +96,16 @@ function Details({ entry, delivery, t, locale, now }: Common & { entry: RosterEn
         </p>
         {detail ? <p className="ao-wline ao-wcode">{detail}</p> : null}
         {ref.origin !== 'office' || !ref.waiting?.approval ? <p className="ao-wline is-muted">{t('wdg.q.cliHint')}</p> : null}
+        {entry.level === 'maybeWaiting' ? <PreciseHint precise={p.precise} t={t} /> : null}
+      </>
+    );
+  }
+  if (entry.level === 'unconfirmed') {
+    // (WP9) what we know: how long it has been silent and what it was last seen doing — never "正在 X"
+    return (
+      <>
+        <p className="ao-wline is-strong">{statusLine(entry, now, locale)}</p>
+        {a.title ? <p className="ao-wline is-muted">{a.title}</p> : null}
       </>
     );
   }
@@ -213,6 +242,8 @@ export function AwayCard(p: Common & { digest: AwayDigest; onPick: (e: RosterEnt
       text: d.longestWaitMs >= 60_000 ? t('wdg.away.waitingLong', { n: d.waiting.length, time: minutesLabel(d.longestWaitMs, locale) }) : t('wdg.away.waiting', { n: d.waiting.length }),
       entries: d.waiting
     });
+  // (WP9) guessed waits get their own row: never added to the certain "N 人等你"
+  if (d.maybe.length) rows.push({ key: 'maybe', icon: '?', cls: 'lv-maybeWaiting', text: t('wdg.away.maybe', { n: d.maybe.length }), entries: d.maybe });
   if (d.errors.length) rows.push({ key: 'error', icon: '×', cls: 'lv-error', text: t('wdg.away.error', { n: d.errors.length }), entries: d.errors });
   if (d.working.length) rows.push({ key: 'working', icon: '●', cls: 'lv-working', text: t('wdg.away.working', { n: d.working.length }), entries: d.working });
   return (

@@ -42,7 +42,10 @@ export function connectOffice(api: OfficeAPI, store: StoreApi<OfficeStore>, opts
       s().setDrawerOpen(true);
       if (s().ui.panelCollapsed) s().setPanelCollapsed(false);
     }),
-    api.onOpenDispatch(() => s().openDialog({ kind: 'dispatch' }))
+    api.onOpenDispatch(() => s().openDialog({ kind: 'dispatch' })),
+    api.onOpenSettings((tab) => {
+      if (tab === 'hooks' || tab === 'about') s().openDialog({ kind: 'settings', tab });
+    })
   ];
 
   const loadInitial = (): void => {

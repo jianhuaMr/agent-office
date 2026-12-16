@@ -6,7 +6,7 @@
 import { buildRoster, countAttention, needsMe, type AttentionCounts, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import type { AgentSnapshot, Delivery, Locale, WidgetAnchor, WidgetForm } from '@shared/types';
 import type { FigurePose } from '../../engine/api';
-import { activityPhrase, agentPhrase, waitingPhrase } from '../../i18n/agentText';
+import { activityPhrase, agentPhrase, lastSeenPhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatDuration } from '../../i18n/format';
 import { translate } from '../../i18n';
 
@@ -60,6 +60,8 @@ export interface MoreCard {
   count: number;
   /** of which need the user (the card turns amber) */
   needsMe: number;
+  /** (WP9) of those, how many only may be waiting (worded apart, TRUST.md §2.4) */
+  maybe: number;
   counts: AttentionCounts;
 }
 
@@ -79,7 +81,7 @@ export function rosterLayout(entries: readonly RosterEntry[], max: number): Rost
   const shown = entries.slice(0, cap);
   const rest = entries.slice(cap);
   const counts = countAttention(rest);
-  return { shown, more: { count: rest.length, needsMe: counts.needsMe, counts } };
+  return { shown, more: { count: rest.length, needsMe: counts.needsMe, maybe: counts.maybeWaiting, counts } };
 }
 
 /** Pill: up to 3 raised-hand heads of the people who need the user. */
@@ -104,6 +106,9 @@ export function poseFor(entry: Pick<RosterEntry, 'level' | 'agent' | 'urgentChil
       return { pose: 'error', uncertain: false };
     case 'delivered':
       return { pose: 'holdFile', uncertain: false };
+    case 'unconfirmed':
+      // (WP9) sits still with a grey "?" (see FigureOptions.uncertain)
+      return { pose: 'idle', uncertain: true };
     case 'working':
       return { pose: a.activity === 'thinking' || a.activity === 'none' ? 'think' : 'work', uncertain: false };
     default:
@@ -161,6 +166,16 @@ export function activityWithElapsed(a: AgentSnapshot, now: number, locale: Local
   return translate(locale, 'wdg.withElapsed', { what: phrase, time: formatDuration(Math.max(0, now - since), locale) });
 }
 
+/**
+ * (WP9) docs/TRUST.md §2.3: "暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）", plus
+ * "进程仍在运行" for office agents whose process the office knows still runs. Never "正在 X".
+ */
+export function unconfirmedText(a: AgentSnapshot, now: number, locale: Locale): string {
+  const last = lastSeenPhrase(a, locale);
+  const line = translate(locale, 'wdg.unconfirmed', { time: minutesLabel(Math.max(60_000, now - a.lastActivityAt), locale), last });
+  return a.processRunning ? `${line} · ${translate(locale, 'wdg.processRunning')}` : line;
+}
+
 /** One-line status of a card / list row (docs/WIDGET.md §1.2, §2.2). */
 export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild'>, now: number, locale: Locale): string {
   const a = e.agent;
@@ -179,6 +194,8 @@ export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild
     }
     case 'working':
       return a.liveText?.text ? clip(a.liveText.text, 240) : activityWithElapsed(a, now, locale);
+    case 'unconfirmed':
+      return unconfirmedText(a, now, locale);
     default:
       return agentPhrase(a, locale);
   }
@@ -197,6 +214,8 @@ export function cardLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild'>
       return translate(locale, 'wdg.card.maybe');
     case 'error':
       return translate(locale, 'wdg.card.error');
+    case 'unconfirmed':
+      return translate(locale, 'wdg.card.unconfirmed');
     default:
       return statusLine(e, now, locale);
   }
@@ -214,6 +233,8 @@ export function timeLabel(e: Pick<RosterEntry, 'level' | 'agent' | 'since'>, now
       return translate(locale, 'wdg.ago', { time: shortDuration(now - (a.delivery?.at ?? e.since), locale) });
     case 'working':
       return shortDuration(now - (a.turnStartedAt ?? a.statusSince), locale);
+    case 'unconfirmed':
+      return translate(locale, 'wdg.silent', { time: shortDuration(now - a.lastActivityAt, locale) });
     default:
       return '';
   }
@@ -257,9 +278,10 @@ export interface PillText {
 
 export function pillText(c: AttentionCounts, locale: Locale): PillText {
   if (c.needsMe > 0) {
+    // (WP9) certain and guessed waits are counted and worded apart (TRUST.md §2.4)
     const parts: string[] = [];
-    const waits = c.waiting + c.maybeWaiting;
-    if (waits > 0) parts.push(translate(locale, 'wdg.pill.waiting', { n: waits }));
+    if (c.waiting > 0) parts.push(translate(locale, 'wdg.pill.waiting', { n: c.waiting }));
+    if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
     if (c.error > 0) parts.push(translate(locale, 'wdg.pill.error', { n: c.error }));
     return { hot: true, text: parts.join(' · ') };
   }
@@ -267,6 +289,7 @@ export function pillText(c: AttentionCounts, locale: Locale): PillText {
   const parts: string[] = [];
   if (c.working > 0) parts.push(translate(locale, 'wdg.pill.working', { n: c.working }));
   if (c.delivered > 0) parts.push(translate(locale, 'wdg.pill.delivered', { n: c.delivered }));
+  if (c.unconfirmed > 0) parts.push(translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }));
   if (parts.length === 0) parts.push(translate(locale, 'wdg.pill.calm', { n: c.calm }));
   return { hot: false, text: parts.join(' · ') };
 }
@@ -276,11 +299,13 @@ export function pillText(c: AttentionCounts, locale: Locale): PillText {
 export interface AwayDigest {
   awayMs: number;
   delivered: RosterEntry[];
-  /** waiting + maybeWaiting, longest waiting first */
+  /** certain waits, longest waiting first */
   waiting: RosterEntry[];
+  /** (WP9) guessed waits (maybeWaiting), listed apart from the certain ones */
+  maybe: RosterEntry[];
   errors: RosterEntry[];
   working: RosterEntry[];
-  /** longest wait among `waiting` (ms) */
+  /** longest wait among `waiting` (ms; certain waits only) */
   longestWaitMs: number;
 }
 
@@ -291,10 +316,11 @@ export interface AwayDigest {
 export function awayDigest(agents: readonly AgentSnapshot[], since: number, awayMs: number, now: number): AwayDigest | null {
   const entries = buildRoster(agents);
   const delivered = entries.filter((e) => e.level === 'delivered' && (e.agent.delivery?.at ?? 0) >= since);
-  const waiting = entries.filter((e) => e.level === 'waiting' || e.level === 'maybeWaiting');
+  const waiting = entries.filter((e) => e.level === 'waiting');
+  const maybe = entries.filter((e) => e.level === 'maybeWaiting');
   const errors = entries.filter((e) => e.level === 'error');
   const working = entries.filter((e) => e.level === 'working');
-  if (delivered.length + waiting.length + errors.length + working.length === 0) return null;
+  if (delivered.length + waiting.length + maybe.length + errors.length + working.length === 0) return null;
   const longestWaitMs = waiting.reduce((m, e) => Math.max(m, now - e.since), 0);
-  return { awayMs, delivered, waiting, errors, working, longestWaitMs };
+  return { awayMs, delivered, waiting, maybe, errors, working, longestWaitMs };
 }

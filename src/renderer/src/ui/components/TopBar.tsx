@@ -1,7 +1,7 @@
 /** Top bar: logo, live status counters, today's tokens, primary actions. */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { formatCount, formatTokens } from '../../i18n/format';
-import { firstWaiting } from '../../store/selectors';
+import { firstWaiting, levelCounters } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { localizeError } from '../lib/errors';
@@ -10,6 +10,10 @@ import { Icon, LogoMark } from './Icon';
 export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
   const stats = useOffice((s) => s.stats);
+  const agents = useOffice((s) => s.agents);
+  // (WP9) by attention level: certain waits, guessed waits and "unconfirmed" counted apart
+  const lc = useMemo(() => levelCounters(agents), [agents]);
+  const needs = lc.waiting + lc.maybeWaiting;
   const locale = useOffice((s) => s.locale);
   const widgetEnabled = useOffice((s) => s.settings.widget.enabled);
   const panelCollapsed = useOffice((s) => s.ui.panelCollapsed);
@@ -57,23 +61,37 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
         <span className="ao-counter st-working" title={t('top.working')}>
           <span className="ao-dot st-working" />
           <span className="ao-counter-label">{t('top.working')}</span>
-          <b data-testid="count-working">{stats.working}</b>
+          <b data-testid="count-working">{lc.working}</b>
         </span>
         <button
           type="button"
-          className={`ao-counter st-waiting is-button${stats.waiting > 0 ? ' is-hot' : ''}`}
+          className={`ao-counter st-waiting is-button${lc.waiting > 0 ? ' is-hot' : ''}`}
           onClick={jumpToWaiting}
-          disabled={stats.waiting === 0}
+          disabled={needs === 0}
           title={t('top.waitingHint')}
         >
-          <span className={`ao-dot st-waiting${stats.waiting > 0 ? ' is-pulsing' : ''}`} />
+          <span className={`ao-dot st-waiting${lc.waiting > 0 ? ' is-pulsing' : ''}`} />
           <span className="ao-counter-label">{t('top.waiting')}</span>
-          <b data-testid="count-waiting">{stats.waiting}</b>
+          <b data-testid="count-waiting">{lc.waiting}</b>
         </button>
+        {lc.maybeWaiting > 0 ? (
+          <button type="button" className="ao-counter st-maybeWaiting is-button" onClick={jumpToWaiting} title={t('top.maybeHint')}>
+            <span className="ao-dot st-maybeWaiting" />
+            <span className="ao-counter-label">{t('top.maybe')}</span>
+            <b data-testid="count-maybe">{lc.maybeWaiting}</b>
+          </button>
+        ) : null}
+        {lc.unconfirmed > 0 ? (
+          <span className="ao-counter st-unconfirmed" title={t('top.unconfirmedHint')}>
+            <span className="ao-dot st-unconfirmed" />
+            <span className="ao-counter-label">{t('top.unconfirmed')}</span>
+            <b data-testid="count-unconfirmed">{lc.unconfirmed}</b>
+          </span>
+        ) : null}
         <span className="ao-counter st-idle" title={t('top.idle')}>
           <span className="ao-dot st-idle" />
           <span className="ao-counter-label">{t('top.idle')}</span>
-          <b>{stats.idle}</b>
+          <b>{lc.idle}</b>
         </span>
       </div>
 

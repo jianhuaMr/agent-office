@@ -235,8 +235,8 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       const command = a ? `cd '${a.project.cwd}' && claude --resume ${a.sessionId}` : `claude --resume ${agentId}`;
       return { ok: false, command, error: 'no terminal in the browser mock' };
     },
-    showMainWindow: async (focusAgentId) => {
-      console.info('[mock] showMainWindow', focusAgentId);
+    showMainWindow: async (focusAgentId, opts) => {
+      console.info('[mock] showMainWindow', focusAgentId, opts);
     },
     setWidgetEnabled: async (enabled) => {
       applySettings(sanitizeSettings({ widget: { enabled } }, settings));
@@ -273,6 +273,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onEnv: (cb) => on('env:changed', cb),
     onFocusAgent: (cb) => on('ui:focusAgent', cb),
     onOpenDispatch: (cb) => on('ui:openDispatch', () => cb()),
+    onOpenSettings: (cb) => on('ui:openSettings', cb),
     onUpdateStatus: (cb) => on('update:status', cb),
     onReturned: (cb) => on('ui:returned', cb),
     onWidgetAnchor: (cb) => on('widget:anchor', cb)

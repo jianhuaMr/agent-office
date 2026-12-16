@@ -70,7 +70,7 @@ describe('tray menu model', () => {
     const maybe = agent('waiting', { waiting: { reason: 'permission', since: 0, certain: false } } as Partial<AgentSnapshot>);
     const delivered = agent('done', { title: 'parser', delivery: { at: 10, durationSec: 60, edits: 1, commands: 0 } });
     const items = buildTrayMenuModel({ agents: [idleOld, delivered, maybe, err, working, waiting], locale: 'zh-CN', widgetEnabled: false });
-    expect(items[0]).toEqual({ kind: 'header', label: '等你 3 · 交付 1 · 工作中 1' });
+    expect(items[0]).toEqual({ kind: 'header', label: '等你 2 · 可能在等 1 · 交付 1 · 工作中 1' });
     expect(items.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label.slice(0, 2) : ''))).toEqual(['! ', '× ', '? ', '✓ ', '● ', '○ ']);
     expect(items.find((i) => i.kind === 'agent' && i.agentId === delivered.id)).toMatchObject({ label: `✓ ${delivered.displayName} — 交付：parser` });
   });
@@ -124,5 +124,17 @@ describe('tray menu model', () => {
     expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 2 人等你 · 1 份交付');
     expect(trayTooltip(list, 'en')).toBe('Agent Office · 2 need you · 1 to review');
     expect(trayTooltip([agent('working')], 'zh-CN')).toBe('Agent Office · 0 人等你 · 0 份交付 · 1 人工作中');
+  });
+
+  it('(WP9) tooltip and header count certain and guessed waits apart', () => {
+    const maybe = agent('waiting', { displayName: 'M', waiting: { reason: 'permission', certain: false } } as Partial<AgentSnapshot>);
+    const list = [agent('waiting'), maybe];
+    expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 1 人等你 · 1 人可能在等你 · 0 份交付');
+    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 may be waiting · 0 to review');
+    const model = buildTrayMenuModel({ agents: list, locale: 'zh-CN', widgetEnabled: false });
+    expect(model[0]).toEqual({ kind: 'header', label: '等你 1 · 可能在等 1 · 交付 0 · 工作中 0' });
+    expect(agentMenuLabel(maybe, 'zh-CN')).toMatch(/^\? M — 可能在等你/);
+    const quiet = agent('working', { displayName: 'Q', unconfirmedSince: 1 });
+    expect(agentMenuLabel(quiet, 'zh-CN')).toBe('? Q — 暂时无法确认');
   });
 });

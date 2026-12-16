@@ -69,7 +69,7 @@ const api: OfficeAPI = {
   openExternal: (url) => invoke('shell:openExternal', url),
   copyText: (text) => invoke('shell:copyText', text),
   resumeInTerminal: (agentId) => invoke('shell:resumeInTerminal', agentId),
-  showMainWindow: (focusAgentId) => invoke('shell:showMain', focusAgentId),
+  showMainWindow: (focusAgentId, opts) => invoke('shell:showMain', focusAgentId, opts),
   setWidgetEnabled: (enabled) => invoke('shell:setWidgetEnabled', enabled),
   setWidgetInteractive: (interactive) => send('shell:widgetInteractive', interactive),
   showWidgetMenu: (agentId) => (agentId === undefined ? send('shell:widgetMenu') : send('shell:widgetMenu', agentId)),
@@ -87,6 +87,7 @@ const api: OfficeAPI = {
   onEnv: (cb) => subscribe('env:changed', cb),
   onFocusAgent: (cb) => subscribe('ui:focusAgent', cb),
   onOpenDispatch: (cb) => subscribe('ui:openDispatch', () => cb()),
+  onOpenSettings: (cb) => subscribe('ui:openSettings', cb),
   onUpdateStatus: (cb) => subscribe('update:status', cb),
   onReturned: (cb) => subscribe('ui:returned', cb),
   onWidgetAnchor: (cb) => subscribe('widget:anchor', cb)

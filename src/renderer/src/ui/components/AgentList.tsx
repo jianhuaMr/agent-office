@@ -4,7 +4,7 @@ import type { AgentSnapshot, Locale } from '@shared/types';
 import { statusLabel } from '@shared/tools';
 import { agentPhrase } from '../../i18n/agentText';
 import { formatRelativeTime } from '../../i18n/format';
-import { buildGroups, type ListGroup } from '../../store/selectors';
+import { buildGroups, toneOf, type ListGroup } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { Avatar, OriginBadge, StatusDot } from './common';
@@ -161,11 +161,13 @@ const AgentRow = memo(function AgentRow({
   const now = useNow(15_000);
   const phrase = agentPhrase(a, locale);
   const when = formatRelativeTime(a.lastActivityAt, now, locale);
+  // (WP9) the legend look: a guessed wait is pale amber, "unconfirmed" grey (TRUST.md §2.6)
+  const tone = toneOf(a);
   return (
     <li
       role="option"
       aria-selected={selected}
-      className={`ao-row st-${a.status}${selected ? ' is-selected' : ''}${depth ? ' is-child' : ''}`}
+      className={`ao-row st-${tone}${selected ? ' is-selected' : ''}${depth ? ' is-child' : ''}`}
       data-agent-id={a.id}
       tabIndex={0}
       onClick={() => officeActions().select(a.id, { focus: true })}
@@ -190,10 +192,10 @@ const AgentRow = memo(function AgentRow({
         </div>
         {compact ? null : (
           <div className="ao-row-bottom">
-            <span className={`ao-pill sm st-${a.status}`}>
-              <StatusDot status={a.status} pulse={a.status === 'waiting'} />
-              {statusLabel(a.status, locale)}
-              {a.status === 'waiting' && a.waiting ? (a.waiting.certain ? '!' : '?') : ''}
+            <span className={`ao-pill sm st-${tone}`}>
+              <StatusDot status={tone} pulse={tone === 'waiting'} />
+              {tone === 'unconfirmed' ? t('wdg.level.unconfirmed') : tone === 'maybeWaiting' ? t('wdg.level.maybeWaiting') : statusLabel(a.status, locale)}
+              {a.status === 'waiting' && a.waiting ? (a.waiting.certain ? '!' : '?') : tone === 'unconfirmed' ? '?' : ''}
             </span>
             <span className="ao-row-phrase">{phrase}</span>
           </div>

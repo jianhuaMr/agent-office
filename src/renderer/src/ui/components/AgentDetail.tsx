@@ -16,6 +16,8 @@ import { modEnter, resumeCommand } from '../lib/platform';
 import { Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
 import { Markdown } from './Markdown';
+import { sourceI18nKey, sourceOf } from '@shared/sources';
+import { unconfirmedText } from '../widget/model';
 import { latestError } from '../lib/timeline';
 
 const ACTIVITY_ICON: Record<string, IconName> = {
@@ -54,7 +56,8 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
         <ActionsBar agent={agent} locale={locale} />
         {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
         {agent.status === 'waiting' && !pinApproval ? <WaitingCard agent={agent} locale={locale} /> : null}
-        {agent.status === 'working' ? <CurrentActionCard agent={agent} locale={locale} /> : null}
+        {agent.status === 'working' && agent.unconfirmedSince !== undefined ? <UnconfirmedCard agent={agent} locale={locale} /> : null}
+        {agent.status === 'working' && agent.unconfirmedSince === undefined ? <CurrentActionCard agent={agent} locale={locale} /> : null}
         {agent.status === 'error' ? <ErrorCard agent={agent} entries={timeline.entries} /> : null}
         {agent.todos && agent.todos.length > 0 ? <TodosCard todos={agent.todos} /> : null}
         {agent.lastPrompt || agent.firstPrompt ? <TaskCard text={agent.lastPrompt ?? agent.firstPrompt ?? ''} /> : null}
@@ -164,6 +167,10 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
               {a.project.gitBranch}
             </span>
           ) : null}
+          <span className="ao-meta-item" title={t('detail.source')} data-testid="agent-source">
+            <Icon name="widget" size={14} />
+            {t(sourceI18nKey(sourceOf(a)) as MessageKey, { raw: a.entrypoint ?? '' })}
+          </span>
           {a.model ? (
             <span className="ao-meta-item" title={t('detail.model')}>
               <Icon name="chip" size={14} />
@@ -175,7 +182,8 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
           <StatusPill
             status={a.status}
             locale={locale}
-            uncertain={a.status === 'waiting' && a.waiting?.certain === false}
+            tone={a.status === 'working' && a.unconfirmedSince !== undefined ? 'unconfirmed' : undefined}
+            uncertain={(a.status === 'waiting' && a.waiting?.certain === false) || (a.status === 'working' && a.unconfirmedSince !== undefined)}
             suffix={a.status === 'offline' ? undefined : t('detail.statusFor', { duration: formatDuration(now - a.statusSince, locale) })}
           />
           {a.kind === 'subagent' ? <Badge tone="violet">{t('kind.subagent')}</Badge> : <OriginBadge origin={a.origin} />}
@@ -392,6 +400,42 @@ function CurrentActionCard({ agent: a, locale }: { agent: AgentSnapshot; locale:
   );
 }
 
+/** (WP9) working, but no evidence for minutes: say so, and what was last seen — no progress bar */
+function UnconfirmedCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element {
+  const t = useT();
+  const now = useNow(15_000);
+  return (
+    <Card className="ao-current is-unconfirmed" tone="unconfirmed">
+      <SectionTitle icon="info">{t('wdg.level.unconfirmed')}</SectionTitle>
+      <p className="ao-unconfirmed-line" data-testid="unconfirmed-line">
+        {unconfirmedText(a, now, locale)}
+      </p>
+      <p className="ao-hint">
+        <Icon name="info" size={14} />
+        {t('detail.unconfirmedHint')}
+      </p>
+    </Card>
+  );
+}
+
+/** (WP9) "开启精准模式后，这里会是确定的。" with a link to the hooks settings, when they are off */
+function PreciseHint(): React.JSX.Element | null {
+  const t = useT();
+  const off = useOffice((s) => s.env?.hooks.installed === false);
+  if (!off) return null;
+  return (
+    <p className="ao-hint" data-testid="precise-hint">
+      <Icon name="info" size={14} />
+      <span>
+        {t('wdg.preciseHint')}{' '}
+        <button type="button" className="ao-link-btn" onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'hooks' })}>
+          {t('wdg.preciseLink')}
+        </button>
+      </span>
+    </p>
+  );
+}
+
 function ErrorCard({ agent, entries }: { agent: AgentSnapshot; entries: TimelineEntry[] | null }): React.JSX.Element {
   const t = useT();
   // the registry keeps the message that ended the turn; the timeline is the fallback
@@ -415,7 +459,11 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
       <SectionTitle icon={reason === 'permission' ? 'lock' : reason === 'question' ? 'chat' : 'bell'} aside={<span className="ao-reason">{t(`reason.${reason}`)}</span>}>
         {t('detail.waitingTitle')}
       </SectionTitle>
-      <p className="ao-waiting-phrase">{waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale)}</p>
+      <p className="ao-waiting-phrase">
+        {w && !w.certain
+          ? t('wdg.maybe', { what: waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale) })
+          : waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale)}
+      </p>
       {w?.message ? <ClippedText text={w.message} lines={4} className="ao-waiting-msg" /> : null}
       {canApprove && approval ? (
         <ApprovalBox agentId={a.id} approval={approval} locale={locale} />
@@ -425,6 +473,7 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
           {w && !w.certain ? t('detail.uncertain') : t('detail.waitingCli')}
         </p>
       )}
+      {w && !w.certain ? <PreciseHint /> : null}
     </Card>
   );
 }

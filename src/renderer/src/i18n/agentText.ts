@@ -51,8 +51,24 @@ export function waitingPhrase(reason: WaitingReason, tool: string | undefined, l
   }
 }
 
+/**
+ * (WP9) What an agent was last seen doing, for "unconfirmed" texts: "运行 npm test" / "思考" —
+ * a plain verb, never the progressive "正在 …" (nothing says it still does it).
+ */
+export function lastSeenPhrase(a: AgentSnapshot, locale: Locale): string {
+  const tool = a.currentTool && !a.currentTool.endedAt && a.activity !== 'thinking' ? a.currentTool : undefined;
+  if (!tool || tool.activity === 'thinking' || tool.activity === 'none') return translate(locale, 'phrase.lastThinking');
+  const verb = translate(locale, `last.${tool.activity}` as MessageKey);
+  const target = tool.summary ? shortTarget(tool.activity, tool.summary) : '';
+  return target ? `${verb} ${target}` : verb;
+}
+
 /** The one-line "what is this agent doing" text used in lists, tooltips and the widget. */
 export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
+  // (WP9) no evidence for minutes: never claim it is doing something (TRUST.md §2.3)
+  if (a.status === 'working' && a.unconfirmedSince !== undefined) {
+    return translate(locale, 'phrase.unconfirmed', { last: lastSeenPhrase(a, locale) });
+  }
   switch (a.status) {
     case 'working':
       if (a.currentTool && a.activity !== 'thinking') {
@@ -64,7 +80,9 @@ export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
     case 'waiting': {
       const w = a.waiting;
       const tool = w?.approval?.toolName ?? a.currentTool?.name;
-      return waitingPhrase(w?.reason ?? 'unknown', tool, locale);
+      const what = waitingPhrase(w?.reason ?? 'unknown', tool, locale);
+      // (WP9) a guess says it is a guess (TRUST.md §2.4)
+      return w && !w.certain ? translate(locale, 'wdg.maybe', { what }) : what;
     }
     case 'done':
       return a.title ? translate(locale, 'phrase.done', { title: a.title }) : translate(locale, 'phrase.doneNoTitle');

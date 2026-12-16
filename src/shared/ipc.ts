@@ -69,7 +69,7 @@ export interface IpcInvoke {
   'shell:openExternal': { args: [url: string]; ret: void };
   'shell:copyText': { args: [text: string]; ret: void };
   'shell:resumeInTerminal': { args: [agentId: AgentId]; ret: ResumeResult };
-  'shell:showMain': { args: [focusAgentId?: AgentId]; ret: void };
+  'shell:showMain': { args: [focusAgentId?: AgentId, opts?: ShowMainOptions]; ret: void };
   'shell:setWidgetEnabled': { args: [enabled: boolean]; ret: boolean };
   'update:status': { args: []; ret: UpdateStatus };
   /** check now (works even when settings.autoUpdate is off); resolves with the status after the check */
@@ -106,11 +106,21 @@ export interface IpcEvents {
   'ui:focusAgent': AgentId;
   /** tray asked to open the dispatch dialog */
   'ui:openDispatch': null;
+  /** (WP9) the widget asked the main window to open a settings tab (ShowMainOptions.settingsTab) */
+  'ui:openSettings': ShowMainSettingsTab;
   'update:status': UpdateStatus;
   /** (WP8) the user came back after >= 5 min of system idle (sent to the widget) */
   'ui:returned': { awayMs: number; since: number };
   /** (WP8) widget: where it is anchored now (the renderer lays content out from that corner) */
   'widget:anchor': import('./types').WidgetAnchor;
+}
+
+/** (WP9) settings tabs another window may open in the main window */
+export type ShowMainSettingsTab = 'hooks' | 'about';
+export const SHOW_MAIN_SETTINGS_TABS: readonly ShowMainSettingsTab[] = ['hooks', 'about'];
+
+export interface ShowMainOptions {
+  settingsTab?: ShowMainSettingsTab;
 }
 
 export type InvokeChannel = keyof IpcInvoke;
@@ -159,6 +169,7 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'env:changed',
   'ui:focusAgent',
   'ui:openDispatch',
+  'ui:openSettings',
   'update:status',
   'ui:returned',
   'widget:anchor'
@@ -197,7 +208,8 @@ export interface OfficeAPI {
   openExternal(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
   resumeInTerminal(agentId: AgentId): Promise<ResumeResult>;
-  showMainWindow(focusAgentId?: AgentId): Promise<void>;
+  /** (WP9) `opts.settingsTab`: also open that settings tab (e.g. the widget's "precise mode" link) */
+  showMainWindow(focusAgentId?: AgentId, opts?: ShowMainOptions): Promise<void>;
   setWidgetEnabled(enabled: boolean): Promise<boolean>;
   setWidgetInteractive(interactive: boolean): void;
   showWidgetMenu(agentId?: AgentId): void;
@@ -217,6 +229,8 @@ export interface OfficeAPI {
   onEnv(cb: (e: ClaudeEnvInfo) => void): Unsubscribe;
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
   onOpenDispatch(cb: () => void): Unsubscribe;
+  /** (WP9) */
+  onOpenSettings(cb: (tab: ShowMainSettingsTab) => void): Unsubscribe;
   onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;
   /** (WP8) */
   onReturned(cb: (r: { awayMs: number; since: number }) => void): Unsubscribe;

@@ -2948,3 +2948,29 @@ body.is-resizing * {
     height: 110px;
   }
 }
+
+/* (WP9) "unconfirmed": grey, still, no progress bar (docs/TRUST.md §2.3) */
+.ao-card-sec.tone-unconfirmed {
+  --tone: var(--st-unconfirmed);
+  background: color-mix(in srgb, var(--st-unconfirmed) 7%, var(--surface-2));
+}
+.ao-unconfirmed-line {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.ao-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ao-link-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}

@@ -31,14 +31,26 @@
   --panel-2: var(--surface-2);
   --focus: #ffcf9e;
 
-  /* status colours */
-  --st-working: #4ad6c4;
-  --st-waiting: #ffd23f;
-  --st-done: #7ee081;
-  --st-idle: #9a8fa8;
-  --st-resting: #8b7fd1;
-  --st-error: #ff5d73;
+  /* (WP9) the status legend shared with the widget and the engine (src/shared/legend.ts; a unit
+     test keeps these equal): one colour per attention level */
+  --lg-working: #86bf94;
+  --lg-waiting: #ffc531;
+  --lg-maybeWaiting: #f4e2a8;
+  --lg-delivered: #6ea8ff;
+  --lg-error: #e5484d;
+  --lg-unconfirmed: #9c99ae;
+  --lg-calm: #b9a7e6;
+
+  /* status colours (by status; the level-only looks below: .st-maybeWaiting, .st-unconfirmed) */
+  --st-working: var(--lg-working);
+  --st-waiting: var(--lg-waiting);
+  --st-done: var(--lg-delivered);
+  --st-idle: var(--lg-calm);
+  --st-resting: #9486c4;
+  --st-error: var(--lg-error);
   --st-offline: #5c5468;
+  --st-maybeWaiting: var(--lg-maybeWaiting);
+  --st-unconfirmed: var(--lg-unconfirmed);
 
   /* spacing scale (4/8) */
   --sp-1: 4px;
@@ -200,6 +212,13 @@ code,
 .st-offline {
   --c: var(--st-offline);
 }
+/* (WP9) level-only looks: a guessed wait (pale amber) and "unconfirmed" (grey) */
+.st-maybeWaiting {
+  --c: var(--st-maybeWaiting);
+}
+.st-unconfirmed {
+  --c: var(--st-unconfirmed);
+}
 .ao-dot.is-pulsing {
   animation: ao-pulse 1.2s steps(2, jump-none) infinite;
 }
@@ -270,7 +289,7 @@ code,
   --btn-bevel: var(--accent-shade);
 }
 .ao-btn.approve {
-  --btn-bg: var(--st-working);
+  --btn-bg: var(--accent-2);
   --btn-bg-hover: #6ee3d4;
   --btn-fg: #08241f;
   --btn-ring: #8cebe0;

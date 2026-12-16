@@ -57,7 +57,8 @@ export const Avatar = memo(function Avatar({
 
 /* ------------------------------------------------------------------ status */
 
-export function StatusDot({ status, pulse }: { status: AgentStatus; pulse?: boolean }): React.JSX.Element {
+/** (WP9) `status` may also be a level-only tone ('maybeWaiting' / 'unconfirmed', see toneOf) */
+export function StatusDot({ status, pulse }: { status: AgentStatus | 'maybeWaiting' | 'unconfirmed'; pulse?: boolean }): React.JSX.Element {
   return <span className={`ao-dot st-${status}${pulse ? ' is-pulsing' : ''}`} aria-hidden="true" />;
 }
 
@@ -65,17 +66,21 @@ export function StatusPill({
   status,
   locale,
   suffix,
-  uncertain
+  uncertain,
+  tone
 }: {
   status: AgentStatus;
   locale: Locale;
   suffix?: string;
   uncertain?: boolean;
+  /** (WP9) 'unconfirmed': grey, "暂时无法确认" instead of the status label */
+  tone?: 'unconfirmed';
 }): React.JSX.Element {
+  const t = useT();
   return (
-    <span className={`ao-pill st-${status}`}>
-      <StatusDot status={status} pulse={status === 'waiting'} />
-      <span>{statusLabel(status, locale)}</span>
+    <span className={`ao-pill st-${tone ?? (status === 'waiting' && uncertain ? 'maybeWaiting' : status)}`}>
+      <StatusDot status={tone ?? status} pulse={status === 'waiting' && !uncertain} />
+      <span>{tone === 'unconfirmed' ? t('wdg.level.unconfirmed') : statusLabel(status, locale)}</span>
       {uncertain ? <span className="ao-pill-q">?</span> : null}
       {suffix ? <span className="ao-pill-suffix">{suffix}</span> : null}
     </span>

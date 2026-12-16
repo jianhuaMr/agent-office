@@ -1,6 +1,7 @@
 /* Desktop widget: transparent window; three forms (office / roster / pill) + overlay cards.
- * Colour = attention level (docs/WIDGET.md §1): amber waits for me, red failed, pale amber may
- * wait, teal delivered, neutral works, dim rests. No blinking: only "needs me" breathes softly. */
+ * Colour = attention level (docs/WIDGET.md §1, legend docs/TRUST.md §2.6 = src/shared/legend.ts):
+ * amber waits for me, red failed, pale amber may wait, blue delivered, low-saturation green works,
+ * grey unconfirmed, light purple rests. No blinking: only "needs me" breathes softly. */
 html,
 body,
 #root {
@@ -19,11 +20,19 @@ body {
 }
 
 .ao-widget-root {
-  --amber: #ffc531;
+  /* (WP9) the shared legend (src/shared/legend.ts; a unit test keeps these equal) */
+  --lg-working: #86bf94;
+  --lg-waiting: #ffc531;
+  --lg-maybeWaiting: #f4e2a8;
+  --lg-delivered: #6ea8ff;
+  --lg-error: #e5484d;
+  --lg-unconfirmed: #9c99ae;
+  --lg-calm: #b9a7e6;
+  --amber: var(--lg-waiting);
   --amber-ink: #2b1d00;
-  --amber-pale: #f4e2a8;
-  --red: #e5484d;
-  --teal: #3fd0bd;
+  --amber-pale: var(--lg-maybeWaiting);
+  --red: var(--lg-error);
+  --blue: var(--lg-delivered);
   --panel: rgba(29, 24, 35, 0.95);
   --panel-edge: #463c54;
   --muted: #b3a8bf;
@@ -183,20 +192,29 @@ body {
   --sub: #ffe1e2;
 }
 .lv-delivered {
-  --bg: #163a38;
-  --edge: var(--teal);
-  --ink: #b5fff3;
-  --sub: #8fd9cd;
+  --bg: #172540;
+  --edge: var(--blue);
+  --ink: #d3e4ff;
+  --sub: #9dbcec;
 }
 .lv-working {
-  --bg: #2b2535;
-  --edge: var(--panel-edge);
+  --bg: #26292b;
+  --edge: #46604c;
+  --ink: #e6efe7;
+  --sub: #b4cdb9;
+}
+/* (WP9) grey: we cannot confirm it is still working */
+.lv-unconfirmed {
+  --bg: #2a2930;
+  --edge: #5c5a68;
+  --ink: #c9c7d3;
+  --sub: var(--lg-unconfirmed);
 }
 .lv-calm {
-  --bg: rgba(36, 31, 43, 0.92);
-  --edge: #352e3f;
-  --ink: #b8afc2;
-  --sub: #8c8397;
+  --bg: rgba(38, 32, 48, 0.92);
+  --edge: #3f3552;
+  --ink: #c4b8de;
+  --sub: #9488ad;
 }
 .ao-wrc.lv-calm .ao-wrc-fig {
   opacity: 0.72;
@@ -264,7 +282,13 @@ body {
   color: #ff8589;
 }
 .ao-wsolo.lv-delivered b {
-  color: var(--teal);
+  color: var(--blue);
+}
+.ao-wsolo.lv-working b {
+  color: var(--lg-working);
+}
+.ao-wsolo.lv-unconfirmed b {
+  color: var(--lg-unconfirmed);
 }
 
 /* ------------------------------------------------------------------ pill form */
@@ -295,10 +319,10 @@ body {
   background: #7d7389;
 }
 .ao-wpill-dot.is-busy {
-  background: #8fb7ff;
+  background: var(--lg-working);
 }
 .ao-wpill-dot.has-delivery {
-  background: var(--teal);
+  background: var(--blue);
 }
 .ao-wpill-text {
   overflow: hidden;
@@ -563,7 +587,10 @@ body {
   color: #fff;
 }
 .ao-waway-row.lv-working .ao-waway-head i {
-  background: #8fb7ff;
+  background: var(--lg-working);
+}
+.ao-waway-row.lv-maybeWaiting .ao-waway-head i {
+  background: var(--amber-pale);
 }
 .ao-wchips {
   display: flex;
@@ -655,4 +682,19 @@ html.ao-wall-photo body {
     radial-gradient(circle at 92% 60%, #3d7a5a 0, transparent 30%),
     radial-gradient(circle at 60% 95%, #e8e4d8 0, transparent 22%),
     linear-gradient(180deg, #7fa7c9 0%, #c7d7e2 55%, #6b8a5a 100%);
+}
+
+/* (WP9) "开启精准模式后，这里会是确定的。" + link */
+.ao-wprecise {
+  font-size: 11px;
+}
+.ao-wlink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--amber);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
 }

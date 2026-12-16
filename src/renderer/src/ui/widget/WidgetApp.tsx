@@ -81,6 +81,8 @@ export function WidgetApp(): React.JSX.Element {
   const w = useOffice((s) => s.settings.widget);
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
   const sound = useOffice((s) => s.settings.sound);
+  // (WP9) precise mode known to be off (hooks not installed): guessed waits say how to make them certain
+  const preciseOff = useOffice((s) => s.env?.hooks.installed === false);
   const now = useNow(1000);
 
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
@@ -472,7 +474,8 @@ export function WidgetApp(): React.JSX.Element {
   /* ------------------------------------------------------------ render */
 
   const bodyWidth = bodyRef.current?.getBoundingClientRect().width ?? 0;
-  const common = { t, locale, now, still: calm };
+  const precise = { off: preciseOff, open: () => void window.office.showMainWindow(undefined, { settingsTab: 'hooks' }) };
+  const common = { t, locale, now, still: calm, precise };
   let overlay: React.JSX.Element | null = null;
   let overlayMargin = 0;
   const quickEntry = pinned?.kind === 'quick' ? entryById(pinned.id) : undefined;
