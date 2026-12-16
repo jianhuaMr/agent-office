@@ -42,11 +42,17 @@ interface Boot {
 async function boot(
   userData: string,
   at: number,
-  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void } = {}
+  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void; readFile?: (p: string) => Promise<string> } = {}
 ): Promise<Boot> {
   const clock = new FakeClock(at);
   const locale = { value: 'zh-CN' as Locale };
-  const store = await StaffStore.open({ filePath: join(userData, STAFF_FILE), now: clock.now, debounceMs: 5, log: () => {} });
+  const store = await StaffStore.open({
+    filePath: join(userData, STAFF_FILE),
+    now: clock.now,
+    debounceMs: 5,
+    log: () => {},
+    ...(opts.readFile ? { readFile: opts.readFile, retryDelaysMs: [1] } : {})
+  });
   const staff = new StaffService({
     store,
     locale: () => locale.value,
@@ -246,6 +252,34 @@ describe('StaffService with the registry', () => {
     expect(arrived.map((f) => f.agentName)).toEqual([old.displayName]);
     b.staff.reconcile();
     expect([b.reg.get('new')!.staffId, b.reg.get('old')!.staffId]).toEqual([p, old.staffId]);
+  });
+
+  it('(WP12) a staff.json that cannot be read: no migration, nobody hired, read-only directory, edits refused', async () => {
+    const ud = userData();
+    const first = await boot(ud, T0, { replay: (x) => history(x, T0) });
+    await first.staff.flush();
+    const saved = readFileSync(join(ud, STAFF_FILE), 'utf8');
+    expect(JSON.parse(saved).staff.length).toBeGreaterThan(0);
+
+    const locked = async (): Promise<string> => {
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    };
+    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: locked });
+    const dir = b.staff.directory();
+    expect(dir).toMatchObject({ readOnly: true, staff: [], departments: [] });
+    expect(b.reg.get('sess-a')!.staffId).toBeUndefined();
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'live' });
+    b.send({ type: 'user.prompt', text: 'now' }, { session: 'live' });
+    b.staff.reconcile();
+    expect(b.reg.get('live')!.staffId).toBeUndefined();
+    expect(b.staff.directory().staff).toEqual([]);
+    expect(() => b.staff.edit('s-anything', { name: 'X' })).toThrow('staff:unavailable');
+    expect(() => b.staff.editDepartment('d-anything', { pinned: true })).toThrow('staff:unavailable');
+    expect(() => b.staff.renameAgent('live', 'X')).toThrow('staff:unavailable');
+    await b.staff.flush();
+    expect(readFileSync(join(ud, STAFF_FILE), 'utf8')).toBe(saved); // untouched
+    // a readable file: not read-only
+    expect(first.staff.directory().readOnly).toBeUndefined();
   });
 
   it('(WP12) two sessions present at once on one person: the later arrival gets another seat', async () => {

@@ -180,7 +180,8 @@ export class StaffService implements StaffHooks {
     if (!this.registry || this.disposed) return;
     const all = this.registry.presence().filter((a) => a.origin !== 'demo' && a.cwd);
     await Promise.all([...new Set(all.map((a) => a.cwd))].map((cwd) => this.resolveKey(cwd).catch(() => undefined)));
-    if (this.store.state !== 'loaded' && this.file.staff.length === 0) this.migrate(all);
+    // first run only (no staff.json, or a corrupt one moved aside) — never when it can't be read
+    if ((this.store.state === 'new' || this.store.state === 'reset') && this.file.staff.length === 0) this.migrate(all);
     this.ready = true;
     this.reconcile();
   }
@@ -265,11 +266,13 @@ export class StaffService implements StaffHooks {
   directory(): StaffDirectory {
     const locale = this.opts.locale();
     const real = toDirectory(this.file, locale, this.presentMap);
+    // staff.json could not be read: shown, but nothing is hired and nothing can be edited
+    if (this.store.readOnly) real.readOnly = true;
     const demo = this.demoDirectory();
     if (!demo) return real;
     const held = new Set(real.departments.map((d) => d.area).filter((a): a is number => a !== undefined && a < PERMANENT_AREAS));
     const departments = demo.departments.map((d) => (d.area !== undefined && held.has(d.area) ? { ...d, area: TEMP_AREA } : d));
-    return { departments: [...real.departments, ...departments], staff: [...real.staff, ...demo.staff], recordingSince: real.recordingSince };
+    return { ...real, departments: [...real.departments, ...departments], staff: [...real.staff, ...demo.staff] };
   }
 
   onChange(cb: (dir: StaffDirectory) => void): () => void {
@@ -282,6 +285,7 @@ export class StaffService implements StaffHooks {
   /** `staff:edit` */
   edit(staffId: unknown, patch: unknown): StaffInfo {
     const id = requireId(staffId, 'staffId');
+    this.requireWritable();
     if (id.startsWith(DEMO_PREFIX)) return this.editDemoStaff(id, patch);
     const s = editStaff(this.file, id, patch);
     this.store.changed();
@@ -293,6 +297,7 @@ export class StaffService implements StaffHooks {
   /** `departments:edit` */
   editDepartment(departmentId: unknown, patch: unknown): StaffDirectory {
     const id = requireId(departmentId, 'departmentId');
+    this.requireWritable();
     if (id.startsWith(DEMO_PREFIX)) this.editDemoDepartment(id, patch);
     else {
       editDepartment(this.file, id, patch, this.clock());
@@ -302,8 +307,14 @@ export class StaffService implements StaffHooks {
     return this.directory();
   }
 
+  /** staff.json could not be read: an edit would look saved and be lost at quit */
+  private requireWritable(): void {
+    if (this.store.readOnly) throw new Error('staff:unavailable');
+  }
+
   /** `agents:rename`: the agent's person gets the name (null / '' = back to the generated one). */
   renameAgent(agentId: AgentId, name: string | null): void {
+    this.requireWritable();
     const sid = this.bound.get(agentId) ?? this.demo?.result.byAgent[agentId]?.staffId;
     if (!sid) throw new Error('NOT_FOUND: this agent has no staff identity yet');
     this.edit(sid, { name: name && name.trim() ? name : null });
@@ -341,7 +352,7 @@ export class StaffService implements StaffHooks {
 
   private tryBind(a: AgentPresence, all: readonly AgentPresence[], arriving = false): AgentIdentity | undefined {
     const now = this.clock();
-    if (!a.cwd) return undefined;
+    if (!a.cwd || this.store.readOnly) return undefined; // nobody is hired into a record we cannot keep
     if (a.kind === 'subagent' && !a.role && a.status !== 'offline' && now - a.createdAt < INTERN_TYPE_WAIT_MS) {
       this.scheduleReconcile(INTERN_TYPE_WAIT_MS);
       return undefined;
