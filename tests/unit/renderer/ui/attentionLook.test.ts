@@ -9,7 +9,8 @@ import { buildGroups, firstAtLevel, officeRoster, toneLabel, toneOf } from '../.
 import { awaitingToolEntry, statusLineKey, toolRowNote, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
-import { hotLevel, moreLine, rosterLayout } from '../../../../src/renderer/src/ui/widget/model';
+import { hotLevel, moreLine, rosterLayout, statusLine } from '../../../../src/renderer/src/ui/widget/model';
+import { agentPhrase } from '../../../../src/renderer/src/i18n/agentText';
 import { buildRoster, countAttention } from '@shared/attention';
 
 const NOW = 1_800_000_000_000;
@@ -42,6 +43,29 @@ describe('toneOf / toneLabel', () => {
     expect(toneLabel(silent, 'zh-CN')).toBe('暂时无法确认');
     const sure = agent('c', { status: 'waiting', waiting: { reason: 'permission', certain: true } });
     expect(toneOf(sure)).toBe('waiting');
+  });
+});
+
+describe('list row text (INT-TRUTH-1)', () => {
+  it('an idle or resting agent with an unseen delivery says 交付待看, never 空闲 or 打盹', () => {
+    const d = { ...delivery, items: [{ path: '/work/demo/12月对账.xlsx', name: '12月对账.xlsx', kind: 'sheet' as const }] };
+    const idle = agent('i', { status: 'idle', delivery: d, title: undefined });
+    const resting = agent('r', { status: 'resting', delivery: d, title: '核对银行流水' });
+    expect(agentPhrase(idle, 'zh-CN')).toBe('交付待看：12月对账.xlsx');
+    expect(agentPhrase(resting, 'zh-CN')).toBe('交付待看：核对银行流水');
+    expect(agentPhrase(agent('n', { status: 'resting', delivery, title: undefined }), 'en')).toBe('To review');
+    expect(agentPhrase(agent('c', { status: 'idle' }), 'zh-CN')).toBe('空闲，等新任务');
+    // searching for "空闲" finds the calm agent only
+    const cast = [idle, resting, agent('c', { status: 'idle' })];
+    const agents = Object.fromEntries(cast.map((a) => [a.id, a]));
+    expect(buildGroups(agents, ['i', 'r', 'c'], '空闲', 'zh-CN').flatMap((g) => g.rows.map((r) => r.agent.id))).toEqual(['c']);
+  });
+
+  it('the widget calls a finished turn with nothing to show calm, not 刚完成 (INT-TRUTH-6)', () => {
+    const done = agent('d', { status: 'done', title: 'x' });
+    const [e] = buildRoster([done]);
+    expect(e?.level).toBe('calm');
+    expect(statusLine(e!, NOW, 'zh-CN')).toBe('空闲，等新任务');
   });
 });
 

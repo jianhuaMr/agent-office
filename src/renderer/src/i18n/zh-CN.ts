@@ -101,6 +101,8 @@ export const zhCN = {
   'phrase.waitingUnknown': '等你处理',
   'phrase.done': '刚完成：{title}',
   'phrase.doneNoTitle': '刚完成一轮工作',
+  'phrase.delivered': '交付待看：{what}',
+  'phrase.deliveredNoTitle': '交付待看',
   'phrase.idle': '空闲，等新任务',
   'phrase.resting': '在沙发上打盹',
   'phrase.error': '遇到了错误',

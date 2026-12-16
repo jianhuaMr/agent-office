@@ -99,6 +99,8 @@ export const en: Record<MessageKey, string> = {
   'phrase.waitingUnknown': 'Needs your attention',
   'phrase.done': 'Just finished: {title}',
   'phrase.doneNoTitle': 'Just finished a turn',
+  'phrase.delivered': 'To review: {what}',
+  'phrase.deliveredNoTitle': 'To review',
   'phrase.idle': 'Idle — ready for a new task',
   'phrase.resting': 'Napping on the sofa',
   'phrase.error': 'Ran into an error',

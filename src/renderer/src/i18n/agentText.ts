@@ -63,11 +63,24 @@ export function lastSeenPhrase(a: AgentSnapshot, locale: Locale): string {
   return target ? `${verb} ${target}` : verb;
 }
 
+function clip(s: string | undefined, max = 40): string | undefined {
+  const t = s?.replace(/\s+/g, ' ').trim();
+  if (!t) return undefined;
+  const chars = [...t];
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : t;
+}
+
 /** The one-line "what is this agent doing" text used in lists, tooltips and the widget. */
 export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
   // (WP9) no evidence for minutes: never claim it is doing something (TRUST.md §2.3)
   if (a.status === 'working' && a.unconfirmedSince !== undefined) {
     return translate(locale, 'phrase.unconfirmed', { last: lastSeenPhrase(a, locale) });
+  }
+  // an unseen delivery outranks "idle" / "napping": the agent finished work the user has not
+  // looked at (TRUST.md §2.6, the same level the dot, the top bar and the widget show)
+  if (a.delivery && (a.status === 'done' || a.status === 'idle' || a.status === 'resting')) {
+    const what = a.title ?? a.delivery.items?.[0]?.name ?? clip(a.delivery.summary);
+    return what ? translate(locale, 'phrase.delivered', { what }) : translate(locale, 'phrase.deliveredNoTitle');
   }
   switch (a.status) {
     case 'working':
