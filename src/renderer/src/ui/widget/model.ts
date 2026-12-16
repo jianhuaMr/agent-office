@@ -251,15 +251,12 @@ export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild
       return prefix + (ref.lastError ? clip(ref.lastError, 80) : translate(locale, 'phrase.error'));
     case 'delivered': {
       const title = a.delivery?.summary ?? a.title;
-      return title ? translate(locale, 'wdg.doneTitle', { title: clip(title, 80) }) : translate(locale, 'phrase.doneNoTitle');
+      return title ? translate(locale, 'wdg.doneTitle', { title: clip(title, 80) }) : translate(locale, 'phrase.deliveredNoTitle');
     }
     case 'working':
       return a.liveText?.text ? clip(a.liveText.text, 240) : activityWithElapsed(a, now, locale);
     case 'unconfirmed':
       return unconfirmedText(a, now, locale);
-    case 'calm':
-      // a finished turn already seen (or with nothing to show) is calm: "空闲", not "刚完成" (TRUST.md §2.6)
-      return a.status === 'done' ? translate(locale, 'phrase.idle') : agentPhrase(a, locale);
     default:
       return agentPhrase(a, locale);
   }

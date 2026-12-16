@@ -67,6 +67,21 @@ describe('list row text (INT-TRUTH-1)', () => {
     expect(e?.level).toBe('calm');
     expect(statusLine(e!, NOW, 'zh-CN')).toBe('空闲，等新任务');
   });
+
+  it('a finished turn with no unseen delivery reads 空闲 in the row, the interns card and search (renderer-truth-1)', () => {
+    // interrupted, empty, still being checked, or an intern's report: done, but nothing to review
+    const lead = agent('l', { status: 'done', title: '整理报销单' });
+    const intern = agent('k', { status: 'done', title: undefined, parentId: 'l' });
+    for (const a of [lead, intern]) {
+      expect(agentPhrase(a, 'zh-CN')).toBe('空闲，等新任务');
+      expect(agentPhrase(a, 'zh-CN')).not.toContain('刚完成');
+      expect(agentPhrase(a, 'en')).not.toMatch(/just finished/i);
+    }
+    const agents = { l: lead };
+    expect(buildGroups(agents, ['l'], '空闲', 'zh-CN').flatMap((g) => g.rows.map((r) => r.agent.id))).toEqual(['l']);
+    const [e] = buildRoster([lead]);
+    expect(statusLine(e!, NOW, 'zh-CN')).toBe(agentPhrase(lead, 'zh-CN'));
+  });
 });
 
 describe('group badges', () => {

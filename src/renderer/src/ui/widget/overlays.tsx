@@ -101,7 +101,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: 
     const summary = d?.summary ?? a.lastText;
     return (
       <>
-        <p className="ao-wline is-strong">{a.title ? t('wdg.doneTitle', { title: a.title }) : t('phrase.doneNoTitle')}</p>
+        <p className="ao-wline is-strong">{a.title ? t('wdg.doneTitle', { title: a.title }) : t('phrase.deliveredNoTitle')}</p>
         {d ? <p className="ao-wline is-muted">{[...deliveryFacts(d, locale), formatRelativeTime(d.at, now, locale)].join(' · ')}</p> : null}
         {summary ? <p className="ao-wline ao-wclamp2">{summary}</p> : null}
         {d?.items?.length ? p.hover ? <HoverFiles delivery={d} t={t} /> : <WidgetFiles agent={a} delivery={d} /> : null}

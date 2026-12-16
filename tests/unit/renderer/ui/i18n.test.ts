@@ -135,7 +135,9 @@ describe('agent phrases', () => {
       }
     }
     const done = makeFakeAgent({ id: 'd', status: 'done', title: 'Ship it' }, now);
-    expect(agentPhrase(done, 'zh-CN')).toBe('刚完成：Ship it');
+    // a finished turn with nothing unseen is calm: never "刚完成" / "Just finished"
+    expect(agentPhrase(done, 'zh-CN')).toBe('空闲，等新任务');
+    expect(agentPhrase(done, 'en')).not.toMatch(/just finished/i);
   });
 });
 

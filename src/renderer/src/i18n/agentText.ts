@@ -97,8 +97,10 @@ export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
       // (WP9) a guess says it is a guess (TRUST.md §2.4)
       return w && !w.certain ? translate(locale, 'wdg.maybe', { what }) : what;
     }
+    // a finished turn with no unseen delivery (seen, interrupted, empty, still being checked, an
+    // intern's report) is calm: "空闲" like the pill, the name tag, the widget and the tray —
+    // never "刚完成" (TRUST.md §2.6)
     case 'done':
-      return a.title ? translate(locale, 'phrase.done', { title: a.title }) : translate(locale, 'phrase.doneNoTitle');
     case 'idle':
       return translate(locale, 'phrase.idle');
     case 'resting':
