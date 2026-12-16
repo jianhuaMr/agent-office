@@ -36,6 +36,15 @@ export function activityPhrase(activity: AgentActivity, summary: string | undefi
   return translate(locale, key, { target });
 }
 
+/**
+ * A guessed wait, worded as a guess: "可能等你授权" / "Maybe needs your approval" (the English
+ * phrase loses its capital after "Maybe").
+ */
+export function maybePhrase(what: string, locale: Locale): string {
+  const w = locale === 'en' ? what.charAt(0).toLowerCase() + what.slice(1) : what;
+  return translate(locale, 'wdg.maybe', { what: w });
+}
+
 export function waitingPhrase(reason: WaitingReason, tool: string | undefined, locale: Locale): string {
   switch (reason) {
     case 'permission':
@@ -95,7 +104,7 @@ export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
       const tool = w?.approval?.toolName ?? a.currentTool?.name;
       const what = waitingPhrase(w?.reason ?? 'unknown', tool, locale);
       // (WP9) a guess says it is a guess (TRUST.md §2.4)
-      return w && !w.certain ? translate(locale, 'wdg.maybe', { what }) : what;
+      return w && !w.certain ? maybePhrase(what, locale) : what;
     }
     // a finished turn with no unseen delivery (seen, interrupted, empty, still being checked, an
     // intern's report) is calm: "空闲" like the pill, the name tag, the widget and the tray —

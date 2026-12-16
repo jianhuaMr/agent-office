@@ -125,7 +125,7 @@ const STRINGS: Record<Locale, Strings> = {
     hour: (h, m) => (m > 0 ? `${h}h ${m}m` : `${h}h`),
     colon: ': ',
     waitReason: { permission: 'needs approval', question: 'has a question', input: 'awaits your reply', unknown: 'is waiting for you' },
-    maybeWaiting: 'may be waiting for you',
+    maybeWaiting: 'may need you',
     unconfirmed: 'Unconfirmed',
     silentFor: (d) => `no new activity for ${d}`,
     lastAt: (x) => ` (last: ${x})`,
@@ -138,7 +138,7 @@ const STRINGS: Record<Locale, Strings> = {
     empty: 'The office is empty',
     foldedNeed: (n) => `${n} need you`,
     foldedMaybe: (n) => `${n} may need you`,
-    foldedError: (n) => `${n} failed`
+    foldedError: (n) => (n === 1 ? '1 error' : `${n} errors`)
   }
 };
 

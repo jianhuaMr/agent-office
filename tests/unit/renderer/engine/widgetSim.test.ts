@@ -177,7 +177,7 @@ describe('(WP9) the island "+N" chip says what the folded people are, coloured b
     expect(sim.hiddenCount).toBe(2);
     expect([sim.hiddenWaiting, sim.hiddenError, sim.hiddenMaybe]).toEqual([0, 1, 1]);
     expect(chipOf(sim)).toEqual({ text: '+2 · 1 人出错 · 1 人可能在等你', heat: 'error' });
-    expect(chipOf(sim, 'en')).toEqual({ text: '+2 · 1 failed · 1 may need you', heat: 'error' });
+    expect(chipOf(sim, 'en')).toEqual({ text: '+2 · 1 error · 1 may need you', heat: 'error' });
     // only the guess folded: pale amber
     sim.setAgents(crew.filter((a) => a.id !== 'err'), NOW + 3000);
     run(sim, 3000);

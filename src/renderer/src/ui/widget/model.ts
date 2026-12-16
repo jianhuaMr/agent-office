@@ -7,9 +7,9 @@ import { buildRoster, countAttention, needsMe, type AttentionCounts, type Attent
 import { deliveryKind, type AgentSnapshot, type Delivery, type Locale, type WidgetAnchor, type WidgetForm } from '@shared/types';
 import { KIND_PRIORITY, type DeliveryKind } from '@shared/delivery';
 import type { FigurePose } from '../../engine/api';
-import { activityPhrase, agentPhrase, lastSeenPhrase, waitingPhrase } from '../../i18n/agentText';
+import { activityPhrase, agentPhrase, lastSeenPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatDuration } from '../../i18n/format';
-import { translate } from '../../i18n';
+import { translate, translateCount } from '../../i18n';
 import { statusLabel } from '@shared/tools';
 
 export const FORM_ORDER: readonly WidgetForm[] = ['office', 'roster', 'pill'];
@@ -96,7 +96,7 @@ export function moreLine(more: MoreCard, locale: Locale): string {
   if (more.needsMe > 0) {
     const parts: string[] = [];
     if (c.waiting > 0) parts.push(translate(locale, c.waiting === more.count ? 'wdg.more.allNeed' : 'wdg.more.needs', { n: c.waiting }));
-    if (c.error > 0) parts.push(translate(locale, 'wdg.more.error', { n: c.error }));
+    if (c.error > 0) parts.push(translateCount(locale, 'wdg.more.error', c.error));
     if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.more.maybe', { n: c.maybeWaiting }));
     return parts.join(' · ');
   }
@@ -247,7 +247,7 @@ export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild
     case 'waiting':
       return prefix + waitingWhat(ref, locale);
     case 'maybeWaiting':
-      return prefix + translate(locale, 'wdg.maybe', { what: waitingWhat(ref, locale) });
+      return prefix + maybePhrase(waitingWhat(ref, locale), locale);
     case 'error':
       return prefix + (ref.lastError ? clip(ref.lastError, 80) : translate(locale, 'phrase.error'));
     case 'delivered': {
@@ -353,7 +353,7 @@ export function pillText(c: AttentionCounts, locale: Locale): PillText {
     const parts: string[] = [];
     if (c.waiting > 0) parts.push(translate(locale, 'wdg.pill.waiting', { n: c.waiting }));
     if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
-    if (c.error > 0) parts.push(translate(locale, 'wdg.pill.error', { n: c.error }));
+    if (c.error > 0) parts.push(translateCount(locale, 'wdg.pill.error', c.error));
     return { hot: true, text: parts.join(' · ') };
   }
   if (c.total === 0) return { hot: false, text: translate(locale, 'widget.empty') };

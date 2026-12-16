@@ -32,6 +32,16 @@ export function translate(locale: Locale, key: MessageKey, params?: TParams): st
   return interpolate(dict[key] ?? zhCN[key] ?? key, params);
 }
 
+/**
+ * A count: `{key}.one` when n is 1 and the dictionary has it ("1 error" / "2 errors"); Chinese
+ * keeps one form.
+ */
+export function translateCount(locale: Locale, key: MessageKey, n: number): string {
+  const dict = DICTIONARIES[locale] ?? zhCN;
+  const one = `${key}.one`;
+  return translate(locale, n === 1 && one in dict ? (one as MessageKey) : key, { n });
+}
+
 const tCache = new Map<Locale, TFunction>();
 
 /** Stable `t` function per locale (safe to use as a React dependency). */

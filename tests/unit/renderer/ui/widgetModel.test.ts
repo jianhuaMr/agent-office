@@ -70,7 +70,7 @@ describe('pill', () => {
     const w5 = buildRoster(buildWidgetPreset('w5', NOW));
     // (WP9) a guessed wait is never added to the certain count (TRUST.md §2.4)
     expect(pillText(countAttention(w5), 'zh-CN')).toEqual({ hot: true, text: '1 人等你 · 1 人可能在等你 · 1 人出错' });
-    expect(pillText(countAttention(w5), 'en')).toEqual({ hot: true, text: '1 need you · 1 may be waiting · 1 failed' });
+    expect(pillText(countAttention(w5), 'en')).toEqual({ hot: true, text: '1 need you · 1 may need you · 1 error' });
     expect(pillHeads(w5).map((e) => e.level)).toEqual(['waiting', 'error', 'maybeWaiting']);
     const calm = buildRoster([
       ...cast(5),

@@ -7,7 +7,7 @@ import { useState } from 'react';
 import type { RosterEntry } from '@shared/attention';
 import type { AgentSnapshot, Delivery, Locale } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
-import type { TFunction } from '../../i18n';
+import { translateCount, type TFunction } from '../../i18n';
 import { departmentById } from '../../store/staff';
 import { isDemoPath } from '../../store/delivery';
 import { useOffice } from '../../store/store';
@@ -313,7 +313,7 @@ export function AwayCard(p: Common & { digest: AwayDigest; onPick: (e: RosterEnt
     });
   // (WP9) guessed waits get their own row: never added to the certain "N 人等你"
   if (d.maybe.length) rows.push({ key: 'maybe', icon: '?', cls: 'lv-maybeWaiting', text: t('wdg.away.maybe', { n: d.maybe.length }), entries: d.maybe });
-  if (d.errors.length) rows.push({ key: 'error', icon: '×', cls: 'lv-error', text: t('wdg.away.error', { n: d.errors.length }), entries: d.errors });
+  if (d.errors.length) rows.push({ key: 'error', icon: '×', cls: 'lv-error', text: translateCount(locale, 'wdg.away.error', d.errors.length), entries: d.errors });
   if (d.working.length) rows.push({ key: 'working', icon: '●', cls: 'lv-working', text: t('wdg.away.working', { n: d.working.length }), entries: d.working });
   return (
     <div className="ao-woverlay ao-waway" data-testid="widget-away" data-hit="">

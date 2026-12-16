@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { deliveryKind, type AgentSnapshot, type ApprovalRequest, type Locale, type TimelineEntry, type TodoItem } from '@shared/types';
 import { activityLabel, statusLabel } from '@shared/tools';
-import { agentPhrase, waitingPhrase } from '../../i18n/agentText';
+import { agentPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatClock, formatCount, formatDateTime, formatDuration, formatTokens } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
@@ -547,7 +547,7 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
       </SectionTitle>
       <p className="ao-waiting-phrase">
         {w && !w.certain
-          ? t('wdg.maybe', { what: waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale) })
+          ? maybePhrase(waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale), locale)
           : waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale)}
       </p>
       {w?.message ? <ClippedText text={w.message} lines={4} className="ao-waiting-msg" /> : null}

@@ -36,7 +36,7 @@ describe('office name tag follows the attention level', () => {
     expect(t.detail).not.toContain('等你处理');
     expect(t.dot).toBe(LEGEND_COLOR.maybeWaiting);
     const en = fillNameTag(tag(), snap({ status: 'waiting', waiting: { reason: 'unknown', certain: false } }), 'en');
-    expect(en.detail.startsWith('May be waiting for you')).toBe(true);
+    expect(en.detail.startsWith('May need you')).toBe(true);
   });
 
   it('a certain wait keeps the status wording and the waiting dot', () => {
