@@ -1679,7 +1679,9 @@ export class AgentRegistry {
         `waiting (${info.reason}${info.certain ? '' : '?'})${info.message ? `: ${clipLine(info.message, 200)}` : ''}`,
         at,
         undefined,
-        'waiting'
+        'waiting',
+        // (WP9) a guessed wait is history as a guess, never as "等你处理" (TRUST §2.4)
+        !info.certain
       );
     }
     if (live) {
@@ -1936,11 +1938,13 @@ export class AgentRegistry {
     text: string,
     at: number,
     tool?: ToolCall,
-    status?: AgentStatus
+    status?: AgentStatus,
+    uncertain = false
   ): void {
     const entry: TimelineEntry = { id: `${a.id}#${++a.timelineSeq}`, at, kind, text };
     if (tool) entry.tool = { ...tool };
     if (status) entry.status = status;
+    if (uncertain) entry.uncertain = true;
     a.timeline.push(entry);
     if (a.timeline.length > this.timelineLimit) a.timeline.splice(0, a.timeline.length - this.timelineLimit);
   }

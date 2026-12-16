@@ -193,6 +193,27 @@ describe('AgentRegistry: waiting', () => {
     expect(s.get().waiting).toBeUndefined();
   });
 
+  it('(WP9) a guessed wait enters the timeline marked uncertain; a confirmed one does not', () => {
+    const s = permissionCase('default', 'Bash', 8 * SEC);
+    const waits = () => s.reg.timeline('s1').filter((t) => t.kind === 'status' && t.status === 'waiting');
+    expect(waits()).toHaveLength(1);
+    expect(waits()[0]).toMatchObject({ status: 'waiting', uncertain: true });
+    // the hook confirms it: a new, certain entry (the guess stays a guess in the history)
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm' }, { source: 'hook' });
+    expect(waits()).toHaveLength(2);
+    expect(waits()[1]?.uncertain).toBeUndefined();
+    expect(waits()[0]?.uncertain).toBe(true);
+
+    // an uncertain `waiting` event (a source that only suspects it) is marked too
+    const h = setup();
+    h.reg.finishInitialLoad();
+    h.send({ type: 'user.prompt', text: 'x' });
+    h.send({ type: 'waiting', reason: 'input', certain: false }, { source: 'hook' });
+    expect(h.reg.timeline('s1').filter((t) => t.status === 'waiting')).toEqual([expect.objectContaining({ uncertain: true })]);
+    // other status entries carry no flag
+    expect(h.reg.timeline('s1').filter((t) => t.status !== 'waiting').every((t) => t.uncertain === undefined)).toBe(true);
+  });
+
   it('applies the per-mode rules', () => {
     expect(permissionCase(undefined, 'Write', 8 * SEC).get().status).toBe('waiting');
     expect(permissionCase('plan', 'mcp__github__create_issue', 8 * SEC).get().status).toBe('waiting');
