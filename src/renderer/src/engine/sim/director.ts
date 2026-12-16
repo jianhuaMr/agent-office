@@ -25,6 +25,7 @@ export type Pose =
   | 'idle' // relaxed
   | 'still' // (WP9) unconfirmed: sits still (the first idle frame, no motion at all)
   | 'phoneCall' // delegating
+  | 'tablet' // (WP12) working standing away from any desk (the island's coffee spot): on a tablet
   | 'sleep' // resting
   | 'error' // hands on head, sweat
   | 'drink' // coffee / water (lounge)

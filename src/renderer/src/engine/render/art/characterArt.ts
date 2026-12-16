@@ -643,6 +643,11 @@ export const PROP_MUG_SIDE: PixMap = [16, ['..........occo..', '..........oCco..
 /** (WP12) a paperback on a break, held up to read: we see its wine-red cover and cream label */
 export const PROP_NOVEL: PixMap = [15, ['....oooooooo....', '....ommmmmmo....', '....omccccmo....', '....ommmmmmo....', '....oooooooo....']];
 export const PROP_BOOK_FRONT: PixMap = [15, ['....oaaaaaao....', '....oawwwwAo....', '....oawXXwAo....', '....oaaaaaao....']];
+/**
+ * (WP12) a tablet held at chest height, screen to the character: we see its grey back with the
+ * teal camera dot — work, not the white pages of a book or the red cover of a novel
+ */
+export const PROP_TABLET: PixMap = [15, ['...oooooooooo...', '...ovvvvvvvvo...', '...ovvvvvvDvo...', '...ovvvvvvvvo...', '...oVVVVVVVVo...', '...oooooooooo...']];
 /** laptop on the lap, lid facing the character (we see its back) */
 export const PROP_LAPTOP_LAP: PixMap = [20, ['....oooooooo....', '....ovvvvvvo....', '....ovvlvvVo....', '...oooooooooo...', '...oVVVVVVVVo...', '....oooooooo....']];
 /**

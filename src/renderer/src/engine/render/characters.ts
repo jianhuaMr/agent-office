@@ -42,6 +42,7 @@ import {
   PROP_NOVEL,
   PROP_PAPER_SIDE,
   PROP_PHONE_HOLD,
+  PROP_TABLET,
   TORSO_BACK,
   TORSO_FRONT,
   TORSO_SIDE,
@@ -217,6 +218,13 @@ const STAND_FRONT: PoseTable = {
     [{ torso: TF.phoneEar, face: 'open' }, 300],
     [{ torso: TF.phoneEar }, 300],
     [{ torso: TF.phoneEar, face: 'happy' }, 600]
+  ]),
+  // (WP12) working standing away from a desk (no laptop to type on): on a tablet, tapping now and then
+  tablet: anim('front', { legs: LF.stand, face: 'lookDown' }, [
+    [{ torso: TF.hold, props: [[PROP_TABLET, 0, 0]] }, 1100],
+    [{ torso: TF.hold, props: [[PROP_TABLET, 0, 0]], face: 'blink' }, 140],
+    [{ torso: TF.hold, props: [[PROP_TABLET, 0, 1]], hy: 1 }, 700],
+    [{ torso: TF.hold, props: [[PROP_TABLET, 0, 0]] }, 900]
   ]),
   // (WP12) a book on a break: turns a page now and then
   book: anim('front', { legs: LF.stand, face: 'lookDown' }, [

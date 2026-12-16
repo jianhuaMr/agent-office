@@ -764,7 +764,8 @@ export class SceneRenderer {
       if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !f.reduced) by -= Math.floor(t / 300) % 2;
       g.drawImage(headIconCanvas(b.headIcon, frame), bx, by);
     }
-    if (b.toolIcon && a.atSpot && v.seated && a.snap.status === 'working') {
+    // the tool badge for anyone at work, seated or standing (a standing desk, the island's coffee spot)
+    if (b.toolIcon && a.atSpot && a.snap.status === 'working') {
       g.drawImage(toolBadgeCanvas(b.toolIcon), cx + 5, top - 2);
     }
     if (b.sweat) {

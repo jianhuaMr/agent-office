@@ -390,6 +390,19 @@ describe('(WP12) personality', () => {
     }
   });
 
+  it('the island: someone working at the coffee spot works on a tablet facing the room, not a break pose', () => {
+    const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 1 });
+    const acts = ['writing', 'reading', 'thinking', 'running', 'writing', 'reading', 'writing', 'reading', 'writing'] as const;
+    sim.setAgents(acts.map((activity, i) => snap(`m${i}`, { activity, statusSince: NOW - 60_000 - i })), NOW);
+    run(sim, 8000);
+    const standing = sim.list.filter((a) => a.atSpot && a.spot?.kind === 'idle' && a.seat === 'stand');
+    expect(standing.length).toBeGreaterThan(0);
+    for (const a of standing) {
+      expect(['tablet', 'think', 'phoneCall'], a.id).toContain(a.pose);
+      expect(a.facing, a.id).toBe('down');
+    }
+  });
+
   it('working at a standing desk looks like work (typing / reading), never the phone of a break', () => {
     const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
     const crew = Array.from({ length: 44 }, (_, i) => snap(`p${i}`, { activity: 'writing' }));

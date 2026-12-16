@@ -1042,7 +1042,7 @@ export class OfficeSim {
     a.pose = pose;
     // (WP12) a habit is shown to the room: standing at a break spot, the person turns round for it
     if (a.atSpot && a.spot && a.seat === 'stand' && a.spot.kind === 'idle') {
-      const show = a.pose === 'book' || a.pose === 'phone' || a.pose === 'stretch' || a.pose === 'holdFile';
+      const show = a.pose === 'book' || a.pose === 'phone' || a.pose === 'stretch' || a.pose === 'holdFile' || a.pose === 'tablet' || a.pose === 'think' || a.pose === 'phoneCall';
       a.facing = show ? 'down' : a.spot.facing;
     }
   }
@@ -1147,9 +1147,10 @@ export class OfficeSim {
         case 'read':
         case 'think':
         case 'phoneCall':
-          // (WP12) at a standing desk: the work itself; elsewhere standing: reading, thinking, a call
+          // (WP12) at a standing desk: the work itself; elsewhere standing (the island's coffee spot):
+          // on a tablet, thinking or on a call — never a break's book or phone
           if (spot?.id.startsWith('extra:')) return b.pose;
-          return b.pose === 'think' || b.pose === 'phoneCall' ? b.pose : 'read';
+          return b.pose === 'think' || b.pose === 'phoneCall' ? b.pose : 'tablet';
         default:
           // idle standing (a habit's book or phone only at a break spot, handled above)
           return a.gesture === 'stretch' ? 'stretch' : 'idle';
