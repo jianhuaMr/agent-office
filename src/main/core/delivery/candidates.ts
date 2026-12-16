@@ -14,7 +14,7 @@
  *
  * PURE TS (string work only): the registry uses it; I/O lives in ./verify.ts.
  */
-import { deliveryKindOf } from '@shared/delivery';
+import { KIND_PRIORITY, deliveryKindOf } from '@shared/delivery';
 
 /** 1 write tool, 2 shell command, 3 final reply (lower = stronger evidence) */
 export type CandidateSource = 1 | 2 | 3;
@@ -327,8 +327,10 @@ export function replyPaths(text: string): string[] {
 /* ------------------------------------------------------------------ collection */
 
 /**
- * Merge the three sources into at most `MAX_CANDIDATES` candidates: strongest source first, then
- * newest; the same path (as written) once, with its strongest source.
+ * Merge the three sources into at most `MAX_CANDIDATES` candidates; the same path (as written)
+ * once, with its strongest source. Trimming keeps document kinds first (sheet > doc > slides >
+ * image > code: only they can change what the delivery is), then the strongest source, then the
+ * newest — 50 edited source files never crowd out the workbook a script generated.
  */
 export function collectCandidates(lists: readonly DeliveryCandidate[][], max = MAX_CANDIDATES): DeliveryCandidate[] {
   const best = new Map<string, DeliveryCandidate>();
@@ -339,5 +341,9 @@ export function collectCandidates(lists: readonly DeliveryCandidate[][], max = M
       if (!prev || c.source < prev.source || (c.source === prev.source && c.at > prev.at)) best.set(c.path, c);
     }
   }
-  return [...best.values()].sort((a, b) => a.source - b.source || b.at - a.at).slice(0, max);
+  const rank = (c: DeliveryCandidate): number => {
+    const i = KIND_PRIORITY.indexOf(deliveryKindOf(c.path));
+    return i < 0 ? KIND_PRIORITY.length : i;
+  };
+  return [...best.values()].sort((a, b) => rank(a) - rank(b) || a.source - b.source || b.at - a.at).slice(0, max);
 }

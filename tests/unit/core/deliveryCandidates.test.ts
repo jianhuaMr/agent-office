@@ -123,16 +123,26 @@ describe('replyPaths (source 3)', () => {
 });
 
 describe('collectCandidates', () => {
-  it('strongest source first, then newest; one entry per path; at most 50', () => {
+  it('document kinds first, then strongest source, then newest; one entry per path; at most 50', () => {
     const c = (path: string, source: 1 | 2 | 3, at: number): DeliveryCandidate => ({ path, source, at });
     const got = collectCandidates([[c('a.md', 3, 5), c('b.xlsx', 3, 6)], [c('a.md', 1, 1), c('c.ts', 1, 2)], [c('d.csv', 2, 9)]]);
     expect(got.map((x) => [x.path, x.source])).toEqual([
-      ['c.ts', 1],
-      ['a.md', 1],
       ['d.csv', 2],
-      ['b.xlsx', 3]
+      ['b.xlsx', 3],
+      ['a.md', 1],
+      ['c.ts', 1]
     ]);
     const many = Array.from({ length: 80 }, (_, i) => c(`f${i}.md`, 3, i));
     expect(collectCandidates([many])).toHaveLength(MAX_CANDIDATES);
+  });
+
+  it('(WP10) 60 edited source files never crowd out the workbook a script generated', () => {
+    const c = (path: string, source: 1 | 2 | 3, at: number): DeliveryCandidate => ({ path, source, at });
+    const edits = Array.from({ length: 60 }, (_, i) => c(`src/m${i}.ts`, 1, 100 + i));
+    const got = collectCandidates([edits, [c('out/报表.xlsx', 2, 1)], [c('notes.md', 3, 0)]]);
+    expect(got).toHaveLength(MAX_CANDIDATES);
+    expect(got.slice(0, 2).map((x) => x.path)).toEqual(['out/报表.xlsx', 'notes.md']);
+    // within a kind: the strongest source, then the newest
+    expect(got[2]?.path).toBe('src/m59.ts');
   });
 });
