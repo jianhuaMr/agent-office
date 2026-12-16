@@ -625,6 +625,56 @@ export class CharacterSprites {
     }
     return c;
   }
+
+  private readonly framedCache = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
+  private readonly framedFlip = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
+
+  /**
+   * (WP11, docs/OFFICE.md §3.1) The frame with a 1px selective dark outline around the
+   * silhouette — firm on the sides and below, light on top, none along a desk cut — so people
+   * separate from the room. FRAMED_W × FRAMED_H, the character at (1, 1).
+   */
+  framed(a: AnimDef, i: number, flip: boolean): HTMLCanvasElement {
+    const map = flip ? this.framedFlip : this.framedCache;
+    let arr = map.get(a);
+    if (!arr) {
+      arr = new Array<HTMLCanvasElement | undefined>(a.frames.length);
+      map.set(a, arr);
+    }
+    let c = arr[i];
+    if (!c) {
+      const f = a.frames[i]!;
+      c = outlined(composeFrame(this.app, f, flip, this.col), Math.min(f.clip, CHAR_H)).toCanvas();
+      arr[i] = c;
+    }
+    return c;
+  }
+}
+
+export const FRAMED_W = CHAR_W + 2;
+export const FRAMED_H = CHAR_H + 2;
+const OUTLINE_SIDE = packColor('#2b1d2b', 190);
+const OUTLINE_TOP = packColor('#2b1d2b', 95);
+
+/** selective outline (pure): sides / bottom firm, top light, nothing at or below the clip row */
+export function outlined(src: PixBuf, clip: number): PixBuf {
+  const out = new PixBuf(FRAMED_W, FRAMED_H);
+  for (let y = 0; y < src.h; y++) for (let x = 0; x < src.w; x++) {
+    const c = src.get(x, y);
+    if (c !== 0) out.set(x + 1, y + 1, c);
+  }
+  for (let y = -1; y <= src.h; y++) {
+    if (y >= clip) break;
+    for (let x = -1; x <= src.w; x++) {
+      if (src.get(x, y) !== 0) continue;
+      const below = src.get(x, y + 1) !== 0;
+      const side = src.get(x - 1, y) !== 0 || src.get(x + 1, y) !== 0;
+      const above = src.get(x, y - 1) !== 0;
+      if (side || above) out.set(x + 1, y + 1, OUTLINE_SIDE);
+      else if (below) out.set(x + 1, y + 1, OUTLINE_TOP);
+    }
+  }
+  return out;
 }
 
 const spriteCache = new Map<string, CharacterSprites>();

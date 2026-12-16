@@ -10,9 +10,11 @@ const CALL_BG = ['#36a09a', '#f29340', '#8e6283', '#3e64a8'];
 export function drawScreen(g: CanvasRenderingContext2D, mode: ScreenMode, x: number, y: number, w: number, h: number, t: number, seed: number): void {
   switch (mode) {
     case 'off': {
-      g.fillStyle = '#1c1a26';
+      // (WP11) a resting screen is a soft slate, not a black hole that pulls the eye (§3.1)
+      g.fillStyle = '#4b4a5c';
       g.fillRect(x, y, w, h);
-      g.fillStyle = '#2c2a3a';
+      g.fillStyle = '#5a5a6e';
+      for (let i = 0; i < Math.min(w, h); i++) if (i < 3) g.fillRect(x + w - 1 - i - 2, y + i, 1, 1);
       g.fillRect(x + 1, y + 1, 2, 1);
       return;
     }

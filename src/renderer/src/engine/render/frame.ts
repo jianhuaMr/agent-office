@@ -1,5 +1,7 @@
 /** Per-frame shared state handed to every drawable (reused object, no allocation). */
-import type { OfficeStats, TodoItem } from '../../../../shared/types';
+import type { DeliveryKind } from '../../../../shared/delivery';
+import type { DepartmentTheme, DeskItem } from '../../../../shared/staff';
+import type { AgentId, OfficeStats, TodoItem } from '../../../../shared/types';
 import type { Lighting } from '../core/daynight';
 import type { Actor } from '../sim/sim';
 
@@ -28,6 +30,58 @@ export interface FrameInfo {
   podNames: (string | null)[];
   /** pod index → accent ramp index */
   podAccents: number[];
+  /** (WP11) desk / hot-desk spot id → what the desk shows (absent: a bare, unassigned desk) */
+  desks: Map<string, DeskView>;
+  /** (WP11) `world.areas` index → the department there (null: an empty area, no plate) */
+  areas: (AreaView | null)[];
+  /** (WP11) the meeting room's lights (off while unused; WP11b switches them for meetings) */
+  meetingLights: boolean;
+  /** (WP11) the wall info screen */
+  info: InfoView;
+  /** (WP11) bumps whenever `desks` / `areas` change (renderers key their caches on it) */
+  spaceVersion: number;
+}
+
+/** (WP11) the deliverable lying on a desk (docs/OFFICE.md §2.3) */
+export interface DeskDelivery {
+  agentId: AgentId;
+  kind: DeliveryKind;
+  /** verified files (the "×N" badge when > 1) */
+  count: number;
+}
+
+/** (WP11) one desk: its owner, their things, whether they are in, and the deliverable on it */
+export interface DeskView {
+  /** the person whose desk it is (null: temporary / hot desk, or no staff directory) */
+  staffId: string | null;
+  items: readonly DeskItem[];
+  /** false: the owner is not in the office (monitor off, chair in, lamp off, things dimmed) */
+  present: boolean;
+  /** no directory: the desk of an agent without a person (keeps the old accent mug) */
+  accent: number | null;
+  delivery: DeskDelivery | null;
+}
+
+/** (WP11) the department working in an area */
+export interface AreaView {
+  departmentId: string;
+  name: string;
+  theme: DepartmentTheme;
+  /** the temporary project group (plate "临时项目组"; names on its rolling whiteboard) */
+  temp: boolean;
+  /** temporary group: the departments working there right now */
+  members: readonly string[];
+}
+
+/** (WP11) the wall info screen: "等你 N · 工作中 N · 今日交付 N" + the latest deliverable */
+export interface InfoView {
+  waiting: number;
+  maybe: number;
+  working: number;
+  /** null: not known (no stats) */
+  today: number | null;
+  /** "花花 · 12月对账表.xlsx" (null: nothing delivered yet) */
+  latest: string | null;
 }
 
 export interface Drawable {
@@ -40,7 +94,7 @@ export interface Drawable {
 
 export const LIGHT_COLORS = {
   warm: '#ffd9a0',
-  lamp: '#ffe3a3',
+  lamp: '#ffe6c2',
   cool: '#a8d8ff',
   teal: '#8ef0dc',
   green: '#9cf5a8',

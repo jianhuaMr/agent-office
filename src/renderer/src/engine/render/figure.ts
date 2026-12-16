@@ -11,12 +11,14 @@
  * into small canvases and then drawn with one nearest-neighbour drawImage, so the DOM side can
  * draw 20 figures at 4–6 fps for next to nothing.
  */
+import type { DeliveryKind } from '../../../../shared/delivery';
 import type { AgentKind } from '../../../../shared/types';
 import type { FigureOptions, FigurePose } from '../api';
 import { appearanceFor, overrideKey, type Appearance } from '../core/appearance';
 import { ACCENTS, PAL } from '../core/palette';
 import type { Pose } from '../sim/director';
 import { animFor, characterColors, composeFrame, frameIndex, frozen, quietTyping, type AnimDef } from './characters';
+import { DELIVERY_COLORS } from './deskItems';
 import { stampMarker, type FigureMarker } from './icons';
 import { packKeys, PixBuf } from './pixbuf';
 
@@ -97,6 +99,24 @@ const DESK = {
   M: PAL.wood2
 };
 
+/** (WP11) the desk object of each delivery kind, 6 × 6 at (17, 15), in the office's kind colours */
+const DESK_ITEM_ART: Record<DeliveryKind, readonly string[]> = {
+  sheet: ['.oo...', 'oooooo', 'ollllo', 'ocwcwo', 'oddddo', 'oooooo'],
+  code: ['.oo...', 'oooooo', 'ollllo', 'oclclo', 'oddddo', 'oooooo'],
+  doc: ['oooo..', 'ollloo', 'occcco', 'olllco', 'occcco', 'oooooo'],
+  slides: ['oooooo', 'ollllo', 'ocwwco', 'ocwwco', 'oddddo', 'oooooo'],
+  image: ['oooooo', 'obbwbo', 'obbbbo', 'oggggo', 'oggggo', 'oooooo'],
+  note: ['..pp..', 'qccccq', 'qcnncq', 'qcnccq', 'qcccdq', 'qqqqqq']
+};
+const DESK_ITEM_X = 17;
+const DESK_ITEM_Y = 15;
+
+function stampDeskItem(out: PixBuf, kind: DeliveryKind): void {
+  const [c, d, l] = DELIVERY_COLORS[kind] ?? DELIVERY_COLORS.note;
+  const keys = packKeys({ o: PAL.ink, q: '#5b4a5c', c, d, l, w: PAL.white, b: '#bcdcf2', g: '#86b97f', p: '#3e64a8', n: '#b5ab98' });
+  out.stamp([0, DESK_ITEM_ART[kind] ?? DESK_ITEM_ART.note], keys, DESK_ITEM_X, DESK_ITEM_Y, false, 6);
+}
+
 /** compose one figure frame (pure; no DOM) */
 export function composeFigure(app: Appearance, accent: number, opts: FigureOptions, fr: FigureFrame = figureFrame(opts)): PixBuf {
   const uncertain = opts.uncertain === true;
@@ -116,7 +136,7 @@ export function composeFigure(app: Appearance, accent: number, opts: FigureOptio
     FIGURE_W
   );
   if (opts.pose === 'work' || opts.pose === 'think') out.stamp([22, ['.........okKKKKko.......']], desk, 0, 0, false, FIGURE_W);
-  if (opts.pose === 'idle' && !uncertain) out.stamp([18, ['..................omo...', '..................omMo..', '..................omo...']], desk, 0, 0, false, FIGURE_W);
+  if (!opts.deskItem && opts.pose === 'idle' && !uncertain) out.stamp([18, ['..................omo...', '..................omMo..', '..................omo...']], desk, 0, 0, false, FIGURE_W);
   // the character (already clipped below its row 20)
   for (let y = 0; y < ch.h; y++) {
     for (let x = 0; x < ch.w; x++) {
@@ -124,6 +144,8 @@ export function composeFigure(app: Appearance, accent: number, opts: FigureOptio
       if (c !== 0) out.set(x + CHAR_X, y + CHAR_Y, c);
     }
   }
+  // (WP11) the deliverable waiting on the desk takes the mug's place, in front of the person
+  if (opts.deskItem) stampDeskItem(out, opts.deskItem);
   if (opts.pose === 'error') {
     // a sweat drop sliding down beside the head
     const sweat = packKeys({ o: PAL.blue, s: PAL.sky1, S: PAL.sky });

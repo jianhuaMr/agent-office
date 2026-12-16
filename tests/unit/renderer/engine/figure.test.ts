@@ -51,4 +51,23 @@ describe('renderFigure', () => {
     for (let t = 0; t < 4000; t += 70) moving.add(JSON.stringify(figureFrame({ pose: 'work', t })));
     expect(moving.size).toBeGreaterThan(1);
   });
+
+  it('(WP11) opts.deskItem puts the deliverable on the desk in its kind colour, in place of the mug', () => {
+    const app = appearanceFromSeed(7);
+    const plain = composeFigure(app, 0, { pose: 'holdFile', t: 0, marker: false });
+    const kinds = ['sheet', 'doc', 'slides', 'image', 'code', 'note'] as const;
+    const looks = new Set<string>();
+    for (const kind of kinds) {
+      const b = composeFigure(app, 0, { pose: 'holdFile', t: 0, marker: false, deskItem: kind });
+      let changed = 0;
+      for (let y = 15; y < 21; y++) for (let x = 17; x < 23; x++) if (b.get(x, y) !== plain.get(x, y)) changed++;
+      expect(changed).toBeGreaterThan(8);
+      looks.add(Array.from({ length: 36 }, (_, i) => b.get(17 + (i % 6), 15 + Math.floor(i / 6))).join(','));
+    }
+    expect(looks.size).toBe(kinds.length);
+    // idle: no mug when a deliverable lies there
+    const idle = composeFigure(app, 0, { pose: 'idle', t: 0, deskItem: 'doc' });
+    const idleMug = composeFigure(app, 0, { pose: 'idle', t: 0 });
+    expect(idle.get(21, 19)).not.toBe(idleMug.get(21, 19));
+  });
 });

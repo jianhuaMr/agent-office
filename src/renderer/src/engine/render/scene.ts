@@ -1,9 +1,15 @@
 /**
  * Scene renderer: cached static layer (floor / walls / rugs), wall decor, z-sorted furniture +
- * characters, night lighting (multiply light map + additive bloom) and head icons — all at
- * native resolution into an offscreen canvas. The engine blits it with an integer scale.
+ * characters, the light layer (lighting.ts) and head icons — all at native resolution into an
+ * offscreen canvas. The engine blits it with an integer scale.
+ *
+ * (WP11) Visual hierarchy (docs/OFFICE.md §3.1): a quiet floor, resting empty desks, people with
+ * a selective outline and a soft foot shadow, and the person waiting for the user standing in the
+ * only saturated amber of the room (a ground halo, and the warmest light pool at night).
  */
 import { needsMe } from '../../../../shared/attention';
+import { LEGEND_COLOR } from '../../../../shared/legend';
+import type { DepartmentTheme } from '../../../../shared/staff';
 import type { AgentId } from '../../../../shared/types';
 import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
@@ -11,8 +17,9 @@ import type { Pose } from '../sim/director';
 import type { Actor } from '../sim/sim';
 import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
 import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
-import { LightPool, type Drawable, type FrameInfo } from './frame';
-import { buildFurniture, smallSprites, type BuiltFurniture } from './furniture';
+import { LightPool, type AreaView, type Drawable, type FrameInfo } from './frame';
+import { buildFurniture, deliveryAnchor, PLATE, smallSprites, type BuiltFurniture } from './furniture';
+import { LightLayer, type BeamSource } from './lighting';
 import { BUBBLE_H, headIconCanvas, ringCanvas, sweatCanvas, toolBadgeCanvas, zCanvases } from './icons';
 import { bake } from './paint';
 import { ctxOf, makeCanvas } from './pixbuf';
@@ -104,9 +111,12 @@ export function actorBox(a: Actor, v: ActorVisual, out: Float32Array): Float32Ar
 
 // ------------------------------------------------------------------ static layer
 
-const FLOOR = { a: '#dfaa72', b: '#d8a168', c: '#e4b27b', seam: '#c58f59', joint: '#b98149', knot: '#c99258' };
+/** (WP11) planks: lower contrast and saturation than before, so people read first (§3.1) */
+const FLOOR = { a: '#d9bf9b', b: '#d4b994', c: '#ddc5a3', seam: '#cbb08c', joint: '#c4a782', knot: '#ceb38f' };
+/** the widget island keeps the warmer planks (it is a small object on the user's desktop) */
+const FLOOR_WARM = { a: '#dfaa72', b: '#d8a168', c: '#e4b27b', seam: '#c58f59', joint: '#b98149', knot: '#c99258' };
 
-function drawPlanks(g: CanvasRenderingContext2D, X: number, Y: number, W: number, H: number): void {
+function drawPlanks(g: CanvasRenderingContext2D, X: number, Y: number, W: number, H: number, FLOOR = FLOOR_WARM): void {
   const PH = 4;
   const PL = 28;
   for (let row = 0; row * PH < H; row++) {
@@ -139,11 +149,22 @@ const RUGS: Record<number, readonly [string, string, string]> = {
   2: ['#dcc6a4', '#baa07a', '#ecdcc0'],
   3: ['#b8c7e0', '#93a7c9', '#d0dbee'],
   10: ['#c98d6e', '#a9694c', '#e2b293'],
-  9: ['#e4a57f', '#c4805c', '#f3c6a5']
+  9: ['#d7bba6', '#bc9d88', '#e6d1c0']
 };
 
-function drawRug(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, variant: number): void {
-  const [base, border, light] = RUGS[variant] ?? RUGS[0]!;
+/** (WP11) area rugs by department theme: muted, so the people on them stay the subject */
+const THEME_RUGS: Record<DepartmentTheme | 'temp', readonly [string, string, string]> = {
+  finance: ['#bccbb4', '#a1b498', '#cfdbc8'],
+  data: ['#b9c6da', '#9dadc6', '#cdd7e7'],
+  docs: ['#d8cbb0', '#c0b092', '#e5dbc6'],
+  engineering: ['#bebbcc', '#a3a0b6', '#d0cedb'],
+  design: ['#d8bfc2', '#c1a3a8', '#e6d1d4'],
+  general: ['#cdc8b8', '#b4ad99', '#ddd8cb'],
+  temp: ['#c9c5d1', '#afaabb', '#d9d6df']
+};
+
+function drawRug(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, variant: number, colors?: readonly [string, string, string]): void {
+  const [base, border, light] = colors ?? RUGS[variant] ?? RUGS[0]!;
   g.fillStyle = border;
   g.fillRect(x + 1, y, w - 2, h);
   g.fillRect(x, y + 1, w, h - 2);
@@ -196,7 +217,7 @@ function drawBackWall(g: CanvasRenderingContext2D, world: WorldDef): void {
   const W = world.cols * TILE;
   const x0 = TILE;
   const x1 = W - TILE;
-  const split = 28 * TILE + 8;
+  const split = (world.meetingRoom ? world.meetingRoom.tx - 1 : world.cols) * TILE + 8;
   g.fillStyle = WALL.cap;
   g.fillRect(0, 0, W, 6);
   g.fillStyle = WALL.capHi;
@@ -260,99 +281,105 @@ function drawOuterWalls(g: CanvasRenderingContext2D, world: WorldDef): void {
   for (let x = 24; x < W - TILE; x += 32) g.fillRect(x, H - 8, 3, 1);
 }
 
-function bakeOfficeStatic(world: WorldDef, L: SceneLayout): HTMLCanvasElement {
+function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (AreaView | null)[]): HTMLCanvasElement {
   const c = makeCanvas(L.W, L.H);
   const g = ctxOf(c);
-  drawPlanks(g, 0, 0, L.W, L.H);
+  drawPlanks(g, 0, 0, L.W, L.H, FLOOR);
   for (let ty = 0; ty < world.rows; ty++) {
     for (let tx = 0; tx < world.cols; tx++) {
       const t = tileAt(world, tx, ty);
       const x = tx * TILE;
       const y = ty * TILE;
       if (t === 'm') {
-        g.fillStyle = '#93a8c4';
+        g.fillStyle = '#a9b3c4';
         g.fillRect(x, y, TILE, TILE);
-        g.fillStyle = '#899fbd';
+        g.fillStyle = '#a1abbd';
         for (let j = 0; j < TILE; j += 4) for (let i = (j / 4) % 2 ? 2 : 0; i < TILE; i += 4) g.fillRect(x + i, y + j, 2, 2);
-      } else if (t === 'l' || (t === 'G' && ty === 12)) {
+      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h)) {
         for (let j = 0; j < 2; j++) {
           for (let i = 0; i < 2; i++) {
-            g.fillStyle = (i + j + tx + ty) % 2 ? '#f3e2c6' : '#ead4b2';
+            g.fillStyle = (i + j + tx + ty) % 2 ? '#eee2cc' : '#e6d7bd';
             g.fillRect(x + i * 8, y + j * 8, 8, 8);
           }
         }
       } else if (t === 't') {
-        g.fillStyle = '#9794ab';
+        g.fillStyle = '#a3a1b2';
         g.fillRect(x, y, TILE, TILE);
-        g.fillStyle = '#aba8bf';
+        g.fillStyle = '#b3b1c1';
         g.fillRect(x, y, TILE, 1);
         g.fillRect(x, y, 1, TILE);
-        g.fillStyle = '#7c798f';
+        g.fillStyle = '#8f8da0';
         g.fillRect(x, y + TILE - 1, TILE, 1);
         g.fillRect(x + TILE - 1, y, 1, TILE);
-        g.fillStyle = '#88859c';
-        for (let j = 4; j < TILE - 2; j += 4) for (let i = 4; i < TILE - 2; i += 4) g.fillRect(x + i, y + j, 1, 1);
       }
     }
   }
-  // door mat
+  // door mat in front of the elevator (the 'd' tiles)
   {
-    const mx = TILE + 2;
-    const my = 3 * TILE + 3;
-    const mw = 3 * TILE - 4;
-    const mh = 2 * TILE - 6;
-    g.fillStyle = '#5e3328';
-    g.fillRect(mx, my, mw, mh);
-    g.fillStyle = '#8a4b3a';
-    g.fillRect(mx + 2, my + 2, mw - 4, mh - 4);
-    g.fillStyle = '#a35d47';
-    for (let i = mx + 4; i < mx + mw - 4; i += 3) g.fillRect(i, my + 3, 1, mh - 6);
+    let x0 = Infinity;
+    let x1 = -1;
+    let y0 = Infinity;
+    let y1 = -1;
+    for (let ty = 0; ty < world.rows; ty++) {
+      for (let tx = 0; tx < world.cols; tx++) {
+        if (tileAt(world, tx, ty) !== 'd') continue;
+        x0 = Math.min(x0, tx);
+        x1 = Math.max(x1, tx);
+        y0 = Math.min(y0, ty);
+        y1 = Math.max(y1, ty);
+      }
+    }
+    if (x1 >= 0) {
+      const mx = x0 * TILE + 2;
+      const my = y0 * TILE + 3;
+      const mw = (x1 - x0 + 1) * TILE - 4;
+      const mh = (y1 - y0 + 1) * TILE - 6;
+      g.fillStyle = '#5e4a46';
+      g.fillRect(mx, my, mw, mh);
+      g.fillStyle = '#7d625a';
+      g.fillRect(mx + 2, my + 2, mw - 4, mh - 4);
+      g.fillStyle = '#8e7268';
+      for (let i = mx + 4; i < mx + mw - 4; i += 3) g.fillRect(i, my + 3, 1, mh - 6);
+    }
   }
   for (const fd of world.furniture) {
     if (fd.kind === 'rug') drawRug(g, fd.tx * TILE + 3, fd.ty * TILE + 3, fd.w * TILE - 6, fd.h * TILE - 6, fd.variant ?? 0);
   }
-  // server cables
-  {
-    g.fillStyle = '#2a2836';
-    const cable = (pts: readonly number[], hi: string): void => {
-      for (let k = 0; k + 3 < pts.length; k += 2) {
-        let x = pts[k]!;
-        let y = pts[k + 1]!;
-        const tx = pts[k + 2]!;
-        const ty2 = pts[k + 3]!;
-        while (x !== tx || y !== ty2) {
-          g.fillStyle = '#2a2836';
-          g.fillRect(x, y, 1, 2);
-          g.fillStyle = hi;
-          g.fillRect(x, y, 1, 1);
-          if (x !== tx) x += Math.sign(tx - x);
-          if (y !== ty2 && (x === tx || (x + y) % 3 === 0)) y += Math.sign(ty2 - y);
-        }
-      }
-    };
-    cable([22, 305, 22, 312, 44, 322, 70, 326, 92, 327], '#4f8bd0');
-    cable([38, 305, 40, 316, 62, 332, 94, 334], '#d0544f');
-    cable([56, 305, 58, 312, 80, 318, 95, 320], '#5fbf6a');
+  // (WP11) a rug per department area in its theme colour; an empty area has none
+  for (const area of world.areas) {
+    const v = areas[area.index];
+    if (!v) continue;
+    const r = area.rug;
+    drawRug(g, r.tx * TILE + 3, r.ty * TILE + 3, r.w * TILE - 6, r.h * TILE - 6, 0, THEME_RUGS[v.temp ? 'temp' : v.theme]);
   }
-  // vertical glass partition (meeting room, west side)
-  for (let ty = 3; ty <= 11; ty++) {
-    if (tileAt(world, 28, ty) !== 'G') continue;
-    const x = 28 * TILE + 6;
-    const y = ty * TILE;
-    g.fillStyle = 'rgba(160,215,235,0.35)';
-    g.fillRect(x - 3, y, 10, TILE);
-    g.fillStyle = PAL.ink;
-    g.fillRect(x, y, 1, TILE);
-    g.fillRect(x + 3, y, 1, TILE);
-    g.fillStyle = PAL.grey3;
-    g.fillRect(x + 1, y, 2, TILE);
-    g.fillStyle = '#ffffff';
-    if (ty % 2 === 0) g.fillRect(x + 1, y + 4, 1, 5);
+  // vertical glass partition (meeting room, west side) + the posts of its door
+  const mr = world.meetingRoom;
+  if (mr) {
+    const gx = mr.tx - 1;
+    for (let ty = mr.ty; ty < mr.ty + mr.h; ty++) {
+      if (tileAt(world, gx, ty) !== 'G') continue;
+      const x = gx * TILE + 6;
+      const y = ty * TILE;
+      g.fillStyle = 'rgba(160,215,235,0.35)';
+      g.fillRect(x - 3, y, 10, TILE);
+      g.fillStyle = PAL.ink;
+      g.fillRect(x, y, 1, TILE);
+      g.fillRect(x + 3, y, 1, TILE);
+      g.fillStyle = PAL.grey3;
+      g.fillRect(x + 1, y, 2, TILE);
+      g.fillStyle = '#ffffff';
+      if (ty % 2 === 0) g.fillRect(x + 1, y + 4, 1, 5);
+    }
+    let doorTop = -1;
+    for (let ty = mr.ty; ty < mr.ty + mr.h; ty++) {
+      if (tileAt(world, gx, ty) !== 'G' && doorTop < 0) doorTop = ty;
+    }
+    if (doorTop > 0) {
+      g.fillStyle = PAL.ink;
+      g.fillRect(gx * TILE + 5, doorTop * TILE - 1, 6, 2);
+      g.fillRect(gx * TILE + 5, (mr.ty + mr.h) * TILE - 1, 6, 2);
+    }
   }
-  // door posts of the meeting room entrance
-  g.fillStyle = PAL.ink;
-  g.fillRect(28 * TILE + 5, 9 * TILE - 1, 6, 2);
-  g.fillRect(28 * TILE + 5, 11 * TILE - 1, 6, 2);
   drawBackWall(g, world);
   drawOuterWalls(g, world);
   return c;
@@ -401,48 +428,35 @@ function bakeWidgetStatic(L: SceneLayout): HTMLCanvasElement {
   return c;
 }
 
-// ------------------------------------------------------------------ light blobs
+// ------------------------------------------------------------------ renderer
 
-const blobCache = new Map<string, Map<number, HTMLCanvasElement>>();
-
-/** banded (posterized) radial light sprite of radius r */
-function lightBlob(color: string, r: number): HTMLCanvasElement {
-  let byR = blobCache.get(color);
-  if (!byR) {
-    byR = new Map();
-    blobCache.set(color, byR);
-  }
-  let c = byR.get(r);
-  if (c) return c;
-  const d = r * 2;
-  c = makeCanvas(d, d);
-  const g = ctxOf(c);
-  const img = g.createImageData(d, d);
-  const n = parseInt(color.slice(1), 16);
-  const R = (n >> 16) & 255;
-  const G = (n >> 8) & 255;
-  const B = n & 255;
-  for (let y = 0; y < d; y++) {
-    for (let x = 0; x < d; x++) {
-      const dx = (x + 0.5 - r) / r;
-      const dy = (y + 0.5 - r) / r;
-      const q = Math.sqrt(dx * dx + dy * dy);
-      const dither = (x + y) % 2 === 0 ? 0.025 : -0.025;
-      const k = q + dither;
-      const a = k < 0.3 ? 1 : k < 0.5 ? 0.8 : k < 0.68 ? 0.58 : k < 0.84 ? 0.36 : k < 1 ? 0.14 : 0;
-      const i = (y * d + x) * 4;
-      img.data[i] = R;
-      img.data[i + 1] = G;
-      img.data[i + 2] = B;
-      img.data[i + 3] = Math.round(a * 255);
+/** (WP11) ground halo under a person who needs the user (banded pixel ellipse) */
+function haloSprite(color: string, rx: number, ry: number, strong: boolean): HTMLCanvasElement {
+  return bake(rx * 2 + 1, ry * 2 + 1, (p) => {
+    const g = p.g;
+    g.fillStyle = color;
+    for (let y = -ry; y <= ry; y++) {
+      for (let x = -rx; x <= rx; x++) {
+        const q = Math.sqrt((x * x) / (rx * rx) + (y * y) / (ry * ry));
+        if (q > 1) continue;
+        g.globalAlpha = strong ? (q < 0.55 ? 0.62 : q < 0.82 ? 0.78 : 1) : q < 0.6 ? 0.22 : q < 0.85 ? 0.3 : 0.42;
+        // the strong halo's rim is a deeper amber, so it holds its edge on the warm floor
+        g.fillStyle = strong && q >= 0.82 ? mixHex(color, '#b0650a', 0.45) : color;
+        g.fillRect(x + rx, y + ry, 1, 1);
+      }
     }
-  }
-  g.putImageData(img, 0, 0);
-  byR.set(r, c);
-  return c;
+    g.globalAlpha = 1;
+  });
 }
 
-// ------------------------------------------------------------------ renderer
+/** soft foot shadow (two tones) */
+const footShadow = (): HTMLCanvasElement =>
+  bake(14, 5, (p) => {
+    p.r(3, 0, 8, 5, 'rgba(43,29,43,0.14)').r(0, 1, 14, 3, 'rgba(43,29,43,0.14)');
+    p.r(3, 1, 8, 3, 'rgba(43,29,43,0.14)').r(1, 2, 12, 1, 'rgba(43,29,43,0.1)');
+  });
+
+const SELECT = '#fffaf0';
 
 export class SceneRenderer {
   readonly canvas: HTMLCanvasElement;
@@ -451,20 +465,24 @@ export class SceneRenderer {
   /** widget: opaque-pixel mask of the static island (pointerOverContent) */
   readonly islandMask: Uint8Array | null;
   private readonly g: CanvasRenderingContext2D;
-  private readonly staticLayer: HTMLCanvasElement;
-  private readonly light: HTMLCanvasElement;
-  private readonly lg: CanvasRenderingContext2D;
+  private staticLayer: HTMLCanvasElement;
   private readonly mask: HTMLCanvasElement | null;
   private readonly built: BuiltFurniture;
   private readonly pool = new LightPool();
+  private readonly presence = new LightPool();
+  private readonly lights: LightLayer;
   private readonly sorted: Actor[] = [];
   private readonly vis = newVisual();
   private readonly sil: HTMLCanvasElement;
   private readonly silg: CanvasRenderingContext2D;
   private readonly rings: [HTMLCanvasElement, HTMLCanvasElement];
-  private readonly shafts: { x: number; img: HTMLCanvasElement }[] = [];
-  private ambientSrc = '';
-  private ambient = '#ffffff';
+  private readonly halos: { waiting: HTMLCanvasElement; maybe: HTMLCanvasElement; error: HTMLCanvasElement };
+  private readonly shadow = footShadow();
+  /** world rects (x0, y0, x1, y1) of the name plates, by area index */
+  private readonly plates: Float32Array;
+  private keepClear = new Float32Array(0);
+  private spaceVersion = -1;
+  private areaKey = '';
 
   constructor(readonly world: WorldDef) {
     this.widget = world.name === 'widget';
@@ -472,21 +490,32 @@ export class SceneRenderer {
     const { W, H } = this.layout;
     this.canvas = makeCanvas(W, H);
     this.g = ctxOf(this.canvas);
-    this.staticLayer = this.widget ? bakeWidgetStatic(this.layout) : bakeOfficeStatic(world, this.layout);
-    this.light = makeCanvas(W, H);
-    this.lg = ctxOf(this.light);
+    this.staticLayer = this.widget ? bakeWidgetStatic(this.layout) : bakeOfficeStatic(world, this.layout, []);
     this.mask = this.widget ? makeCanvas(W, H) : null;
     this.built = buildFurniture(world);
     this.sil = makeCanvas(16, 26);
     this.silg = ctxOf(this.sil);
     this.rings = [0, 1].map((k) =>
       bake(18, 8, (p) => {
-        p.ellipse(9, 4, 8, 3, k ? PAL.yellow : PAL.yellow1);
+        p.ellipse(9, 4, 8, 3, k ? SELECT : '#e8e2f4');
         p.g.globalCompositeOperation = 'destination-out';
         p.ellipse(9, 4, 6, 2, '#000');
         p.g.globalCompositeOperation = 'source-over';
       })
     ) as [HTMLCanvasElement, HTMLCanvasElement];
+    this.halos = {
+      waiting: haloSprite(LEGEND_COLOR.waiting, 13, 6, true),
+      maybe: haloSprite(LEGEND_COLOR.maybeWaiting, 12, 5, false),
+      error: haloSprite(LEGEND_COLOR.error, 12, 5, false)
+    };
+    this.plates = new Float32Array(world.areas.length * 4);
+    world.areas.forEach((a, i) => {
+      this.plates[i * 4] = a.plateX - PLATE.w / 2;
+      this.plates[i * 4 + 1] = a.plateY;
+      this.plates[i * 4 + 2] = a.plateX + PLATE.w / 2;
+      this.plates[i * 4 + 3] = a.plateY + PLATE.h;
+    });
+    const beams: BeamSource[] = [];
     if (this.widget) {
       const data = ctxOf(this.staticLayer).getImageData(0, 0, W, H).data;
       const m = new Uint8Array(W * H);
@@ -495,14 +524,11 @@ export class SceneRenderer {
     } else {
       this.islandMask = null;
       for (const fd of world.furniture) {
-        if (fd.kind !== 'window') continue;
-        const img = bake(40, 30, (p) => {
-          for (let i = 0; i < 30; i++) p.r(Math.floor(i * 0.33) + 2, i, 26, 1, i % 2 ? 'rgba(255,248,220,0.55)' : 'rgba(255,248,220,0.5)');
-          p.r(15, 0, 2, 30, 'rgba(0,0,0,0)');
-        });
-        this.shafts.push({ x: fd.tx * TILE + 1, img });
+        if (fd.kind === 'window') beams.push({ x: fd.tx * TILE + 3, w: 24, y: 49, dir: 'down' });
+        else if (fd.kind === 'sideWindow') beams.push({ x: fd.tx * TILE, w: fd.h * TILE - 12, y: fd.ty * TILE + 6, dir: 'left' });
       }
     }
+    this.lights = new LightLayer(W, H, this.widget, beams);
   }
 
   /** drawables (furniture) — exposed for tests */
@@ -510,9 +536,41 @@ export class SceneRenderer {
     return this.built.drawables;
   }
 
+  /** the light map's static part was rebuilt this many times (perf checks) */
+  get lightRebuilds(): number {
+    return this.lights.rebuilds;
+  }
+
+  /** world rect of the name plate of `area` (x0, y0, x1, y1), shown or not */
+  plateRect(area: number): [number, number, number, number] | null {
+    const p = this.plates;
+    if (area < 0 || area * 4 >= p.length) return null;
+    return [p[area * 4]!, p[area * 4 + 1]!, p[area * 4 + 2]!, p[area * 4 + 3]!];
+  }
+
+  /** rebake the static layer when the areas' departments / themes change (rugs) */
+  private syncSpace(f: FrameInfo): void {
+    if (this.widget || f.spaceVersion === this.spaceVersion) return;
+    this.spaceVersion = f.spaceVersion;
+    // deliverables (box + "×N" badge) a head bubble must not cover
+    const clear: number[] = [];
+    for (const [spot, v] of f.desks) {
+      if (!v.delivery) continue;
+      const a = deliveryAnchor(this.world, spot);
+      if (a) clear.push(a[0] - 11, a[1] - 11, a[0] + 11, a[1]);
+    }
+    this.keepClear = Float32Array.from(clear);
+    let key = '';
+    for (const v of f.areas) key += v ? `${v.temp ? 'temp' : v.theme},` : '-,';
+    if (key === this.areaKey) return;
+    this.areaKey = key;
+    this.staticLayer = bakeOfficeStatic(this.world, this.layout, f.areas);
+  }
+
   render(list: readonly Actor[], f: FrameInfo, selected: AgentId | null, hovered: AgentId | null): void {
     const g = this.g;
     const { W, H, ox, oy } = this.layout;
+    this.syncSpace(f);
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
@@ -522,13 +580,6 @@ export class SceneRenderer {
     // focus mode: the room holds still (screens, steam, blinking lamps) — agents keep their clocks
     const liveT = f.t;
     if (f.focus) f.t = f.focusT;
-    // daylight shafts under the windows
-    const day = 1 - f.light.darkness;
-    if (day > 0.05 && this.shafts.length) {
-      g.globalAlpha = day * 0.28;
-      for (const s of this.shafts) g.drawImage(s.img, s.x, 49);
-      g.globalAlpha = 1;
-    }
     for (const w of this.built.wall) w.draw(g, f);
 
     // characters sorted by foot y (insertion sort, reused array)
@@ -552,25 +603,34 @@ export class SceneRenderer {
       if (j >= arr.length || (i < D.length && D[i]!.y <= arr[j]!.y)) D[i++]!.draw(g, f);
       else {
         const a = arr[j++]!;
+        // (WP11) the halo goes right under its person: over the chair and the floor around
+        // them, under whatever stands in front
+        this.drawHalo(g, a);
         this.drawActor(g, a, f, a.id === selected, a.id === hovered);
       }
     }
+    // (WP11) the meeting room rests in the dark while unused (its glass keeps the reflections)
+    const mr = this.world.meetingRoom;
+    if (mr && !f.meetingLights) {
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = '#c4c2d8';
+      g.fillRect(mr.tx * TILE, 0, mr.w * TILE, (mr.ty + mr.h) * TILE - 8);
+      g.globalCompositeOperation = 'source-over';
+    }
 
-    // night lighting
-    if (f.light.darkness > 0.02) {
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      if (this.mask) {
-        const mg = ctxOf(this.mask);
-        mg.globalCompositeOperation = 'copy';
-        mg.drawImage(this.canvas, 0, 0);
-        mg.globalCompositeOperation = 'source-over';
-      }
-      this.lighting(f);
-      if (this.mask) {
-        g.globalCompositeOperation = 'destination-in';
-        g.drawImage(this.mask, 0, 0);
-        g.globalCompositeOperation = 'source-over';
-      }
+    // the light layer
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (this.mask) {
+      const mg = ctxOf(this.mask);
+      mg.globalCompositeOperation = 'copy';
+      mg.drawImage(this.canvas, 0, 0);
+      mg.globalCompositeOperation = 'source-over';
+    }
+    this.lighting(f, arr);
+    if (this.mask) {
+      g.globalCompositeOperation = 'destination-in';
+      g.drawImage(this.mask, 0, 0);
+      g.globalCompositeOperation = 'source-over';
     }
 
     f.t = liveT;
@@ -581,39 +641,65 @@ export class SceneRenderer {
     g.globalAlpha = 1;
   }
 
+  private drawHalo(g: CanvasRenderingContext2D, a: Actor): void {
+    if (a.leaving || a.alpha < 0.5) return;
+    const img = a.level === 'waiting' ? this.halos.waiting : a.level === 'maybeWaiting' ? this.halos.maybe : a.level === 'error' ? this.halos.error : null;
+    if (!img) return;
+    // seated behind a desk the feet are hidden: the halo rings the chair and the body instead
+    const behind = a.atSpot && a.seat === 'deskBehind';
+    g.globalAlpha = a.alpha;
+    g.drawImage(img, Math.round(a.x) - (img.width >> 1), Math.round(a.y) - (behind ? 11 : 3) - (img.height >> 1));
+    g.globalAlpha = 1;
+  }
+
   private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, selected: boolean, hovered: boolean): void {
     const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
     const sp = spritesFor(a.app, a.accent);
-    const img = sp.frame(v.anim, v.fi, v.flip);
     const x = Math.round(a.x);
     const y = Math.round(a.y);
     const s = smallSprites();
     g.globalAlpha = a.alpha;
-    if (!v.seated) g.drawImage(s.shadow, x - 6, y - 2);
+    if (!v.seated) g.drawImage(this.shadow, x - 7, y - 3);
     else if (a.seat === 'stool') g.drawImage(s.stool, x - 5, y - 5);
     if (selected && (!v.seated || v.posture === 'lap' || v.posture === 'sofa')) {
       const k = f.reduced ? 0 : Math.floor(f.t / 320) % 2;
       g.drawImage(this.rings[k]!, x - 9, y - 4);
     }
     if (selected || hovered) {
+      // selection: a light outline instead of the dark one
+      const img = sp.frame(v.anim, v.fi, v.flip);
       const sg = this.silg;
       sg.globalCompositeOperation = 'copy';
       sg.drawImage(img, 0, 0);
       sg.globalCompositeOperation = 'source-in';
-      sg.fillStyle = selected ? (f.reduced || Math.floor(f.t / 400) % 2 ? PAL.yellow : PAL.yellow1) : '#ffffff';
+      sg.fillStyle = SELECT;
       sg.fillRect(0, 0, 16, 26);
       sg.globalCompositeOperation = 'source-over';
       const ix = x - CHAR_AX;
       const iy = y - CHAR_AY;
-      g.globalAlpha = a.alpha * (selected ? 1 : 0.85);
+      g.globalAlpha = a.alpha * (selected ? 1 : 0.8);
       g.drawImage(this.sil, ix - 1, iy);
       g.drawImage(this.sil, ix + 1, iy);
       g.drawImage(this.sil, ix, iy - 1);
-      g.drawImage(this.sil, ix, iy + 1);
+      if (!v.seated) g.drawImage(this.sil, ix, iy + 1);
       g.globalAlpha = a.alpha;
+      g.drawImage(img, ix, iy);
+    } else {
+      g.drawImage(sp.framed(v.anim, v.fi, v.flip), x - CHAR_AX - 1, y - CHAR_AY - 1);
     }
-    g.drawImage(img, x - CHAR_AX, y - CHAR_AY);
     g.globalAlpha = 1;
+  }
+
+  /** whether a world rect overlaps a shown name plate or a deliverable (no head icon ever covers one) */
+  private overPlate(x0: number, y0: number, x1: number, y1: number, f: FrameInfo): boolean {
+    const p = this.plates;
+    for (let i = 0; i < f.areas.length && i * 4 < p.length; i++) {
+      if (!f.areas[i]) continue;
+      if (x0 < p[i * 4 + 2]! && x1 > p[i * 4]! && y0 < p[i * 4 + 3]! && y1 > p[i * 4 + 1]!) return true;
+    }
+    const k = this.keepClear;
+    for (let i = 0; i + 3 < k.length; i += 4) if (x0 < k[i + 2]! && x1 > k[i]! && y0 < k[i + 3]! && y1 > k[i + 1]!) return true;
+    return false;
   }
 
   private drawIcons(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo): void {
@@ -625,7 +711,7 @@ export class SceneRenderer {
     const t = a.t;
     if (needsMe(a.level) && a.atSpot && !a.leaving && f.t - a.levelSince >= PULSE_AFTER_MS) {
       // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash
-      const color = a.level === 'error' ? PAL.red : a.level === 'maybeWaiting' ? PAL.yellow1 : PAL.yellow;
+      const color = a.level === 'error' ? LEGEND_COLOR.error : a.level === 'maybeWaiting' ? LEGEND_COLOR.maybeWaiting : LEGEND_COLOR.waiting;
       const ph = f.reduced ? 0.35 : (f.t % 2000) / 2000;
       const rx = 10 + Math.round(ph * 4);
       const ry = 9 + Math.round(ph * 3);
@@ -650,9 +736,15 @@ export class SceneRenderer {
       }
     } else if (b.headIcon && (a.atSpot || b.headIcon === 'exclaim' || b.headIcon === 'question')) {
       const frame = b.headIcon === 'dots' ? (f.reduced ? 2 : Math.floor(t / 420) % 3) : 0;
+      let bx = cx - 5;
       let by = top - BUBBLE_H - 2;
+      if (!this.widget && this.overPlate(bx, by - 1, bx + 11, by + BUBBLE_H, f)) {
+        // beside the head instead: the right side, else the left side
+        by = top - 3;
+        bx = this.overPlate(cx + 6, by - 1, cx + 17, by + BUBBLE_H, f) && !this.overPlate(cx - 17, by - 1, cx - 6, by + BUBBLE_H, f) ? cx - 17 : cx + 6;
+      }
       if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !f.reduced) by -= Math.floor(t / 300) % 2;
-      g.drawImage(headIconCanvas(b.headIcon, frame), cx - 5, by);
+      g.drawImage(headIconCanvas(b.headIcon, frame), bx, by);
     }
     if (b.toolIcon && a.atSpot && v.seated && a.snap.status === 'working') {
       g.drawImage(toolBadgeCanvas(b.toolIcon), cx + 5, top - 2);
@@ -672,63 +764,61 @@ export class SceneRenderer {
     }
   }
 
-  private lighting(f: FrameInfo): void {
+  private lighting(f: FrameInfo, people: readonly Actor[]): void {
     const L = f.light;
     const pool = this.pool;
-    const { W, H, ox, oy } = this.layout;
+    const { ox, oy } = this.layout;
     pool.clear();
     // the widget gets no ceiling pools: overall ambient + small desk-lamp halos only
-    if (L.lamps > 0.01 && !this.widget) {
+    if (L.ceiling > 0.01 && !this.widget) {
       for (const c of this.built.ceiling) {
-        let on = c.spots === null;
-        if (!on && c.spots) {
-          for (let k = 0; k < c.spots.length; k++) {
-            if (f.occ.has(c.spots[k]!)) {
-              on = true;
+        let k = 1;
+        if (c.meeting) k = f.meetingLights ? 1 : 0;
+        else if (c.spots) {
+          k = c.idle ?? 0;
+          for (let i = 0; i < c.spots.length; i++) {
+            if (f.occ.has(c.spots[i]!)) {
+              k = 1;
               break;
             }
           }
         }
-        if (on) pool.add(c.x, c.y, c.r, '#ffd9a0', c.a * L.lamps);
+        if (k > 0) pool.add(c.x, c.y, c.r, '#ffd9a0', c.a * L.ceiling * k);
       }
     }
     const D = this.built.drawables;
     for (let i = 0; i < D.length; i++) D[i]!.lights?.(pool, f);
-    for (const w of this.built.wall) w.lights?.(pool, f);
-    const lg = this.lg;
-    lg.globalCompositeOperation = 'source-over';
-    lg.globalAlpha = 1;
-    // the widget floats over the user's desktop: keep it readable (lighter night ambient)
-    if (this.widget && this.ambientSrc !== L.ambient) {
-      this.ambientSrc = L.ambient;
-      this.ambient = mixHex(L.ambient, '#ffffff', 0.58);
+    if (L.darkness > 0.05) {
+      for (const w of this.built.wall) w.lights?.(pool, f);
+      // name plates are lit signs: readable at any hour
+      const p = this.plates;
+      for (let i = 0; i < f.areas.length && i * 4 < p.length; i++) {
+        if (!f.areas[i]) continue;
+        // two small pools along the sign: it reads, but does not spotlight an empty area
+        const third = (p[i * 4 + 2]! - p[i * 4]!) / 3;
+        pool.add(p[i * 4]! + third, p[i * 4 + 1]! + 5, 15, '#efe9f6', 0.6);
+        pool.add(p[i * 4]! + 2 * third, p[i * 4 + 1]! + 5, 15, '#efe9f6', 0.6);
+      }
     }
-    lg.fillStyle = this.widget ? this.ambient : L.ambient;
-    lg.fillRect(0, 0, W, H);
-    lg.globalCompositeOperation = 'lighter';
-    const la = this.widget ? 0.6 : 1;
-    for (let i = 0; i < pool.n; i++) {
-      const r = Math.max(2, Math.round(pool.r[i]!));
-      lg.globalAlpha = Math.min(1, pool.a[i]! * la);
-      lg.drawImage(lightBlob(pool.c[i]!, r), Math.round(pool.x[i]! - r + ox), Math.round(pool.y[i]! - r + oy));
+    // people stay readable at any hour; the one waiting stands in the warmest pool of the room
+    const pr = this.presence;
+    pr.clear();
+    if (!this.widget) {
+      const night = L.darkness > 0.05;
+      for (let i = 0; i < people.length; i++) {
+        const a = people[i]!;
+        if (a.alpha < 0.5) continue;
+        const x = Math.round(a.x);
+        const y = Math.round(a.y);
+        // (r >= 20: also bloomed, by day too — LightLayer.apply)
+        if (a.level === 'waiting' && !a.leaving) pr.add(x, y - 8, 30, LEGEND_COLOR.waiting, 0.95);
+        else if (a.level === 'maybeWaiting' && !a.leaving) pr.add(x, y - 8, 20, LEGEND_COLOR.maybeWaiting, 0.55);
+        else if (a.level === 'error' && !a.leaving) pr.add(x, y - 8, 20, '#ff8a80', 0.55);
+        if (night) pr.add(x, y - 12, 13, '#d8d2ee', 0.5 * L.darkness);
+      }
     }
-    lg.globalAlpha = 1;
-    lg.globalCompositeOperation = 'source-over';
-    const g = this.g;
-    g.globalCompositeOperation = 'multiply';
-    g.drawImage(this.light, 0, 0);
-    // additive bloom for small, coloured sources (screens, lamps, LEDs)
-    g.globalCompositeOperation = 'lighter';
-    const k = 0.16 * L.darkness;
-    for (let i = 0; i < pool.n; i++) {
-      if (pool.r[i]! > 40) continue;
-      const r = Math.max(2, Math.round(pool.r[i]! * 0.6));
-      g.globalAlpha = Math.min(1, pool.a[i]! * k);
-      g.drawImage(lightBlob(pool.c[i]!, r), Math.round(pool.x[i]! - r + ox), Math.round(pool.y[i]! - r + oy));
-    }
-    g.globalAlpha = 1;
-    g.globalCompositeOperation = 'source-over';
+    this.lights.apply(this.g, L, pool, pr, ox, oy);
   }
 }
 
-const CONFETTI = [PAL.yellow, PAL.pink, PAL.teal3, PAL.orange, PAL.sky] as const;
+const CONFETTI = ['#ea8296', '#78d3bf', '#76abe0', '#a9d46b', '#fbf0d9'] as const;
