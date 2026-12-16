@@ -55,6 +55,22 @@ function fnv(str: string): number {
   return h >>> 0;
 }
 
+/** The shared temporary project group's name (main: TEMP_DEPARTMENT_NAME, core/staff/logic.ts). */
+const TEMP_GROUP_NAME: Record<Locale, string> = { 'zh-CN': '临时项目组', en: 'Temporary projects' };
+
+/**
+ * docs/OFFICE.md §3.4, for demo paths: a home directory, Desktop, Downloads or a temp dir (and
+ * anything under them) is a temporary place, so it works in the one shared temporary group, as
+ * main files it. Main decides with the real home and temp roots; the demo has none, so it
+ * goes by the path's shape.
+ */
+export function isDemoTemporaryPlace(path: string): boolean {
+  const p = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (/^(\/Users|\/home)\/[^/]+$/.test(p) || /^[A-Za-z]:\/Users\/[^/]+$/.test(p)) return true;
+  if (/^(\/private)?\/tmp(\/|$)/.test(p) || p.startsWith('/var/folders/')) return true;
+  return p.split('/').some((seg) => /^(desktop|downloads|temp|tmp|桌面|下载)$/i.test(seg));
+}
+
 function folderOf(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
@@ -88,23 +104,27 @@ export function buildDemoDirectory(agents: readonly AgentSnapshot[], now: number
   const taken = new Set(agents.map((a) => a.displayName));
 
   const department = (cwd: string): DepartmentInfo => {
-    const key = cwd.replace(/[\\/]+$/, '');
+    const path = cwd.replace(/[\\/]+$/, '');
+    const showcase = DEMO_DEPARTMENTS.findIndex((d) => d.cwd === path);
+    // temporary places share one group, like main (OFFICE.md §3.4)
+    const shared = showcase < 0 && isDemoTemporaryPlace(path);
+    const key = shared ? 'temporary' : path;
     const existing = deptByKey.get(key);
     if (existing) return existing;
-    const showcase = DEMO_DEPARTMENTS.findIndex((d) => d.cwd === key);
     const sd = showcase >= 0 ? DEMO_DEPARTMENTS[showcase] : undefined;
-    const folderName = folderOf(key);
+    const folderName = shared ? TEMP_GROUP_NAME[locale] : folderOf(path);
     const d: DepartmentInfo = {
-      id: `demo-d-${fnv(key).toString(36)}`,
+      id: shared ? 'demo-d-temporary' : `demo-d-${fnv(key).toString(36)}`,
       name: sd ? sd.name[locale] : folderName,
       folderName,
       projectKey: key,
-      cwd: key,
+      cwd: path,
       theme: sd ? sd.theme : autoTheme(folderName, {}),
       themeSource: sd ? 'user' : 'auto',
       area: showcase >= 0 && showcase < PERMANENT_AREAS ? showcase : TEMP_AREA,
       pinned: false,
-      temporary: showcase < 0,
+      // only the shared group is temporary; another folder without a free area overflows into it
+      temporary: shared,
       createdAt: now - 40 * DAY,
       lastActiveAt: now
     };

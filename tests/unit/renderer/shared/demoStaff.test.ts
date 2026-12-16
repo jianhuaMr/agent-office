@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDemoDirectory, DEMO_DEPARTMENTS } from '../../../../src/shared/demoStaff';
+import { buildDemoDirectory, DEMO_DEPARTMENTS, isDemoTemporaryPlace } from '../../../../src/shared/demoStaff';
 import { APPEARANCE_LIMITS, sanitizeAppearance } from '../../../../src/shared/staff';
 import { deliveryKind } from '../../../../src/shared/types';
 import {
@@ -82,6 +82,32 @@ describe('demo directory', () => {
     expect(showcase.map((d) => d?.theme)).toEqual(['finance', 'data', 'docs', 'engineering']);
     const scratch = directory.departments.find((d) => d.cwd === '/tmp/scratch');
     expect(scratch?.area).toBe(4);
+  });
+
+  it('puts every temporary place in one shared group, as main does; another folder stays its own department', () => {
+    const more = [
+      ...agents,
+      makeFakeAgent({ id: 'y', displayName: 'Yan', project: { key: '/Users/demo/Downloads', cwd: '/Users/demo/Downloads', name: 'Downloads' } }, NOW),
+      makeFakeAgent({ id: 'z', displayName: 'Zoe', project: { key: '/Users/demo', cwd: '/Users/demo', name: 'demo' } }, NOW),
+      makeFakeAgent({ id: 'w', displayName: 'Wu', project: { key: '/work/side-project', cwd: '/work/side-project', name: 'side-project' } }, NOW)
+    ];
+    const dir = buildDemoDirectory(more, NOW, 'zh-CN').directory;
+    const temp = dir.departments.filter((d) => d.temporary);
+    expect(temp.length).toBe(1);
+    expect(temp[0]).toMatchObject({ id: 'demo-d-temporary', projectKey: 'temporary', name: '临时项目组', area: 4 });
+    const by = buildDemoDirectory(more, NOW, 'en').byAgent;
+    expect(new Set([by.x!.departmentId, by.y!.departmentId, by.z!.departmentId])).toEqual(new Set(['demo-d-temporary']));
+    const side = dir.departments.find((d) => d.cwd === '/work/side-project')!;
+    expect(side.temporary).toBe(false);
+    expect(side.name).toBe('side-project');
+    expect(buildDemoDirectory(more, NOW, 'en').directory.departments.find((d) => d.temporary)?.name).toBe('Temporary projects');
+  });
+
+  it('knows a temporary place by its shape', () => {
+    for (const p of ['/Users/demo', '/home/demo/', '/home/demo/Desktop', 'C:\\Users\\demo\\Downloads', '/tmp', '/tmp/x', '/private/tmp/y', '/var/folders/ab/T', '/Users/demo/下载/报价'])
+      expect(isDemoTemporaryPlace(p), p).toBe(true);
+    for (const p of ['/work/finance-reports', '/Users/demo/code/app', '/home/demo/src/tmpl', 'D:\\repos\\shop'])
+      expect(isDemoTemporaryPlace(p), p).toBe(false);
   });
 
   it('binds every agent, slots by creation order, keeps names and seeds', () => {
