@@ -4,10 +4,13 @@
  * WidgetApp through `data-agent-id` / `data-blank` attributes.
  */
 import type { AttentionCounts, RosterEntry } from '@shared/attention';
+import type { DeliveryKind } from '@shared/delivery';
 import type { Locale } from '@shared/types';
 import type { TFunction } from '../../i18n';
+import { KindIcon } from '../components/KindIcon';
+import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
-import { animatesInFocus, CARD, cardLine, moreLine, pillHeads, pillText, poseFor, rosterLayout, statusLine, timeLabel, type MoreCard } from './model';
+import { animatesInFocus, CARD, cardLine, deliveredKindOf, moreLine, pillHeads, pillText, poseFor, rosterLayout, statusLine, timeLabel, type MoreCard } from './model';
 
 interface FormProps {
   entries: RosterEntry[];
@@ -25,6 +28,7 @@ interface FormProps {
 function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entries' | 'counts' | 'focus'> & { entry: RosterEntry }): React.JSX.Element {
   const a = entry.agent;
   const pose = poseFor(entry);
+  const staff = useStaffOf(a);
   const time = timeLabel(entry, now, locale);
   return (
     <div className={`ao-wrc lv-${entry.level}`} data-agent-id={a.id} data-testid="widget-card" data-level={entry.level}>
@@ -37,10 +41,12 @@ function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entr
           still={calm && !animatesInFocus(entry.level)}
           height={44}
           zoom={zoom}
+          appearance={staff?.appearance}
+          deskItem={pose.deskItem}
         />
         {entry.children.length > 0 ? <span className="ao-wrc-kids">+{entry.children.length}</span> : null}
       </div>
-      <b className="ao-wrc-name">{a.displayName}</b>
+      <b className="ao-wrc-name">{staff?.name ?? a.displayName}</b>
       <span className="ao-wrc-line">{cardLine(entry, now, locale)}</span>
       <span className="ao-wrc-time">{time || t(`wdg.level.${entry.level}`)}</span>
     </div>
@@ -86,10 +92,27 @@ export function RosterBody(p: FormProps & { max: number }): React.JSX.Element {
   );
 }
 
+/** (WP10) "3 人工作中 · [icon] 3 份交付": the deliveries' count carries the main kind's icon */
+function PillTextWithKind({ text, phrase, kind }: { text: string; phrase: string; kind: DeliveryKind }): React.JSX.Element {
+  const i = text.indexOf(phrase);
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <span className="ao-wpill-kind" data-testid="widget-pill-kind">
+        <KindIcon kind={kind} size={14} />
+      </span>
+      {phrase}
+      {text.slice(i + phrase.length)}
+    </>
+  );
+}
+
 export function PillBody(p: FormProps & { open: boolean }): React.JSX.Element {
   const { t } = p;
   const text = pillText(p.counts, p.locale);
   const heads = pillHeads(p.entries);
+  const deliveredKind = p.counts.delivered > 0 ? deliveredKindOf(p.entries) : undefined;
   return (
     <div
       className={`ao-wpill${text.hot ? ' is-hot' : ''}${p.open ? ' is-open' : ''}`}
@@ -112,7 +135,7 @@ export function PillBody(p: FormProps & { open: boolean }): React.JSX.Element {
       ) : (
         <i className={`ao-wpill-dot${p.counts.working > 0 ? ' is-busy' : ''}${p.counts.delivered > 0 ? ' has-delivery' : ''}`} />
       )}
-      <span className="ao-wpill-text">{text.text}</span>
+      <span className="ao-wpill-text">{deliveredKind && !text.hot ? <PillTextWithKind text={text.text} phrase={t('wdg.pill.delivered', { n: p.counts.delivered })} kind={deliveredKind} /> : text.text}</span>
       {p.focus && !text.hot ? <span className="ao-wpill-focus">{t('wdg.focus')}</span> : null}
     </div>
   );

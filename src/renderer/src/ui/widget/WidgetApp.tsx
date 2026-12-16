@@ -76,6 +76,7 @@ export function WidgetApp(): React.JSX.Element {
   const agentsMap = useOffice((s) => s.agents);
   const order = useOffice((s) => s.order);
   const stats = useOffice((s) => s.stats);
+  const staff = useOffice((s) => s.staff);
   const locale = useOffice((s) => s.locale);
   const ready = useOffice((s) => s.ready);
   const w = useOffice((s) => s.settings.widget);
@@ -441,6 +442,7 @@ export function WidgetApp(): React.JSX.Element {
   const officeHandlers = useMemo(
     () => ({
       hover: (id: AgentId | null, center: number) => scheduleHover(id, center),
+      delivery: (id: AgentId, center: number) => openQuick(id, center),
       click: (id: AgentId | null, center: number) => {
         if (id) {
           const p = pinnedRef.current;
@@ -532,6 +534,7 @@ export function WidgetApp(): React.JSX.Element {
         <div className="ao-wbody" ref={bodyRef} style={form === 'office' ? undefined : { zoom }}>
           {form === 'office' ? (
             <OfficeBody
+              staff={staff}
               agents={agents}
               stats={stats}
               locale={locale}

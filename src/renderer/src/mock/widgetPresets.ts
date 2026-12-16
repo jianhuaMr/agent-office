@@ -16,8 +16,8 @@ import type { AgentSnapshot, Delivery, LiveText } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 import { PROJECTS, tool } from './scenario';
 
-export type WidgetPreset = 'w1' | 'w1wait' | 'w5' | 'w20' | 'w20hot' | 'trust' | 'w1unc';
-export const WIDGET_PRESETS: readonly WidgetPreset[] = ['w1', 'w1wait', 'w5', 'w20', 'w20hot', 'trust', 'w1unc'];
+export type WidgetPreset = 'w1' | 'w1wait' | 'w5' | 'w20' | 'w20hot' | 'trust' | 'w1unc' | 'wdlv';
+export const WIDGET_PRESETS: readonly WidgetPreset[] = ['w1', 'w1wait', 'w5', 'w20', 'w20hot', 'trust', 'w1unc', 'wdlv'];
 
 export function isWidgetPreset(v: string | null | undefined): v is WidgetPreset {
   return !!v && (WIDGET_PRESETS as readonly string[]).includes(v);
@@ -250,6 +250,17 @@ export function buildWidgetPreset(preset: WidgetPreset, now: number, english = f
       break;
     case 'w1unc':
       specs = [{ name: '栗子', level: 'unconfirmed', min: 5 }];
+      break;
+    case 'wdlv':
+      // (WP10) nobody needs the user; three unseen deliveries: a sheet, a note and a deck
+      specs = [
+        { name: '小橙', level: 'working', min: 4 },
+        { name: '阿青', level: 'delivered', min: 6 },
+        { name: 'Kiko', level: 'working', min: 9 },
+        { name: '栗子', level: 'delivered', min: 14 },
+        { name: 'Mochi', level: 'working', min: 2 },
+        { name: 'Pixel', level: 'delivered', min: 22 }
+      ];
       break;
     case 'w20hot':
       specs = NAMES.map((name, i) => ({

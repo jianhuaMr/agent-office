@@ -4,7 +4,8 @@
  * No React / DOM, unit-tested (tests/unit/renderer/ui/widgetModel.test.ts).
  */
 import { buildRoster, countAttention, needsMe, type AttentionCounts, type AttentionLevel, type RosterEntry } from '@shared/attention';
-import type { AgentSnapshot, Delivery, Locale, WidgetAnchor, WidgetForm } from '@shared/types';
+import { deliveryKind, type AgentSnapshot, type Delivery, type Locale, type WidgetAnchor, type WidgetForm } from '@shared/types';
+import { KIND_PRIORITY, type DeliveryKind } from '@shared/delivery';
 import type { FigurePose } from '../../engine/api';
 import { activityPhrase, agentPhrase, lastSeenPhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatDuration } from '../../i18n/format';
@@ -104,6 +105,24 @@ export function moreLine(more: MoreCard, locale: Locale): string {
   return translate(locale, 'wdg.more.mixed', { n: more.count });
 }
 
+/**
+ * (WP10) The kind that leads the pill's delivery count: by kind priority (sheet, doc, slides,
+ * image, code, note) over every unseen delivery, like the desk's primary kind.
+ */
+export function deliveredKindOf(entries: readonly RosterEntry[]): DeliveryKind | undefined {
+  let best: DeliveryKind | undefined;
+  for (const e of entries) {
+    if (e.level !== 'delivered' || !e.agent.delivery) continue;
+    const k = deliveryKind(e.agent.delivery);
+    if (best === undefined || kindRank(k) < kindRank(best)) best = k;
+  }
+  return best;
+}
+
+function kindRank(k: DeliveryKind): number {
+  return k === 'note' ? KIND_PRIORITY.length : KIND_PRIORITY.indexOf(k);
+}
+
 /** Pill: up to 3 raised-hand heads of the people who need the user. */
 export function pillHeads(entries: readonly RosterEntry[], max = 3): RosterEntry[] {
   return entries.filter((e) => needsMe(e.level)).slice(0, max);
@@ -115,7 +134,7 @@ export function needsMeEntries(entries: readonly RosterEntry[]): RosterEntry[] {
 
 /* ------------------------------------------------------------------ poses */
 
-export function poseFor(entry: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild'>): { pose: FigurePose; uncertain: boolean } {
+export function poseFor(entry: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild'>): { pose: FigurePose; uncertain: boolean; deskItem?: DeliveryKind } {
   const a = entry.agent;
   switch (entry.level) {
     case 'waiting':
@@ -125,7 +144,12 @@ export function poseFor(entry: Pick<RosterEntry, 'level' | 'agent' | 'urgentChil
     case 'error':
       return { pose: 'error', uncertain: false };
     case 'delivered':
-      return { pose: 'holdFile', uncertain: false };
+      // (WP10, OFFICE.md §2.6) drawn by what they do now; the work lies on the little desk
+      return {
+        pose: a.status === 'resting' ? 'sleep' : 'idle',
+        uncertain: false,
+        deskItem: a.delivery ? deliveryKind(a.delivery) : 'note'
+      };
     case 'unconfirmed':
       // (WP9) sits still with a grey "?" (see FigureOptions.uncertain)
       return { pose: 'idle', uncertain: true };

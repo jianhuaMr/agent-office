@@ -17,6 +17,7 @@ import {
   pillText,
   poseFor,
   rosterLayout,
+  deliveredKindOf,
   shortDuration,
   statusLine,
   timeLabel,
@@ -167,9 +168,19 @@ describe('poses (same as the office)', () => {
       ['waiting', { pose: 'raiseHand', uncertain: false }],
       ['error', { pose: 'error', uncertain: false }],
       ['maybeWaiting', { pose: 'raiseHand', uncertain: true }],
-      ['delivered', { pose: 'holdFile', uncertain: false }],
-      ['delivered', { pose: 'holdFile', uncertain: false }]
+      ['delivered', expect.objectContaining({ pose: expect.stringMatching(/^(idle|sleep)$/), uncertain: false, deskItem: expect.any(String) })],
+      ['delivered', expect.objectContaining({ pose: expect.stringMatching(/^(idle|sleep)$/), uncertain: false, deskItem: expect.any(String) })]
     ]);
+    // (WP10) a delivered person is drawn by what they do now, the work on the desk in front
+    const sheet = buildRoster([
+      makeFakeAgent({ id: 'd', status: 'idle', delivery: { at: NOW, durationSec: 1, edits: 0, commands: 0, kind: 'sheet' } }, NOW)
+    ])[0]!;
+    expect(poseFor(sheet)).toEqual({ pose: 'idle', uncertain: false, deskItem: 'sheet' });
+    // the pill's delivery count carries the main kind over every unseen delivery
+    const dl = buildRoster(buildWidgetPreset('wdlv', NOW));
+    expect(dl.filter((e) => e.level === 'delivered').map((e) => e.agent.delivery?.kind).sort()).toEqual(['note', 'sheet', 'slides']);
+    expect(deliveredKindOf(dl)).toBe('sheet');
+    expect(deliveredKindOf(buildRoster(buildWidgetPreset('w1', NOW)))).toBeUndefined();
     const resting = buildRoster([makeFakeAgent({ id: 'r', status: 'resting' }, NOW)])[0]!;
     expect(poseFor(resting).pose).toBe('sleep');
     const thinking = buildRoster([makeFakeAgent({ id: 't', status: 'working', activity: 'thinking' }, NOW)])[0]!;

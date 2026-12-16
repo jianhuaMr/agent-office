@@ -4,6 +4,7 @@
  * × scale. Engine events are forwarded to WidgetApp; dragging works on empty island space.
  */
 import { useEffect, useRef } from 'react';
+import type { StaffDirectory } from '@shared/staff';
 import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '@shared/types';
 import { createOfficeEngine } from '../../engine';
 import type { OfficeEngine } from '../../engine/api';
@@ -18,6 +19,8 @@ export interface OfficeBodyHandlers {
   /** id + horizontal centre of the agent in body CSS px */
   hover(id: AgentId | null, center: number): void;
   click(id: AgentId | null, center: number): void;
+  /** (WP10) the deliverable on a desk was clicked: show that person's delivery */
+  delivery(id: AgentId, center: number): void;
   activate(id: AgentId): void;
   blankDouble(): void;
   context(id: AgentId | null): void;
@@ -31,6 +34,8 @@ export interface OfficeBodyProps {
   agents: AgentSnapshot[];
   stats: OfficeStats;
   locale: Locale;
+  /** (WP12) the staff directory (names, looks, departments on the island) */
+  staff: StaffDirectory | null;
   scale: number;
   reducedMotion: boolean;
   sound: boolean;
@@ -67,6 +72,7 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
     }
     engineRef.current = engine;
     const offE2E = exposeForE2E('__aoWidgetEngine', engine);
+    if (i.staff) engine.setStaff(i.staff);
     engine.setAgents(i.agents);
     engine.setStats(i.stats);
 
@@ -96,6 +102,10 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
         h.current.click(id, center(id));
       }),
       engine.on('activate', (id) => h.current.activate(id)),
+      engine.on('openDelivery', (id) => {
+        if (drag.justDragged() || drag.active) return;
+        h.current.delivery(id, center(id));
+      }),
       engine.on('contextMenu', (id) => h.current.context(id))
     ];
     const onDbl = (): void => {
@@ -121,6 +131,9 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
     };
   }, [engineRef]);
 
+  useEffect(() => {
+    if (p.staff) engineRef.current?.setStaff(p.staff);
+  }, [engineRef, p.staff]);
   useEffect(() => engineRef.current?.setAgents(p.agents), [engineRef, p.agents]);
   useEffect(() => engineRef.current?.setStats(p.stats), [engineRef, p.stats]);
   useEffect(() => engineRef.current?.setLocale(p.locale), [engineRef, p.locale]);

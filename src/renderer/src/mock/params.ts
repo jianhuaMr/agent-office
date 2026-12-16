@@ -8,7 +8,7 @@
  *   &freeze=1          stop the simulation clock after the initial setup
  *   &cli=0             pretend the Claude Code CLI is not installed
  * Widget (widget.html):
- *   ?mock=w1|w1wait|w5|w20|w20hot|trust|w1unc   a fixed synthetic cast (widgetPresets.ts), frozen
+ *   ?mock=w1|w1wait|w5|w20|w20hot|trust|w1unc|wdlv   a fixed synthetic cast (widgetPresets.ts), frozen
  *   &form=office|roster|pill        widget form       &scale=1|2|3     widget size
  *   &rosterMax=<3..12>              roster card limit &focus=1         focus mode for 30 min
  *   &away=<minutes>                 send "you are back after N minutes" once loaded

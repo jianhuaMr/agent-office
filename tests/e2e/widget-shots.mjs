@@ -3,6 +3,7 @@
  * WP8 widget UI screenshots (docs/WIDGET.md §9) from the browser mock — no Electron, no build:
  *   node tests/e2e/widget-shots.mjs [--out artifacts/screenshots/wp8] [--only ui-roster-w5] [--small]
  *   node tests/e2e/widget-shots.mjs --out artifacts/screenshots/wp9 --only wp9- --small   (WP9 trust shots)
+ *   node tests/e2e/widget-shots.mjs --out artifacts/screenshots/v020/ui --only v020- --small   (v0.2.0 deliveries)
  *
  * Every shot is a transparent PNG of the widget frame at device scale 2 (`ui-*.png`); `--small`
  * also writes the same view at 25 % (`small/ui-*.png`) for the "glance for two seconds" check.
@@ -67,7 +68,14 @@ const SHOTS = [
   ['wp9-hover-unconfirmed', 'mock=trust&form=roster&hover=2'],
   ['wp9-hover-maybe', 'mock=trust&form=roster&hover=1'],
   ['wp9-away-trust', 'mock=trust&form=roster&away=32'],
-  ['wp9-away-pill-trust', 'mock=trust&form=pill&away=32']
+  ['wp9-away-pill-trust', 'mock=trust&form=pill&away=32'],
+  // (v0.2.0, OFFICE.md §2.6) deliveries in the widget: roster desks, hover / quick / away files, pill kind
+  ['v020-roster-deliveries', 'mock=wdlv&form=roster'],
+  ['v020-hover-delivery', 'mock=wdlv&form=roster&hover=2'],
+  ['v020-quick-delivery', 'mock=wdlv&form=roster&quick=0'],
+  ['v020-away-deliveries', 'mock=wdlv&form=roster&away=32'],
+  ['v020-pill-deliveries', 'mock=wdlv&form=pill'],
+  ['v020-office-deliveries', 'mock=wdlv&form=office']
 ];
 
 const rs = await startRendererServer();

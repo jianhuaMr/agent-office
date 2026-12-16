@@ -8,6 +8,11 @@ import type { RosterEntry } from '@shared/attention';
 import type { AgentSnapshot, Delivery, Locale } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
 import type { TFunction } from '../../i18n';
+import { departmentById } from '../../store/staff';
+import { isDemoPath } from '../../store/delivery';
+import { useOffice } from '../../store/store';
+import { DeliveryFiles } from '../components/DeliveryFiles';
+import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
 import {
   activityWithElapsed,
@@ -53,16 +58,27 @@ function LevelTag({ level, t }: { level: RosterEntry['level']; t: TFunction }): 
 /** `delivery`: the delivery the quick card was opened for (already acknowledged since). */
 function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunction; still: boolean; delivery?: Delivery }): React.JSX.Element {
   const a = entry.agent;
-  const shown: RosterEntry = delivery && entry.level === 'calm' ? { ...entry, level: 'delivered' } : entry;
+  const shown: RosterEntry = delivery && entry.level === 'calm' ? { ...entry, level: 'delivered', agent: { ...a, delivery } } : entry;
   const pose = poseFor(shown);
+  const staff = useStaffOf(a);
+  const dept = useOffice((s) => (staff ? departmentById(s.staff, staff.departmentId) : undefined));
   return (
     <div className="ao-wcard-head">
       <div className={`ao-wcard-fig lv-${shown.level}`}>
-        <Figure seed={a.avatarSeed} kind={a.kind} pose={pose.pose} uncertain={pose.uncertain} still={still && entry.level !== 'waiting' && entry.level !== 'maybeWaiting'} height={30} />
+        <Figure
+          seed={a.avatarSeed}
+          kind={a.kind}
+          pose={pose.pose}
+          uncertain={pose.uncertain}
+          still={still && entry.level !== 'waiting' && entry.level !== 'maybeWaiting'}
+          height={30}
+          appearance={staff?.appearance}
+          deskItem={pose.deskItem}
+        />
       </div>
       <div className="ao-wcard-id">
-        <b>{a.displayName}</b>
-        <span>{a.project.name}</span>
+        <b>{staff?.name ?? a.displayName}</b>
+        <span>{dept?.name ?? a.project.name}</span>
       </div>
       <LevelTag level={shown.level} t={t} />
     </div>
@@ -83,6 +99,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery }): React
         <p className="ao-wline is-strong">{a.title ? t('wdg.doneTitle', { title: a.title }) : t('phrase.doneNoTitle')}</p>
         {d ? <p className="ao-wline is-muted">{[...deliveryFacts(d, locale), formatRelativeTime(d.at, now, locale)].join(' · ')}</p> : null}
         {summary ? <p className="ao-wline ao-wclamp2">{summary}</p> : null}
+        {d?.items?.length ? <WidgetFiles agent={a} delivery={d} /> : null}
       </>
     );
   }
@@ -132,6 +149,23 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery }): React
       {a.title ? <p className="ao-wline is-muted">{activityWithElapsed(a, now, locale)}</p> : null}
       {entry.children.length > 0 ? <p className="ao-wline is-muted">{t('wdg.interns', { n: entry.children.length })}</p> : null}
     </>
+  );
+}
+
+/** (WP10, OFFICE.md §2.6) the delivered files: kind icon, name, [Open] [Show in folder] */
+function WidgetFiles({ agent: a, delivery: d, max = 3, hint = true }: { agent: AgentSnapshot; delivery: Delivery; max?: number; hint?: boolean }): React.JSX.Element {
+  const staff = useStaffOf(a);
+  const items = d.items ?? [];
+  return (
+    <DeliveryFiles
+      deliveryRef={{ agentId: a.id, ...(staff ? { staffId: staff.id } : {}) }}
+      items={items}
+      demo={a.origin === 'demo' || items.every((i) => isDemoPath(i.path))}
+      compact
+      max={max}
+      stopPropagation
+      hint={hint}
+    />
   );
 }
 
@@ -256,6 +290,16 @@ export function AwayCard(p: Common & { digest: AwayDigest; onPick: (e: RosterEnt
             {r.text}
           </button>
           <NameChips entries={r.entries} onPick={p.onPick} />
+          {r.key === 'done' ? (
+            <div className="ao-waway-files" data-testid="widget-away-files">
+              {r.entries
+                .filter((e) => e.agent.delivery?.items?.length)
+                .slice(0, 3)
+                .map((e) => (
+                  <WidgetFiles key={e.agent.id} agent={e.agent} delivery={e.agent.delivery!} max={1} hint={false} />
+                ))}
+            </div>
+          ) : null}
         </div>
       ))}
     </div>
@@ -272,7 +316,7 @@ export function PillList(p: Common & { entries: RosterEntry[]; needsMe: boolean;
         return (
           <button type="button" key={e.agent.id} className={`ao-wrow lv-${e.level}`} data-agent-id={e.agent.id} onClick={(ev) => p.onPick(e, ev.currentTarget)}>
             <span className="ao-wrow-fig">
-              <Figure seed={e.agent.avatarSeed} kind={e.agent.kind} pose={pose.pose} uncertain={pose.uncertain} still={false} height={30} />
+              <Figure seed={e.agent.avatarSeed} kind={e.agent.kind} pose={pose.pose} uncertain={pose.uncertain} still={false} height={30} deskItem={pose.deskItem} />
             </span>
             <span className="ao-wrow-text">
               <b>

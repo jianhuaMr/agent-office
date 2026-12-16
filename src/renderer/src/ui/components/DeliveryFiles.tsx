@@ -23,9 +23,11 @@ export interface DeliveryFilesProps {
   max?: number;
   /** stop clicks from reaching the widget's card handlers */
   stopPropagation?: boolean;
+  /** say why buttons are off (demo / reveal only) under the list; default true */
+  hint?: boolean;
 }
 
-export function DeliveryFiles({ deliveryRef, items, demo, compact, max, stopPropagation }: DeliveryFilesProps): React.JSX.Element | null {
+export function DeliveryFiles({ deliveryRef, items, demo, compact, max, stopPropagation, hint = true }: DeliveryFilesProps): React.JSX.Element | null {
   const t = useT();
   const [problems, setProblems] = useState<Record<string, OpenProblem | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -105,7 +107,7 @@ export function DeliveryFiles({ deliveryRef, items, demo, compact, max, stopProp
         })}
       </ul>
       {hidden > 0 ? <p className="ao-dfiles-more">+{hidden}</p> : null}
-      {demo || items.every((i) => isDemoPath(i.path)) ? (
+      {!hint ? null : demo || items.every((i) => isDemoPath(i.path)) ? (
         <p className="ao-dfiles-hint" data-testid="delivery-demo-hint">
           {t('dlv.demoHint')}
         </p>

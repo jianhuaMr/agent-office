@@ -698,3 +698,89 @@ html.ao-wall-photo body {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* (WP10, OFFICE.md §2.6) delivered files in the hover / quick / away cards and the pill's kind */
+.ao-wpill-kind {
+  display: inline-grid;
+  place-items: center;
+  margin-right: 3px;
+  vertical-align: -2px;
+}
+.ao-dfiles.is-compact {
+  margin-top: 4px;
+}
+.ao-dfiles.is-compact ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ao-dfiles.is-compact .ao-dfile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 4px;
+  background: rgba(110, 168, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(110, 168, 255, 0.28);
+}
+.ao-dfiles.is-compact .ao-dfile-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.ao-dfiles.is-compact .ao-dfile-name {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ao-dfiles.is-compact .ao-dfile-problem {
+  color: #ffb3b9;
+  font-size: 10.5px;
+  white-space: normal;
+}
+.ao-dfiles.is-compact .ao-dfile-btns {
+  display: flex;
+  gap: 3px;
+  flex: none;
+}
+.ao-dfiles.is-compact .ao-dbtn {
+  padding: 2px 6px;
+  border: 0;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #efe6f5;
+  white-space: nowrap;
+  background: #3a3147;
+  box-shadow: inset 0 0 0 1px #5a4d6b;
+  cursor: pointer;
+}
+.ao-dfiles.is-compact .ao-dbtn.is-primary {
+  color: #0e1a2e;
+  background: var(--blue);
+  box-shadow: inset 0 -1px 0 #3f78d0;
+}
+.ao-dfiles.is-compact .ao-dbtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ao-dfiles.is-compact .ao-dfiles-more,
+.ao-dfiles.is-compact .ao-dfiles-hint {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.ao-waway-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ao-waway-files .ao-dfiles.is-compact {
+  margin-top: 0;
+}
