@@ -67,7 +67,12 @@ export class StaffMock {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastEmitAt = 0;
 
-  constructor(private readonly host: StaffMockHost) {}
+  /** agents created after this moment are new hires: their record starts today */
+  private readonly openedAt: number;
+
+  constructor(private readonly host: StaffMockHost) {
+    this.openedAt = host.now();
+  }
 
   /* ------------------------------------------------------------ directory */
 
@@ -85,6 +90,13 @@ export class StaffMock {
       const agent = s.presentAgentId ? byId.get(s.presentAgentId) : undefined;
       // "present" = in the office right now; an agent that clocked out is not
       if (agent?.status === 'offline') delete s.presentAgentId;
+      if (agent && s.kind === 'staff' && agent.createdAt > this.openedAt) {
+        // hired just now (a dispatched task): nothing invented, the record starts today
+        s.hiredAt = agent.createdAt;
+        s.workDays = 1;
+        s.recent = [];
+      }
+      const newHire = !!agent && s.kind === 'staff' && agent.createdAt > this.openedAt;
       if (agent?.delivery) this.remember(s.id, { at: agent.delivery.at, kind: deliveryKind(agent.delivery), summary: agent.delivery.summary, items: agent.delivery.items });
       const custom = this.names.get(s.id);
       if (custom !== undefined) {
@@ -98,6 +110,11 @@ export class StaffMock {
       if (look) s.appearance = { ...look };
       const seen = this.history.get(s.id);
       if (seen?.length) s.recent = mergeRecent(seen, s.recent);
+      if (newHire) {
+        s.tasksDone = s.recent.length;
+        s.kindCounts = {};
+        for (const r of s.recent) s.kindCounts[r.kind] = (s.kindCounts[r.kind] ?? 0) + 1;
+      }
     }
     return result;
   }

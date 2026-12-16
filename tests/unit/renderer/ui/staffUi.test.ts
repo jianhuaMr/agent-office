@@ -177,3 +177,20 @@ describe('mock directory (browser mock)', () => {
     expect(mock.preview('/work/brand-new').staffName).toBeUndefined();
   });
 });
+
+describe('mock new hires', () => {
+  it('an agent that arrives after the mock opened starts its record today, with nothing invented', () => {
+    let now = NOW;
+    const cast: AgentSnapshot[] = [agent('a', { createdAt: NOW - DAY })];
+    const mock = new StaffMock({ agents: () => cast, locale: () => 'zh-CN', now: () => now, renameAgent: () => undefined, emit: () => undefined });
+    now = NOW + 60_000;
+    cast.push(agent('n', { createdAt: NOW + 30_000, displayName: '新人' }));
+    const s = mock.directory().staff.find((x) => x.presentAgentId === 'n')!;
+    expect(s.workDays).toBe(1);
+    expect(s.tasksDone).toBe(0);
+    expect(s.recent).toEqual([]);
+    expect(s.hiredAt).toBe(NOW + 30_000);
+    const old = mock.directory().staff.find((x) => x.presentAgentId === 'a')!;
+    expect(old.workDays).toBeGreaterThan(1);
+  });
+});
