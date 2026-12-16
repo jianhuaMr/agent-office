@@ -1035,6 +1035,10 @@ span.ao-group-icon {
   --tone: var(--st-waiting);
   background: color-mix(in srgb, var(--st-waiting) 8%, var(--surface-2));
 }
+.ao-card-sec.tone-maybeWaiting {
+  --tone: var(--st-maybeWaiting);
+  background: color-mix(in srgb, var(--st-maybeWaiting) 6%, var(--surface-2));
+}
 .ao-card-sec.tone-error {
   --tone: var(--st-error);
   background: color-mix(in srgb, var(--st-error) 9%, var(--surface-2));
@@ -1057,6 +1061,10 @@ span.ao-group-icon {
 .tone-waiting .ao-section-title > .ao-icon,
 .tone-waiting .ao-section-title {
   color: color-mix(in srgb, var(--st-waiting) 85%, white);
+}
+.tone-maybeWaiting .ao-section-title > .ao-icon,
+.tone-maybeWaiting .ao-section-title {
+  color: var(--st-maybeWaiting);
 }
 .tone-error .ao-section-title,
 .tone-error .ao-section-title > .ao-icon {

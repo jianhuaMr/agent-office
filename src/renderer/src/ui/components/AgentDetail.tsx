@@ -534,10 +534,16 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
   const reason = w?.reason ?? 'unknown';
   const approval = w?.approval;
   const canApprove = !!approval && a.capabilities.canApprove;
+  // a guessed wait is not dressed as a certain one (TRUST.md §2.4, §2.6): pale amber, "可能在等你",
+  // and no reason tag (the reason itself is a guess)
+  const guess = !!w && !w.certain;
   return (
-    <Card tone="waiting" className="ao-waiting">
-      <SectionTitle icon={reason === 'permission' ? 'lock' : reason === 'question' ? 'chat' : 'bell'} aside={<span className="ao-reason">{t(`reason.${reason}`)}</span>}>
-        {t('detail.waitingTitle')}
+    <Card tone={guess ? 'maybeWaiting' : 'waiting'} className="ao-waiting">
+      <SectionTitle
+        icon={reason === 'permission' ? 'lock' : reason === 'question' ? 'chat' : 'bell'}
+        aside={guess ? null : <span className="ao-reason">{t(`reason.${reason}`)}</span>}
+      >
+        {guess ? t('wdg.level.maybeWaiting') : t('detail.waitingTitle')}
       </SectionTitle>
       <p className="ao-waiting-phrase">
         {w && !w.certain
