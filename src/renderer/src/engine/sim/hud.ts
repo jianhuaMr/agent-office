@@ -52,7 +52,8 @@ export const CAPTION_ROTATE_MS = 5000;
 /**
  * Caption strip subject. `entries` come in roster order (most urgent first):
  *   - somebody needs me → pinned to the most urgent one (the first entry);
- *   - else working agents take turns, `CAPTION_ROTATE_MS` each, in roster order;
+ *   - else working agents take turns, `CAPTION_ROTATE_MS` each, in roster order, together with
+ *     agents whose state cannot be confirmed (WP9: never summed up as "everyone rests");
  *   - else delivered agents take turns the same way;
  *   - else null (the strip shows a calm summary).
  */
@@ -73,7 +74,7 @@ export class CaptionRotator {
     }
     const wasPinned = this.pinned;
     this.pinned = false;
-    let pool = entries.filter((e) => e.level === 'working');
+    let pool = entries.filter((e) => e.level === 'working' || e.level === 'unconfirmed');
     if (pool.length === 0) pool = entries.filter((e) => e.level === 'delivered');
     if (pool.length === 0) {
       this.current = null;

@@ -62,4 +62,15 @@ describe('CaptionRotator', () => {
     expect(r.pick([{ id: 'd', level: 'delivered' }, { id: 'z', level: 'calm' }], 0)).toBe('d');
     expect(r.pick([{ id: 'z', level: 'calm' }], 1000)).toBeNull();
   });
+
+  it('(WP9) an agent whose state cannot be confirmed is named, never summed up as "everyone rests"', () => {
+    const r = new CaptionRotator();
+    expect(r.pick([{ id: 'u', level: 'unconfirmed' }], 0)).toBe('u');
+    expect(r.pick([{ id: 'u', level: 'unconfirmed' }, { id: 'z', level: 'calm' }], 1000)).toBe('u');
+    // it takes its turn with the working agents (roster order: working before unconfirmed)
+    const r2 = new CaptionRotator();
+    const mixed = [{ id: 'a', level: 'working' as const }, { id: 'u', level: 'unconfirmed' as const }];
+    expect(r2.pick(mixed, 0)).toBe('a');
+    expect(r2.pick(mixed, CAPTION_ROTATE_MS)).toBe('u');
+  });
 });

@@ -79,9 +79,13 @@ describe('unconfirmed in the engine', () => {
     expect(unconfirmedLine({ ...a, origin: 'office', processRunning: true }, NOW, 'zh-CN', true)).toBe(
       '暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test） · 进程仍在运行'
     );
-    expect(unconfirmedLine(a, NOW, 'en', true)).toBe('Unconfirmed · no new activity for 6m (last: Running npm test)');
+    expect(unconfirmedLine(a, NOW, 'en', true)).toBe('Unconfirmed · no new activity for 6m (last: running npm test)');
     expect(levelLine('unconfirmed', a, NOW, 'zh-CN')).toBe('暂时无法确认 · 已 6 分钟没有新动静');
     expect(levelLine('unconfirmed', a, NOW, 'zh-CN')).not.toMatch(/正在/);
+    // last seen thinking: the plain verb, as in the widget and the office list ("思考", not "思考中")
+    const t = { ...a, activity: 'thinking' as const, currentTool: undefined };
+    expect(unconfirmedLine(t, NOW, 'zh-CN', true)).toBe('暂时无法确认 · 已 6 分钟没有新动静（最后在：思考）');
+    expect(unconfirmedLine(t, NOW, 'en', true)).toBe('Unconfirmed · no new activity for 6m (last: thinking)');
   });
 
   it('"+N" chip words keep certain and maybe waits apart', () => {

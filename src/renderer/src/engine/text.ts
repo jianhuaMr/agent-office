@@ -12,6 +12,8 @@ interface Strings {
   /** short verbs for "what is this agent doing" (bubble / caption), keyed by activity */
   verb: Record<AgentActivity, string>;
   thinking: string;
+  /** (WP9) plain verbs for "last seen …" in unconfirmed texts (the widget's `last.*` words) */
+  lastVerb: Record<AgentActivity, string>;
   /** "{s} 秒" etc. */
   sec: (s: number) => string;
   min: (m: number) => string;
@@ -51,6 +53,19 @@ const STRINGS: Record<Locale, Strings> = {
       none: '思考中'
     },
     thinking: '思考中',
+    lastVerb: {
+      thinking: '思考',
+      writing: '编辑',
+      reading: '阅读',
+      searching: '搜索',
+      running: '运行',
+      browsing: '查阅',
+      delegating: '派活',
+      planning: '规划',
+      asking: '提问',
+      tooling: '使用',
+      none: '思考'
+    },
     sec: (s) => `${s} 秒`,
     min: (m) => `${m} 分钟`,
     hour: (h, m) => (m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`),
@@ -83,6 +98,19 @@ const STRINGS: Record<Locale, Strings> = {
       none: 'Thinking'
     },
     thinking: 'Thinking',
+    lastVerb: {
+      thinking: 'thinking',
+      writing: 'editing',
+      reading: 'reading',
+      searching: 'searching',
+      running: 'running',
+      browsing: 'browsing',
+      delegating: 'delegating',
+      planning: 'planning',
+      asking: 'asking',
+      tooling: 'using',
+      none: 'thinking'
+    },
     sec: (s) => `${s}s`,
     min: (m) => `${m}m`,
     hour: (h, m) => (m > 0 ? `${h}h ${m}m` : `${h}h`),
@@ -202,9 +230,9 @@ export function activityLine(a: AgentSnapshot, nowMs: number, locale: Locale): s
 export function lastActivityPhrase(a: AgentSnapshot, locale: Locale): string {
   const S = engineStrings(locale);
   const tool = a.currentTool;
-  if (!tool || a.activity === 'thinking') return S.thinking;
+  if (!tool || a.activity === 'thinking') return S.lastVerb.thinking;
   const target = oneLine(shortTarget(tool.activity, tool.summary || tool.name));
-  return target ? `${S.verb[tool.activity]} ${target}` : S.verb[tool.activity];
+  return target ? `${S.lastVerb[tool.activity]} ${target}` : S.lastVerb[tool.activity];
 }
 
 /**

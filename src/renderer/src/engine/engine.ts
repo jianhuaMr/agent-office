@@ -1046,12 +1046,15 @@ export class Engine implements OfficeEngine {
     this.captionId = this.caption.pick(this.captionCands, this.sim.time);
   }
 
-  /** device-px rects (x0, y0, x1, y1 …) a text bubble must not cover: pixel markers of agents who need the user, the door */
+  /**
+   * device-px rects (x0, y0, x1, y1 …) a text bubble must not cover: pixel markers of agents who
+   * need the user or whose state cannot be confirmed (WP9: the grey "?"), the door
+   */
   private hudObstacles(): number[] {
     const out = this.obstacles;
     out.length = 0;
     for (const a of this.sim.list) {
-      if (a.hidden || a.textBubble || a.alpha < 0.5 || !needsMe(a.level) || !a.beh.headIcon) continue;
+      if (a.hidden || a.textBubble || a.alpha < 0.5 || !(needsMe(a.level) || a.level === 'unconfirmed') || !a.beh.headIcon) continue;
       const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true);
       out.push(this.sx(Math.round(a.x) - 6), this.sy(v.headTop - BUBBLE_H - 4), this.sx(Math.round(a.x) + 6), this.sy(v.headTop));
     }
