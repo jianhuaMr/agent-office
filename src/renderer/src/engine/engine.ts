@@ -22,6 +22,7 @@ import {
   drawBadge,
   drawChip,
   drawLabel,
+  drawMeetingBoard,
   drawNameTag,
   drawSpeech,
   drawStrip,
@@ -942,6 +943,7 @@ export class Engine implements OfficeEngine {
     let n = 0;
     while (this.acc >= SIM_STEP) {
       this.sim.update(SIM_STEP);
+      this.syncMeeting();
       this.updateCamera(SIM_STEP);
       this.acc -= SIM_STEP;
       if (!sync && ++n > 12) {
@@ -967,6 +969,18 @@ export class Engine implements OfficeEngine {
     if (this.sim.list.length !== this.listLen) this.refreshPods();
     // (WP10) a deliverable was just put down: the desks show it now
     if (placed) this.refreshSpace();
+  }
+
+  /** (WP11b) the meeting room's lights and whiteboard follow the meeting the sim holds */
+  private meetingSeen = 0;
+  private syncMeeting(): void {
+    if (this.sim.meetingVersion === this.meetingSeen) return;
+    const was = this.meetingSeen;
+    this.meetingSeen = this.sim.meetingVersion;
+    const on = this.sim.meeting !== null;
+    if (was === 0 && !on) return;
+    if (on !== this.meetingLights) this.setMeetingLights(on);
+    this.refreshBoard();
   }
 
   // ------------------------------------------------------------------ frame state
@@ -1104,6 +1118,11 @@ export class Engine implements OfficeEngine {
   }
 
   private refreshBoard(): void {
+    if (this.sim.meeting) {
+      // (WP11b) the meeting's whiteboard replaces the todo list while the room is in use
+      this.frame.board = null;
+      return;
+    }
     let best: AgentSnapshot | null = null;
     const sel = this.selected ? this.sim.actors.get(this.selected) : undefined;
     if (sel?.snap.todos?.length) best = sel.snap;
@@ -1273,9 +1292,13 @@ export class Engine implements OfficeEngine {
     const f = this.frame;
     if (this.scene === 'office') {
       this.drawSpaceText(ctx, d);
+      // (WP11b) the meeting's whiteboard, readable at the fitted scale
+      const mb = this.sim.meetingBoardView(this.locale);
+      const wb = this.board;
+      if (mb && wb) drawMeetingBoard(ctx, mb, this.sx(wb.tx * TILE), this.sy(3), wb.w * TILE * K, 42 * K, d);
       // whiteboard text when zoomed in
       const b = f.board;
-      if (b && this.zoom >= 3) {
+      if (b && !mb && this.zoom >= 3) {
         const wb = this.board;
         if (wb) {
           const x0 = this.sx(wb.tx * TILE + 2 + 4);

@@ -7,10 +7,12 @@
  * idle rules — lounge after ~30 s, a nap or their habit on a long break. The deliverable stays
  * on the desk until the user has looked at it, wherever the person is.
  * (WP12) Each person walks and rests their own way (`StaffTraits`, sim/life.ts).
+ * (WP11b) The meeting room is used only while a lead really works with >= 2 interns at once
+ * (sim/meeting.ts).
  */
 import { ATTENTION_RANK, attentionOf, buildRoster, levelSince, needsMe, type AttentionLevel, type RosterEntry } from '../../../../shared/attention';
 import { traitsOf, type StaffTraits } from '../../../../shared/staff';
-import type { AgentId, AgentSnapshot, AgentStatus } from '../../../../shared/types';
+import type { AgentId, AgentSnapshot, AgentStatus, Locale } from '../../../../shared/types';
 import { appearanceFromSeed, type Appearance } from '../core/appearance';
 import { ACCENTS } from '../core/palette';
 import { hashString, mulberry32 } from '../core/rng';
@@ -20,6 +22,7 @@ import { clipUnits } from '../text';
 import { WIDGET_LOUNGE_SPOTS } from '../world/widgetMap';
 import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose, type Ritual } from './director';
 import { GESTURE_MS, nextGesture, pickBreakSpot, preferredSpots, WALK_POSE, WALK_SPEED_MUL, type Gesture } from './life';
+import { collaborating, collaboratingTeams, leadBusy, MeetingWatch, meetingBoard, rowState, type MeetingBoardView, type MeetingRow } from './meeting';
 import { Seating } from './seating';
 import { planWidgetSeats, type SeatCandidate, type SeatState } from './widgetSeats';
 
@@ -34,6 +37,8 @@ export const STRETCH_MS = 1200;
 export const PUTDOWN_MS = 700;
 /** (WP10) a ritual still waiting for its person to reach the desk after this long: place directly */
 const RITUAL_TIMEOUT_MS = 60_000;
+/** (WP11b) an intern puts its report on the meeting table before leaving */
+export const HAND_IN_MS = 1100;
 /** (WP8) widget life budget: one idle gesture / coffee walk per agent every 40–90 s … */
 export const LIFE_MIN_MS = 40_000;
 export const LIFE_SPREAD_MS = 50_000;
@@ -130,6 +135,10 @@ export interface Actor {
   /** (WP12) a habit gesture at a break spot (or a seated stretch at the desk) */
   gesture: Gesture;
   gestureUntil: number;
+  /** (WP11b) an intern that handed its report in at the meeting and is walking out */
+  dismissed: boolean;
+  /** (WP11b) putting the report on the meeting table until this sim time (0 = not) */
+  handInUntil: number;
   /** (WP8) widget: walking out to the elevator because it was folded into "+N" */
   folding: boolean;
   /** (WP8) widget: on a coffee walk until this sim time (0 = none) */
@@ -149,6 +158,18 @@ export interface SimOptions {
   focus?: boolean;
   /** (WP10) reduced motion at start (see `OfficeSim.setReducedMotion`) */
   reduced?: boolean;
+}
+
+/** (WP11b) the meeting in the meeting room (at most one) */
+export interface Meeting {
+  lead: AgentId;
+  /** the participants in order of joining (they keep their row after leaving: "✓ 已交回") */
+  rows: MeetingRow[];
+  /** the lead's title for the turn (else the board uses the first delegation) */
+  title: string | undefined;
+  startedAt: number;
+  /** meeting seats where a report lies on the table */
+  reports: string[];
 }
 
 /** idle people (nothing unseen, or a deliverable on the desk): the only ones with a life */
@@ -190,7 +211,18 @@ export class OfficeSim {
   focus: boolean;
   /** (WP10) reduced motion: no stretch / put-down (the deliverable appears at once), plain walks */
   reduced: boolean;
+  /** (WP11b) the meeting being held (office), or null — the meeting room's lights follow it */
+  meeting: Meeting | null = null;
+  /** (WP11b) bumps whenever the meeting starts, ends or its whiteboard changes */
+  meetingVersion = 0;
+  private readonly watch = new MeetingWatch();
+  /** (WP11b) interns that handed their report in and left: not brought back while they stay finished */
+  private readonly dismissedIds = new Set<AgentId>();
+  /** (WP11b) where the lead stands: in front of the whiteboard, at the head of the room */
+  readonly leadSpot: SpotDef | null = null;
   private readonly chatSpots: readonly SpotDef[];
+  private boardCache: MeetingBoardView | null = null;
+  private boardKey = '';
   private seatPlan = new Map<AgentId, SeatState>();
   private lastPlanAt = 0;
   /** (WP8) widget: the one idle gesture / coffee walk allowed at a time ends at this sim time */
@@ -216,6 +248,12 @@ export class OfficeSim {
     this.focus = opts.focus ?? false;
     this.reduced = opts.reduced ?? false;
     this.chatSpots = world.spots.filter((s) => s.prop === 'chat');
+    const mr = world.meetingRoom;
+    if (mr && opts.scene === 'office') {
+      const tx = mr.tx + 1;
+      const ty = mr.ty + 1;
+      if (isWalkable(this.grid, tx, ty)) this.leadSpot = { id: 'meeting:lead', kind: 'stand', tx, ty, x: tx * TILE + 8, y: ty * TILE + 12, facing: 'down', seat: 'stand' };
+    }
   }
 
   /** (WP10) reduced motion: rituals in progress end at once (the deliverables appear) */
@@ -264,8 +302,16 @@ export class OfficeSim {
         const a = this.actors.get(snap.id);
         const level = attentionOf(snap);
         if (a) this.updateActor(a, snap, nowMs, level, ownLevelSince(snap, level), snap);
-        else if (snap.status !== 'offline') this.addActor(snap, nowMs, level, ownLevelSince(snap, level), snap);
+        else if (snap.status !== 'offline') {
+          // (WP11b) an intern that handed its report in stays gone while it stays finished
+          if (this.dismissedIds.has(snap.id)) {
+            if (!collaborating(level)) continue;
+            this.dismissedIds.delete(snap.id);
+          }
+          this.addActor(snap, nowMs, level, ownLevelSince(snap, level), snap);
+        }
       }
+      for (const id of this.dismissedIds) if (!present.has(id)) this.dismissedIds.delete(id);
     }
     for (const a of this.list) {
       if (!present.has(a.id) && !a.removed) {
@@ -274,6 +320,7 @@ export class OfficeSim {
       }
     }
     if (this.widget) this.allocateWidget(true);
+    else this.feedMeeting(list);
     this.first = false;
   }
 
@@ -281,6 +328,10 @@ export class OfficeSim {
   update(dt: number): void {
     this.time += dt;
     if (this.widget && this.time - this.lastPlanAt >= REPLAN_MS) this.allocateWidget(false);
+    if (!this.widget && !this.meeting && this.leadSpot) {
+      const due = this.watch.due(this.time);
+      if (due) this.startMeeting(due);
+    }
     let doorWanted = false;
     for (let i = 0; i < this.list.length; i++) {
       const a = this.list[i]!;
@@ -380,6 +431,8 @@ export class OfficeSim {
       traitsKey: '',
       gesture: 'none',
       gestureUntil: 0,
+      dismissed: false,
+      handInUntil: 0,
       folding: false,
       wanderUntil: 0,
       nextLifeAt: 0,
@@ -513,6 +566,8 @@ export class OfficeSim {
     a.bubble = null;
     // release desk + reservations so newcomers can use them
     this.seating.release(a.id);
+    // (WP11b) gone mid hand-in: the report is on the table all the same
+    if (a.handInUntil > 0) this.fileReport(a);
     if (a.hidden) {
       // never shown (widget overflow): drop immediately
       a.phase = 'exiting';
@@ -539,14 +594,30 @@ export class OfficeSim {
       habit: a.traits.restHabit
     });
     if (a.leaving) {
-      if (!a.reported && snap.kind === 'subagent' && !this.widget) {
+      if (!a.reported && !a.dismissed && snap.kind === 'subagent' && !this.widget) {
         const r = this.reportSpot(a);
         if (r) return r;
         a.reported = true;
       }
       return this.doorSpot;
     }
+    if (a.dismissed) {
+      this.seating.releaseTemp(a.id);
+      return this.doorSpot;
+    }
     if (this.widget) return this.widgetTarget(a);
+    // (WP11b) the meeting: the lead at the whiteboard, the interns at the table
+    const m = this.meeting;
+    if (m) {
+      if (a.id === m.lead && this.leadSpot) {
+        this.seating.releaseTemp(a.id);
+        return this.leadSpot;
+      }
+      if (m.rows.some((r) => r.id === a.id)) {
+        const seat = this.seating.reserveTemp(a.id, ['meeting'], (free) => free[0]);
+        if (seat) return seat;
+      }
+    }
     const home = this.seating.homeOf(a.id) ?? this.seat(a);
     switch (a.beh.zone) {
       case 'lounge': {
@@ -675,6 +746,12 @@ export class OfficeSim {
       a.spot = null;
       a.dirty = true;
     }
+    if (a.handInUntil > 0) {
+      // (WP11b) the report goes on the table, then the intern leaves
+      if (this.time < a.handInUntil) return;
+      this.fileReport(a);
+      a.dirty = true;
+    }
     if (a.ritual !== 'none') this.stepRitual(a);
     if (a.wanderUntil > 0 && this.time >= a.wanderUntil) {
       a.wanderUntil = 0;
@@ -795,7 +872,7 @@ export class OfficeSim {
   private arrive(a: Actor): void {
     const s = a.spot;
     if (!s) return;
-    if (s.id === this.world.doorSpot && (a.leaving || a.folding || a.beh.zone === 'exit')) {
+    if (s.id === this.world.doorSpot && (a.leaving || a.folding || a.dismissed || a.beh.zone === 'exit')) {
       a.phase = 'exiting';
       a.facing = 'up';
       return;
@@ -923,8 +1000,23 @@ export class OfficeSim {
   private poseOf(a: Actor): Pose {
     if (a.phase === 'reporting') return 'handOver';
     if (!a.atSpot) return this.walkPose(a);
+    if (a.handInUntil > this.time) return 'putDown';
     const b = a.beh;
     const spot = a.spot;
+    const m = this.meeting;
+    if (m && a.id === m.lead && spot === this.leadSpot) {
+      // (WP11b) the lead at the whiteboard: a hand up / trouble / stillness as they really are;
+      // working: explaining, then reading the reports once they are all in
+      switch (b.pose) {
+        case 'raiseHand':
+        case 'raiseHalf':
+        case 'error':
+        case 'still':
+          return b.pose;
+        default:
+          return m.rows.length > 0 && m.rows.every((r) => r.state === 'returned') ? 'read' : 'chat';
+      }
+    }
     if (calmLevel(a.level) && this.onBreak(a) && spot) {
       // (WP12) a break: the long break's habit, a gesture, or what the place invites
       if (b.pose === 'sleep') return 'sleep';
@@ -1025,6 +1117,121 @@ export class OfficeSim {
     if (a.placed || !a.deliveryAt) return;
     a.placed = true;
     this.events.push({ type: 'placed', id: a.id });
+  }
+
+  // ---------------------------------------------------------------- (WP11b) the meeting
+
+  /** collaboration timers, joiners, the participants' states, the end of the meeting */
+  private feedMeeting(list: readonly AgentSnapshot[]): void {
+    if (!this.leadSpot) return;
+    this.watch.observe(collaboratingTeams(list), this.time);
+    const m = this.meeting;
+    if (!m) return;
+    const byId = new Map<AgentId, AgentSnapshot>();
+    for (const s of list) byId.set(s.id, s);
+    const lead = byId.get(m.lead);
+    const la = this.actors.get(m.lead);
+    if (!leadBusy(lead) || !la || la.leaving || la.removed) {
+      // the lead's turn ended (or the lead left): the meeting is over
+      this.endMeeting();
+      return;
+    }
+    let changed = false;
+    if (lead!.title && lead!.title !== m.title) {
+      m.title = lead!.title;
+      changed = true;
+    }
+    // interns that join later, while there are chairs
+    const seats = this.seating.spots('meeting').length;
+    for (const s of list) {
+      if (s.kind !== 'subagent' || s.parentId !== m.lead || m.rows.length >= seats) continue;
+      if (m.rows.some((r) => r.id === s.id) || !collaborating(attentionOf(s)) || !this.actors.has(s.id)) continue;
+      m.rows.push({ id: s.id, name: s.displayName, desc: s.title ?? '', state: rowState(s, 'working') });
+      this.actors.get(s.id)!.dirty = true;
+      changed = true;
+    }
+    for (const r of m.rows) {
+      const s = byId.get(r.id);
+      if (s) {
+        if (s.displayName !== r.name) (r.name = s.displayName), (changed = true);
+        if (s.title && s.title !== r.desc) (r.desc = s.title), (changed = true);
+      }
+      const st = rowState(s, r.state);
+      if (st !== r.state) {
+        r.state = st;
+        changed = true;
+      }
+      if (st === 'returned' || (st === 'error' && (!s || s.status === 'offline'))) {
+        const a = this.actors.get(r.id);
+        if (a && !a.dismissed) this.dismiss(a);
+      }
+    }
+    if (changed) this.meetingVersion++;
+  }
+
+  private startMeeting(leadId: AgentId): void {
+    const lead = this.actors.get(leadId);
+    if (!lead || lead.leaving || lead.removed || !leadBusy(lead.snap)) return;
+    const seats = this.seating.spots('meeting').length;
+    const rows: MeetingRow[] = [];
+    for (const a of this.list) {
+      if (rows.length >= seats) break;
+      const s = a.snap;
+      if (s.kind !== 'subagent' || s.parentId !== leadId || a.leaving || a.dismissed || !collaborating(a.level)) continue;
+      rows.push({ id: a.id, name: s.displayName, desc: s.title ?? '', state: rowState(s, 'working') });
+      a.dirty = true;
+    }
+    if (rows.length < 2) return;
+    this.meeting = { lead: leadId, rows, title: lead.snap.title, startedAt: this.time, reports: [] };
+    this.meetingVersion++;
+    lead.dirty = true;
+    lead.gesture = 'none';
+  }
+
+  private endMeeting(): void {
+    const m = this.meeting;
+    if (!m) return;
+    this.meeting = null;
+    this.meetingVersion++;
+    const lead = this.actors.get(m.lead);
+    if (lead) lead.dirty = true;
+    for (const r of m.rows) {
+      const a = this.actors.get(r.id);
+      if (!a) continue;
+      a.dirty = true;
+      if (a.handInUntil > 0) a.handInUntil = this.time;
+    }
+  }
+
+  /** (WP11b) an intern is done: the report goes on the table (when seated), then out */
+  private dismiss(a: Actor): void {
+    a.dismissed = true;
+    this.dismissedIds.add(a.id);
+    a.bubble = null;
+    if (a.atSpot && a.spot?.kind === 'meeting' && !this.reduced) a.handInUntil = this.time + HAND_IN_MS;
+    else this.fileReport(a);
+    a.dirty = true;
+  }
+
+  /** (WP11b) the intern's report lies on the meeting table at its seat (`meeting.reports`) */
+  private fileReport(a: Actor): void {
+    a.handInUntil = 0;
+    const m = this.meeting;
+    if (!m || !a.atSpot || a.spot?.kind !== 'meeting' || m.reports.includes(a.spot.id)) return;
+    m.reports.push(a.spot.id);
+    this.meetingVersion++;
+  }
+
+  /** (WP11b) the whiteboard of the meeting (cached per meeting version and locale), or null */
+  meetingBoardView(locale: Locale): MeetingBoardView | null {
+    const m = this.meeting;
+    if (!m) return null;
+    const key = `${this.meetingVersion}|${locale}`;
+    if (key !== this.boardKey || !this.boardCache) {
+      this.boardKey = key;
+      this.boardCache = meetingBoard(m.title, m.rows, locale);
+    }
+    return this.boardCache;
   }
 
   // ---------------------------------------------------------------- widget allocation

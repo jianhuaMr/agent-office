@@ -7,6 +7,7 @@
 import type { AgentStatus } from '../../../../shared/types';
 import { LEGEND_COLOR, LEGEND_INK } from '../../../../shared/legend';
 import { PAL } from '../core/palette';
+import type { BoardTone, MeetingBoardView } from '../sim/meeting';
 
 export const FONT_STACK = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';
 
@@ -387,4 +388,72 @@ export function drawBadge(ctx: CanvasRenderingContext2D, n: number, st: HudStyle
   out[2] = w;
   out[3] = h;
   return out;
+}
+
+// ------------------------------------------------------------------ (WP11b) the meeting whiteboard
+
+/** whiteboard ink per row tone: [chip fill, chip text] (null fill = plain text) */
+const BOARD_TONE: Record<BoardTone, readonly [string | null, string]> = {
+  ok: [null, '#2f7a46'],
+  muted: [null, '#77748a'],
+  wait: [LEGEND_COLOR.waiting, LEGEND_INK.waiting],
+  maybe: [LEGEND_COLOR.maybeWaiting, LEGEND_INK.maybeWaiting],
+  error: [LEGEND_COLOR.error, LEGEND_INK.error]
+};
+
+/**
+ * (WP11b, docs/OFFICE.md §4) The meeting room's whiteboard in screen space, over the pixel board
+ * (x, y, w, h device px): the title with how many take part, one row per intern (name, what it
+ * was asked to do, ✓ handed in / … / a raised hand in amber), and the phase at the bottom. The
+ * font shrinks with the number of lines so it stays inside the board; readable at the fitted
+ * (1×) office scale.
+ */
+export function drawMeetingBoard(ctx: CanvasRenderingContext2D, v: MeetingBoardView, x: number, y: number, w: number, h: number, d: number): void {
+  x = Math.round(x);
+  y = Math.round(y);
+  w = Math.round(w);
+  h = Math.round(h);
+  const u = Math.max(1, Math.round(d));
+  pixelBox(ctx, x, y, w, h, u, '#5d5a6e', '#f7f6ee', false);
+  const lines = 2 + v.rows.length + (v.more ? 1 : 0);
+  const padX = Math.max(5 * d, w * 0.035);
+  const padY = Math.max(3 * d, h * 0.05);
+  const lh = (h - padY * 2) / lines;
+  const px = Math.max(8 * d, Math.min(13.5 * d, lh * 0.74));
+  const inner = w - padX * 2;
+  let cy = y + padY;
+  // title · "N 位员工参与"
+  const fc = font(px * 0.88, false);
+  // a little slack: fitText measures at its own rounding and would clip a word that just fits
+  const cw = textWidth(ctx, fc, v.count) + 2 * d;
+  drawLabel(ctx, v.title, x + padX, cy, inner - cw - 8 * d, lh, px, '#26325a', true, 'left');
+  drawLabel(ctx, v.count, x + w - padX - cw, cy, cw, lh, px * 0.88, '#6b6880', false, 'left');
+  cy += lh;
+  ctx.fillStyle = '#c9c6d6';
+  ctx.fillRect(x + padX, Math.round(cy - lh * 0.08), Math.round(inner), Math.max(1, Math.round(d)));
+  // rows: name · task · state
+  const fn = font(px, true);
+  const fm = font(px * 0.9, true);
+  for (const r of v.rows) {
+    const [chip, ink] = BOARD_TONE[r.tone];
+    const mw = textWidth(ctx, fm, r.mark) + (chip ? 8 * d : 2 * d);
+    const nameW = Math.min(textWidth(ctx, fn, r.name) + 2 * d, inner * 0.32);
+    drawLabel(ctx, r.name, x + padX, cy, nameW, lh, px, '#3b3550', true, 'left');
+    const dx = x + padX + nameW + 6 * d;
+    drawLabel(ctx, r.desc, dx, cy, Math.max(0, x + w - padX - mw - 6 * d - dx), lh, px * 0.92, '#5f5d72', false, 'left');
+    const mx = x + w - padX - mw;
+    if (chip) {
+      const ch = Math.round(lh * 0.78);
+      ctx.fillStyle = chip;
+      ctx.fillRect(Math.round(mx), Math.round(cy + (lh - ch) / 2), Math.round(mw), ch);
+      drawLabel(ctx, r.mark, mx, cy, mw, lh, px * 0.9, ink, true, 'center');
+    } else drawLabel(ctx, r.mark, mx, cy, mw, lh, px * 0.9, ink, true, 'left');
+    cy += lh;
+  }
+  if (v.more) {
+    drawLabel(ctx, v.more, x + padX, cy, inner, lh, px * 0.88, '#77748a', false, 'left');
+    cy += lh;
+  }
+  // phase
+  drawLabel(ctx, v.phase, x + padX, cy, inner, lh, px, v.summing ? '#2b5fb0' : '#26325a', true, 'left');
 }
