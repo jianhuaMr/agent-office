@@ -224,9 +224,26 @@ export function hireStaff(file: StaffFile, spec: HireSpec, now: number): StoredS
     recent: []
   };
   if (spec.kind === 'intern') s.internType = spec.internType ?? 'general-purpose';
-  if (spec.customName) s.customName = spec.customName;
+  if (spec.customName) s.customName = uniqueCustomName(file, spec.customName);
   file.staff.push(s);
   return s;
+}
+
+/**
+ * All names are unique (OFFICE §1.2): a custom name already used by anyone (custom or generated,
+ * either language) gets a visible suffix — "小王 2", "小王 3"… — the first one keeps it as is.
+ */
+export function uniqueCustomName(file: StaffFile, name: string): string {
+  const taken = new Set<string>();
+  for (const l of LOCALES) for (const n of takenNames(file, l)) taken.add(n);
+  const base = name.slice(0, NAME_MAX);
+  if (!taken.has(base)) return base;
+  for (let i = 2; i < 10_000; i++) {
+    const suffix = ` ${i}`;
+    const candidate = `${base.slice(0, NAME_MAX - suffix.length).trimEnd()}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return base;
 }
 
 export interface BindQuery {

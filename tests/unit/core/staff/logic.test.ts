@@ -372,6 +372,30 @@ describe('migration', () => {
   });
 });
 
+describe('migration (WP12): names stay unique', () => {
+  it('clashing nicknames / dispatch names: the first keeps it, the next gets a visible suffix', () => {
+    const { file, dept } = setup();
+    const fin = dept('/work/demo-finance');
+    const docs = dept('/work/demo-docs');
+    const map = migrate(
+      file,
+      [
+        { agentId: 'r1', departmentId: fin, createdAt: T0 - 4 * HOUR, displayName: 'Reviewer', avatarSeed: 1 },
+        { agentId: 'r2', departmentId: docs, createdAt: T0 - 3 * HOUR, displayName: 'Reviewer', avatarSeed: 2 },
+        { agentId: 'w1', departmentId: fin, createdAt: T0 - 2 * HOUR, displayName: '小午', avatarSeed: 3 },
+        { agentId: 'w2', departmentId: fin, createdAt: T0 - HOUR, displayName: 'x', avatarSeed: 4, nickname: '小午' },
+        { agentId: 'r3', departmentId: fin, createdAt: T0 - HOUR / 2, displayName: 'Reviewer', avatarSeed: 5 }
+      ],
+      'zh-CN',
+      T0
+    );
+    const name = (id: string) => staffName(file.staff.find((s) => s.id === map.get(id))!, 'zh-CN');
+    expect(['r1', 'r2', 'r3', 'w1', 'w2'].map(name)).toEqual(['Reviewer', 'Reviewer 2', 'Reviewer 3', '小午', '小午 2']);
+    const all = file.staff.flatMap((s) => [s.customName ?? s.names['zh-CN']]);
+    expect(new Set(all).size).toBe(all.length);
+  });
+});
+
 describe('pruning', () => {
   it('forgets old bindings and counted marks', () => {
     const { file, dept } = setup();
