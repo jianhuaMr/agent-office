@@ -421,6 +421,7 @@ export const en: Record<MessageKey, string> = {
   'wdg.more.calm': '{n} resting',
   'wdg.more.mixed': '{n} more',
   'wdg.more.maybe': '{n} may be waiting',
+  'wdg.more.error': '{n} failed',
   'wdg.interns': '+{n} interns',
   'wdg.card.permission': 'Approve?',
   'wdg.card.question': 'Has a question',

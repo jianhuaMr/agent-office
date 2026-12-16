@@ -84,6 +84,26 @@ export function rosterLayout(entries: readonly RosterEntry[], max: number): Rost
   return { shown, more: { count: rest.length, needsMe: counts.needsMe, maybe: counts.maybeWaiting, counts } };
 }
 
+/**
+ * (WP9) The line under "+N": certain waits, errors and guessed waits are worded apart
+ * ("含 1 人等你 · 1 人出错 · 1 人可能在等你") — an errored agent is not "waiting for you", and a
+ * guess is not a certain wait (TRUST.md §2.4). Without anyone needing the user: what most do.
+ */
+export function moreLine(more: MoreCard, locale: Locale): string {
+  const c = more.counts;
+  if (more.needsMe > 0) {
+    const parts: string[] = [];
+    if (c.waiting > 0) parts.push(translate(locale, c.waiting === more.count ? 'wdg.more.allNeed' : 'wdg.more.needs', { n: c.waiting }));
+    if (c.error > 0) parts.push(translate(locale, 'wdg.more.error', { n: c.error }));
+    if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.more.maybe', { n: c.maybeWaiting }));
+    return parts.join(' · ');
+  }
+  if (c.working === more.count) return translate(locale, 'wdg.more.working', { n: more.count });
+  if (c.calm === more.count) return translate(locale, 'wdg.more.calm', { n: more.count });
+  if (c.working > 0) return translate(locale, 'wdg.more.working', { n: c.working });
+  return translate(locale, 'wdg.more.mixed', { n: more.count });
+}
+
 /** Pill: up to 3 raised-hand heads of the people who need the user. */
 export function pillHeads(entries: readonly RosterEntry[], max = 3): RosterEntry[] {
   return entries.filter((e) => needsMe(e.level)).slice(0, max);

@@ -423,6 +423,7 @@ export const zhCN = {
   'wdg.more.calm': '{n} 人在休息',
   'wdg.more.mixed': '还有 {n} 人',
   'wdg.more.maybe': '{n} 人可能在等你',
+  'wdg.more.error': '{n} 人出错',
   'wdg.interns': '+{n} 实习生',
   'wdg.card.permission': '等你授权',
   'wdg.card.question': '有问题问你',

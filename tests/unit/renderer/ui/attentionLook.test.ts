@@ -9,6 +9,8 @@ import { buildGroups, toneLabel, toneOf } from '../../../../src/renderer/src/sto
 import { statusLineKey, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
+import { moreLine, rosterLayout } from '../../../../src/renderer/src/ui/widget/model';
+import { buildRoster } from '@shared/attention';
 
 const NOW = 1_800_000_000_000;
 const p = { key: '/work/demo', cwd: '/work/demo', name: 'demo' };
@@ -99,5 +101,34 @@ describe('toasts and feed rows (WP9)', () => {
     store.getState().addFeed(item({ certain: 0 }), true);
     expect(store.getState().toasts[0]?.level).toBe('maybe');
     expect(translate('zh-CN', 'toast.maybeWaiting')).toBe('可能在等你');
+  });
+});
+
+describe('widget "+N" card (WP9)', () => {
+  it('words errors apart from waits, and guessed waits apart from certain ones', () => {
+    const cast = [
+      agent('a0', { status: 'working' }),
+      agent('a1', { status: 'waiting', waiting: { reason: 'permission', certain: true } }),
+      agent('a2', { status: 'error' }),
+      agent('a3', { status: 'waiting', waiting: { reason: 'question', certain: false } }),
+      agent('a4', { status: 'working' })
+    ];
+    const more = rosterLayout(buildRoster(cast), 1).more;
+    expect(more?.count).toBe(4);
+    // a1 (certain wait) takes the only card; the error and the guess are worded apart, not as 等你
+    expect(moreLine(more!, 'zh-CN')).toBe('1 人出错 · 1 人可能在等你');
+    const mixed = rosterLayout(
+      buildRoster([agent('d0', { status: 'working' }), ...cast.slice(1, 4), agent('d9', { status: 'waiting', waiting: { reason: 'input', certain: true } })]),
+      1
+    ).more;
+    expect(moreLine(mixed!, 'zh-CN')).toBe('含 1 人等你 · 1 人出错 · 1 人可能在等你');
+    const onlyError = rosterLayout(buildRoster([agent('b0', { status: 'working' }), agent('b1', { status: 'error' })]), 1).more;
+    // b1 (error) outranks b0 and takes the card; b0 is the "+1"
+    expect(moreLine(onlyError!, 'zh-CN')).toBe('1 人工作中');
+    const errorsHidden = rosterLayout(
+      buildRoster([agent('c0', { status: 'waiting', waiting: { reason: 'permission', certain: true } }), agent('c1', { status: 'error' })]),
+      1
+    ).more;
+    expect(moreLine(errorsHidden!, 'zh-CN')).toBe('1 人出错');
   });
 });
