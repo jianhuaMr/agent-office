@@ -176,8 +176,10 @@ export interface AgentSnapshot {
   /**
    * (WP8) A finished turn the user has not looked at yet ("holds a document"). Set when a turn
    * ends normally (not interrupted by the user, not an error); cleared by
-   * `agents:acknowledge`, or when the next user prompt starts a new turn. While set, the agent
-   * does not go offline before `DELIVERY_KEEP_HOURS` (the user may be away).
+   * `agents:acknowledge`, or when the next user prompt starts a new turn. While set, a live
+   * session does not go offline for inactivity before `DELIVERY_KEEP_HOURS` (the user may be
+   * away). A session that ends takes its delivery with it (TRUST.md §2.2); the files stay
+   * openable from the profile's recent work.
    */
   delivery?: Delivery;
   todos?: TodoItem[];
