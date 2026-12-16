@@ -116,6 +116,18 @@ function text(v: unknown, max: number): string | undefined {
   return t && t.length <= max ? t : undefined;
 }
 
+/** Length in code points: names and titles are measured like this everywhere (edit and load). */
+export function codePoints(s: string): number {
+  return [...s].length;
+}
+
+/** A name / title: at most `max` code points (as staff:edit validates it), else dropped. */
+function label(v: unknown, max: number): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t && codePoints(t) <= max ? t : undefined;
+}
+
 function sanitizeItems(v: unknown): DeliveryItem[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: DeliveryItem[] = [];
@@ -160,7 +172,7 @@ function sanitizeDepartment(v: unknown): StoredDepartment | undefined {
     createdAt,
     lastActiveAt: time(v.lastActiveAt) ?? createdAt
   };
-  const customName = text(v.customName, NAME_MAX);
+  const customName = label(v.customName, NAME_MAX);
   if (customName) d.customName = customName;
   if (typeof v.area === 'number' && Number.isInteger(v.area) && v.area >= 0 && v.area <= 4) d.area = v.area;
   return d;
@@ -172,8 +184,8 @@ function sanitizeStaff(v: unknown, deptIds: ReadonlySet<string>): StoredStaff | 
   const departmentId = text(v.departmentId, ID_MAX);
   if (!id || !departmentId || !deptIds.has(departmentId)) return undefined;
   const names = isObj(v.names) ? v.names : {};
-  const zh = text(names['zh-CN'], NAME_MAX);
-  const en = text(names.en, NAME_MAX);
+  const zh = label(names['zh-CN'], NAME_MAX);
+  const en = label(names.en, NAME_MAX);
   if (!zh || !en) return undefined;
   const kind = v.kind === 'intern' ? 'intern' : 'staff';
   const s: StoredStaff = {
@@ -192,9 +204,9 @@ function sanitizeStaff(v: unknown, deptIds: ReadonlySet<string>): StoredStaff | 
     recent: Array.isArray(v.recent) ? v.recent.map(sanitizeRecord).filter((r): r is DeliveryRecord => !!r).slice(0, RECENT_MAX) : []
   };
   if (kind === 'intern') s.internType = text(v.internType, TYPE_MAX) ?? 'general-purpose';
-  const customName = text(v.customName, NAME_MAX);
+  const customName = label(v.customName, NAME_MAX);
   if (customName) s.customName = customName;
-  const title = text(v.title, TITLE_MAX);
+  const title = label(v.title, TITLE_MAX);
   if (title) s.title = title;
   const appearance = sanitizeAppearance(v.appearance);
   if (appearance) s.appearance = appearance;

@@ -25,7 +25,8 @@ import {
   reviseTurn,
   staffName,
   takenNames,
-  toDirectory
+  toDirectory,
+  uniqueCustomName
 } from '../../../../src/main/core/staff/logic';
 
 const T0 = Date.parse('2026-12-17T09:00:00.000Z');
@@ -347,6 +348,24 @@ describe('areas', () => {
 });
 
 describe('edits are validated', () => {
+  it('(WP12) names and titles count code points on edit and on load: 40 astral characters survive a reload', () => {
+    const { file, dept } = setup();
+    const d = dept('/work/a');
+    const s = bindStaff(file, { agentId: 'a', departmentId: d, kind: 'staff', seed: 1 }, new Set(), T0).staff;
+    const fox = '🦊'.repeat(40); // 40 code points, 80 UTF-16 units
+    const rare = '𠀀'.repeat(40); // CJK Extension B
+    editStaff(file, s.id, { name: fox, title: rare });
+    editDepartment(file, d, { name: rare }, T0);
+    expect(() => editStaff(file, s.id, { name: '🦊'.repeat(41) })).toThrow(/too long/);
+    const back = parseStaffFile(JSON.stringify(file))!;
+    expect(back.staff[0]).toMatchObject({ customName: fox, title: rare });
+    expect(back.departments[0]?.customName).toBe(rare);
+    expect(back).toEqual(file);
+    // a nickname clipped to fit is cut by code points, never through a surrogate pair
+    expect(uniqueCustomName(file, '🐼'.repeat(45))).toBe('🐼'.repeat(40));
+    expect(uniqueCustomName(file, fox + '🦊')).toBe(`${'🦊'.repeat(38)} 2`);
+  });
+
   it('staff patch: unknown keys, lengths, wardrobe ranges', () => {
     const { file, dept } = setup();
     const s = bindStaff(file, { agentId: 'a', departmentId: dept('/work/a'), kind: 'staff', seed: 1 }, new Set(), T0).staff;

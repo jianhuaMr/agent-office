@@ -252,7 +252,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       const id = requireAgentId(agentId);
       if (name !== null && typeof name !== 'string') throw new Error('name must be a string or null');
       const trimmed = typeof name === 'string' ? name.trim() : '';
-      if (trimmed.length > MAX_NAME) throw new Error(`name is too long (max ${MAX_NAME} chars)`);
+      if ([...trimmed].length > MAX_NAME) throw new Error(`name is too long (max ${MAX_NAME} chars)`);
       // (WP12) the name belongs to the person the agent is ('' / null = the generated name)
       staff.renameAgent(id, trimmed || null);
     }),

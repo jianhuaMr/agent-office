@@ -20,7 +20,7 @@ import type { DepartmentPatch, StaffPatch } from '@shared/ipc';
 import type { AgentId, Locale } from '@shared/types';
 import { EN_NAMES, hash32, uniqueDisplayName, ZH_NAMES } from '../model/names';
 import { TEMP_PROJECT_KEY, type DepartmentKey } from './departments';
-import { NAME_MAX, RECENT_MAX, SUMMARY_MAX, TITLE_MAX, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
+import { codePoints, NAME_MAX, RECENT_MAX, SUMMARY_MAX, TITLE_MAX, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 
 export const DAY_MS = 86_400_000;
 /** an area unused this long (and not pinned) may be given to a new department */
@@ -218,7 +218,8 @@ export function hireNames(file: StaffFile, seedKey: string, keep?: Partial<Recor
   for (const l of LOCALES) {
     const taken = takenNames(file, l);
     const given = keep?.[l];
-    out[l] = given && !taken.has(given) ? given : uniqueDisplayName(seedKey, l, taken);
+    const fits = !!given?.trim() && codePoints(given) <= NAME_MAX;
+    out[l] = given && fits && !taken.has(given) ? given : uniqueDisplayName(seedKey, l, taken);
   }
   return out;
 }
@@ -280,14 +281,19 @@ export function hireStaff(file: StaffFile, spec: HireSpec, now: number): StoredS
  * All names are unique (OFFICE §1.2): a custom name already used by anyone (custom or generated,
  * either language) gets a visible suffix — "小王 2", "小王 3"… — the first one keeps it as is.
  */
+/** the first `max` code points (never half a surrogate pair) */
+function clipName(s: string, max: number): string {
+  return codePoints(s) <= max ? s : [...s].slice(0, max).join('');
+}
+
 export function uniqueCustomName(file: StaffFile, name: string): string {
   const taken = new Set<string>();
   for (const l of LOCALES) for (const n of takenNames(file, l)) taken.add(n);
-  const base = name.slice(0, NAME_MAX);
+  const base = clipName(name, NAME_MAX);
   if (!taken.has(base)) return base;
   for (let i = 2; i < 10_000; i++) {
     const suffix = ` ${i}`;
-    const candidate = `${base.slice(0, NAME_MAX - suffix.length).trimEnd()}${suffix}`;
+    const candidate = `${clipName(base, NAME_MAX - suffix.length).trimEnd()}${suffix}`;
     if (!taken.has(candidate)) return candidate;
   }
   return base;
@@ -675,7 +681,7 @@ export function migrate(file: StaffFile, agents: readonly MigrationAgent[], loca
         slot,
         seedKey: a.agentId,
         seed: a.avatarSeed,
-        ...(typed ? { customName: typed.slice(0, NAME_MAX) } : { names: { [locale]: a.displayName } })
+        ...(typed ? { customName: clipName(typed, NAME_MAX) } : { names: { [locale]: a.displayName } })
       },
       now
     );
