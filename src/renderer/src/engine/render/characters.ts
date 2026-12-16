@@ -39,6 +39,7 @@ import {
   PROP_LAPTOP_LAP,
   PROP_MUG_SIDE,
   PROP_PAPER_FRONT,
+  PROP_NOVEL,
   PROP_PAPER_SIDE,
   PROP_PHONE_HOLD,
   TORSO_BACK,
@@ -101,6 +102,39 @@ const LS = LEGS_SIDE;
 /** (WP8) the delivered document, held in front of the chest */
 const FILE: readonly [PixMap, number, number] = [PROP_FILE, 0, 0];
 
+/**
+ * (WP12) A walk cycle in one of the four walking styles (docs/OFFICE.md §1.4): the frame time
+ * sets the cadence, `bob` how far the body rises on the passing frames and `dip` how far the
+ * head sinks on the contact frames — brisk is quick, bouncy springs (2 px), leisurely ambles.
+ */
+function walkCycle(view: View, torso: readonly [PixMap, PixMap, PixMap, PixMap], legs: readonly [PixMap, PixMap, PixMap, PixMap], ms: number, bob: number, dip = 0): AnimDef {
+  return anim(view, {}, [
+    [{ torso: torso[0], legs: legs[0], hy: dip }, ms],
+    [{ torso: torso[1], legs: legs[1], by: -bob, hy: -bob }, ms],
+    [{ torso: torso[2], legs: legs[2], hy: dip }, ms],
+    [{ torso: torso[3], legs: legs[3], by: -bob, hy: -bob }, ms]
+  ]);
+}
+
+type WalkPoses = Pick<PoseTable, 'walk' | 'walkBrisk' | 'walkBouncy' | 'walkSlow'>;
+
+function walkStyles(view: View, torso: readonly [PixMap, PixMap, PixMap, PixMap], legs: readonly [PixMap, PixMap, PixMap, PixMap]): WalkPoses {
+  return {
+    walk: walkCycle(view, torso, legs, 125, 1),
+    walkBrisk: walkCycle(view, torso, legs, 92, 1),
+    walkBouncy: walkCycle(view, torso, legs, 135, 2, 0),
+    walkSlow: walkCycle(view, torso, legs, 185, 0, 1)
+  };
+}
+
+/** (WP10) the stretch: hands up and clasped, eyes shut, then leaning back a pixel */
+function stretchAnim(view: View, base: Partial<FrameDef>, face: FaceId = 'blink'): AnimDef {
+  return anim(view, { ...base, face }, [
+    [{ torso: TORSO_FRONT.stretchUp }, 520],
+    [{ torso: TORSO_FRONT.stretchUp, hy: (base.hy ?? 0) - 1, by: (base.by ?? 0) - 1, face: 'happy' }, 680]
+  ]);
+}
+
 // ------------------------------------------------------------------ animation table
 
 type PoseTable = Partial<Record<Pose, AnimDef>>;
@@ -113,11 +147,11 @@ const STAND_FRONT: PoseTable = {
     [{ torso: TF.down, face: 'blink' }, 130],
     [{ torso: TF.down, hy: 1 }, 700]
   ]),
-  walk: anim('front', {}, [
-    [{ torso: TF.down, legs: LF.walkA }, 125],
-    [{ torso: TF.down, legs: LF.stand, by: -1, hy: -1 }, 125],
-    [{ torso: TF.down, legs: LF.walkC }, 125],
-    [{ torso: TF.down, legs: LF.stand, by: -1, hy: -1 }, 125]
+  ...walkStyles('front', [TF.down, TF.down, TF.down, TF.down], [LF.walkA, LF.stand, LF.walkC, LF.stand]),
+  stretch: stretchAnim('front', { legs: LF.stand }),
+  putDown: anim('front', { legs: LF.stand, face: 'lookDown' }, [
+    [{ torso: TF.hold, props: [[PROP_PAPER_FRONT, 0, 1]] }, 350],
+    [{ torso: TF.hold, props: [[PROP_PAPER_FRONT, 0, 3]], hy: 1 }, 350]
   ]),
   celebrate: anim('front', { legs: LF.stand, face: 'happy' }, [
     [{ torso: TF.cheer0 }, 320],
@@ -157,7 +191,13 @@ const STAND_FRONT: PoseTable = {
     [{ torso: TF.headHands }, 380],
     [{ torso: TF.headHands, hy: 1 }, 380]
   ]),
-  read: anim('front', { legs: LF.stand, face: 'lookDown' }, [[{ torso: TF.hold, props: [[PROP_BOOK_FRONT, 0, 0]] }, 1000]])
+  read: anim('front', { legs: LF.stand, face: 'lookDown' }, [[{ torso: TF.hold, props: [[PROP_BOOK_FRONT, 0, 0]] }, 1000]]),
+  // (WP12) a book on a break: turns a page now and then
+  book: anim('front', { legs: LF.stand, face: 'lookDown' }, [
+    [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 0]] }, 2400],
+    [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 0]], face: 'blink' }, 140],
+    [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 1]], hy: 1 }, 1600]
+  ])
 };
 
 const STAND_BACK: PoseTable = {
@@ -165,12 +205,8 @@ const STAND_BACK: PoseTable = {
     [{ torso: TB.down }, 1200],
     [{ torso: TB.down, hy: 1 }, 1200]
   ]),
-  walk: anim('back', {}, [
-    [{ torso: TB.down, legs: LF.walkA }, 125],
-    [{ torso: TB.down, legs: LF.stand, by: -1, hy: -1 }, 125],
-    [{ torso: TB.down, legs: LF.walkC }, 125],
-    [{ torso: TB.down, legs: LF.stand, by: -1, hy: -1 }, 125]
-  ]),
+  ...walkStyles('back', [TB.down, TB.down, TB.down, TB.down], [LF.walkA, LF.stand, LF.walkC, LF.stand]),
+  stretch: stretchAnim('back', { legs: LF.stand }),
   celebrate: anim('back', { legs: LF.stand }, [
     [{ torso: TB.cheer0 }, 320],
     [{ torso: TB.cheer1, by: -1, hy: -1 }, 320]
@@ -202,12 +238,7 @@ const STAND_SIDE: PoseTable = {
     [{ torso: TS.down, hy: 1 }, 1000],
     [{ torso: TS.down, face: 'blink' }, 130]
   ]),
-  walk: anim('side', {}, [
-    [{ torso: TS.swingA, legs: LS.walkA }, 125],
-    [{ torso: TS.down, legs: LS.walkB, by: -1, hy: -1 }, 125],
-    [{ torso: TS.swingB, legs: LS.walkC }, 125],
-    [{ torso: TS.down, legs: LS.walkB, by: -1, hy: -1 }, 125]
-  ]),
+  ...walkStyles('side', [TS.swingA, TS.down, TS.swingB, TS.down], [LS.walkA, LS.walkB, LS.walkC, LS.walkB]),
   drink: anim('side', { legs: LS.stand }, [
     [{ torso: TS.hold, props: [[PROP_MUG_SIDE, 0, 0]] }, 1500],
     [{ torso: TS.sip, face: 'blink' }, 900]
@@ -261,6 +292,12 @@ const BEHIND: PoseTable = (() => {
       [{ torso: TF.holdFileSit, props: [FILE] }, 1300],
       [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, -1]], hy: -1 }, 500]
     ]),
+    stretch: stretchAnim('front', d),
+    // the finished work goes down onto the desk (the desk shows it once this ends)
+    putDown: anim('front', { ...d, face: 'lookDown' }, [
+      [{ torso: TF.holdFileSit, props: [[PROP_PAPER_FRONT, 0, 2]] }, 350],
+      [{ torso: TF.putDownSit, props: [[PROP_PAPER_FRONT, 0, 4]], hy: 1 }, 350]
+    ]),
     phoneCall: anim('front', { ...d, face: 'talk' }, [
       [{ torso: TF.phoneEarSit }, 300],
       [{ torso: TF.phoneEarSit, face: 'open' }, 300],
@@ -313,6 +350,11 @@ const FRONT_DESK: PoseTable = (() => {
     holdFile: anim('back', d, [
       [{ torso: TB.hold }, 1300],
       [{ torso: TB.hold, hy: 1 }, 500]
+    ]),
+    stretch: stretchAnim('back', d),
+    putDown: anim('back', d, [
+      [{ torso: TB.hold, hy: 1 }, 350],
+      [{ torso: TB.rest, hy: 1 }, 350]
     ]),
     phoneCall: anim('back', d, [
       [{ torso: TB.phoneEar }, 400],
@@ -388,21 +430,54 @@ const LAP: PoseTable = (() => {
   };
 })();
 
-const SOFA: PoseTable = {
-  holdFile: anim('front', { legs: LF.sit, ty: 4, hy: 4, face: 'happy' }, [
-    [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 4]] }, 1300],
-    [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 3]], hy: 3 }, 500]
-  ]),
-  idle: anim('front', { legs: LF.sit, ty: 4, hy: 4 }, [
-    [{ torso: TF.down }, 1500],
-    [{ torso: TF.down, hy: 5 }, 1500],
-    [{ torso: TF.down, face: 'blink' }, 140]
-  ]),
-  sleep: anim('front', { legs: LF.sit, ty: 4, face: 'sleep' }, [
-    [{ torso: TF.down, hy: 5, hx: 1 }, 1500],
-    [{ torso: TF.down, hy: 6, hx: 1 }, 1500]
-  ])
-};
+/**
+ * Sofa / beanbag (and the widget loveseat's lap seats when calm): sitting back, legs forward.
+ * (WP12) Break habits have their own small loops here — a sip of coffee, a book, the phone, a
+ * stretch, a nap — two or three frames each.
+ */
+const SOFA: PoseTable = (() => {
+  const d: Partial<FrameDef> = { legs: LF.sit, ty: 4, hy: 4 };
+  return {
+    holdFile: anim('front', { ...d, face: 'happy' }, [
+      [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 4]] }, 1300],
+      [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 3]], hy: 3 }, 500]
+    ]),
+    idle: anim('front', d, [
+      [{ torso: TF.down }, 1500],
+      [{ torso: TF.down, hy: 5 }, 1500],
+      [{ torso: TF.down, face: 'blink' }, 140]
+    ]),
+    drink: anim('front', d, [
+      [{ torso: TF.mug }, 1600],
+      [{ torso: TF.sip, face: 'blink' }, 900],
+      [{ torso: TF.mug, hy: 5 }, 1200]
+    ]),
+    book: anim('front', { ...d, face: 'lookDown' }, [
+      [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 4]] }, 2600],
+      [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 4]], face: 'blink' }, 140],
+      [{ torso: TF.hold, props: [[PROP_NOVEL, 0, 5]], hy: 5 }, 1800]
+    ]),
+    phone: anim('front', { ...d, face: 'lookDown' }, [
+      [{ torso: TF.hold, props: [[PROP_PHONE_HOLD, 0, 4]] }, 1400],
+      [{ torso: TF.hold, props: [[PROP_PHONE_HOLD, 0, 4]], hx: 1 }, 900],
+      [{ torso: TF.hold, props: [[PROP_PHONE_HOLD, 0, 4]], face: 'happy' }, 500]
+    ]),
+    stretch: stretchAnim('front', d),
+    sleep: anim('front', { ...d, face: 'sleep' }, [
+      [{ torso: TF.down, hy: 5, hx: 1 }, 1500],
+      [{ torso: TF.down, hy: 6, hx: 1 }, 1500]
+    ])
+  };
+})();
+
+// (WP12) calm on a lap seat (beanbag / loveseat): no laptop — an idle person is not shown working.
+// Working poses keep the laptop (LAP above).
+LAP.idle = SOFA.idle;
+LAP.sleep = SOFA.sleep;
+LAP.drink = SOFA.drink;
+LAP.book = SOFA.book;
+LAP.phone = SOFA.phone;
+LAP.stretch = SOFA.stretch;
 
 const TABLE: Record<Posture, Partial<Record<'down' | 'up' | 'side', PoseTable>>> = {
   stand: { down: STAND_FRONT, up: STAND_BACK, side: STAND_SIDE },

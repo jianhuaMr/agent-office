@@ -19,6 +19,8 @@ export type Pose =
   | 'raiseHalf' // (WP8) maybe waiting for the user: a smaller raise
   | 'holdFile' // (WP8) delivered: holds the finished work until the user has looked at it
   | 'celebrate' // done: stand up & stretch
+  | 'stretch' // (WP10) end of a turn / a break habit: both hands up, leaning back a little
+  | 'putDown' // (WP10) puts the finished work down on the desk
   | 'idle' // relaxed
   | 'still' // (WP9) unconfirmed: sits still (the first idle frame, no motion at all)
   | 'phoneCall' // delegating
@@ -27,9 +29,18 @@ export type Pose =
   | 'drink' // coffee / water (lounge)
   | 'phone' // looking at the phone (lounge / standing overflow)
   | 'look' // looking out of the window / at the shelf
+  | 'book' // (WP12) reading a book on a break
   | 'chat' // chatting with a colleague
   | 'handOver' // intern handing a report to its parent
-  | 'walk';
+  | 'walk' // (WP12) the steady walk; the other walking styles below
+  | 'walkBrisk'
+  | 'walkBouncy'
+  | 'walkSlow';
+
+/** (WP12) poses of a walk, one per walking style */
+export function isWalkPose(p: Pose): boolean {
+  return p === 'walk' || p === 'walkBrisk' || p === 'walkBouncy' || p === 'walkSlow';
+}
 
 /** (WP9) 'unknown': the grey "?" of an unconfirmed agent (no raised hand; see docs/TRUST.md §2.3) */
 export type HeadIcon = 'dots' | 'exclaim' | 'question' | 'unknown' | 'check' | 'zz' | 'cross' | 'file' | null;

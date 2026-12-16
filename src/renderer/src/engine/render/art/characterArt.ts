@@ -419,6 +419,34 @@ export const TORSO_FRONT = {
   ]],
   /** arms folded on the desk, head resting on them (sleep at desk) */
   sleepDesk: [16, ['....otttttto....', '...otttttttto...', '..otttttttttto..', '.oSssttttttsSso.', '.ooooooooooooo..']],
+  /**
+   * (WP10) stretching after a finished turn: both arms straight up, hands clasped above the head
+   * (drawn in front of the head's sides); the torso leans back a little in the second frame
+   */
+  stretchUp: [0, [
+    '......oooo......',
+    '.....osssso.....',
+    '....osSooSso....',
+    '...oso....oso...',
+    '...oso....oso...',
+    '..oso......oso..',
+    '..oso......oso..',
+    '..oso......oso..',
+    '..oso......oso..',
+    '..oto......oto..',
+    '..oto......oto..',
+    '..oto......oto..',
+    '..ott......tto..',
+    '..ott......tto..',
+    '...otttttttto...',
+    '...otttttttto...',
+    '...otttttttto...',
+    '...otTttttTto...',
+    '...otTttttTto...',
+    '...oopppppppo...'
+  ]],
+  /** (WP10) seated put-down: forearms reach forward and down onto the desk */
+  putDownSit: [14, ['....otttttto....', '...otttttttto...', '..otttttttttto..', '..oTttttttttTo..', '...oTttttttTo...', '....osssssso....', '....oSssssSo....']],
   /** talking with a hand gesture */
   gesture0: [14, ['....otttttto....', '...otttttttto...', '..otTttttttToo..', '..otTttttttToso.', '..otTttttttTo.o.', '..osopppppppo...']],
   gesture1: [13, ['............oo..', '....otttttto.oso', '...otttttttTooo.', '..otTttttttTo...', '..otTttttttTo...', '..otTttttttTo...', '..osopppppppo...']]
@@ -520,7 +548,8 @@ export const TORSO_BACK = {
   headHands: [5, ['................', '................', '.oso........oso.', '.oso........oso.', '..oto......oto..', '..oto......oto..', '..oto......oto..', '..oto......oto..', '...ot......to...', '....otttttto....', '...otttttttto...', '..otttttttttto..', '..oTttttttttTo..', '...oTttttttTo...', '...otTTTTTTto...']],
   sleepDesk: [17, ['....otttttto....', '...otttttttto...', '.oSttttttttttSo.', '.ooooooooooooooo']],
   sip: [10, ['................', '................', '................', '..........oso...', '....ottttttso...', '...otttttttTo...', '..otTttttttTo...', '..otTttttttTo...', '..otTttttttTo...', '..osopppppppo...']],
-  hold: [14, ['....otttttto....', '...otttttttto...', '..otTttttttTto..', '..otTttttttTto..', '..otTttttttTto..', '..oopppppppoo...']]
+  hold: [14, ['....otttttto....', '...otttttttto...', '..otTttttttTto..', '..otTttttttTto..', '..otTttttttTto..', '..oopppppppoo...']],
+  stretchUp: TORSO_FRONT.stretchUp
 } satisfies Record<string, PixMap>;
 
 export type TorsoBackId = keyof typeof TORSO_BACK;
@@ -611,6 +640,8 @@ export const PROP_PHONE_HOLD: PixMap = [16, ['......oooo......', '......oDDo....
 export const PROP_PAPER_FRONT: PixMap = [15, ['.....owwwwo.....', '.....owXXwo.....', '.....owwwwo.....', '.....owXXwo.....', '.....oooooo.....']];
 export const PROP_PAPER_SIDE: PixMap = [12, ['............ooo.', '...........owwwo', '...........owXwo', '...........owwwo', '...........owXwo', '...........ooooo']];
 export const PROP_MUG_SIDE: PixMap = [16, ['..........occo..', '..........oCco..', '...........oo...']];
+/** (WP12) a paperback on a break, held up to read: we see its wine-red cover and cream label */
+export const PROP_NOVEL: PixMap = [15, ['....oooooooo....', '....ommmmmmo....', '....omccccmo....', '....ommmmmmo....', '....oooooooo....']];
 export const PROP_BOOK_FRONT: PixMap = [15, ['....oaaaaaao....', '....oawwwwAo....', '....oawXXwAo....', '....oaaaaaao....']];
 /** laptop on the lap, lid facing the character (we see its back) */
 export const PROP_LAPTOP_LAP: PixMap = [20, ['....oooooooo....', '....ovvvvvvo....', '....ovvlvvVo....', '...oooooooooo...', '...oVVVVVVVVo...', '....oooooooo....']];
