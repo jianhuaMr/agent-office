@@ -68,4 +68,12 @@ linux:
   artifactName: ${name}-${version}-${arch}.${ext}
 appImage:
   artifactName: ${name}-${version}-${arch}.${ext}
-publish: null
+# GitHub Releases: makes electron-builder write latest.yml / latest-linux.yml / latest-mac.yml,
+# the blockmaps (NSIS differential downloads) and resources/app-update.yml read by the in-app
+# updater (src/main/shell/updater.ts). Packaging always runs with `--publish never`; the
+# release workflow uploads the files itself.
+publish:
+  provider: github
+  owner: jianhuaMr
+  repo: agent-office
+  releaseType: release
