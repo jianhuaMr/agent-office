@@ -79,6 +79,36 @@ interface HudRect {
   h: number;
 }
 
+/**
+ * (WP9) The office name tag of an agent: wording and dot follow the attention level
+ * (src/shared/attention.ts) and the shared legend colours, never the raw status alone — a
+ * guessed wait says "可能在等你" with the light-amber dot, an unacknowledged delivery gets the
+ * delivered blue, an unconfirmed agent says it cannot confirm (grey).
+ */
+export function fillNameTag(tag: TagText, s: AgentSnapshot, locale: Locale): TagText {
+  const level = attentionOf(s);
+  const S = engineStrings(locale);
+  const what = s.status === 'working' && s.activity !== 'none' ? activityLabel(s.activity, locale) : statusLabel(s.status, locale);
+  const tool = s.status === 'working' && s.currentTool?.summary ? s.currentTool.summary : s.status === 'waiting' && s.waiting?.message ? s.waiting.message : '';
+  tag.name = s.displayName;
+  tag.status = s.status;
+  tag.dot = undefined;
+  if (level === 'unconfirmed') {
+    // never "正在 X" without evidence: say we cannot confirm, and what was last seen
+    tag.detail = `${S.unconfirmed}${S.lastAt(lastActivityPhrase(s, locale))}`;
+    tag.dot = LEGEND_COLOR.unconfirmed;
+  } else if (level === 'maybeWaiting') {
+    // a guessed wait is worded as a guess, with the light-amber dot
+    const maybe = S.maybeWaiting.charAt(0).toUpperCase() + S.maybeWaiting.slice(1);
+    tag.detail = tool ? `${maybe} · ${tool}` : maybe;
+    tag.dot = LEGEND_COLOR.maybeWaiting;
+  } else {
+    tag.detail = tool ? `${what} · ${tool}` : what;
+    if (level === 'delivered') tag.dot = LEGEND_COLOR.delivered;
+  }
+  return tag;
+}
+
 interface TagCache {
   snap: AgentSnapshot | null;
   locale: Locale | null;
@@ -921,18 +951,7 @@ export class Engine implements OfficeEngine {
     }
     if (c.snap !== a.snap || c.locale !== this.locale) {
       const s = a.snap;
-      const what = s.status === 'working' && s.activity !== 'none' ? activityLabel(s.activity, this.locale) : statusLabel(s.status, this.locale);
-      const tool = s.status === 'working' && s.currentTool?.summary ? s.currentTool.summary : s.status === 'waiting' && s.waiting?.message ? s.waiting.message : '';
-      c.tag.name = s.displayName;
-      c.tag.detail = tool ? `${what} · ${tool}` : what;
-      c.tag.status = s.status;
-      c.tag.dot = undefined;
-      if (attentionOf(s) === 'unconfirmed') {
-        // (WP9) never "正在 X" without evidence: say we cannot confirm, and what was last seen
-        const S = engineStrings(this.locale);
-        c.tag.detail = `${S.unconfirmed}${S.lastAt(lastActivityPhrase(s, this.locale))}`;
-        c.tag.dot = LEGEND_COLOR.unconfirmed;
-      }
+      fillNameTag(c.tag, s, this.locale);
       c.snap = s;
       c.locale = this.locale;
     }
