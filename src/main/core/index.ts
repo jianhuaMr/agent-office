@@ -256,8 +256,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       // (WP12) the name belongs to the person the agent is ('' / null = the generated name)
       staff.renameAgent(id, trimmed || null);
     }),
-    handle('agents:acknowledge', (_e, agentId) => {
-      registry.acknowledge(requireAckTarget(agentId));
+    handle('agents:acknowledge', (_e, agentId, at) => {
+      const target = requireAckTarget(agentId);
+      if (at !== undefined && (typeof at !== 'number' || !Number.isFinite(at) || at < 0)) throw new Error('at must be a delivery time (epoch ms)');
+      registry.acknowledge(target, at);
     }),
     handle('staff:get', () => staff.directory()),
     handle('staff:edit', (_e, staffId, patch) => staff.edit(staffId, patch)),

@@ -628,18 +628,21 @@ export class AgentRegistry {
   /**
    * (WP8) The user has seen `id`'s delivery ('all' = every agent's): clear it and remember the
    * acknowledgement (persisted for non-demo agents). Returns the ids whose delivery was cleared.
+   * (v0.2.0) `seenAt` = the `Delivery.at` the user saw: a newer delivery (arrived after the
+   * renderer's snapshot) is left unseen, and only the cleared turn is recorded in acks.json.
    */
-  acknowledge(id: AgentId | 'all'): AgentId[] {
+  acknowledge(id: AgentId | 'all', seenAt?: number): AgentId[] {
     const now = this.clock();
     const targets = id === 'all' ? [...this.agents.values()] : [this.agents.get(id)].filter((a): a is AgentState => !!a);
     const out: AgentId[] = [];
     for (const a of targets) {
       const d = a.delivery;
       if (!d) continue;
+      if (seenAt !== undefined && d.at > seenAt) continue;
       a.delivery = undefined;
       if (this.acks && a.origin !== 'demo') {
         try {
-          this.acks.record(a.ref.sessionId, Math.max(now, d.at));
+          this.acks.record(a.ref.sessionId, seenAt !== undefined ? d.at : Math.max(now, d.at));
         } catch (err) {
           console.warn('[registry] cannot record acknowledgement', err);
         }

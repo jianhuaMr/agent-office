@@ -363,6 +363,35 @@ describe('delivery: acknowledgement', () => {
     expect(acks.records).toHaveLength(1);
   });
 
+  it('(WP10) acknowledge(id, at): a newer delivery than the one the user saw stays unseen', () => {
+    const acks = new FakeAcks();
+    const s = setup({ acks });
+    turn(s, { text: 'one' });
+    const seen = s.get().delivery!.at; // the renderer's snapshot
+    s.clock.advance(MIN);
+    s.send({ type: 'assistant.text', text: 'auto-continued' });
+    s.send({ type: 'turn.end', reason: 'end_turn' });
+    const newer = s.get().delivery!.at;
+    expect(newer).toBeGreaterThan(seen);
+    s.clock.advance(MIN);
+    // the card showed the older delivery: the newer one is not cleared, nothing is recorded
+    expect(s.reg.acknowledge('s1', seen)).toEqual([]);
+    expect(s.get().delivery?.at).toBe(newer);
+    expect(acks.records).toEqual([]);
+    expect(s.reg.acknowledge('all', seen)).toEqual([]);
+    expect(s.get().delivery?.at).toBe(newer);
+    // the one on screen: cleared, and acks.json records exactly that turn (not "now")
+    expect(s.reg.acknowledge('s1', newer)).toEqual(['s1']);
+    expect(s.get().delivery).toBeUndefined();
+    expect(acks.records).toEqual([['s1', newer]]);
+    // without `at`: unchanged (whatever is there now; recorded no earlier than now)
+    s.clock.advance(MIN);
+    turn(s, { text: 'three' });
+    s.clock.advance(MIN);
+    expect(s.reg.acknowledge('s1')).toEqual(['s1']);
+    expect(acks.records.at(-1)).toEqual(['s1', s.clock.t]);
+  });
+
   it("acknowledge('all') clears every delivery; ackAt is never before the turn end", () => {
     const acks = new FakeAcks();
     const s = setup({ acks });

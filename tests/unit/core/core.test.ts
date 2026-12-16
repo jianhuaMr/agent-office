@@ -185,7 +185,13 @@ describe('startCore', () => {
     await expect(invoke('agents:acknowledge', 42)).rejects.toThrow(/agentId/);
     await expect(invoke('agents:acknowledge', '')).rejects.toThrow(/agentId/);
     await expect(invokeAs(untrusted, 'agents:acknowledge', 'all')).rejects.toThrow(/untrusted/);
-    expect(await invoke('agents:acknowledge', 'ack-1')).toBeUndefined();
+    await expect(invoke('agents:acknowledge', 'ack-1', 'soon')).rejects.toThrow(/at must be/);
+    await expect(invoke('agents:acknowledge', 'ack-1', Number.NaN)).rejects.toThrow(/at must be/);
+    // (WP10) the card showed an older delivery than the current one: nothing is cleared
+    const shown = core.registry.get('ack-1')!.delivery!.at;
+    await invoke('agents:acknowledge', 'ack-1', shown - 1);
+    expect(core.registry.get('ack-1')?.delivery).toBeDefined();
+    expect(await invoke('agents:acknowledge', 'ack-1', shown)).toBeUndefined();
     expect(core.registry.get('ack-1')?.delivery).toBeUndefined();
     expect(core.registry.get('ack-2')?.delivery).toBeDefined();
     await invoke('agents:acknowledge', 'all');
