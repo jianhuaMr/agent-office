@@ -3,7 +3,7 @@ import { memo, useEffect, useRef } from 'react';
 import type { FeedItem, Locale } from '@shared/types';
 import { localizeFeed } from '../../i18n/agentText';
 import { formatClock, formatRelativeTime } from '../../i18n/format';
-import { officeActions, useOffice } from '../../store/store';
+import { feedLook, officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { Icon, type IconName } from './Icon';
 
@@ -65,7 +65,7 @@ export function FeedTicker(): React.JSX.Element {
 
 const TickerItem = memo(function TickerItem({ item, locale, fresh }: { item: FeedItem; locale: Locale; fresh: boolean }): React.JSX.Element {
   return (
-    <button type="button" className={`ao-tick lv-${item.level}${fresh ? ' is-fresh' : ''}`} onClick={() => selectFeedAgent(item)}>
+    <button type="button" className={`ao-tick lv-${feedLook(item)}${fresh ? ' is-fresh' : ''}`} onClick={() => selectFeedAgent(item)}>
       <time>{formatClock(item.at)}</time>
       <Icon name={KIND_ICON[item.kind]} size={7} className="ao-tick-icon" />
       <span className="ao-tick-text">{localizeFeed(item, locale)}</span>
@@ -93,7 +93,7 @@ function FeedList({ feed, locale }: { feed: FeedItem[]; locale: Locale }): React
         <ul>
           {feed.map((item) => (
             <li key={item.id}>
-              <button type="button" className={`ao-feed-row lv-${item.level}`} onClick={() => selectFeedAgent(item)}>
+              <button type="button" className={`ao-feed-row lv-${feedLook(item)}`} onClick={() => selectFeedAgent(item)}>
                 <span className="ao-feed-icon">
                   <Icon name={KIND_ICON[item.kind]} size={14} />
                 </span>

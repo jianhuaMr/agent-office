@@ -403,6 +403,9 @@
 .ao-toast.lv-warning {
   --c: var(--st-waiting);
 }
+.ao-toast.lv-maybe {
+  --c: var(--st-maybeWaiting);
+}
 .ao-toast.lv-error {
   --c: var(--st-error);
 }
@@ -1805,6 +1808,9 @@ body.is-resizing * {
 .ao-tick.lv-warning {
   --c: var(--st-waiting);
 }
+.ao-tick.lv-maybe {
+  --c: var(--st-maybeWaiting);
+}
 .ao-tick.lv-error {
   --c: var(--st-error);
 }
@@ -1862,6 +1868,9 @@ body.is-resizing * {
 }
 .ao-feed-row.lv-warning {
   --c: var(--st-waiting);
+}
+.ao-feed-row.lv-maybe {
+  --c: var(--st-maybeWaiting);
 }
 .ao-feed-row.lv-error {
   --c: var(--st-error);

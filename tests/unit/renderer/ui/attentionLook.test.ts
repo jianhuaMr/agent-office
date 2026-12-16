@@ -3,11 +3,12 @@
  * (docs/TRUST.md §2.4–§2.6), never the raw status.
  */
 import { describe, expect, it } from 'vitest';
-import type { AgentSnapshot } from '@shared/types';
+import type { AgentSnapshot, FeedItem } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 import { buildGroups, toneLabel, toneOf } from '../../../../src/renderer/src/store/selectors';
 import { statusLineKey, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
+import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
 
 const NOW = 1_800_000_000_000;
 const p = { key: '/work/demo', cwd: '/work/demo', name: 'demo' };
@@ -75,5 +76,28 @@ describe('timeline (WP9)', () => {
     expect(statusLineKey({ status: 'waiting' })).toBe('tl.status');
     expect(translate('zh-CN', 'tl.statusMaybe')).toContain('可能在等你');
     expect(translate('zh-CN', 'tl.statusMaybe')).not.toContain('等你处理');
+  });
+});
+
+describe('toasts and feed rows (WP9)', () => {
+  const item = (params?: Record<string, string | number>): FeedItem => ({
+    id: 'f',
+    at: NOW,
+    kind: 'waiting',
+    level: 'warning',
+    agentId: 'a',
+    agentName: 'A',
+    text: 'x',
+    params
+  });
+
+  it('a guessed wait gets the pale-amber "maybe" look and the guess heading', () => {
+    expect(feedLook(item({ certain: 0 }))).toBe('maybe');
+    expect(feedLook(item({ certain: 1 }))).toBe('warning');
+    expect(feedLook(item())).toBe('warning');
+    const store = createOfficeStore();
+    store.getState().addFeed(item({ certain: 0 }), true);
+    expect(store.getState().toasts[0]?.level).toBe('maybe');
+    expect(translate('zh-CN', 'toast.maybeWaiting')).toBe('可能在等你');
   });
 });

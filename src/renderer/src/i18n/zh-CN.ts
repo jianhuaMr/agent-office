@@ -236,6 +236,7 @@ export const zhCN = {
   'feed.promptNoText': '{name} 收到了新任务',
 
   'toast.waiting': '需要你处理',
+  'toast.maybeWaiting': '可能在等你',
   'toast.error': '出错了',
   'toast.finished': '完成啦',
   'toast.dismiss': '关闭通知',

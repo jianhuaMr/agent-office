@@ -234,6 +234,7 @@ export const en: Record<MessageKey, string> = {
   'feed.promptNoText': '{name} got a new task',
 
   'toast.waiting': 'Needs you',
+  'toast.maybeWaiting': 'May need you',
   'toast.error': 'Error',
   'toast.finished': 'Done',
   'toast.dismiss': 'Dismiss',

@@ -15,6 +15,7 @@ const ICON: Record<Toast['level'], IconName> = {
   info: 'info',
   success: 'check',
   warning: 'bell',
+  maybe: 'bell',
   error: 'warning'
 };
 
@@ -49,7 +50,10 @@ function ToastItem({ toast }: { toast: Toast }): React.JSX.Element {
 
   const title =
     toast.feed?.kind === 'waiting'
-      ? t('toast.waiting')
+      ? // (WP9) a guessed wait is headed as a guess
+        toast.level === 'maybe'
+        ? t('toast.maybeWaiting')
+        : t('toast.waiting')
       : toast.feed?.kind === 'error'
         ? t('toast.error')
         : toast.feed?.kind === 'finished'
