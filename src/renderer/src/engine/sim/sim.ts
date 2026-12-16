@@ -179,6 +179,11 @@ export interface Meeting {
   reports: MeetingReport[];
 }
 
+/** a desk-like home: the deliverable is put down (and drawn) there */
+function deskLike(s: SpotDef | null | undefined): boolean {
+  return !!s && (s.kind === 'desk' || s.kind === 'laptop' || s.id.startsWith('extra:'));
+}
+
 /** (WP11b) a meeting participant that walks to a chair: working or waiting (not unconfirmed, not stuck) */
 function wantsChair(row: MeetingRow): boolean {
   return row.state === 'working' || row.state === 'waiting' || row.state === 'maybe';
@@ -984,7 +989,7 @@ export class OfficeSim {
     a.pose = pose;
     // (WP12) a habit is shown to the room: standing at a break spot, the person turns round for it
     if (a.atSpot && a.spot && a.seat === 'stand' && a.spot.kind === 'idle') {
-      const show = a.pose === 'book' || a.pose === 'phone' || a.pose === 'stretch';
+      const show = a.pose === 'book' || a.pose === 'phone' || a.pose === 'stretch' || a.pose === 'holdFile';
       a.facing = show ? 'down' : a.spot.facing;
     }
   }
@@ -1057,6 +1062,8 @@ export class OfficeSim {
           return stillAtWork(m.rows) ? 'chat' : 'read';
       }
     }
+    // (WP10) pushed off the desks (the island's lounge tier): the deliverable stays in the hands
+    if (a.level === 'delivered' && a.placed && spot && spot === this.seating.homeOf(a.id) && !deskLike(spot)) return 'holdFile';
     if (calmLevel(a.level) && this.onBreak(a) && spot) {
       // (WP12) a break: the long break's habit, a gesture, or what the place invites
       if (b.pose === 'sleep') return 'sleep';
@@ -1129,7 +1136,8 @@ export class OfficeSim {
     }
     if (a.ritual === 'pending') {
       const home = this.seating.homeOf(a.id);
-      if (!home || this.time - a.ritualSince > RITUAL_TIMEOUT_MS) {
+      // away from any desk (the island's lounge tier): nothing to put down, the deliverable is held
+      if (!home || !deskLike(home) || this.time - a.ritualSince > RITUAL_TIMEOUT_MS) {
         this.place(a);
         return;
       }

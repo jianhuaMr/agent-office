@@ -295,3 +295,25 @@ describe('(WP12) a wardrobe override dresses the person without interrupting the
     expect(b.spot?.id).toBe(before.spot);
   });
 });
+
+describe('(WP10) widget island: a delivered person sent to the lounge', () => {
+  it('holds the deliverable where everyone can see it; no ritual away from a desk', () => {
+    const sim = new OfficeSim(WIDGET_WORLD, { scene: 'widget', seed: 5 });
+    const waiting = Array.from({ length: 6 }, (_, i) => snap(`w${i}`, { status: 'waiting', waiting: { reason: 'permission', certain: true } }));
+    sim.setAgents([...waiting, snap('d', { status: 'idle', activity: 'none', statusSince: NOW - 60_000, delivery: delivered(NOW - 60_000) })], NOW);
+    run(sim, 5000);
+    const d = sim.actors.get('d')!;
+    const home = sim.seating.homeOf('d')!;
+    expect(home.kind).not.toBe('desk');
+    expect(d.hidden).toBe(false);
+    expect(d.placed).toBe(true);
+    expect(d.pose).toBe('holdFile');
+    // a fresh deliverable while in the lounge: no stretch there, held at once
+    const poses = new Set<string>();
+    sim.setAgents([...waiting, snap('d', { status: 'done', activity: 'none', statusSince: NOW + 5000, delivery: delivered(NOW + 5000) })], NOW + 5000);
+    run(sim, 3000, () => poses.add(d.pose));
+    expect(poses.has('stretch')).toBe(false);
+    expect(d.placed).toBe(true);
+    expect(d.pose).toBe('holdFile');
+  });
+});
