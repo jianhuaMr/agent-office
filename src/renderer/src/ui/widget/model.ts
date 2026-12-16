@@ -257,6 +257,9 @@ export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild
       return a.liveText?.text ? clip(a.liveText.text, 240) : activityWithElapsed(a, now, locale);
     case 'unconfirmed':
       return unconfirmedText(a, now, locale);
+    case 'calm':
+      // a finished turn already seen (or with nothing to show) is calm: "空闲", not "刚完成" (TRUST.md §2.6)
+      return a.status === 'done' ? translate(locale, 'phrase.idle') : agentPhrase(a, locale);
     default:
       return agentPhrase(a, locale);
   }
