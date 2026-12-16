@@ -85,7 +85,8 @@ describe('tray menu model', () => {
     } as Partial<AgentSnapshot>);
     const items = buildTrayMenuModel({ agents: [parent, kid], locale: 'en', widgetEnabled: false });
     const agents = items.filter((i) => i.kind === 'agent');
-    expect(agents).toEqual([{ kind: 'agent', agentId: parent.id, label: '! 小橙 — 豆芽: Needs you · Bash' }]);
+    // (WP9) the item opens the intern that needs the user, as the top bar does
+    expect(agents).toEqual([{ kind: 'agent', agentId: kid.id, label: '! 小橙 — 豆芽: Needs you · Bash' }]);
   });
 
   it(`caps the list at ${MAX_TRAY_AGENTS} with a "more" entry`, () => {

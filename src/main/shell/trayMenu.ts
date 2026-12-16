@@ -125,7 +125,11 @@ export function buildTrayMenuModel(input: {
   if (agents.length === 0) {
     items.push({ kind: 'header', label: t(locale, 'tray.empty') });
   } else {
-    for (const e of agents.slice(0, MAX_TRAY_AGENTS)) items.push({ kind: 'agent', agentId: e.agent.id, label: agentMenuLabel(e.agent, locale, e) });
+    // the item opens whoever the label is about: the intern that needs the user, else the agent
+    // (the top bar's firstAtLevel does the same)
+    for (const e of agents.slice(0, MAX_TRAY_AGENTS)) {
+      items.push({ kind: 'agent', agentId: e.urgentChild?.id ?? e.agent.id, label: agentMenuLabel(e.agent, locale, e) });
+    }
     if (agents.length > MAX_TRAY_AGENTS) items.push({ kind: 'more', label: t(locale, 'tray.more', { n: agents.length - MAX_TRAY_AGENTS }) });
   }
   items.push(
