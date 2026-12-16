@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_FIT_MIN_FILL, autoFitK, manualK, zoomStep } from '../../../../src/renderer/src/engine/core/fit';
+import {
+  AUTO_FIT_MIN_FILL,
+  autoFitK,
+  BUTTON_ZOOM_FACTOR,
+  manualK,
+  maxZoomK,
+  minZoomK,
+  snapK,
+  wheelZoomFactor,
+  zoomScale
+} from '../../../../src/renderer/src/engine/core/fit';
 import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMap';
 import { TILE } from '../../../../src/renderer/src/engine/world/types';
 
@@ -35,23 +45,69 @@ describe('office auto-fit (FOLLOWUPS 23)', () => {
     if (fit >= 1) expect(k).toBeLessThanOrEqual(fit + 1e-9);
   });
 
-  it('manual scales snap to whole device pixels', () => {
-    expect(manualK(1.5, 2, 8)).toBe(3);
-    expect(manualK(1.5, 1, 8)).toBe(2);
-    expect(manualK(2, 1.25, 8)).toBe(3); // 2.5 → 3
-    expect(manualK(0.1, 2, 8)).toBe(1);
-    expect(manualK(20, 2, 8)).toBe(16);
-    expect(manualK(Number.NaN, 2, 8)).toBe(2);
+});
+
+describe('fine zoom (WP7): step, snap, clamp', () => {
+  it('snaps K to a whole number of device pixels only within 3%', () => {
+    expect(snapK(2)).toBe(2);
+    expect(snapK(2.05)).toBe(2);
+    expect(snapK(1.95)).toBe(2);
+    expect(snapK(2.07)).toBe(2.07);
+    expect(snapK(1.2)).toBe(1.2);
+    expect(snapK(1.5)).toBe(1.5);
+    expect(snapK(1.03)).toBe(1);
+    expect(snapK(10.25)).toBe(10); // relative: 3% of 10
+    expect(snapK(0.98)).toBe(1);
+    expect(snapK(0.7)).toBe(0.7); // no whole pixel below 1
   });
 
-  it('zoom steps move one device pixel (to the neighbouring whole pixel from a fractional fill)', () => {
-    expect(zoomStep(3, 1, 2, 1, 8)).toBe(2); // K 3 → 4 device px = 2 CSS
-    expect(zoomStep(3, -1, 2, 1, 8)).toBe(1); // K 3 → 2
-    expect(zoomStep(2, -1, 2, 1, 8)).toBe(1); // at 1 CSS px: no further
-    expect(zoomStep(1.574, 1, 1, 1, 8)).toBe(2);
-    expect(zoomStep(1.574, -1, 1, 1, 8)).toBe(1);
-    expect(zoomStep(2.4, -1, 1, 1, 8)).toBe(2);
-    expect(zoomStep(16, 1, 2, 1, 8)).toBe(8); // max
-    expect(zoomStep(1.875, 1, 1.25, 1, 8)).toBe(2 / 1.25);
+  it('minimum = fit or 1 device px, whichever is smaller, never below 0.5 CSS', () => {
+    expect(minZoomK(1108, 812, W, H, 1)).toBe(1); // fit 1.57 → 1 device px
+    expect(minZoomK(528, 312, W, H, 1)).toBeCloseTo(0.75, 9); // fit 0.75
+    expect(minZoomK(200, 120, W, H, 1)).toBe(0.5); // fit 0.28 → floor 0.5 CSS
+    expect(minZoomK(1108, 812, W, H, 2)).toBe(1); // 0.5 CSS = 1 device px on DPR 2
+    expect(minZoomK(1108, 812, W, H, 3)).toBe(1.5); // DPR 3: 0.5 CSS = 1.5 device px
+    expect(maxZoomK(8, 2)).toBe(16);
+  });
+
+  it('manual scales: any float in range, clamped, then snapped', () => {
+    expect(manualK(1.2, 1, 1, 8)).toBeCloseTo(1.2, 9);
+    expect(manualK(1.5, 2, 1, 16)).toBe(3);
+    expect(manualK(1.5, 1, 1, 8)).toBe(1.5);
+    expect(manualK(1.02, 1, 1, 8)).toBe(1);
+    expect(manualK(2, 1.25, 1, 10)).toBe(2.5);
+    expect(manualK(0.1, 2, 1, 16)).toBe(1);
+    expect(manualK(0.1, 1, 0.5, 8)).toBe(0.5);
+    expect(manualK(20, 2, 1, 16)).toBe(16);
+    expect(manualK(Number.NaN, 2, 1, 16)).toBe(2);
+  });
+
+  it('a wheel notch is ~10%, proportional to the delta, capped at 3 notches', () => {
+    expect(wheelZoomFactor(-100, 0)).toBeCloseTo(1.1, 9);
+    expect(wheelZoomFactor(100, 0)).toBeCloseTo(1 / 1.1, 9);
+    expect(wheelZoomFactor(0, 0)).toBe(1);
+    // trackpad: ten 10px events = one notch
+    let f = 1;
+    for (let i = 0; i < 10; i++) f *= wheelZoomFactor(-10, 0);
+    expect(f).toBeCloseTo(1.1, 9);
+    expect(wheelZoomFactor(-3, 1)).toBeCloseTo(1.1, 9); // 3 lines = one notch
+    expect(wheelZoomFactor(1, 2)).toBeCloseTo(1 / 1.1, 9); // one page
+    expect(wheelZoomFactor(-5000, 0)).toBeCloseTo(1.1 ** 3, 9);
+  });
+
+  it('zoomScale multiplies and clamps the continuous scale; small steps accumulate past a snap', () => {
+    expect(zoomScale(1, BUTTON_ZOOM_FACTOR, 1, 1, 8)).toBeCloseTo(1.2, 9);
+    expect(zoomScale(1, 1 / BUTTON_ZOOM_FACTOR, 1, 1, 8)).toBe(1);
+    expect(zoomScale(7.5, 1.2, 1, 1, 8)).toBe(8);
+    expect(zoomScale(1.5, 1.2, 2, 1, 16)).toBeCloseTo(1.8, 9);
+    // from a snapped 2x, 1% trackpad steps: the rendered K stays 2 for a while, then moves on
+    let s = 2;
+    const ks: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      s = zoomScale(s, wheelZoomFactor(-10, 0), 1, 1, 8);
+      ks.push(manualK(s, 1, 1, 8));
+    }
+    expect(ks[0]).toBe(2);
+    expect(ks[5]).toBeGreaterThan(2);
   });
 });

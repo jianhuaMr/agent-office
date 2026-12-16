@@ -1,14 +1,28 @@
 /**
- * Scale policy (docs/tasks/FOLLOWUPS.md item 23). K = device pixels per native (world) pixel.
+ * Scale policy (docs/tasks/FOLLOWUPS.md item 23, WP7 fine zoom). K = device pixels per native
+ * (world) pixel. Pure, no DOM.
  *
  * 'auto' (office default): fit = min(cssW / W, cssH / H); K = floor(fit × dpr) (>= 1). When K
  * whole device pixels fill >= 85% of the fit they are used (pixel perfect); otherwise the scene
- * is filled with the fractional fit × dpr (nearest-neighbour blit of the native-resolution
- * buffer). Manual scales are always whole device pixels. Pure, no DOM.
+ * is filled with the fractional fit × dpr.
+ *
+ * Manual scales (any float, CSS px per native px) are clamped to [minZoomK, max] and snapped to
+ * a whole number of device pixels when within ZOOM_SNAP (3%) of it. A fractional K is rendered
+ * with "sharp bilinear" (engine.ts): nearest-neighbour ×ceil(K), then a smoothed blit at K.
  */
 
 /** whole device pixels must cover at least this share of the fit, else fill fractionally */
 export const AUTO_FIT_MIN_FILL = 0.85;
+/** a K within this share of a whole number of device pixels snaps to it (pixel perfect) */
+export const ZOOM_SNAP = 0.03;
+/** zoom factor of one mouse-wheel notch (multiplicative) */
+export const WHEEL_NOTCH_FACTOR = 1.1;
+/** what one notch reports in pixel deltaMode (Chromium: 100 px per notch) */
+export const WHEEL_NOTCH_PX = 100;
+/** zoom factor of one +/− button click */
+export const BUTTON_ZOOM_FACTOR = 1.2;
+/** the smallest manual zoom never goes below this many CSS px per native px */
+export const MIN_ZOOM_CSS = 0.5;
 
 /** device px per native px for 'auto' (possibly fractional, never below 1) */
 export function autoFitK(cssW: number, cssH: number, W: number, H: number, dpr: number): number {
@@ -18,20 +32,52 @@ export function autoFitK(cssW: number, cssH: number, W: number, H: number, dpr: 
   return k / f >= AUTO_FIT_MIN_FILL ? k : f;
 }
 
-/** a manual scale (CSS px per native px) snapped to whole device pixels in [1, maxCss × dpr] */
-export function manualK(scale: number, dpr: number, maxCss: number): number {
-  const max = Math.max(1, Math.round(maxCss * dpr));
-  return Math.max(1, Math.min(max, Math.round((Number.isFinite(scale) ? scale : 1) * dpr)));
+/** K snapped to the nearest whole number of device pixels when within ZOOM_SNAP of it */
+export function snapK(k: number): number {
+  const r = Math.round(k);
+  return r >= 1 && Math.abs(k - r) <= ZOOM_SNAP * r + 1e-9 ? r : k;
 }
 
 /**
- * One zoom step of one device pixel from the current K (fractional after an 'auto' fill: the
- * step lands on the neighbouring whole device pixel), clamped to [minCss, maxCss] × dpr.
- * Returns the new scale in CSS px per native px (what `setOptions({ scale })` takes).
+ * The smallest manual K: the K at which the whole scene fits, or 1 device px per native px,
+ * whichever is smaller, but never below MIN_ZOOM_CSS CSS px.
  */
-export function zoomStep(currentK: number, dir: 1 | -1, dpr: number, minCss: number, maxCss: number): number {
-  const next = dir > 0 ? Math.floor(currentK + 1e-6) + 1 : Math.ceil(currentK - 1e-6) - 1;
-  const lo = Math.max(1, Math.round(minCss * dpr));
-  const hi = Math.max(lo, Math.round(maxCss * dpr));
-  return Math.min(hi, Math.max(lo, next)) / dpr;
+export function minZoomK(cssW: number, cssH: number, W: number, H: number, dpr: number): number {
+  const fit = Math.min(cssW / W, cssH / H) * dpr;
+  const lo = MIN_ZOOM_CSS * dpr;
+  return Math.max(lo, Number.isFinite(fit) && fit > 0 ? Math.min(fit, 1) : 1);
+}
+
+/** the largest manual K for a maximum zoom in CSS px per native px */
+export function maxZoomK(maxCss: number, dpr: number): number {
+  return Math.max(1, maxCss * dpr);
+}
+
+/** a manual scale (CSS px per native px, any float) → K: clamped to [minK, maxK], then snapped */
+export function manualK(scale: number, dpr: number, minK: number, maxK: number): number {
+  const k = (Number.isFinite(scale) && scale > 0 ? scale : 1) * dpr;
+  const c = Math.min(maxK, Math.max(minK, k));
+  return Math.min(maxK, Math.max(minK, snapK(c)));
+}
+
+/**
+ * Multiplicative zoom factor for one wheel event: WHEEL_NOTCH_FACTOR per notch, proportional to
+ * the delta (so trackpad pixel deltas zoom smoothly). deltaMode 0 = pixels, 1 = lines, 2 = pages.
+ * One event is capped at 3 notches either way.
+ */
+export function wheelZoomFactor(deltaY: number, deltaMode: number): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 1;
+  const px = deltaMode === 1 ? (deltaY * WHEEL_NOTCH_PX) / 3 : deltaMode === 2 ? deltaY * WHEEL_NOTCH_PX : deltaY;
+  const notches = Math.max(-3, Math.min(3, -px / WHEEL_NOTCH_PX));
+  return Math.pow(WHEEL_NOTCH_FACTOR, notches);
+}
+
+/**
+ * The next (unsnapped) manual scale in CSS px per native px: `scale × factor` clamped to
+ * [minK, maxK] / dpr. Keep this continuous value as the zoom intent and render `manualK()` of
+ * it, so small trackpad steps accumulate instead of sticking at a snapped whole pixel.
+ */
+export function zoomScale(scale: number, factor: number, dpr: number, minK: number, maxK: number): number {
+  const k = scale * factor * dpr;
+  return Math.min(maxK, Math.max(minK, k)) / dpr;
 }

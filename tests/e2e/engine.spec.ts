@@ -1,7 +1,7 @@
 /**
  * The real engine inside the real app (demo agents): the office canvas is not blank and fills
  * the window (auto-fit), selection works both ways (list ↔ canvas), hover, double-click →
- * follow, zoom in/out/fit by device pixels, reduced motion, the render loop idles while the
+ * follow, fine zoom in/out (buttons and wheel) and fit, reduced motion, the render loop idles while the
  * window is hidden; the widget draws an island over transparent corners and toggles
  * click-through as the pointer crosses it. Engine state is read through `debugState()`, which
  * the renderer exposes only in E2E runs (`?e2e=1`, src/renderer/src/ui/lib/e2e.ts).
@@ -148,15 +148,22 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await page.mouse.click(canvas.x + 4, canvas.y + canvas.height - 4);
   await expect.poll(async () => (await engineState(page))?.selected).toBeNull();
 
-  // zoom by whole device pixels, then fit
+  // fine zoom (WP7): +/− multiply the scale by ~1.2 (snapped to a whole device pixel within 3%),
+  // the wheel by ~1.1 per notch around the cursor, then fit
   const k0 = st.K;
+  const near = (k: number | undefined, want: number): boolean => k !== undefined && Math.abs(k - want) <= want * 0.031;
   await page.getByRole('button', { name: '放大' }).click();
-  await expect.poll(async () => (await engineState(page))?.K).toBe(Math.floor(k0 + 1e-6) + 1);
+  await expect.poll(async () => near((await engineState(page))?.K, k0 * 1.2)).toBe(true);
   expect((await engineState(page))!.auto).toBe(false);
+  const k1 = (await engineState(page))!.K;
   await page.getByRole('button', { name: '放大' }).click();
-  await expect.poll(async () => (await engineState(page))?.K).toBe(Math.floor(k0 + 1e-6) + 2);
+  await expect.poll(async () => near((await engineState(page))?.K, k1 * 1.2)).toBe(true);
   await page.getByRole('button', { name: '缩小' }).click();
-  await expect.poll(async () => (await engineState(page))?.K).toBe(Math.floor(k0 + 1e-6) + 1);
+  await expect.poll(async () => near((await engineState(page))?.K, k1)).toBe(true);
+  const k2 = (await engineState(page))!.K;
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => near((await engineState(page))?.K, k2 * 1.1)).toBe(true);
   await page.getByRole('button', { name: '适应窗口' }).click();
   await expect.poll(async () => (await engineState(page))?.auto).toBe(true);
   expect((await engineState(page))!.K).toBeCloseTo(k0, 6);

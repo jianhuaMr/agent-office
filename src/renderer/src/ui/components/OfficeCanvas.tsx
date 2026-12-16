@@ -15,8 +15,8 @@ import { exposeForE2E } from '../lib/e2e';
 import { Icon } from './Icon';
 import { Toasts } from './Toasts';
 
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 8;
+/** one +/− click zooms by this factor (the engine clamps and snaps, see engine/api.ts) */
+const ZOOM_BUTTON_FACTOR = 1.2;
 
 export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
@@ -125,16 +125,12 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     }
   }, [viewCommand]);
 
-  // one device pixel per step, from the scale the engine actually uses (also right after an
-  // 'auto' fit, which may be fractional: the step then lands on the neighbouring whole pixel)
+  // multiply the scale the engine actually uses (also right after an 'auto' fit); the engine
+  // clamps it to its range and snaps it to whole device pixels when close (anchored at the centre)
   const zoomBy = (dir: 1 | -1): void => {
     const engine = engineRef.current;
     if (!engine) return;
-    const dpr = window.devicePixelRatio || 1;
-    const k = engine.getScale() * dpr;
-    const next = dir > 0 ? Math.floor(k + 1e-6) + 1 : Math.ceil(k - 1e-6) - 1;
-    const lo = Math.max(1, Math.round(MIN_ZOOM * dpr));
-    setZoom(Math.min(Math.round(MAX_ZOOM * dpr), Math.max(lo, next)) / dpr);
+    setZoom(engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR));
   };
 
   const showEmpty = ready && present === 0 && !engineError;

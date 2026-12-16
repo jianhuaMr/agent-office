@@ -13,10 +13,14 @@ export interface EngineOptions {
   scene: SceneKind;
   locale: Locale;
   /**
-   * Scale in CSS px per world pixel. A number is snapped to a whole number of *device* pixels
-   * (so 1.5 is pixel-perfect on a 2x display). 'auto' fits the scene to the canvas (office
-   * default): whole device pixels when that fills >= 85% of the fit, otherwise a fractional
-   * nearest-neighbour fill (docs/tasks/FOLLOWUPS.md item 23).
+   * Scale in CSS px per world pixel. Office: any float, clamped to [min, 8] where min = the scale
+   * at which the whole office fits or 1 device px per world px, whichever is smaller, but not
+   * below 0.5 CSS px; within 3% of a whole number of *device* pixels it snaps to it (pixel
+   * perfect, so 1.5 is exact on a 2x display); any other value is rendered "sharp bilinear"
+   * (nearest-neighbour ×ceil(K), then a smoothed blit at K: uniform pixels, at most a 1 device
+   * px soft edge). Widget: whole device pixels only. 'auto' fits the scene to the canvas (office
+   * default): whole device pixels when that fills >= 85% of the fit, otherwise the fractional
+   * fit (docs/tasks/FOLLOWUPS.md item 23).
    */
   scale?: number | 'auto';
   reducedMotion?: boolean;
@@ -59,9 +63,11 @@ export interface OfficeEngine {
   on<E extends keyof EngineEvents>(event: E, cb: EngineEvents[E]): () => void;
   /** reset camera to fit the scene */
   resetView(): void;
-  /** current scale in the unit `setOptions({ scale })` accepts (also after 'auto' fit); may be
-   *  fractional (HiDPI, or an 'auto' fill). The UI zooms by one device pixel per step:
-   *  `setOptions({ scale: (Math.round(getScale() * devicePixelRatio) + dir) / devicePixelRatio })` */
+  /** current scale in CSS px per world px, the unit `setOptions({ scale })` accepts (also after
+   *  an 'auto' fit); any float (snapped as described at `EngineOptions.scale`). The UI zooms by
+   *  multiplying it: `setOptions({ scale: getScale() * 1.2 })` (or `/ 1.2`); the engine clamps.
+   *  The engine's own wheel zoom is ~10% per notch around the cursor. Hit-testing,
+   *  `agentScreenRect` and focus/follow use the same scale. */
   getScale(): number;
   /** for tests: advance simulation by ms synchronously (no rAF) and render one frame */
   step(ms: number): void;

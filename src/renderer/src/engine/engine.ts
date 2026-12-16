@@ -6,7 +6,7 @@ import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../share
 import { activityLabel, statusLabel } from '../../../shared/tools';
 import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
 import { lightingAt, localHour } from './core/daynight';
-import { autoFitK, manualK, zoomStep } from './core/fit';
+import { autoFitK, manualK, maxZoomK, minZoomK, wheelZoomFactor, zoomScale } from './core/fit';
 import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
 import type { FrameInfo } from './render/frame';
@@ -59,8 +59,12 @@ export class Engine implements OfficeEngine {
   private dpr = 1;
   private cw = 1;
   private ch = 1;
-  /** device pixels per native pixel: whole device pixels, or a fractional 'auto' fill */
+  /** device pixels per native pixel: whole device pixels, or fractional (sharp bilinear blit) */
   private K = 1;
+  /** sharp bilinear: the visible native region upscaled ×ceil(K) (nearest), reused across frames */
+  private up: HTMLCanvasElement | null = null;
+  private upCtx: CanvasRenderingContext2D | null = null;
+  private upN = 0;
   /** K / dpr: CSS px per native pixel (what getScale() reports) */
   private zoom = 1;
   private camX = 0;
@@ -333,7 +337,10 @@ export class Engine implements OfficeEngine {
     const K =
       this.scaleOpt === 'auto'
         ? autoFitK(this.cw / this.dpr, this.ch / this.dpr, W, H, this.dpr)
-        : manualK(this.scaleOpt, this.dpr, MAX_ZOOM);
+        : this.scene === 'widget'
+          ? // the widget is not zoomable: whole device pixels only (its look stays pixel perfect)
+            Math.max(1, Math.round(this.scaleOpt * this.dpr))
+          : manualK(this.scaleOpt, this.dpr, this.minK(), maxZoomK(MAX_ZOOM, this.dpr));
     this.zoom = K / this.dpr;
     if (anchor && oldK > 0 && K !== oldK) {
       const nx = (anchor.x - this.offX()) / oldK;
@@ -343,6 +350,12 @@ export class Engine implements OfficeEngine {
       this.camY = ny + (this.ch / 2 - anchor.y) / K;
     } else this.K = K;
     this.clampCam();
+  }
+
+  /** smallest manual K for the current canvas (core/fit.ts minZoomK) */
+  private minK(): number {
+    const { W, H } = this.renderer.layout;
+    return minZoomK(this.cw / this.dpr, this.ch / this.dpr, W, H, this.dpr);
   }
 
   private clampCam(): void {
@@ -522,9 +535,11 @@ export class Engine implements OfficeEngine {
     e.preventDefault();
     if (e.deltaY === 0) return;
     const p = this.toDevice(e.clientX, e.clientY);
-    // one device pixel per notch, like the UI's +/- buttons
-    const next = zoomStep(this.K, e.deltaY < 0 ? 1 : -1, this.dpr, 1, MAX_ZOOM);
-    if (Math.abs(next * this.dpr - this.K) < 1e-6) return;
+    // ~10% per notch, proportional to the delta (smooth trackpad zoom); the unsnapped scale is
+    // kept as the intent so small steps accumulate past a snapped whole device pixel
+    const base = this.scaleOpt === 'auto' ? this.K / this.dpr : this.scaleOpt;
+    const next = zoomScale(base, wheelZoomFactor(e.deltaY, e.deltaMode), this.dpr, this.minK(), maxZoomK(MAX_ZOOM, this.dpr));
+    if (next === this.scaleOpt) return;
     this.scaleOpt = next;
     this.camAnim = null;
     this.applyScale(p);
@@ -741,12 +756,60 @@ export class Engine implements OfficeEngine {
     const sx1 = Math.min(W, Math.ceil((this.cw - offX) / K));
     const sy1 = Math.min(H, Math.ceil((this.ch - offY) / K));
     if (sx1 > sx0 && sy1 > sy0) {
-      // nearest-neighbour blit of the native buffer; whole device pixels for a fractional K too
-      const dx0 = offX + Math.round(sx0 * K);
-      const dy0 = offY + Math.round(sy0 * K);
-      ctx.drawImage(r.canvas, sx0, sy0, sx1 - sx0, sy1 - sy0, dx0, dy0, offX + Math.round(sx1 * K) - dx0, offY + Math.round(sy1 * K) - dy0);
+      if (K === Math.round(K)) {
+        // whole device pixels: plain nearest-neighbour blit (pixel perfect)
+        ctx.drawImage(r.canvas, sx0, sy0, sx1 - sx0, sy1 - sy0, offX + sx0 * K, offY + sy0 * K, (sx1 - sx0) * K, (sy1 - sy0) * K);
+      } else this.blitSharp(ctx, r.canvas, sx0, sy0, sx1 - sx0, sy1 - sy0, offX, offY);
     }
     this.drawOverlay(ctx, offX, offY);
+  }
+
+  /**
+   * "Sharp bilinear" for a fractional K: nearest-neighbour upscale of the visible native region
+   * by n = ceil(K) into a cached canvas, then one smoothed blit at exactly K. Every native pixel
+   * gets the same size, with at most a 1 device px soft edge (no uneven fat/thin columns). The
+   * cache only grows (or is rebuilt when n changes), so a frame allocates nothing.
+   */
+  private blitSharp(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, sx: number, sy: number, sw: number, sh: number, offX: number, offY: number): void {
+    const K = this.K;
+    const n = Math.ceil(K);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (n <= 1) {
+      // zoomed out below one device px per native px: a smoothed downscale
+      ctx.drawImage(src, sx, sy, sw, sh, offX + sx * K, offY + sy * K, sw * K, sh * K);
+      ctx.imageSmoothingEnabled = false;
+      return;
+    }
+    const uw = sw * n;
+    const uh = sh * n;
+    let up = this.up;
+    let uc = this.upCtx;
+    if (!up || !uc || this.upN !== n || up.width < uw || up.height < uh) {
+      const { W, H } = this.renderer.layout;
+      // room for the largest visible region at this n (canvas size / K + edge pixels)
+      const needW = Math.min(W, Math.ceil(this.cw / K) + 2) * n;
+      const needH = Math.min(H, Math.ceil(this.ch / K) + 2) * n;
+      up ??= document.createElement('canvas');
+      const w = Math.max(uw, needW, this.upN === n ? up.width : 0);
+      const h = Math.max(uh, needH, this.upN === n ? up.height : 0);
+      if (up.width !== w) up.width = w;
+      if (up.height !== h) up.height = h;
+      uc = up.getContext('2d');
+      if (!uc) {
+        ctx.drawImage(src, sx, sy, sw, sh, offX + sx * K, offY + sy * K, sw * K, sh * K);
+        ctx.imageSmoothingEnabled = false;
+        return;
+      }
+      this.up = up;
+      this.upCtx = uc;
+      this.upN = n;
+    }
+    uc.imageSmoothingEnabled = false;
+    uc.clearRect(0, 0, uw, uh);
+    uc.drawImage(src, sx, sy, sw, sh, 0, 0, uw, uh);
+    ctx.drawImage(up, 0, 0, uw, uh, offX + sx * K, offY + sy * K, sw * K, sh * K);
+    ctx.imageSmoothingEnabled = false;
   }
 
   // ------------------------------------------------------------------ overlay
