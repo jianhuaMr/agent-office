@@ -18,6 +18,7 @@ import { localizeError } from '../lib/errors';
 import { modEnter, resumeCommand } from '../lib/platform';
 import { AgentAvatar, Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
+import { useStaffReadOnly } from './TeamPanel';
 import { Markdown } from './Markdown';
 import { sourceI18nKey, sourceOf } from '@shared/sources';
 import { unconfirmedText } from '../widget/model';
@@ -133,6 +134,12 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
   }, [editing]);
 
   const staff = useStaffOf(a);
+  // (WP12) the staff record cannot be read: nothing would be saved, so renaming is closed like
+  // in the team, profile, wardrobe and department panels
+  const readOnly = useStaffReadOnly();
+  useEffect(() => {
+    if (readOnly) setEditing(false);
+  }, [readOnly]);
   const commit = async (): Promise<void> => {
     setEditing(false);
     const name = draft.trim();
@@ -199,7 +206,8 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
                 type="button"
                 className="ao-icon-btn sm"
                 onClick={() => setEditing(true)}
-                title={staff ? t('detail.renameStaff') : t('detail.rename')}
+                disabled={readOnly}
+                title={readOnly ? t('staff.readOnly') : staff ? t('detail.renameStaff') : t('detail.rename')}
                 aria-label={t('detail.rename')}
                 data-testid="detail-rename"
               >

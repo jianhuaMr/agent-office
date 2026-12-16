@@ -134,6 +134,16 @@ const SHOTS = [
   ],
   ['profile-readonly', 'staffReadOnly=1', (p) => openProfile(p, '小午')],
   [
+    'detail-readonly',
+    'staffReadOnly=1',
+    async (p) => {
+      // the rename pencil in the detail header is closed too
+      await p.locator('[data-testid="agent-list"] [data-agent-id="sess-noon"]').click();
+      await p.getByTestId('detail-rename').and(p.locator(':disabled')).waitFor();
+      await p.getByTestId('detail-rename').hover({ force: true });
+    }
+  ],
+  [
     'dispatch-preview',
     '',
     async (p) => {

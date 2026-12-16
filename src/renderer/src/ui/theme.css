@@ -356,6 +356,10 @@ code,
   background: var(--surface-3);
   color: var(--text);
 }
+.ao-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .ao-icon-btn:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--focus);
