@@ -1626,6 +1626,10 @@ body.is-resizing * {
 .tl-row.is-running .tl-dur {
   color: var(--st-working);
 }
+/* (WP9) an open tool of an agent we have not heard from: grey, no ring, no ticking time */
+.tl-row.is-silent .tl-icon {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--st-unconfirmed) 55%, transparent);
+}
 .tl-err {
   color: var(--st-error);
 }

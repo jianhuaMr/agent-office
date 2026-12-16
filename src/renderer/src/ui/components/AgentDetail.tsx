@@ -19,7 +19,7 @@ import { Icon, type IconName } from './Icon';
 import { Markdown } from './Markdown';
 import { sourceI18nKey, sourceOf } from '@shared/sources';
 import { unconfirmedText } from '../widget/model';
-import { latestError } from '../lib/timeline';
+import { latestError, statusLineKey, toolRowState } from '../lib/timeline';
 
 const ACTIVITY_ICON: Record<string, IconName> = {
   thinking: 'dots',
@@ -843,7 +843,7 @@ function TimelineCard({
       ) : (
         <ol className="ao-timeline">
           {visible.map((e) => (
-            <TimelineRow key={e.id} entry={e} locale={locale} now={now} active={e.at >= activeSince} />
+            <TimelineRow key={e.id} entry={e} locale={locale} now={now} active={e.at >= activeSince} unconfirmedSince={agent.unconfirmedSince} />
           ))}
         </ol>
       )}
@@ -856,24 +856,49 @@ function TimelineCard({
   );
 }
 
-function TimelineRow({ entry: e, locale, now, active }: { entry: TimelineEntry; locale: Locale; now: number; active: boolean }): React.JSX.Element {
+function TimelineRow({
+  entry: e,
+  locale,
+  now,
+  active,
+  unconfirmedSince
+}: {
+  entry: TimelineEntry;
+  locale: Locale;
+  now: number;
+  active: boolean;
+  /** (WP9) the agent has been silent since then: an open tool is not shown as running */
+  unconfirmedSince?: number;
+}): React.JSX.Element {
   const t = useT();
   const tool = e.tool;
   const icon = tool ? (ACTIVITY_ICON[tool.activity] ?? 'gear') : TL_ICON[e.kind];
   const denied = tool?.denied === true;
   const isError = e.kind === 'error' || (tool?.isError === true && !denied);
-  // (WP9) a tool without a result is only "running" while its agent still works / waits
-  const running = !!tool && !tool.endedAt && active;
-  const unfinished = !!tool && !tool.endedAt && !active;
-  const outcome = denied ? t('tl.denied') : tool?.isError ? t('tl.failed') : unfinished ? t('tl.unfinished') : null;
+  // (WP9) a tool without a result is only "running" while its agent still works / waits and has
+  // been heard from lately; a silent agent's open tool reads "no news since HH:MM", in grey
+  const rowState = tool ? toolRowState(tool, { active, unconfirmedSince }) : 'ended';
+  const running = rowState === 'running';
+  const silent = rowState === 'silent';
+  const outcome = denied
+    ? t('tl.denied')
+    : tool?.isError
+      ? t('tl.failed')
+      : rowState === 'unfinished'
+        ? t('tl.unfinished')
+        : silent && unconfirmedSince !== undefined
+          ? t('tl.noNewsSince', { time: formatClock(unconfirmedSince) })
+          : null;
   let text: ReactNode = e.text;
-  if (e.kind === 'status' && e.status) text = t('tl.status', { status: statusLabel(e.status, locale) });
+  // (WP9) a guessed wait is worded as a guess (可能在等你), never as 等你处理
+  if (e.kind === 'status' && e.status) text = statusLineKey(e) === 'tl.statusMaybe' ? t('tl.statusMaybe') : t('tl.status', { status: statusLabel(e.status, locale) });
+  const iconTone = e.status ? (e.uncertain && e.status === 'waiting' ? 'maybeWaiting' : e.status) : null;
   return (
-    <li className={`tl-row kind-${e.kind}${isError ? ' is-error' : ''}${denied ? ' is-denied' : ''}${running ? ' is-running' : ''}`}>
+    <li className={`tl-row kind-${e.kind}${isError ? ' is-error' : ''}${denied ? ' is-denied' : ''}${running ? ' is-running' : ''}${silent ? ' is-silent' : ''}`}>
       <time className="tl-time" dateTime={new Date(e.at).toISOString()} title={formatDateTime(e.at, locale)}>
         {formatClock(e.at)}
       </time>
-      <span className={`tl-icon${e.status ? ` st-${e.status}` : ''}`}>
+      <span className={`tl-icon${iconTone ? ` st-${iconTone}` : ''}`}>
         <Icon name={icon} size={14} />
       </span>
       <div className="tl-body">
@@ -885,7 +910,11 @@ function TimelineRow({ entry: e, locale, now, active }: { entry: TimelineEntry; 
                 {running ? formatDuration(now - tool.startedAt, locale) : tool.endedAt && !denied ? formatDuration(tool.endedAt - tool.startedAt, locale) : ''}
               </span>
               {isError ? <Icon name="warning" size={7} className="tl-err" /> : null}
-              {outcome ? <span className={`tl-outcome${denied ? ' is-denied' : isError ? ' is-error' : ''}`} data-testid="tl-outcome">{outcome}</span> : null}
+              {outcome ? (
+                <span className={`tl-outcome${denied ? ' is-denied' : isError ? ' is-error' : ''}`} data-testid="tl-outcome">
+                  {outcome}
+                </span>
+              ) : null}
             </div>
             <div className="tl-text" title={tool.summary}>
               {tool.summary || e.text}

@@ -204,6 +204,8 @@ export const zhCN = {
   'tl.denied': '未执行（你拒绝了）',
   'tl.failed': '失败',
   'tl.unfinished': '未完成（没有结果）',
+  'tl.statusMaybe': '状态变为「可能在等你」',
+  'tl.noNewsSince': '{time} 后没有新消息',
   'tl.you': '你',
 
   'feed.title': '动态',

@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 import { buildGroups, toneLabel, toneOf } from '../../../../src/renderer/src/store/selectors';
+import { statusLineKey, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
+import { translate } from '../../../../src/renderer/src/i18n';
 
 const NOW = 1_800_000_000_000;
 const p = { key: '/work/demo', cwd: '/work/demo', name: 'demo' };
@@ -57,5 +59,21 @@ describe('group badges', () => {
     expect(g?.unconfirmed).toBe(1);
     expect(g?.waiting).toBe(1);
     expect(g?.maybe).toBe(2);
+  });
+});
+
+describe('timeline (WP9)', () => {
+  it('an open tool of a silent agent is not "running"', () => {
+    expect(toolRowState({}, { active: true })).toBe('running');
+    expect(toolRowState({}, { active: true, unconfirmedSince: NOW })).toBe('silent');
+    expect(toolRowState({}, { active: false, unconfirmedSince: NOW })).toBe('unfinished');
+    expect(toolRowState({ endedAt: NOW }, { active: true, unconfirmedSince: NOW })).toBe('ended');
+  });
+
+  it('a guessed wait is worded as a guess, never as 等你处理', () => {
+    expect(statusLineKey({ status: 'waiting', uncertain: true })).toBe('tl.statusMaybe');
+    expect(statusLineKey({ status: 'waiting' })).toBe('tl.status');
+    expect(translate('zh-CN', 'tl.statusMaybe')).toContain('可能在等你');
+    expect(translate('zh-CN', 'tl.statusMaybe')).not.toContain('等你处理');
   });
 });

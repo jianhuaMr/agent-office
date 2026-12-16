@@ -202,6 +202,8 @@ export const en: Record<MessageKey, string> = {
   'tl.denied': 'Not run (you denied it)',
   'tl.failed': 'Failed',
   'tl.unfinished': 'Unfinished (no result)',
+  'tl.statusMaybe': 'Status changed to “May need you”',
+  'tl.noNewsSince': 'no news since {time}',
   'tl.you': 'You',
 
   'feed.title': 'Activity',
