@@ -26,7 +26,10 @@ test('demo mode on → at least 5 demo agents within 10 s', async () => {
   await expect(page.getByTestId('empty-office')).toHaveCount(0);
   const agents = await agentsOf(page);
   expect(agents.every((a) => a.origin === 'demo')).toBe(true);
-  expect(agents.some((a) => a.status === 'working')).toBe(true);
+  // the demo opens with every attention state (waiting, error, deliveries); someone starts working shortly after
+  await expect
+    .poll(async () => (await agentsOf(page)).some((a) => a.status === 'working'), { timeout: 10_000 })
+    .toBe(true);
 
   await page.waitForTimeout(1500); // let the avatars walk to their desks for the screenshot
   await shot(page, 'e2e-demo.png');
