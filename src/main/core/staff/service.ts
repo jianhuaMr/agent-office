@@ -10,6 +10,10 @@
  *   order. Eligible: in the office, or active at or after `recordingSince`.
  * - Activity and finished turns of agents not bound yet wait in a small queue.
  * - Demo agents get an in-memory directory (`buildDemoDirectory`); their edits stay in memory.
+ * - A staff.json that cannot be read (the store is read-only: nobody hired, edits refused) is
+ *   read again in the background (`RECOVER_DELAYS_MS`, the last pause repeating) and once more
+ *   on an edit or a directory request; when it can be read the directory loads it, binds the
+ *   sessions present and pushes the update.
  *
  * Rules are in logic.ts (pure), I/O in store.ts.
  */
@@ -69,11 +73,17 @@ export interface StaffServiceOptions {
   emitIntervalMs?: number;
   /** `.git` probe (default: the store's) */
   hasGitEntry?: (dir: string) => Promise<boolean>;
+  /** pauses between background reads of a staff.json that could not be read (the last repeats) */
+  recoverDelaysMs?: readonly number[];
   log?: (msg: string) => void;
 }
 
 /** a subagent whose type is still unknown waits this long before it is taken as general-purpose */
 export const INTERN_TYPE_WAIT_MS = 2_000;
+/** pauses between background attempts to read a staff.json that could not be read; the last repeats */
+export const RECOVER_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 60_000];
+/** an edit or a directory request tries to read it again at most this often */
+const RECOVER_ON_DEMAND_MS = 1_000;
 /** "last worked" moves are saved / pushed at most this often per person */
 const ACTIVITY_SAVE_MS = 60_000;
 const PENDING_MAX = 500;
@@ -88,7 +98,8 @@ interface DemoState {
 
 export class StaffService implements StaffHooks {
   private readonly store: StaffStore;
-  private readonly file: StaffFile;
+  /** the store's data (replaced when a staff.json that could not be read is read after all) */
+  private file: StaffFile;
   private readonly opts: StaffServiceOptions;
   private readonly clock: () => number;
   private readonly hasGit: (dir: string) => Promise<boolean>;
@@ -119,6 +130,10 @@ export class StaffService implements StaffHooks {
   private emitTimer: ReturnType<typeof setTimeout> | undefined;
   private lastEmitAt = Number.NEGATIVE_INFINITY;
   private reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+  private recoverTimer: ReturnType<typeof setTimeout> | undefined;
+  private recoverAttempts = 0;
+  private recovering?: Promise<boolean>;
+  private lastRecoverAt = Number.NEGATIVE_INFINITY;
 
   constructor(opts: StaffServiceOptions) {
     this.opts = opts;
@@ -126,7 +141,12 @@ export class StaffService implements StaffHooks {
     this.file = opts.store.data;
     this.clock = opts.now ?? (() => Date.now());
     this.hasGit = opts.hasGitEntry ?? ((d) => this.store.hasGitEntry(d));
-    const folded = foldTemporaryDepartments(this.file, opts.env.homeDir, this.clock());
+    this.tidyFile();
+    if (this.store.readOnly) this.scheduleRecover();
+  }
+
+  private tidyFile(): void {
+    const folded = foldTemporaryDepartments(this.file, this.opts.env.homeDir, this.clock());
     if (pruneFile(this.file, this.clock()) || folded) this.store.changed();
   }
 
@@ -255,15 +275,23 @@ export class StaffService implements StaffHooks {
     this.disposed = true;
     if (this.emitTimer) clearTimeout(this.emitTimer);
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    if (this.recoverTimer) clearTimeout(this.recoverTimer);
     this.emitTimer = undefined;
     this.reconcileTimer = undefined;
+    this.recoverTimer = undefined;
     this.listeners.clear();
     await this.store.dispose();
   }
 
   /* ------------------------------------------------------------ directory / IPC */
 
+  /** `staff:get` and the like: also a moment to read a staff.json that could not be read */
   directory(): StaffDirectory {
+    if (this.store.readOnly) this.recoverOnDemand();
+    return this.buildDirectory();
+  }
+
+  private buildDirectory(): StaffDirectory {
     const locale = this.opts.locale();
     const real = toDirectory(this.file, locale, this.presentMap);
     // staff.json could not be read: shown, but nothing is hired and nothing can be edited
@@ -304,12 +332,74 @@ export class StaffService implements StaffHooks {
       this.store.changed();
     }
     this.changed();
-    return this.directory();
+    return this.buildDirectory();
   }
 
   /** staff.json could not be read: an edit would look saved and be lost at quit */
   private requireWritable(): void {
-    if (this.store.readOnly) throw new Error('staff:unavailable');
+    if (!this.store.readOnly) return;
+    this.recoverOnDemand(); // the next try may work
+    throw new Error('staff:unavailable');
+  }
+
+  /* ------------------------------------------------------------ a staff.json that could not be read */
+
+  private scheduleRecover(): void {
+    if (this.recoverTimer || this.disposed || !this.store.readOnly) return;
+    const delays = this.opts.recoverDelaysMs ?? RECOVER_DELAYS_MS;
+    const ms = delays[Math.min(this.recoverAttempts, delays.length - 1)] ?? 60_000;
+    this.recoverAttempts++;
+    this.recoverTimer = setTimeout(() => {
+      this.recoverTimer = undefined;
+      void this.recover().then((ok) => {
+        if (!ok) this.scheduleRecover();
+      });
+    }, ms);
+    this.recoverTimer.unref?.();
+  }
+
+  private recoverOnDemand(): void {
+    const now = this.clock();
+    if (this.recovering || now - this.lastRecoverAt < RECOVER_ON_DEMAND_MS) return;
+    this.lastRecoverAt = now;
+    void this.recover();
+  }
+
+  /**
+   * Read staff.json again. On success: its data replaces the empty in-memory directory, the
+   * first-run migration runs if it turned out missing or corrupt (as at start), the sessions
+   * present are bound (their queued activity is credited) and the directory is pushed.
+   */
+  private recover(): Promise<boolean> {
+    if (this.recovering) return this.recovering;
+    if (this.disposed || !this.store.readOnly) return Promise.resolve(false);
+    const p = this.store
+      .recover()
+      .then(async (ok) => {
+        if (!ok || this.disposed) return false;
+        if (this.recoverTimer) clearTimeout(this.recoverTimer);
+        this.recoverTimer = undefined;
+        this.file = this.store.data;
+        this.tidyFile();
+        if (this.ready && this.registry) {
+          const all = this.registry.presence().filter((a) => a.origin !== 'demo' && a.cwd);
+          await Promise.all([...new Set(all.map((a) => a.cwd))].map((cwd) => this.resolveKey(cwd).catch(() => undefined)));
+          if (this.disposed) return false;
+          if ((this.store.state === 'new' || this.store.state === 'reset') && this.file.staff.length === 0) this.migrate(all);
+          this.reconcile();
+        }
+        this.changed();
+        return true;
+      })
+      .catch((err: unknown) => {
+        (this.opts.log ?? console.warn)(`reading staff.json again failed: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      })
+      .finally(() => {
+        this.recovering = undefined;
+      });
+    this.recovering = p;
+    return p;
   }
 
   /** `agents:rename`: the agent's person gets the name (null / '' = back to the generated one). */
@@ -565,7 +655,7 @@ export class StaffService implements StaffHooks {
       this.emitTimer = undefined;
       this.lastEmitAt = this.clock();
       if (this.listeners.size === 0) return;
-      const dir = this.directory();
+      const dir = this.buildDirectory();
       for (const cb of [...this.listeners]) {
         try {
           cb(dir);

@@ -129,7 +129,37 @@ describe('StaffStore', () => {
     await s.dispose();
     expect(readFileSync(filePath, 'utf8')).toBe(original);
     expect(readdirSync(d)).toEqual([STAFF_FILE]);
-    expect(logs.join('\n')).toMatch(/EACCES.*will not be saved/);
+    expect(logs.join('\n')).toMatch(/EACCES.*not saved until it can be read/);
+  });
+
+  it('(WP12) recover(): once the file can be read again, its data is loaded and saved from then on', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(filePath, JSON.stringify(emptyStaffFile(T0 - 1000)));
+    let locked = true;
+    const s = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      readFile: async (p) => {
+        if (locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+        return readFileSync(p, 'utf8');
+      },
+      retryDelaysMs: [1],
+      debounceMs: 1,
+      ...quiet
+    });
+    expect(s).toMatchObject({ state: 'unavailable', readOnly: true });
+    expect(await s.recover()).toBe(false); // still locked: nothing changes
+    expect(s.readOnly).toBe(true);
+    locked = false;
+    expect(await s.recover()).toBe(true);
+    expect(s).toMatchObject({ state: 'loaded', readOnly: false });
+    expect(s.data.recordingSince).toBe(T0 - 1000);
+    expect(await s.recover()).toBe(false); // nothing left to recover
+    s.data.recordingSince = T0 - 500;
+    s.changed();
+    await s.dispose();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 500);
   });
 
   it('(WP12) a corrupt file that cannot be moved aside is not overwritten either', async () => {

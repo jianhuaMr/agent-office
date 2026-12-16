@@ -6,9 +6,10 @@
  *   parse, or has the wrong shape) → the bad file is kept as `staff.json.bad-<time>` and a fresh
  *   file starts (`state: 'reset'`). A file that cannot be *read* (EACCES, EBUSY, EIO… — locked by
  *   an antivirus, a sync client, a flaky disk) is not corrupt: reading is retried briefly; if it
- *   still fails the directory runs in memory and is never saved (`state: 'unavailable'`), so a
- *   real staff.json is never overwritten by one we could not read. The same when a corrupt file
- *   cannot be moved aside. Never throws.
+ *   still fails the directory runs in memory and is never saved (`state: 'unavailable'`,
+ *   `readOnly`), so a real staff.json is never overwritten by one we could not read. The same
+ *   when a corrupt file cannot be moved aside. `recover()` tries again later (the service
+ *   schedules it); once it succeeds the store holds the file's data and is writable. Never throws.
  * - Save: debounced (1 s), atomic (temp file + rename), `flush()` on quit.
  * - `filePath: ''` keeps everything in memory (tests, no userData).
  */
@@ -51,67 +52,110 @@ export function badFileName(filePath: string, now: number): string {
   return `${filePath}.bad-${stamp}`;
 }
 
+interface Loaded {
+  data: StaffFile;
+  state: StaffStoreState;
+  /** what to log about it (failures and corrupt files) */
+  message?: string;
+}
+
 export class StaffStore {
   readonly filePath: string;
-  /** how the file was found at start ('new' = first run of the staff directory) */
-  readonly state: StaffStoreState;
-  /** the live data (mutated by the service, then `changed()`) */
-  readonly data: StaffFile;
+  private currentState: StaffStoreState;
+  private currentData: StaffFile;
+  private readonly opts: StaffStoreOptions;
   private readonly debounceMs: number;
   private readonly log: (msg: string) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = false;
   private writing: Promise<void> = Promise.resolve();
   private disposed = false;
-  /** never write (the file on disk could not be read or moved aside) */
-  readonly readOnly: boolean;
   private readonly statGit: (path: string) => Promise<unknown>;
   private readonly gitProbeTimeoutMs: number;
 
-  private constructor(opts: StaffStoreOptions, data: StaffFile, state: StaffStoreState) {
+  private constructor(opts: StaffStoreOptions, loaded: Loaded) {
+    this.opts = opts;
     this.filePath = opts.filePath;
-    this.readOnly = state === 'unavailable';
     this.statGit = opts.statGit ?? ((p) => stat(p));
     this.gitProbeTimeoutMs = opts.gitProbeTimeoutMs ?? GIT_PROBE_TIMEOUT_MS;
     this.debounceMs = opts.debounceMs ?? STAFF_SAVE_DEBOUNCE_MS;
     this.log = opts.log ?? ((m: string) => console.warn(`[staff] ${m}`));
-    this.data = data;
-    this.state = state;
+    this.currentData = loaded.data;
+    this.currentState = loaded.state;
+  }
+
+  /** how the file was found ('new' = first run of the staff directory); changes once `recover()` succeeds */
+  get state(): StaffStoreState {
+    return this.currentState;
+  }
+
+  /** the live data (mutated by the service, then `changed()`); replaced once `recover()` succeeds */
+  get data(): StaffFile {
+    return this.currentData;
+  }
+
+  /** never write (the file on disk could not be read or moved aside) — until `recover()` succeeds */
+  get readOnly(): boolean {
+    return this.currentState === 'unavailable';
   }
 
   static async open(opts: StaffStoreOptions): Promise<StaffStore> {
+    const loaded = await StaffStore.load(opts, opts.retryDelaysMs ?? READ_RETRY_DELAYS_MS);
+    if (loaded.message) (opts.log ?? ((m: string) => console.warn(`[staff] ${m}`)))(loaded.message);
+    return new StaffStore(opts, loaded);
+  }
+
+  /**
+   * The file could not be read at start (`readOnly`): try once more. On success the store holds
+   * the file's data (or a fresh one, as at start: missing → 'new', corrupt → moved aside,
+   * 'reset') and is writable; returns true. Otherwise nothing changes (quietly: it is retried).
+   */
+  async recover(): Promise<boolean> {
+    if (!this.readOnly || this.disposed || !this.filePath) return false;
+    const loaded = await StaffStore.load(this.opts, []);
+    if (loaded.state === 'unavailable' || this.disposed) return false;
+    this.currentData = loaded.data;
+    this.currentState = loaded.state;
+    this.log(loaded.message ?? `${this.filePath} can be read again; the staff directory is saved from now on`);
+    return true;
+  }
+
+  private static async load(opts: StaffStoreOptions, delays: readonly number[]): Promise<Loaded> {
     const now = (opts.now ?? (() => Date.now()))();
-    const log = opts.log ?? ((m: string) => console.warn(`[staff] ${m}`));
-    if (!opts.filePath) return new StaffStore(opts, emptyStaffFile(now), 'new');
+    if (!opts.filePath) return { data: emptyStaffFile(now), state: 'new' };
     const read = opts.readFile ?? ((p: string) => readFile(p, 'utf8'));
-    const delays = opts.retryDelaysMs ?? READ_RETRY_DELAYS_MS;
     let content: string | undefined;
     for (let attempt = 0; ; attempt++) {
       try {
         content = await read(opts.filePath);
         break;
       } catch (err) {
-        if ((err as { code?: string }).code === 'ENOENT') return new StaffStore(opts, emptyStaffFile(now), 'new');
+        if ((err as { code?: string }).code === 'ENOENT') return { data: emptyStaffFile(now), state: 'new' };
         const wait = delays[attempt];
         if (wait === undefined) {
-          log(`cannot read ${opts.filePath} (${errMsg(err)}); the staff directory runs in memory and will not be saved this time`);
-          return new StaffStore(opts, emptyStaffFile(now), 'unavailable');
+          return {
+            data: emptyStaffFile(now),
+            state: 'unavailable',
+            message: `cannot read ${opts.filePath} (${errMsg(err)}); the staff directory runs in memory and is not saved until it can be read`
+          };
         }
         await new Promise((r) => setTimeout(r, wait));
       }
     }
     const parsed = parseStaffFile(content);
-    if (parsed) return new StaffStore(opts, parsed, 'loaded');
+    if (parsed) return { data: parsed, state: 'loaded' };
     // corrupt: keep the bad file for inspection, start a fresh directory
     const bad = badFileName(opts.filePath, now);
     try {
       await (opts.rename ?? rename)(opts.filePath, bad);
-      log(`corrupt staff file kept as ${bad}; starting a fresh staff directory`);
     } catch (err) {
-      log(`corrupt staff file that cannot be moved aside (${errMsg(err)}); the staff directory runs in memory and will not be saved`);
-      return new StaffStore(opts, emptyStaffFile(now), 'unavailable');
+      return {
+        data: emptyStaffFile(now),
+        state: 'unavailable',
+        message: `corrupt staff file that cannot be moved aside (${errMsg(err)}); the staff directory runs in memory and is not saved`
+      };
     }
-    return new StaffStore(opts, emptyStaffFile(now), 'reset');
+    return { data: emptyStaffFile(now), state: 'reset', message: `corrupt staff file kept as ${bad}; starting a fresh staff directory` };
   }
 
   /** The data changed: write it (debounced). */

@@ -42,7 +42,7 @@ interface Boot {
 async function boot(
   userData: string,
   at: number,
-  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void; readFile?: (p: string) => Promise<string> } = {}
+  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void; readFile?: (p: string) => Promise<string>; recoverDelaysMs?: number[] } = {}
 ): Promise<Boot> {
   const clock = new FakeClock(at);
   const locale = { value: 'zh-CN' as Locale };
@@ -61,7 +61,8 @@ async function boot(
     now: clock.now,
     emitIntervalMs: 0,
     hasGitEntry: async (d) => REPOS.includes(d),
-    log: () => {}
+    log: () => {},
+    ...(opts.recoverDelaysMs ? { recoverDelaysMs: opts.recoverDelaysMs } : {})
   });
   services.push(staff);
   const reg = new AgentRegistry({
@@ -280,6 +281,63 @@ describe('StaffService with the registry', () => {
     expect(readFileSync(join(ud, STAFF_FILE), 'utf8')).toBe(saved); // untouched
     // a readable file: not read-only
     expect(first.staff.directory().readOnly).toBeUndefined();
+  });
+
+  it('(WP12) a staff.json locked at start is read again in the background: loaded, writable, present sessions get their people', async () => {
+    const ud = userData();
+    const first = await boot(ud, T0, { replay: (x) => history(x, T0) });
+    const pa = first.reg.get('sess-a')!.staffId!;
+    await first.staff.flush();
+    const before = JSON.parse(readFileSync(join(ud, STAFF_FILE), 'utf8')).staff.length as number;
+
+    let locked = 3; // open() reads twice, the first background attempt fails too
+    let reads = 0;
+    const flaky = async (p: string): Promise<string> => {
+      reads++;
+      if (locked-- > 0) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return readFileSync(p, 'utf8');
+    };
+    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: flaky, recoverDelaysMs: [5, 20] });
+    const pushed: boolean[] = [];
+    b.staff.onChange((d) => pushed.push(d.readOnly === true));
+    expect(b.staff.directory().readOnly).toBe(true);
+    expect(b.reg.get('sess-a')!.staffId).toBeUndefined();
+    b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'live' });
+    b.send({ type: 'user.prompt', text: 'now' }, { session: 'live' });
+    expect(b.reg.get('live')!.staffId).toBeUndefined(); // nobody hired into a record we cannot keep
+
+    await waitFor(() => b.staff.directory().readOnly === undefined);
+    expect(reads).toBeGreaterThanOrEqual(4);
+    await bound(b, 'live');
+    expect(b.reg.get('sess-a')!.staffId).toBe(pa); // the persisted person, not a new hire
+    const dir = b.staff.directory();
+    expect(dir.staff.find((s) => s.id === pa)?.presentAgentId).toBe('sess-a');
+    expect(dir.staff.find((s) => s.id === b.reg.get('live')!.staffId)?.presentAgentId).toBe('live');
+    await waitFor(() => pushed.includes(false)); // the directory update was pushed
+    // writable again: an edit is kept, and the hire of "live" is saved next to the old people
+    b.staff.edit(pa, { name: '新名字' });
+    await b.staff.flush();
+    const saved = parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'))!;
+    expect(saved.staff.length).toBe(before + 1);
+    expect(saved.staff.find((s) => s.id === pa)?.customName).toBe('新名字');
+  });
+
+  it('(WP12) an edit refused while staff.json is locked tries to read it again at once', async () => {
+    const ud = userData();
+    const first = await boot(ud, T0, { replay: (x) => history(x, T0) });
+    const pa = first.reg.get('sess-a')!.staffId!;
+    await first.staff.flush();
+    let locked = true;
+    const flaky = async (p: string): Promise<string> => {
+      if (locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return readFileSync(p, 'utf8');
+    };
+    // the background schedule would not come round during this test
+    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: flaky, recoverDelaysMs: [HOUR] });
+    locked = false;
+    expect(() => b.staff.edit(pa, { name: '新名字' })).toThrow('staff:unavailable');
+    await waitFor(() => b.reg.get('sess-a')!.staffId === pa);
+    expect(b.staff.edit(pa, { name: '新名字' }).name).toBe('新名字');
   });
 
   for (const variant of ['ask', 'cwd'] as const) {
