@@ -485,6 +485,7 @@ describe('AgentRegistry: historical load', () => {
     h('old', { type: 'turn.end', reason: 'interrupted' }, now - 2 * 3_600_000);
     // finished normally 2 hours ago: the unseen delivery keeps it in the office
     h('held', { type: 'user.prompt', text: 'a2' }, now - 2 * 3_600_000 - MIN);
+    h('held', { type: 'assistant.text', text: 'r' }, now - 2 * 3_600_000);
     h('held', { type: 'turn.end', reason: 'end_turn' }, now - 2 * 3_600_000);
     // done 1 minute ago
     h('recent', { type: 'user.prompt', text: 'b' }, now - 2 * MIN);
@@ -540,6 +541,7 @@ describe('AgentRegistry: stats', () => {
     s.send({ type: 'usage', messageId: 'm', usage: u });
     s.send({ type: 'usage', messageId: 'm', usage: u });
     s.send({ type: 'user.prompt', text: 'z' }, { session: 's2' });
+    s.send({ type: 'assistant.text', text: 'r' }, { session: 's2' });
     s.send({ type: 'turn.end', reason: 'end_turn' }, { session: 's2' });
     let st = s.reg.stats();
     expect(st).toMatchObject({ working: 2, waiting: 0, idle: 1, offline: 0, total: 3 }); // 'y' is still mid-turn

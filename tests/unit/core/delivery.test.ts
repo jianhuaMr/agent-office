@@ -83,7 +83,8 @@ function turn(
   s.send({ type: 'tool.start', toolUseId: `${session}-e-${s.clock.t}`, name: 'Edit', input: { file_path: '/w/src/one.ts' } }, { session });
   s.send({ type: 'tool.start', toolUseId: `${session}-b-${s.clock.t}`, name: 'Bash', input: { command: 'npm test' } }, { session });
   s.clock.advance((o.ms ?? 10 * SEC) - 1 * SEC);
-  if (o.text !== undefined) s.send({ type: 'assistant.text', text: o.text }, { session });
+  // (WP10) a turn without a reply and without a written file delivers nothing: reply by default
+  if (o.text !== '') s.send({ type: 'assistant.text', text: o.text ?? `result of ${session}` }, { session });
   s.send(
     o.reason === 'error' ? { type: 'turn.end', reason: 'error', error: 'API Error: 500' } : { type: 'turn.end', reason: o.reason ?? 'end_turn' },
     { session }
@@ -138,7 +139,10 @@ describe('thinking text extraction (parser)', () => {
       summary: 'Placeholder summary Line one of the result. Line two of the result.',
       edits: 3,
       commands: 1,
-      files: ['alpha.ts', 'beta.ts']
+      files: ['alpha.ts', 'beta.ts'],
+      // (WP10) no verifier in this test: nothing verified on disk -> a note with the full reply
+      kind: 'note',
+      text: '## Placeholder summary\n\nLine one of the result.\nLine two of the result.\n\nLine three.\nLine four.'
     });
     expect(s.reg.stats().today.deliveries).toBe(1);
   });
@@ -222,7 +226,9 @@ describe('delivery: production', () => {
       summary: 'Refactored the parser. All tests pass. detail one',
       edits: 3,
       commands: 2,
-      files: ['n.ipynb', 'b.ts', 'a.ts']
+      files: ['n.ipynb', 'b.ts', 'a.ts'],
+      kind: 'note',
+      text: 'Refactored the parser.\nAll tests pass.\n\n- detail one\n- detail two'
     });
     // the agent is "done" -> idle with a delivery (attention 'delivered')
     expect(s.get().status).toBe('done');
@@ -251,12 +257,29 @@ describe('delivery: production', () => {
     expect(s.reg.stats().today.deliveries).toBe(1);
   });
 
-  it('turn without summary text: no summary key; no edits: no files key', () => {
+  it('(WP10) a turn with neither a reply nor a written file delivers nothing; a late reply delivers it', () => {
     const s = setup();
     s.send({ type: 'user.prompt', text: 'q' });
     s.clock.advance(3 * SEC);
     s.send({ type: 'turn.end', reason: 'end_turn' });
-    expect(s.get().delivery).toEqual({ at: s.clock.t, durationSec: 3, edits: 0, commands: 0 });
+    expect(s.get().delivery).toBeUndefined();
+    expect(s.reg.stats().today.deliveries).toBe(0);
+    // the transcript catches up with the Stop hook: the reply of that turn
+    const endedAt = s.clock.t;
+    s.clock.advance(SEC);
+    s.send({ type: 'assistant.text', text: 'Answer only.' }, { at: endedAt - 100 });
+    expect(s.get().delivery).toEqual({ at: endedAt, durationSec: 3, edits: 0, commands: 0, kind: 'note', summary: 'Answer only.', text: 'Answer only.' });
+    expect(s.reg.stats().today.deliveries).toBe(1);
+  });
+
+  it('(WP10) a successful write without a reply still delivers (no summary key)', () => {
+    const s = setup();
+    s.send({ type: 'user.prompt', text: 'q' });
+    s.send({ type: 'tool.start', toolUseId: 'w', name: 'Write', input: { file_path: '/w/a.md' } });
+    s.send({ type: 'tool.end', toolUseId: 'w', isError: false });
+    s.clock.advance(3 * SEC);
+    s.send({ type: 'turn.end', reason: 'end_turn' });
+    expect(s.get().delivery).toEqual({ at: s.clock.t, durationSec: 3, edits: 1, commands: 0, files: ['a.md'], kind: 'note' });
   });
 
   it('subagents never deliver; their edits count into the parent turn', () => {
@@ -348,6 +371,7 @@ describe('delivery: acknowledgement', () => {
     turn(s, { session: 's3', reason: 'interrupted' });
     // a turn end stamped in the future (clock skew between sources)
     s.send({ type: 'user.prompt', text: 'skew' }, { session: 's4' });
+    s.send({ type: 'assistant.text', text: 'ok' }, { session: 's4' });
     s.send({ type: 'turn.end', reason: 'end_turn' }, { session: 's4', at: s.clock.t + 5 * SEC });
     expect(s.reg.acknowledge('all').sort()).toEqual(['s1', 's2', 's4']);
     expect(s.reg.list().every((a) => !a.delivery)).toBe(true);
@@ -380,6 +404,7 @@ describe('delivery: acknowledgement', () => {
     const acks = new FakeAcks();
     const s = setup({ acks });
     s.send({ type: 'user.prompt', text: 'demo' }, { session: 'demo-x', source: 'demo' });
+    s.send({ type: 'assistant.text', text: 'done' }, { session: 'demo-x', source: 'demo' });
     s.send({ type: 'turn.end', reason: 'end_turn' }, { session: 'demo-x', source: 'demo' });
     expect(s.get('demo-x').delivery).toBeDefined();
     expect(s.reg.acknowledge('demo-x')).toEqual(['demo-x']);
@@ -394,14 +419,18 @@ describe('delivery: acknowledgement', () => {
     const h = (session: string, body: NormalizedEventBody, at: number): void => s.send(body, { session, at, historical: true });
     // before the first run
     h('old', { type: 'user.prompt', text: 'a' }, T0 - 20 * MIN);
+    h('old', { type: 'assistant.text', text: 'r' }, T0 - 15 * MIN);
     h('old', { type: 'turn.end', reason: 'end_turn' }, T0 - 15 * MIN);
     // after the first run but acknowledged
     h('acked', { type: 'user.prompt', text: 'b' }, T0 - 5 * MIN);
+    h('acked', { type: 'assistant.text', text: 'r' }, T0 - 3 * MIN);
     h('acked', { type: 'turn.end', reason: 'end_turn' }, T0 - 3 * MIN);
     // after the acknowledgement: restored
     h('fresh', { type: 'user.prompt', text: 'c' }, T0 - 5 * MIN);
+    h('fresh', { type: 'assistant.text', text: 'r' }, T0 - 1 * MIN);
     h('fresh', { type: 'turn.end', reason: 'end_turn' }, T0 - 1 * MIN);
     h('acked2', { type: 'user.prompt', text: 'd' }, T0 - 90 * SEC);
+    h('acked2', { type: 'assistant.text', text: 'r' }, T0 - 1 * MIN);
     h('acked2', { type: 'turn.end', reason: 'end_turn' }, T0 - 1 * MIN);
     acks.acks.set('acked2', T0 - 2 * MIN); // acked an earlier turn only
     s.reg.finishInitialLoad();
@@ -415,8 +444,10 @@ describe('delivery: acknowledgement', () => {
   it(`turns older than ${DELIVERY_KEEP_HOURS} h are not restored`, () => {
     const s = setup({ start: T0 + 13 * HOUR, loaded: false });
     s.send({ type: 'user.prompt', text: 'a' }, { at: T0 - MIN, historical: true });
+    s.send({ type: 'assistant.text', text: 'r' }, { at: T0, historical: true });
     s.send({ type: 'turn.end', reason: 'end_turn' }, { at: T0, historical: true });
     s.send({ type: 'user.prompt', text: 'b' }, { session: 's2', at: T0 + 2 * HOUR - MIN, historical: true });
+    s.send({ type: 'assistant.text', text: 'r' }, { session: 's2', at: T0 + 2 * HOUR, historical: true });
     s.send({ type: 'turn.end', reason: 'end_turn' }, { session: 's2', at: T0 + 2 * HOUR, historical: true });
     s.reg.finishInitialLoad();
     expect(s.reg.get('s1')?.delivery).toBeUndefined();

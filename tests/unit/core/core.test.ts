@@ -162,6 +162,7 @@ describe('startCore', () => {
     for (const sid of ['ack-1', 'ack-2']) {
       core.sink.emitMany([
         { type: 'user.prompt', text: 'task', ref: { sessionId: sid }, at: t, source: 'hook' },
+        { type: 'assistant.text', text: 'placeholder result', ref: { sessionId: sid }, at: t + 3000, source: 'transcript' },
         { type: 'turn.end', reason: 'stop_hook', ref: { sessionId: sid }, at: t + 4000, source: 'hook' }
       ]);
     }

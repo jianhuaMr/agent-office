@@ -35,6 +35,10 @@ import type {
   WaitingReason
 } from '@shared/types';
 import { DELIVERY_KEEP_HOURS } from '@shared/types';
+import { deliveryKindOf, KIND_PRIORITY, primaryKind, type DeliveryItem } from '@shared/delivery';
+import { demoPath } from '@shared/demoStaff';
+import { collectCandidates, replyPaths, shellCommandPaths, writeToolPath, type DeliveryCandidate } from '../delivery/candidates';
+import type { AgentIdentity, AgentPresence, DeliveryVerifier, StaffHooks } from './identity';
 import { hash32, uniqueDisplayName } from './names';
 
 /* ------------------------------------------------------------------------------------ */
@@ -120,6 +124,16 @@ export interface AgentRegistryOptions {
    * consulted for demo agents.
    */
   acks?: DeliveryAcks;
+  /**
+   * (WP12) The staff directory: persistent identities (name, seed, staffId, departmentId) and
+   * the per-person statistics. Not consulted for demo agents.
+   */
+  staff?: StaffHooks;
+  /**
+   * (WP10) Verifies delivery candidates on disk at the end of a turn. Without it (unit tests,
+   * renderer simulations) deliveries carry no items. Not used for demo agents.
+   */
+  verifyDelivery?: DeliveryVerifier;
 }
 
 /** (WP8) What the registry needs from the acknowledgement store (see core/acks.ts). */
@@ -134,6 +148,10 @@ export interface DeliveryAcks {
 export const LIVE_TEXT_MAX = 240;
 export const DELIVERY_SUMMARY_MAX = 200;
 export const DELIVERY_FILES_MAX = 5;
+/** (WP10) `Delivery.text`: the final reply in full, up to this many chars */
+export const DELIVERY_TEXT_MAX = 4000;
+/** (WP10) candidate paths remembered per unit of work and source */
+const WORK_CANDIDATES_MAX = 200;
 export const DELIVERY_KEEP_MS = DELIVERY_KEEP_HOURS * 3_600_000;
 
 /* ------------------------------------------------------------------------------------ */
@@ -265,6 +283,18 @@ interface TurnWork {
   textAt?: number;
   /** a delivery (and today's count) was produced for this work already */
   delivered: boolean;
+  /** (WP10) targets of successful write tools (path as written -> tool end time) */
+  writes: Map<string, number>;
+  /** (WP10) document paths in successful shell commands (path as written -> tool end time) */
+  commandPaths: Map<string, number>;
+  /** (WP10) event time of the normal turn end that delivered (or tried to) */
+  endedAt?: number;
+  /** (WP10) the turn ended with neither a written file nor a reply yet (the reply may follow) */
+  emptyEnd?: boolean;
+  /** (WP10) verification runs started for this work (a newer one supersedes older ones) */
+  verifyGen: number;
+  /** (WP10) end time of the delivery of this work last shown */
+  publishedAt?: number;
 }
 
 interface AgentState {
@@ -321,6 +351,12 @@ interface AgentState {
   delivery?: Delivery;
   /** (WP8) current unit of work (since the last prompt) */
   work?: TurnWork;
+  /** (WP12) the persistent person this agent is (see StaffHooks) */
+  identity?: AgentIdentity;
+  /** (WP10) a verified delivery is on its way (end time): keeps the agent like a delivery does */
+  pendingDeliveryAt?: number;
+  /** (WP10) verifications of this agent run one after another (stats stay in turn order) */
+  verifyChain?: Promise<void>;
 
   /* bookkeeping */
   tools: Map<string, ToolCall>;
@@ -368,6 +404,8 @@ export class AgentRegistry {
   private readonly timers: TimerFns;
   private readonly timelineLimit: number;
   private readonly acks?: DeliveryAcks;
+  private readonly staff?: StaffHooks;
+  private readonly verifier?: DeliveryVerifier;
 
   private locale: Locale;
   private thresholds: RegistryThresholds;
@@ -413,6 +451,8 @@ export class AgentRegistry {
     };
     this.timelineLimit = opts.timelineLimit ?? 300;
     if (opts.acks) this.acks = opts.acks;
+    if (opts.staff) this.staff = opts.staff;
+    if (opts.verifyDelivery) this.verifier = opts.verifyDelivery;
     this.locale = opts.locale ?? 'zh-CN';
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...(opts.thresholds ?? {}) };
     this.nicknames = { ...(opts.nicknames ?? {}) };
@@ -599,6 +639,40 @@ export class AgentRegistry {
     return out;
   }
 
+  /**
+   * (WP12) Set (or clear) the persistent identity of an agent: its name, seed, staffId and
+   * departmentId in snapshots and feed items. Called by the staff directory.
+   */
+  setIdentity(id: AgentId, identity: AgentIdentity | undefined): void {
+    const a = this.agents.get(id);
+    if (!a) return;
+    const prev = a.identity;
+    if (
+      prev === identity ||
+      (prev &&
+        identity &&
+        prev.staffId === identity.staffId &&
+        prev.departmentId === identity.departmentId &&
+        prev.name === identity.name &&
+        prev.seed === identity.seed)
+    ) {
+      return;
+    }
+    if (identity) a.identity = { ...identity };
+    else a.identity = undefined;
+    this.markDirty(a);
+  }
+
+  /** (WP12) Light view of every agent (binding decisions of the staff directory). */
+  presence(): AgentPresence[] {
+    return [...this.agents.values()].map((a) => this.presenceOf(a));
+  }
+
+  /** (WP10) Resolves once every delivery verification started so far has finished. */
+  async whenSettled(): Promise<void> {
+    await Promise.all([...this.agents.values()].map((a) => a.verifyChain ?? Promise.resolve()));
+  }
+
   /** Remove agents matching a predicate (e.g. a config dir was removed from settings). */
   removeWhere(pred: (a: AgentSnapshot) => boolean): AgentId[] {
     const out: AgentId[] = [];
@@ -732,6 +806,12 @@ export class AgentRegistry {
       a.lastActivityAt = at;
     }
     if (ev.configDir && !a.configDir) a.configDir = ev.configDir;
+    // (WP12) the staff directory: work days, and the persistent identity of a live agent (before
+    // its arrival is announced, so the feed already says who it is)
+    if (this.staff && a.origin !== 'demo') {
+      if (ACTIVITY_EVENTS.has(ev.type)) this.staffCall(() => this.staff!.activity(a!.id, at));
+      if (!a.identity && live && this.initialLoaded) this.identifyNow(a);
+    }
     if (created) this.afterCreate(a, live, ev);
     // fresh evidence clears "unconfirmed" at once (for the agent and its parent: a subagent at
     // work means its parent is waiting for it)
@@ -741,6 +821,42 @@ export class AgentRegistry {
       if (parent) this.clearUnconfirmedIfFresh(parent);
     }
     this.markDirty(a);
+  }
+
+  /* ------------------------------ (WP12) identity ------------------------------ */
+
+  private presenceOf(a: AgentState): AgentPresence {
+    const p: AgentPresence = {
+      id: a.id,
+      kind: a.kind,
+      origin: a.origin,
+      status: a.status,
+      createdAt: a.createdAt,
+      lastActivityAt: a.lastActivityAt,
+      cwd: a.project.cwd,
+      avatarSeed: a.avatarSeed,
+      displayName: this.nameOf(a)
+    };
+    if (a.role) p.role = a.role;
+    if (a.parentId) p.parentId = a.parentId;
+    if (a.identity) p.identity = { ...a.identity };
+    return p;
+  }
+
+  private identifyNow(a: AgentState): void {
+    this.staffCall(() => {
+      const id = this.staff!.identify(this.presenceOf(a));
+      if (id) a.identity = { ...id };
+    });
+  }
+
+  /** a failing staff directory must never break the event pipeline */
+  private staffCall(fn: () => void): void {
+    try {
+      fn();
+    } catch (err) {
+      console.warn('[registry] staff directory call failed', err);
+    }
   }
 
   /* ------------------------------ (WP9) evidence ------------------------------ */
@@ -956,6 +1072,7 @@ export class AgentRegistry {
     a.work = newWork(e.at);
     a.liveText = undefined;
     a.delivery = undefined;
+    a.pendingDeliveryAt = undefined;
     if (!a.firstPrompt) a.firstPrompt = clip(text, 500);
     this.setStatus(a, 'working', e.at, live);
     a.activity = 'thinking';
@@ -1108,7 +1225,7 @@ export class AgentRegistry {
     if (t.isError) return;
     if (t.activity === 'writing') a.counters.edits++;
     if (t.activity === 'running') a.counters.commands++;
-    this.addToolToWork(a, t.name, t.activity, input);
+    this.addToolToWork(a, t.name, t.activity, input, at);
     if (at >= this.day.start && (t.activity === 'writing' || t.activity === 'running')) {
       if (t.activity === 'writing') this.today.edits++;
       else this.today.commands++;
@@ -1187,7 +1304,16 @@ export class AgentRegistry {
         });
       }
     }
-    if (!isError && e.reason !== 'interrupted') this.deliver(a, e.at);
+    if (!isError && e.reason !== 'interrupted') {
+      this.deliver(a, e.at);
+      // (WP12) an intern handing in its report: one more task in its profile
+      if (a.kind === 'subagent' && a.origin !== 'demo' && this.staff) {
+        const staff = this.staff;
+        this.staffCall(() => {
+          if (staff.wantsTurn(a.id, e.at)) staff.turnDone({ agentId: a.id, kind: 'subagent', endedAt: e.at, deliveryKind: 'note' });
+        });
+      }
+    }
   }
 
   /**
@@ -1195,10 +1321,21 @@ export class AgentRegistry {
    * seen it. Subagents never deliver (their report belongs to the parent's turn). Turns the user
    * already saw (acks.json / before the first run) or older than DELIVERY_KEEP_HOURS still count
    * for today's total but produce no delivery.
+   *
+   * (WP10) Only a turn that wrote a file successfully or answered in words delivers. Its files are
+   * verified on disk first (docs/OFFICE.md §2.4); the delivery is published once, when the
+   * verification is done (<= 1 s), never as an empty one that changes afterwards.
    */
   private deliver(a: AgentState, at: number): void {
     if (a.kind !== 'main') return;
     const w = a.work ?? (a.work = newWork(a.turnStartedAt ?? at));
+    w.endedAt = at;
+    if (!w.text && w.files.length === 0 && w.writes.size === 0) {
+      // nothing to show yet; a reply that arrives late (transcript behind the Stop hook) delivers
+      w.emptyEnd = true;
+      return;
+    }
+    w.emptyEnd = false;
     if (!w.delivered) {
       w.delivered = true;
       if (at >= this.day.start) {
@@ -1206,26 +1343,106 @@ export class AgentRegistry {
         this.statsDirty = true;
       }
     }
-    if (this.clock() - at >= DELIVERY_KEEP_MS) return;
-    if (a.origin !== 'demo' && this.acks) {
-      let seen = false;
-      try {
-        seen = this.acks.isAcked(a.ref.sessionId, at);
-      } catch (err) {
-        console.warn('[registry] cannot read acknowledgements', err);
-      }
-      if (seen) return;
+    this.publishWork(a, w, false);
+  }
+
+  /** (WP8) the user already saw this turn (acks.json, or it ended before the first run) */
+  private isAcked(a: AgentState, at: number): boolean {
+    if (a.origin === 'demo' || !this.acks) return false;
+    try {
+      return this.acks.isAcked(a.ref.sessionId, at);
+    } catch (err) {
+      console.warn('[registry] cannot read acknowledgements', err);
+      return false;
     }
-    const d: Delivery = {
+  }
+
+  /**
+   * (WP10) Build the delivery of `w` (ended at `w.endedAt`): verify its candidates, then show it
+   * (unless seen / expired / superseded) and report the turn to the staff directory (unless
+   * already counted). `revision`: the same turn again because its reply arrived late.
+   */
+  private publishWork(a: AgentState, w: TurnWork, revision: boolean): void {
+    const at = w.endedAt;
+    if (at === undefined) return;
+    const staff = a.origin !== 'demo' ? this.staff : undefined;
+    let show = this.clock() - at < DELIVERY_KEEP_MS && !this.isAcked(a, at);
+    // a revision only replaces a delivery that is still on the desk (or not shown yet)
+    if (revision && w.publishedAt === at && a.delivery?.at !== at) show = false;
+    let report = false;
+    if (staff) {
+      try {
+        report = revision || staff.wantsTurn(a.id, at);
+      } catch (err) {
+        console.warn('[registry] staff directory call failed', err);
+      }
+    }
+    if (!show && !report) return;
+
+    const base: Delivery = {
       at,
       durationSec: Math.max(0, Math.round((at - w.startAt) / 1000)),
       edits: w.edits,
       commands: w.commands
     };
     const summary = w.text ? deliverySummary(w.text) : undefined;
-    if (summary) d.summary = summary;
-    if (w.files.length) d.files = [...w.files];
-    a.delivery = d;
+    if (summary) base.summary = summary;
+    if (w.files.length) base.files = [...w.files];
+    if (w.text) base.text = clip(w.text, DELIVERY_TEXT_MAX);
+    const finish = (items: DeliveryItem[]): Delivery => {
+      const d: Delivery = { ...base, kind: primaryKind(items) };
+      if (items.length) d.items = items;
+      return d;
+    };
+    const gen = ++w.verifyGen;
+    const apply = (d: Delivery): void => {
+      if (report && staff) {
+        this.staffCall(() =>
+          staff.turnDone({
+            agentId: a.id,
+            kind: 'main',
+            endedAt: at,
+            deliveryKind: d.kind ?? 'note',
+            ...(d.summary ? { summary: d.summary } : {}),
+            ...(d.items ? { items: d.items } : {}),
+            ...(revision ? { revision: true } : {})
+          })
+        );
+      }
+      if (!show || this.agents.get(a.id) !== a || a.work !== w || w.verifyGen !== gen || a.status === 'offline') return;
+      if (w.publishedAt === at && a.delivery?.at !== at) return; // seen in the meantime
+      a.delivery = d;
+      w.publishedAt = at;
+      this.markDirty(a);
+    };
+
+    if (a.origin === 'demo') return apply(finish(demoItems(a.project.cwd, this.candidatesOf(w, at))));
+    if (!this.verifier) return apply(finish([]));
+    const verifier = this.verifier;
+    const req = { candidates: this.candidatesOf(w, at), cwd: a.project.cwd, turnStartedAt: w.startAt };
+    if (show) a.pendingDeliveryAt = at;
+    const prev = a.verifyChain ?? Promise.resolve();
+    const job = prev
+      .then(() => (req.candidates.length ? verifier(req) : []))
+      .catch((err: unknown) => {
+        console.warn('[registry] delivery verification failed', err);
+        return [] as DeliveryItem[];
+      })
+      .then((items) => {
+        if (a.pendingDeliveryAt === at && w.verifyGen === gen) a.pendingDeliveryAt = undefined;
+        apply(finish(items));
+      });
+    a.verifyChain = job;
+  }
+
+  /** (WP10) the three candidate sources of a unit of work (§2.4), strongest first, <= 50 */
+  private candidatesOf(w: TurnWork, at: number): DeliveryCandidate[] {
+    const writes: DeliveryCandidate[] = [];
+    for (const [path, t] of w.writes) writes.push({ path, source: 1, at: t });
+    const commands: DeliveryCandidate[] = [];
+    for (const [path, t] of w.commandPaths) commands.push({ path, source: 2, at: t });
+    const reply = (w.text ? replyPaths(w.text) : []).map((path): DeliveryCandidate => ({ path, source: 3, at }));
+    return collectCandidates([writes, commands, reply]);
   }
 
   /** (WP8) latest non-empty thinking / text of the current work -> liveText (one line, <= 240). */
@@ -1253,17 +1470,34 @@ export class AgentRegistry {
     if (w.textAt !== undefined && at < w.textAt) return;
     w.text = text;
     w.textAt = at;
-    if (a.delivery && !a.turnOpen && at <= a.delivery.at) {
-      const summary = deliverySummary(text);
-      if (summary) a.delivery = { ...a.delivery, summary };
+    // (WP10) the reply of a turn that already ended (transcript behind the Stop hook): deliver it
+    // now, or build that turn's delivery again (summary, full text, files the reply names)
+    if (!a.turnOpen && a.kind === 'main' && w.endedAt !== undefined && at <= w.endedAt) {
+      if (w.emptyEnd) this.deliver(a, w.endedAt);
+      else if (w.delivered) this.publishWork(a, w, true);
     }
   }
 
   /** (WP8) Count a tool call into the current work (and the parent's, for a subagent). */
-  private addToolToWork(a: AgentState, name: string, activity: AgentActivity, input: unknown): void {
+  private addToolToWork(a: AgentState, name: string, activity: AgentActivity, input: unknown, at: number): void {
     const file = editedFile(name, input);
+    // (WP10) delivery candidates: the target of a write tool, document paths of a command
+    const target = writeToolPath(name, input);
+    const command =
+      activity === 'running' && input && typeof input === 'object' ? str((input as Record<string, unknown>).command) : undefined;
+    const paths = command ? shellCommandPaths(command) : [];
+    const remember = (m: Map<string, number>, p: string): void => {
+      m.delete(p);
+      m.set(p, at);
+      if (m.size > WORK_CANDIDATES_MAX) {
+        const first = m.keys().next();
+        if (!first.done) m.delete(first.value);
+      }
+    };
     const add = (w: TurnWork | undefined): void => {
       if (!w) return;
+      if (target) remember(w.writes, target);
+      for (const p of paths) remember(w.commandPaths, p);
       if (activity === 'writing') w.edits++;
       if (activity === 'running') w.commands++;
       if (file) {
@@ -1483,6 +1717,7 @@ export class AgentRegistry {
     this.closeOpenTools(a);
     a.waiting = undefined;
     a.delivery = undefined; // an agent that leaves takes its unseen delivery with it
+    a.pendingDeliveryAt = undefined;
     this.setStatus(a, 'offline', at, live);
     a.activity = 'none';
     this.markDirty(a);
@@ -1588,7 +1823,8 @@ export class AgentRegistry {
       }
 
       // an unseen delivery expires after DELIVERY_KEEP_HOURS
-      const keepUntil = a.delivery ? a.delivery.at + DELIVERY_KEEP_MS : undefined;
+      const keptAt = a.delivery?.at ?? a.pendingDeliveryAt;
+      const keepUntil = keptAt !== undefined ? keptAt + DELIVERY_KEEP_MS : undefined;
       if (a.delivery && now - a.delivery.at >= DELIVERY_KEEP_MS) {
         a.delivery = undefined;
         this.markDirty(a);
@@ -1761,7 +1997,7 @@ export class AgentRegistry {
   /* -------------------------------- snapshots -------------------------------- */
 
   private nameOf(a: AgentState): string {
-    return this.nicknames[a.id] ?? a.metaName ?? a.generatedName;
+    return a.identity?.name ?? this.nicknames[a.id] ?? a.metaName ?? a.generatedName;
   }
 
   /** Names in use by the agents present (generated + effective), for unique generated names. */
@@ -1800,7 +2036,7 @@ export class AgentRegistry {
       kind: a.kind,
       origin: a.origin,
       displayName: this.nameOf(a),
-      avatarSeed: a.avatarSeed,
+      avatarSeed: a.identity?.seed ?? a.avatarSeed,
       project: { ...a.project },
       status: a.status,
       activity: a.activity,
@@ -1831,7 +2067,17 @@ export class AgentRegistry {
     if (a.liveText) s.liveText = { ...a.liveText };
     if (a.unconfirmedSince !== undefined && a.status === 'working') s.unconfirmedSince = a.unconfirmedSince;
     if (a.processRunning !== undefined && a.origin === 'office' && a.kind === 'main') s.processRunning = a.processRunning;
-    if (a.delivery) s.delivery = { ...a.delivery, ...(a.delivery.files ? { files: [...a.delivery.files] } : {}) };
+    if (a.identity) {
+      s.staffId = a.identity.staffId;
+      s.departmentId = a.identity.departmentId;
+    }
+    if (a.delivery) {
+      s.delivery = {
+        ...a.delivery,
+        ...(a.delivery.files ? { files: [...a.delivery.files] } : {}),
+        ...(a.delivery.items ? { items: a.delivery.items.map((i) => ({ ...i })) } : {})
+      };
+    }
     a.snapCache = s;
     return s;
   }
@@ -1840,7 +2086,34 @@ export class AgentRegistry {
 /* ------------------------------------------------------------------------------------ */
 
 function newWork(startAt: number): TurnWork {
-  return { startAt, edits: 0, commands: 0, files: [], delivered: false };
+  return { startAt, edits: 0, commands: 0, files: [], delivered: false, writes: new Map(), commandPaths: new Map(), verifyGen: 0 };
+}
+
+/** (WP12) events that show the person at work on a given day */
+const ACTIVITY_EVENTS: ReadonlySet<NormalizedEventType> = new Set<NormalizedEventType>([
+  'user.prompt',
+  'assistant.text',
+  'assistant.thinking',
+  'tool.start',
+  'tool.end',
+  'turn.end'
+]);
+
+/**
+ * (WP10) Demo agents are not verified (their files do not exist): their deliverables are the
+ * candidates themselves, as `demo://` paths the main process refuses to open.
+ */
+function demoItems(cwd: string, candidates: readonly DeliveryCandidate[]): DeliveryItem[] {
+  const seen = new Set<string>();
+  const items: DeliveryItem[] = [];
+  for (const c of candidates) {
+    const name = baseName(c.path);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const path = demoPath(cwd || 'demo', name);
+    items.push({ path, name, kind: deliveryKindOf(path) });
+  }
+  return items.sort((x, y) => KIND_PRIORITY.indexOf(x.kind) - KIND_PRIORITY.indexOf(y.kind)).slice(0, 20);
 }
 
 function createsAgent(type: NormalizedEventType): boolean {
