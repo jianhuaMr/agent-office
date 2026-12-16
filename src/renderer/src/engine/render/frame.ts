@@ -36,6 +36,8 @@ export interface FrameInfo {
   areas: (AreaView | null)[];
   /** (WP11) the meeting room's lights (off while unused; WP11b switches them for meetings) */
   meetingLights: boolean;
+  /** (WP11b) meeting seat ids where an intern's handed-in report lies on the table */
+  meetingReports: readonly string[];
   /** (WP11) the wall info screen */
   info: InfoView;
   /** (WP11) bumps whenever `desks` / `areas` change (renderers key their caches on it) */

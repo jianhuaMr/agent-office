@@ -244,6 +244,7 @@ export class Engine implements OfficeEngine {
       desks: new Map(),
       areas: world.areas.map(() => null),
       meetingLights: false,
+      meetingReports: [],
       info: { waiting: 0, error: 0, maybe: 0, working: 0, today: null, latest: null },
       spaceVersion: 0
     };
@@ -978,6 +979,8 @@ export class Engine implements OfficeEngine {
     const was = this.meetingSeen;
     this.meetingSeen = this.sim.meetingVersion;
     const on = this.sim.meeting !== null;
+    // the reports handed in lie on the table at their seats while the meeting lasts
+    this.frame.meetingReports = this.sim.meeting ? [...this.sim.meeting.reports] : [];
     if (was === 0 && !on) return;
     if (on !== this.meetingLights) this.setMeetingLights(on);
     this.refreshBoard();

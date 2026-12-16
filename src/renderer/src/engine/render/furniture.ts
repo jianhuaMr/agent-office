@@ -784,6 +784,13 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
             drawScreen(g, a.beh.screen, sp.x - 5, Y0 + 15, 10, 5, f.t, sp.tx);
           }
         }
+        // (WP11b) an intern's report stays on the table where they sat, like a deliverable on a desk
+        for (const id of f.meetingReports) {
+          const sp = laptops.find((x) => x.id === id);
+          if (!sp) continue;
+          // beside the laptop place, so it shows whether or not the seat is taken again
+          g.drawImage(reportSprite(), sp.x + 1, sp.facing === 'down' ? Y0 - 3 : Y0 + 16);
+        }
       },
       lights(l, f) {
         for (const sp of laptops) {
@@ -794,6 +801,19 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
       }
     }
   ];
+}
+
+let reportImg: HTMLCanvasElement | null = null;
+/** (WP11b) a handed-in report on the meeting table: a white sheet (9 × 7) with lines and a blue clip */
+function reportSprite(): HTMLCanvasElement {
+  if (!reportImg) {
+    reportImg = bake(9, 7, (p) => {
+      p.r(0, 0, 9, 7, O).r(1, 1, 7, 5, PAL.white);
+      p.hl(2, 2, 5, '#b9c2d4').hl(2, 4, 4, '#b9c2d4');
+      p.r(3, 0, 3, 2, '#5f8fd6');
+    });
+  }
+  return reportImg;
 }
 
 /** (WP11) the standing desk of an overflow place (`extra:` homes): where its deliverable lies */
