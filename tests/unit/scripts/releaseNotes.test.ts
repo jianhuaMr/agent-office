@@ -1,5 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { extractSection, hasSection, listVersions } from '../../../scripts/release-notes.mjs';
+
+const ROOT = join(__dirname, '..', '..', '..');
 
 const SAMPLE = `# 更新日志
 
@@ -50,5 +55,20 @@ describe('release-notes.mjs', () => {
     expect(hasSection(SAMPLE, '0.1.2')).toBe(false);
     expect(hasSection(SAMPLE, '')).toBe(false);
     expect(extractSection('## v1.0.0\r\n\r\n- crlf\r\n', '1.0.0')).toBe('- crlf\n');
+  });
+
+  it('the repository CHANGELOG has a section for package.json version and every published one', () => {
+    const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
+    const version = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
+    expect(hasSection(changelog, version)).toBe(true);
+    for (const v of ['0.1.0', '0.1.4']) expect(hasSection(changelog, v)).toBe(true);
+    expect(listVersions(changelog)[0]).toBe(version);
+  });
+
+  it('CLI: check fails for a missing section, notes prints the body', () => {
+    const script = join(ROOT, 'scripts', 'release-notes.mjs');
+    expect(() => execFileSync(process.execPath, [script, 'check', '99.99.99'], { stdio: 'pipe' })).toThrow();
+    const version = execFileSync(process.execPath, [script, 'version'], { encoding: 'utf8' }).trim();
+    expect(execFileSync(process.execPath, [script, 'notes', version], { encoding: 'utf8' })).toContain('### 开发记录');
   });
 });

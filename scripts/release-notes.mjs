@@ -24,8 +24,9 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * @returns {string[]}
  */
 export function listVersions(changelog) {
+  /** @type {string[]} */
   const out = [];
-  for (const m of changelog.matchAll(/^##[ \t]+v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?=[ \t]|$)/gm)) out.push(m[1]);
+  for (const m of changelog.matchAll(/^##[ \t]+v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?=[ \t]|$)/gm)) out.push(m[1] ?? '');
   return out;
 }
 
@@ -45,8 +46,9 @@ export function extractSection(changelog, version) {
   let end = lines.length;
   let fence = false;
   for (let i = start + 1; i < lines.length; i++) {
-    if (/^\s*```/.test(lines[i])) fence = !fence;
-    if (!fence && /^##[ \t]/.test(lines[i])) {
+    const line = lines[i] ?? '';
+    if (/^\s*```/.test(line)) fence = !fence;
+    if (!fence && /^##[ \t]/.test(line)) {
       end = i;
       break;
     }
@@ -60,6 +62,7 @@ export function hasSection(changelog, version) {
   return extractSection(changelog, version) !== null;
 }
 
+/** @param {string[]} argv @returns {number} */
 function main(argv) {
   const [cmd, version, out] = argv;
   if (cmd === 'version') {
