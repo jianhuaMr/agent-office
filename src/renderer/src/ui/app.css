@@ -2979,6 +2979,17 @@ body.is-resizing * {
 .ao-onb-coverage {
   grid-column: 1 / -1;
 }
+/* no picture above this step: the number sits beside the title instead of on the picture's edge */
+.ao-onb-coverage .ao-onb-num {
+  position: static;
+  display: inline-grid;
+  vertical-align: middle;
+  margin-right: var(--sp-2);
+}
+.ao-onb-coverage h2 {
+  display: inline;
+  vertical-align: middle;
+}
 .ao-coverage {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

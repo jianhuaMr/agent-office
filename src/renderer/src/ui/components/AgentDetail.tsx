@@ -179,13 +179,22 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
           ) : null}
         </div>
         <div className="ao-detail-badges">
-          <StatusPill
-            status={a.status}
-            locale={locale}
-            tone={a.status === 'working' && a.unconfirmedSince !== undefined ? 'unconfirmed' : undefined}
-            uncertain={(a.status === 'waiting' && a.waiting?.certain === false) || (a.status === 'working' && a.unconfirmedSince !== undefined)}
-            suffix={a.status === 'offline' ? undefined : t('detail.statusFor', { duration: formatDuration(now - a.statusSince, locale) })}
-          />
+          {a.status === 'working' && a.unconfirmedSince !== undefined ? (
+            // (WP9) the label already says we cannot confirm; the time is how long it has been silent
+            <StatusPill
+              status={a.status}
+              locale={locale}
+              tone="unconfirmed"
+              suffix={t('wdg.silent', { time: formatDuration(now - a.lastActivityAt, locale) })}
+            />
+          ) : (
+            <StatusPill
+              status={a.status}
+              locale={locale}
+              uncertain={a.status === 'waiting' && a.waiting?.certain === false}
+              suffix={a.status === 'offline' ? undefined : t('detail.statusFor', { duration: formatDuration(now - a.statusSince, locale) })}
+            />
+          )}
           {a.kind === 'subagent' ? <Badge tone="violet">{t('kind.subagent')}</Badge> : <OriginBadge origin={a.origin} />}
           {permLabel ? (
             <Badge tone={a.permissionMode === 'bypassPermissions' ? 'danger' : 'neutral'} icon="shield" title={t('detail.permission')}>
