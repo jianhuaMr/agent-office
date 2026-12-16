@@ -3,7 +3,7 @@
   "productName": "Agent Office",
   "version": "0.1.0",
   "description": "A living pixel-art office for your local Claude Code agents",
-  "homepage": "https://github.com/agent-office/agent-office",
+  "homepage": "https://github.com/jianhuaMr/agent-office",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
