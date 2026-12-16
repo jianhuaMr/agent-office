@@ -168,7 +168,6 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
   const { x, y, top } = d;
   const v = f.desks.get(d.spot.id);
   const occupied = f.occ.has(d.spot.id) || f.homes.has(d.spot.id);
-  const absent = !!v && !v.present && !occupied;
   const owned = occupied || !!v?.staffId;
   if (top) {
     // keyboard near the sitter, monitor back towards the viewer
@@ -184,14 +183,8 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
   // the desk light is a bar on the monitor: the side columns are the owner's things
   if (owned) drawAt(g, screenBarSprite(lampOn(f, d.spot.id), top), sl.lamp);
   if (v) {
-    // the owner's things step back on an absent desk, and further where work waits to be seen
-    g.globalAlpha = (absent ? 0.72 : 1) * (v.delivery ? 0.55 : 1);
-    if (v.accent !== null && v.items.length === 0) g.drawImage(s.mugs[v.accent % s.mugs.length]!, sl.signature[0] - 2, sl.signature[1] - 6);
-    for (const it of v.items) {
-      const sp = itemSprite(it);
-      if (sp) drawAt(g, sp, slotOf(it, sl));
-    }
-    g.globalAlpha = 1;
+    // a top-row desk's things go down with the desk block, under its sitter's halo (podDrawables)
+    if (!top) drawDeskThings(g, d, f);
     if (v.delivery) {
       // front-centre and big; while a bottom-row owner sits in front of it (holding their work),
       // only its tray of light shows around them
@@ -199,6 +192,24 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
       else drawDelivery(g, v.delivery.kind, v.delivery.count, sl.delivery, { big: true });
     }
   }
+}
+
+/** the owner's things on a desk (and the old accent mug of a desk without a person) */
+function drawDeskThings(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): void {
+  const v = f.desks.get(d.spot.id);
+  if (!v) return;
+  const occupied = f.occ.has(d.spot.id) || f.homes.has(d.spot.id);
+  const absent = !v.present && !occupied;
+  const sl = d.slots;
+  // the owner's things step back on an absent desk, and further where work waits to be seen
+  g.globalAlpha = (absent ? 0.72 : 1) * (v.delivery ? 0.55 : 1);
+  const mugs = sprites().mugs;
+  if (v.accent !== null && v.items.length === 0) g.drawImage(mugs[v.accent % mugs.length]!, sl.signature[0] - 2, sl.signature[1] - 6);
+  for (const it of v.items) {
+    const sp = itemSprite(it);
+    if (sp) drawAt(g, sp, slotOf(it, sl));
+  }
+  g.globalAlpha = 1;
 }
 
 function deskLights(l: LightPool, d: DeskGeom, f: FrameInfo): void {
@@ -258,7 +269,15 @@ function podDrawables(world: WorldDef, pod: PodDef, out: Drawable[]): void {
     const outerLeft = i % 2 === 0;
     return { spot, x, y, top, outerLeft, seed: Math.floor(hash01(pod.index, i) * 1000), slots: deskSlots(x, y, top, outerLeft) };
   });
-  out.push({ y: Y0 - 3, draw: (g) => g.drawImage(block, X0, Y0 - 8) });
+  out.push({
+    y: Y0 - 3,
+    draw(g, f) {
+      g.drawImage(block, X0, Y0 - 8);
+      // the top-row desks' things stand at their far edge, right beside their sitters: drawn
+      // before them, so a sitter's halo (the waiting amber) glows over them, not under them
+      for (const d of desks) if (d.top) drawDeskThings(g, d, f);
+    }
+  });
   out.push({
     y: Y0 - 1,
     draw(g, f) {
