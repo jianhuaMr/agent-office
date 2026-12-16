@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { buildDemoDirectory, DEMO_DEPARTMENTS } from '@shared/demoStaff';
-import type { StaffInfo } from '@shared/staff';
+import { TEMP_AREA, type StaffInfo } from '@shared/staff';
 import type { AgentSnapshot } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 import { StaffMock } from '../../../../src/renderer/src/mock/staffMock';
@@ -244,6 +244,28 @@ describe('mock directory (browser mock)', () => {
     const next = mock.editDepartment(fin.id, { area: 3 });
     expect(next.departments.find((x) => x.id === fin.id)?.area).toBe(3);
     expect(next.departments.find((x) => x.id === other.id)?.area).toBe(fin.area);
+  });
+
+  it('a department without a spot takes one; its holder goes to the temporary group, nobody else moves', () => {
+    const { mock } = make([agent('a')]);
+    const fin = mock.directory().departments.find((x) => x.cwd === FIN)!;
+    // let the office choose: the finance department has no spot of its own now
+    const dir = mock.editDepartment(fin.id, { area: null });
+    const side = dir.departments.find((x) => x.id === fin.id)!;
+    expect(side.area).toBeUndefined();
+    const holder = dir.departments.find((x) => x.area === 2)!;
+    const before = new Map(dir.departments.map((x) => [x.id, x.area]));
+    const next = mock.editDepartment(side.id, { area: 2 });
+    expect(next.departments.find((x) => x.id === side.id)?.area).toBe(2);
+    expect(next.departments.find((x) => x.id === holder.id)?.area).toBe(TEMP_AREA);
+    for (const x of next.departments) if (x.id !== side.id && x.id !== holder.id) expect(x.area).toBe(before.get(x.id));
+  });
+
+  it('a department name may be up to 40 characters', () => {
+    const { mock } = make([agent('a')]);
+    const fin = mock.directory().departments.find((x) => x.cwd === FIN)!;
+    expect(mock.editDepartment(fin.id, { name: '财'.repeat(40) }).departments.find((x) => x.id === fin.id)?.name).toHaveLength(40);
+    expect(() => mock.editDepartment(fin.id, { name: '财'.repeat(41) })).toThrow(/too long/);
   });
 
   it('dispatch preview: a free person of the department, or a new hire', () => {

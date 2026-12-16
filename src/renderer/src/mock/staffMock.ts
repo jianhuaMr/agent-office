@@ -14,6 +14,7 @@ import {
   autoTitle,
   DEPARTMENT_THEMES,
   PERMANENT_AREAS,
+  TEMP_AREA,
   sanitizeAppearance,
   type AppearanceOverride,
   type DeliveryRecord,
@@ -44,13 +45,15 @@ interface DepartmentEdit {
 /** ≤ 2 Hz, like the main process */
 const THROTTLE_MS = 500;
 const NAME_MAX = 24;
+/** a department's name (main: staff/file.ts NAME_MAX; the settings field allows 40) */
+const DEPARTMENT_NAME_MAX = 40;
 const RECENT_MAX = 10;
 
-function clean(v: unknown, what: string): string {
+function clean(v: unknown, what: string, max = NAME_MAX): string {
   if (typeof v !== 'string') throw new Error(`INVALID_ARGS: ${what} must be a string or null`);
   const t = v.trim();
   if (!t) throw new Error(`INVALID_ARGS: ${what} is empty`);
-  if ([...t].length > NAME_MAX) throw new Error(`INVALID_ARGS: ${what} is too long`);
+  if ([...t].length > max) throw new Error(`INVALID_ARGS: ${what} is too long`);
   return t;
 }
 
@@ -228,7 +231,7 @@ export class StaffMock {
     const d = dir.departments.find((x) => x.id === departmentId);
     if (!d) throw new Error('NOT_FOUND: no such department');
     const e: DepartmentEdit = { ...this.departments.get(departmentId) };
-    if (patch.name !== undefined) e.name = patch.name === null ? null : clean(patch.name, 'name');
+    if (patch.name !== undefined) e.name = patch.name === null ? null : clean(patch.name, 'name', DEPARTMENT_NAME_MAX);
     if (patch.theme !== undefined) {
       if (patch.theme !== 'auto' && !DEPARTMENT_THEMES.includes(patch.theme)) throw new Error('INVALID_ARGS: invalid theme');
       e.theme = patch.theme;
@@ -241,12 +244,15 @@ export class StaffMock {
       }
       if (patch.area !== null && d.temporary) throw new Error('INVALID_ARGS: a temporary folder always works in the temporary group');
       const areas = new Map(dir.departments.map((x) => [x.id, x.area]));
-      if (patch.area === null) areas.delete(departmentId);
+      // null = let the office choose: no spot of its own until it is placed again
+      if (patch.area === null) areas.set(departmentId, undefined);
       else if (d.area !== patch.area) {
         const holder = dir.departments.find((x) => x.id !== departmentId && x.area === patch.area);
         const prev = d.area;
         areas.set(departmentId, patch.area);
-        if (holder) areas.set(holder.id, prev !== undefined && prev < PERMANENT_AREAS ? prev : undefined);
+        // like main: the holder takes the mover's old spot; a mover without one sends it to the
+        // temporary group (no other department moves)
+        if (holder) areas.set(holder.id, prev !== undefined && prev < PERMANENT_AREAS ? prev : TEMP_AREA);
       }
       this.areas = areas;
     }
