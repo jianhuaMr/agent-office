@@ -21,7 +21,7 @@ import { Icon, type IconName } from './Icon';
 import { Markdown } from './Markdown';
 import { sourceI18nKey, sourceOf } from '@shared/sources';
 import { unconfirmedText } from '../widget/model';
-import { latestError, statusLineKey, toolRowState } from '../lib/timeline';
+import { awaitingToolEntry, latestError, statusLineKey, toolRowNote, toolRowState } from '../lib/timeline';
 
 const ACTIVITY_ICON: Record<string, IconName> = {
   thinking: 'dots',
@@ -902,6 +902,8 @@ function TimelineCard({
     [entries]
   );
   const visible = showAll ? sorted : sorted.slice(0, 40);
+  // the tool the agent asks permission for has not started: not drawn as running (TRUST.md §2.5)
+  const awaitingId = useMemo(() => awaitingToolEntry(sorted, agent), [sorted, agent]);
 
   return (
     <Card className="ao-timeline-card">
@@ -917,7 +919,7 @@ function TimelineCard({
       ) : (
         <ol className="ao-timeline">
           {visible.map((e) => (
-            <TimelineRow key={e.id} entry={e} locale={locale} now={now} active={e.at >= activeSince} unconfirmedSince={agent.unconfirmedSince} />
+            <TimelineRow key={e.id} entry={e} locale={locale} now={now} active={e.at >= activeSince} agent={agent} awaiting={e.id === awaitingId} />
           ))}
         </ol>
       )}
@@ -935,14 +937,16 @@ function TimelineRow({
   locale,
   now,
   active,
-  unconfirmedSince
+  agent,
+  awaiting
 }: {
   entry: TimelineEntry;
   locale: Locale;
   now: number;
   active: boolean;
-  /** (WP9) the agent has been silent since then: an open tool is not shown as running */
-  unconfirmedSince?: number;
+  agent: AgentSnapshot;
+  /** this is the tool the agent is asking permission for */
+  awaiting: boolean;
 }): React.JSX.Element {
   const t = useT();
   const tool = e.tool;
@@ -950,25 +954,27 @@ function TimelineRow({
   const denied = tool?.denied === true;
   const isError = e.kind === 'error' || (tool?.isError === true && !denied);
   // (WP9) a tool without a result is only "running" while its agent still works / waits and has
-  // been heard from lately; a silent agent's open tool reads "no news since HH:MM", in grey
-  const rowState = tool ? toolRowState(tool, { active, unconfirmedSince }) : 'ended';
+  // been heard from lately; a silent agent's open tool reads "no news since HH:MM" (the last
+  // evidence), in grey; the tool waiting for approval reads 等你授权, with no ring and no timer
+  const rowState = tool ? toolRowState(tool, { active, unconfirmedSince: agent.unconfirmedSince, awaitingApproval: awaiting }) : 'ended';
   const running = rowState === 'running';
   const silent = rowState === 'silent';
+  const note = toolRowNote(rowState, agent);
   const outcome = denied
     ? t('tl.denied')
     : tool?.isError
       ? t('tl.failed')
-      : rowState === 'unfinished'
-        ? t('tl.unfinished')
-        : silent && unconfirmedSince !== undefined
-          ? t('tl.noNewsSince', { time: formatClock(unconfirmedSince) })
-          : null;
+      : note
+        ? t(note.key, note.time !== undefined ? { time: formatClock(note.time) } : undefined)
+        : null;
   let text: ReactNode = e.text;
   // (WP9) a guessed wait is worded as a guess (可能在等你), never as 等你处理
   if (e.kind === 'status' && e.status) text = statusLineKey(e) === 'tl.statusMaybe' ? t('tl.statusMaybe') : t('tl.status', { status: statusLabel(e.status, locale) });
   const iconTone = e.status ? (e.uncertain && e.status === 'waiting' ? 'maybeWaiting' : e.status) : null;
   return (
-    <li className={`tl-row kind-${e.kind}${isError ? ' is-error' : ''}${denied ? ' is-denied' : ''}${running ? ' is-running' : ''}${silent ? ' is-silent' : ''}`}>
+    <li
+      className={`tl-row kind-${e.kind}${isError ? ' is-error' : ''}${denied ? ' is-denied' : ''}${running ? ' is-running' : ''}${silent ? ' is-silent' : ''}${rowState === 'awaiting' ? ' is-awaiting' : ''}`}
+    >
       <time className="tl-time" dateTime={new Date(e.at).toISOString()} title={formatDateTime(e.at, locale)}>
         {formatClock(e.at)}
       </time>

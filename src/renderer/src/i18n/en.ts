@@ -208,6 +208,8 @@ export const en: Record<MessageKey, string> = {
   'tl.failed': 'Failed',
   'tl.unfinished': 'Unfinished (no result)',
   'tl.statusMaybe': 'Status changed to “May need you”',
+  'tl.awaitingApproval': 'Waiting for your approval',
+  'tl.maybeAwaitingApproval': 'May be waiting for your approval',
   'tl.noNewsSince': 'no news since {time}',
   'tl.you': 'You',
 

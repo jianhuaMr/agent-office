@@ -210,6 +210,8 @@ export const zhCN = {
   'tl.failed': '失败',
   'tl.unfinished': '未完成（没有结果）',
   'tl.statusMaybe': '状态变为「可能在等你」',
+  'tl.awaitingApproval': '等你授权',
+  'tl.maybeAwaitingApproval': '可能在等你授权',
   'tl.noNewsSince': '{time} 后没有新消息',
   'tl.you': '你',
 

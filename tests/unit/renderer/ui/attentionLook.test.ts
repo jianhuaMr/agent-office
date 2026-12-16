@@ -3,10 +3,10 @@
  * (docs/TRUST.md §2.4–§2.6), never the raw status.
  */
 import { describe, expect, it } from 'vitest';
-import type { AgentSnapshot, FeedItem } from '@shared/types';
+import type { AgentSnapshot, FeedItem, TimelineEntry } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 import { buildGroups, firstAtLevel, officeRoster, toneLabel, toneOf } from '../../../../src/renderer/src/store/selectors';
-import { statusLineKey, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
+import { awaitingToolEntry, statusLineKey, toolRowNote, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
 import { moreLine, rosterLayout } from '../../../../src/renderer/src/ui/widget/model';
@@ -108,6 +108,39 @@ describe('timeline (WP9)', () => {
     expect(toolRowState({}, { active: true, unconfirmedSince: NOW })).toBe('silent');
     expect(toolRowState({}, { active: false, unconfirmedSince: NOW })).toBe('unfinished');
     expect(toolRowState({ endedAt: NOW }, { active: true, unconfirmedSince: NOW })).toBe('ended');
+  });
+
+  it('a silent agent\'s open tool says "no news since" the last evidence, not since we stopped trusting it', () => {
+    const silent = agent('s', { status: 'working', lastActivityAt: NOW - 300_000, unconfirmedSince: NOW - 60_000 });
+    const state = toolRowState({}, { active: true, unconfirmedSince: silent.unconfirmedSince });
+    expect(toolRowNote(state, silent)).toEqual({ key: 'tl.noNewsSince', time: NOW - 300_000 });
+  });
+
+  it('the tool waiting for approval is not running: no timer, "等你授权"', () => {
+    expect(toolRowState({}, { active: true, awaitingApproval: true })).toBe('awaiting');
+    expect(toolRowState({}, { active: true, awaitingApproval: true, unconfirmedSince: NOW })).toBe('awaiting');
+    expect(toolRowState({ endedAt: NOW }, { active: true, awaitingApproval: true })).toBe('ended');
+    const sure = agent('w', { status: 'waiting', waiting: { reason: 'permission', certain: true } });
+    expect(toolRowNote('awaiting', sure)?.key).toBe('tl.awaitingApproval');
+    expect(translate('zh-CN', 'tl.awaitingApproval')).toBe('等你授权');
+    const guess = agent('g', { status: 'waiting', waiting: { reason: 'permission', certain: false } });
+    expect(toolRowNote('awaiting', guess)?.key).toBe('tl.maybeAwaitingApproval');
+  });
+
+  it('the awaited tool is the newest open tool of the live turn (the one the approval names)', () => {
+    const tool = (name: string, endedAt?: number) => ({ name, activity: 'run', summary: name, startedAt: NOW, ...(endedAt ? { endedAt } : {}) });
+    const entries = [
+      { id: 'old', at: NOW - 600_000, kind: 'tool', tool: tool('Bash') },
+      { id: 'read', at: NOW - 20_000, kind: 'tool', tool: tool('Read', NOW - 19_000) },
+      { id: 'bash', at: NOW - 10_000, kind: 'tool', tool: tool('Bash') },
+      { id: 'edit', at: NOW - 5_000, kind: 'tool', tool: tool('Edit') }
+    ] as unknown as TimelineEntry[];
+    const turn = { status: 'waiting' as const, turnStartedAt: NOW - 60_000 };
+    expect(awaitingToolEntry(entries, { ...turn, waiting: { reason: 'permission', certain: true } })).toBe('edit');
+    const named = { reason: 'permission' as const, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: '', input: {}, createdAt: NOW } };
+    expect(awaitingToolEntry(entries, { ...turn, waiting: named })).toBe('bash');
+    expect(awaitingToolEntry(entries, { ...turn, status: 'working' })).toBeUndefined();
+    expect(awaitingToolEntry(entries, { ...turn, waiting: { reason: 'question', certain: true } })).toBeUndefined();
   });
 
   it('a guessed wait is worded as a guess, never as 等你处理', () => {
