@@ -522,7 +522,7 @@ export function WidgetApp(): React.JSX.Element {
 
   const frozen = pinned?.kind === 'quick' ? pinned.order : null;
   const shownEntries = useMemo(() => (frozen ? keepOrder(entries, frozen) : entries), [entries, frozen]);
-  const formProps = { entries: shownEntries, counts, t, locale, now, calm, zoom };
+  const formProps = { entries: shownEntries, counts, t, locale, now, calm, focus: focusOn, zoom };
   return (
     <div className="ao-widget-root" data-testid="widget" data-form={form} data-anchor={anchor}>
       <div className={frameClass} ref={frameRef} data-testid="widget-frame">

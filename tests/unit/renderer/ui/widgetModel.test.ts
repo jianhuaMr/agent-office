@@ -127,7 +127,9 @@ describe('text', () => {
     expect(waitingDetail(byLevel('waiting').agent, 'zh-CN')).toBe('想运行：npm publish --access public');
     expect(cardLine(byLevel('maybeWaiting'), NOW, 'zh-CN')).toBe('可能在等你');
     expect(statusLine(byLevel('maybeWaiting'), NOW, 'zh-CN')).toBe('可能等你授权 Edit');
-    expect(cardLine(byLevel('error'), NOW, 'zh-CN')).toBe('遇到了错误');
+    expect(cardLine(byLevel('error'), NOW, 'zh-CN')).toBe('出错了');
+    expect(cardLine(byLevel('waiting'), NOW, 'en')).toBe('Approve?');
+    expect(cardLine(byLevel('error'), NOW, 'en')).toBe('Error');
     expect(statusLine(byLevel('error'), NOW, 'zh-CN')).toContain('529');
     expect(statusLine(byLevel('delivered'), NOW, 'zh-CN')).toMatch(/^完成：/);
     expect(timeLabel(byLevel('waiting'), NOW, 'zh-CN')).toBe('等了3分');

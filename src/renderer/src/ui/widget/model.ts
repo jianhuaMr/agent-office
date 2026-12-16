@@ -192,11 +192,11 @@ export function cardLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild'>
   const ref = refAgent(e);
   switch (e.level) {
     case 'waiting':
-      return waitingPhrase(ref.waiting?.reason ?? 'unknown', undefined, locale);
+      return translate(locale, `wdg.card.${ref.waiting?.reason ?? 'unknown'}` as 'wdg.card.unknown');
     case 'maybeWaiting':
-      return translate(locale, 'wdg.level.maybeWaiting');
+      return translate(locale, 'wdg.card.maybe');
     case 'error':
-      return translate(locale, 'phrase.error');
+      return translate(locale, 'wdg.card.error');
     default:
       return statusLine(e, now, locale);
   }

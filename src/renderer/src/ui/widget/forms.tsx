@@ -17,10 +17,12 @@ interface FormProps {
   now: number;
   /** focus mode or reduced motion: only "needs me" figures move */
   calm: boolean;
+  /** focus mode is on (shown as a quiet tag on the pill) */
+  focus: boolean;
   zoom: number;
 }
 
-function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entries' | 'counts'> & { entry: RosterEntry }): React.JSX.Element {
+function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entries' | 'counts' | 'focus'> & { entry: RosterEntry }): React.JSX.Element {
   const a = entry.agent;
   const pose = poseFor(entry);
   const time = timeLabel(entry, now, locale);
@@ -94,6 +96,7 @@ export function RosterBody(p: FormProps & { max: number }): React.JSX.Element {
 }
 
 export function PillBody(p: FormProps & { open: boolean }): React.JSX.Element {
+  const { t } = p;
   const text = pillText(p.counts, p.locale);
   const heads = pillHeads(p.entries);
   return (
@@ -119,6 +122,7 @@ export function PillBody(p: FormProps & { open: boolean }): React.JSX.Element {
         <i className={`ao-wpill-dot${p.counts.working > 0 ? ' is-busy' : ''}${p.counts.delivered > 0 ? ' has-delivery' : ''}`} />
       )}
       <span className="ao-wpill-text">{text.text}</span>
+      {p.focus && !text.hot ? <span className="ao-wpill-focus">{t('wdg.focus')}</span> : null}
     </div>
   );
 }
