@@ -677,6 +677,12 @@ export class StaffService implements StaffHooks {
   private editDemoDepartment(id: string, patch: unknown): void {
     const dir = this.demoDirectory();
     if (!dir || !dir.departments.some((d) => d.id === id)) throw new Error('NOT_FOUND: no such department');
+    // real departments own the areas they hold (directory() moves demo ones aside): a demo move
+    // could only be reported, never shown — refuse it rather than claim a move that did not happen
+    const p = patch as { area?: unknown } | null;
+    if (p && typeof p === 'object' && p.area !== undefined && this.file.departments.some((d) => d.area !== undefined && d.area < PERMANENT_AREAS)) {
+      throw new Error('staff:demo-area');
+    }
     const scratch = emptyStaffFile(1);
     for (const d of dir.departments) {
       const sd: StoredDepartment = {

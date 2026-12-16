@@ -554,5 +554,15 @@ describe('StaffService with the registry', () => {
     b.staff.reconcile();
     const deps = b.staff.directory().departments;
     expect(deps.filter((d) => d.area === 0).map((d) => d.name)).toEqual(['demo-docs']);
+    // (WP12) moving a demo department while real ones hold areas is refused, not faked
+    const demoDept = b.reg.get('demo-1')!.departmentId!;
+    expect(demoDept).toMatch(/^demo-/);
+    const before = b.staff.directory();
+    expect(() => b.staff.editDepartment(demoDept, { area: 0 })).toThrow('staff:demo-area');
+    expect(() => b.staff.editDepartment(demoDept, { area: null })).toThrow('staff:demo-area');
+    expect(b.staff.directory()).toEqual(before);
+    // other demo edits still work (in memory)
+    const after = b.staff.editDepartment(demoDept, { name: '演示部' });
+    expect(after.departments.find((d) => d.id === demoDept)?.name).toBe('演示部');
   });
 });
