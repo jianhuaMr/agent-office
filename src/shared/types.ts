@@ -47,6 +47,11 @@ export interface ToolCall {
   startedAt: number;
   endedAt?: number;
   isError?: boolean;
+  /**
+   * (WP9) The user (or a permission rule) refused it: the tool never ran. Implies `isError`.
+   * Shown as "not run (you denied it)"; never described as done (docs/TRUST.md §2.1).
+   */
+  denied?: boolean;
 }
 
 export interface TodoItem {
@@ -133,6 +138,13 @@ export interface AgentSnapshot {
   activity: AgentActivity;
   /** epoch ms when `status` last changed */
   statusSince: number;
+  /**
+   * (WP9) Set while `status === 'working'` but the newest evidence (transcript growth, hook
+   * event, SDK message — the agent's own or one of its subagents') is older than the staleness
+   * threshold (docs/TRUST.md §2.3): the epoch ms the threshold was crossed. Cleared by any new
+   * evidence. Attention level 'unconfirmed': the UI must not claim the agent is doing anything.
+   */
+  unconfirmedSince?: number;
   currentTool?: ToolCall;
   waiting?: WaitingInfo;
   /** last error message (API error / failed turn), cleared on the next activity; <= 300 chars */

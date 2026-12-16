@@ -27,6 +27,7 @@ const LEVEL_GLYPH: Record<AttentionLevel, string> = {
   error: '×',
   maybeWaiting: '?',
   delivered: '✓',
+  unconfirmed: '?',
   working: '●',
   calm: '○',
   offline: '·'
