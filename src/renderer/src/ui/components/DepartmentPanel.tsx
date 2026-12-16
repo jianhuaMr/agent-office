@@ -82,13 +82,20 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
     }
   };
 
+  // without a spot of its own, there is nothing to swap: whoever holds the target spot goes to
+  // the temporary group (main: departments:edit), and the hint and the toast say so
+  const noSpot = d.area === undefined || d.area >= PERMANENT_AREAS;
   const moveTo = async (area: number): Promise<void> => {
     if (d.area === area || busy) return;
+    const bumped = noSpot ? holderOf(area) : undefined;
     setBusy(true);
     try {
       const next = await window.office.editDepartment(d.id, { area });
       officeActions().setStaff(next);
-      officeActions().pushToast({ level: 'success', text: t('dept.moved', { area: areaText(t, area) }) });
+      officeActions().pushToast({
+        level: 'success',
+        text: bumped ? t('dept.movedBump', { area: areaText(t, area), name: bumped.name }) : t('dept.moved', { area: areaText(t, area) })
+      });
     } catch (err) {
       fail(err);
     } finally {
@@ -125,16 +132,23 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
             className="ao-input"
             value={name}
             maxLength={40}
-            placeholder={t('dept.namePlaceholder', { folder: d.folderName })}
+            placeholder={d.temporary ? t('dept.namePlaceholderTemp', { name: d.folderName }) : t('dept.namePlaceholder', { folder: d.folderName })}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void save();
             }}
             data-testid="dept-name"
           />
-          <span className="ao-field-hint ao-mono-small" title={d.cwd}>
-            {t('dept.folder')} · {d.cwd}
-          </span>
+          {d.temporary ? (
+            // the temporary group is not one folder: say where its conversations come from, no path
+            <span className="ao-field-hint" data-testid="dept-sources">
+              {t('dept.tempSources')}
+            </span>
+          ) : (
+            <span className="ao-field-hint ao-mono-small" title={d.cwd}>
+              {t('dept.folder')} · {d.cwd}
+            </span>
+          )}
         </label>
 
         <div className="ao-field">
@@ -187,7 +201,7 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
                       className={`ao-dept-cell${here ? ' is-here' : ''}${holder ? '' : ' is-free'}${holder?.pinned && !here ? ' is-pinned' : ''}`}
                       disabled={busy || here || (holder?.pinned === true && !here)}
                       onClick={() => void moveTo(area)}
-                      title={areaText(t, area)}
+                      title={noSpot && holder && !here ? t('dept.bumpHint', { name: holder.name }) : areaText(t, area)}
                       data-testid={`dept-cell-${area}`}
                     >
                       <span className="ao-dept-cell-area">{areaText(t, area)}</span>
@@ -207,7 +221,9 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
                   );
                 })}
               </div>
-              <p className="ao-field-hint">{t('dept.areaHint')}</p>
+              <p className="ao-field-hint" data-testid="dept-area-hint">
+                {noSpot ? t('dept.areaHintNoSpot') : t('dept.areaHint')}
+              </p>
             </>
           )}
         </div>
