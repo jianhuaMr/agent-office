@@ -68,6 +68,8 @@ export class OfficeSimulation {
   private requestCounter = 1;
   private dispatched = 0;
   private liveCounter = 0;
+  /** deliveries produced today (`id@at`), kept after they are acknowledged, like main's count */
+  private readonly deliveredToday = new Set<string>();
 
   private readonly tx = (s: string): string => (this.opts.english ? enText(s) : s);
   private readonly txDeep = <T,>(v: T): T => (this.opts.english ? toEnglish(v) : v);
@@ -91,7 +93,9 @@ export class OfficeSimulation {
     let toolCalls = 0;
     let edits = 0;
     let commands = 0;
+    const midnight = new Date().setHours(0, 0, 0, 0);
     for (const a of list) {
+      if (a.delivery && a.kind === 'main' && a.delivery.at >= midnight) this.deliveredToday.add(`${a.id}@${a.delivery.at}`);
       usage.input += a.usage.input;
       usage.output += a.usage.output;
       usage.cacheRead += a.usage.cacheRead;
@@ -106,7 +110,14 @@ export class OfficeSimulation {
       idle: count((a) => a.status === 'done' || a.status === 'idle' || a.status === 'resting'),
       offline: count((a) => a.status === 'offline'),
       total: list.length,
-      today: { usage, toolCalls, sessions: list.filter((a) => a.kind === 'main').length, edits, commands }
+      today: {
+        usage,
+        toolCalls,
+        sessions: list.filter((a) => a.kind === 'main').length,
+        edits,
+        commands,
+        deliveries: [...this.deliveredToday].filter((k) => Number(k.slice(k.lastIndexOf('@') + 1)) >= midnight).length
+      }
     };
   }
 

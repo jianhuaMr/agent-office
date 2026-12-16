@@ -251,6 +251,15 @@ describe('widget presets and the mock (synthetic data, §9 composition)', () => 
     expect(withDelivery()).toEqual([]);
   });
 
+  it('counts today\'s deliveries, and keeps counting them once they are seen (info screen 今日交付)', async () => {
+    const api = createOfficeApiMock({ agents: buildWidgetPreset('w5', Date.now()), living: false, freeze: true });
+    const midnight = new Date().setHours(0, 0, 0, 0);
+    const n = api.simulation.stats().today.deliveries;
+    expect(n).toBe(api.simulation.list().filter((a) => a.kind === 'main' && a.delivery && a.delivery.at >= midnight).length);
+    await api.acknowledge('all');
+    expect(api.simulation.stats().today.deliveries).toBe(n);
+  });
+
   it('acknowledge with `at` clears only the delivery the user saw, not a newer one', async () => {
     const api = createOfficeApiMock({ agents: buildWidgetPreset('w5', NOW), living: false, freeze: true });
     const pixel = api.simulation.list().find((a) => a.displayName === 'Pixel')!;
