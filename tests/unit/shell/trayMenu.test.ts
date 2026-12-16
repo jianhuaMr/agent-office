@@ -136,7 +136,7 @@ describe('tray menu model', () => {
   it('tooltip: who needs me and how many deliveries wait', () => {
     const list = [agent('waiting'), agent('error'), agent('done', { delivery: { at: 1, durationSec: 1, edits: 0, commands: 0 } }), agent('working')];
     expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 1 人等你 · 1 人出错 · 1 份交付');
-    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 in error · 1 to review');
+    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 error · 1 to review');
     expect(trayTooltip([agent('working')], 'zh-CN')).toBe('Agent Office · 0 人等你 · 0 份交付 · 1 人工作中');
   });
 
@@ -156,11 +156,26 @@ describe('tray menu model', () => {
     const maybe = agent('waiting', { waiting: { reason: 'permission', certain: false } } as Partial<AgentSnapshot>);
     const list = [agent('waiting'), agent('error'), maybe];
     expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 1 人等你 · 1 人出错 · 1 人可能在等你 · 0 份交付');
-    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 in error · 1 may need you · 0 to review');
+    expect(trayTooltip(list, 'en')).toBe('Agent Office · 1 need you · 1 error · 1 may need you · 0 to review');
     expect(trayTooltip([agent('error')], 'zh-CN')).toBe('Agent Office · 0 人等你 · 1 人出错 · 0 份交付');
     expect(buildTrayMenuModel({ agents: list, locale: 'en', widgetEnabled: false })[0]).toEqual({
       kind: 'header',
-      label: '1 need you · 1 in error · 1 may need you · 0 to review · 0 working'
+      label: '1 need you · 1 error · 1 may need you · 0 to review · 0 working'
     });
+  });
+
+  it('(WP9) English counts errors in the singular and plural like the other surfaces; Chinese unchanged', () => {
+    const two = [agent('error'), agent('error')];
+    expect(trayTooltip(two, 'en')).toBe('Agent Office · 0 need you · 2 errors · 0 to review');
+    expect(buildTrayMenuModel({ agents: two, locale: 'en', widgetEnabled: false })[0]).toEqual({
+      kind: 'header',
+      label: '0 need you · 2 errors · 0 to review · 0 working'
+    });
+    expect(buildTrayMenuModel({ agents: [two[0]!], locale: 'en', widgetEnabled: false })[0]).toEqual({
+      kind: 'header',
+      label: '0 need you · 1 error · 0 to review · 0 working'
+    });
+    expect(trayTooltip(two, 'zh-CN')).toBe('Agent Office · 0 人等你 · 2 人出错 · 0 份交付');
+    expect(buildTrayMenuModel({ agents: two, locale: 'zh-CN', widgetEnabled: false })[0]).toMatchObject({ label: '等你 0 · 出错 2 · 交付 0 · 工作中 0' });
   });
 });
