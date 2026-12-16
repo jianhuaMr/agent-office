@@ -6,6 +6,8 @@
  *
  * Per user message it emits: thinking → text → (if the prompt contains "[tool]") a Bash
  * tool_use that goes through `canUseTool` and its tool_result → final text → result.
+ * "[edit]" does the same with an Edit of `<cwd>/notes.md` (WP9: stop during a pending approval;
+ * nothing is written — the scripted SDK never touches files).
  * A prompt containing "[slow]" waits 1.5s before answering (to test interrupt/stop).
  */
 import type { Options, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -79,17 +81,21 @@ export function createScriptedSdk(): SdkModule {
             yield msg({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [], terminal_reason: 'aborted_streaming' });
             continue;
           }
-          if (text.includes('[tool]')) {
+          if (text.includes('[tool]') || text.includes('[edit]')) {
             const toolUseId = `toolu_e2e_${n}`;
-            const input = { command: 'echo hello from agent office', description: 'Say hello' };
+            const isEdit = text.includes('[edit]');
+            const tool = isEdit ? 'Edit' : 'Bash';
+            const input: Record<string, unknown> = isEdit
+              ? { file_path: `${opts.cwd ?? process.cwd()}/notes.md`, old_string: 'draft', new_string: 'final' }
+              : { command: 'echo hello from agent office', description: 'Say hello' };
             yield msg({
               type: 'assistant',
               parent_tool_use_id: null,
-              message: { id: `${id}_t`, role: 'assistant', model: 'e2e-scripted-model', content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input }], usage }
+              message: { id: `${id}_t`, role: 'assistant', model: 'e2e-scripted-model', content: [{ type: 'tool_use', id: toolUseId, name: tool, input }], usage }
             });
             let result: PermissionResult | null = { behavior: 'allow' };
             if (opts.canUseTool) {
-              result = await opts.canUseTool('Bash', input, { signal: abort.signal, toolUseID: toolUseId, requestId: `req_${n}`, title: 'Claude wants to run echo' });
+              result = await opts.canUseTool(tool, input, { signal: abort.signal, toolUseID: toolUseId, requestId: `req_${n}`, title: `Claude wants to use ${tool}` });
             }
             if (closed || abort.signal.aborted) return;
             const allowed = result?.behavior === 'allow';
@@ -98,7 +104,14 @@ export function createScriptedSdk(): SdkModule {
               parent_tool_use_id: null,
               message: {
                 role: 'user',
-                content: [{ type: 'tool_result', tool_use_id: toolUseId, is_error: !allowed, content: allowed ? 'hello from agent office' : (result?.behavior === 'deny' ? result.message : 'denied') }]
+                content: [
+                  {
+                    type: 'tool_result',
+                    tool_use_id: toolUseId,
+                    is_error: !allowed,
+                    content: allowed ? (isEdit ? 'The file notes.md has been updated.' : 'hello from agent office') : result?.behavior === 'deny' ? result.message : 'denied'
+                  }
+                ]
               }
             });
           }
