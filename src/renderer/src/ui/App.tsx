@@ -13,7 +13,6 @@ import { HooksPreviewModal } from './components/HooksPreviewModal';
 import { Icon } from './components/Icon';
 import { OfficeCanvas } from './components/OfficeCanvas';
 import { Panels } from './components/Panels';
-import { acknowledgeOnce, openAgentDelivery } from './lib/deliveries';
 import { Onboarding } from './components/Onboarding';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SidePanel } from './components/SidePanel';
@@ -85,24 +84,6 @@ function useKeyboard(narrow: boolean): void {
   }, [narrow]);
 }
 
-/**
- * Selecting an employee who holds an unseen delivery (list or canvas) opens it (docs/OFFICE.md
- * §2.5): the delivery card, which acknowledges it once (docs/WIDGET.md §1.1), so the widget
- * takes the file away too. Not while another panel is open (that would bury it).
- */
-function openDeliveryOnSelect(): () => void {
-  let prevSelected: string | null = officeStore.getState().selectedId;
-  return officeStore.subscribe((s) => {
-    if (s.selectedId === prevSelected) return;
-    prevSelected = s.selectedId;
-    const id = s.selectedId;
-    const d = id ? s.agents[id]?.delivery : undefined;
-    if (!id || !d) return;
-    if (s.ui.panels.length > 0 || s.ui.dialog) acknowledgeOnce(id, d.at);
-    else openAgentDelivery(id);
-  });
-}
-
 export function App(): React.JSX.Element {
   const t = useT();
   const narrow = useMediaQuery(NARROW_QUERY);
@@ -115,7 +96,6 @@ export function App(): React.JSX.Element {
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
 
   useEffect(() => connectOffice(window.office, officeStore), []);
-  useEffect(() => openDeliveryOnSelect(), []);
   useKeyboard(narrow);
 
   useEffect(() => {

@@ -28,7 +28,9 @@ const outDir = resolve(root, v.out ?? 'artifacts/screenshots/v020/ui');
 
 /** @param {Page} page @param {string} agentId */
 async function openDeliveryOf(page, agentId) {
+  // a click on the person selects; the detail panel's 查看成果 opens the card (OFFICE.md §2.5)
   await page.locator(`[data-testid="agent-list"] [data-agent-id="${agentId}"]`).click();
+  await page.getByTestId('detail-delivery-open').click();
   await page.getByTestId('delivery-card').waitFor();
 }
 
@@ -120,8 +122,8 @@ const SHOTS = [
     'detail-delivery',
     '',
     async (p) => {
-      await openDeliveryOf(p, 'sess-noon');
-      await p.keyboard.press('Escape');
+      // selected only: the delivery is still unseen, 查看成果 opens it
+      await p.locator('[data-testid="agent-list"] [data-agent-id="sess-noon"]').click();
       await p.getByTestId('detail-delivery').waitFor();
     }
   ]

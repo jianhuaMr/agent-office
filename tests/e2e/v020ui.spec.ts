@@ -1,7 +1,7 @@
 /**
  * (v0.2.0 UI lane: WP10 / WP12) Deliveries and staff in the real app, on the demo office (demo
  * agents only, demo:// files that are never opened; synthetic paths under /work):
- *  - opening a delivery card acknowledges the delivery (the desk object is archived)
+ *  - selecting a person does not open their delivery; 查看成果 does, and acknowledges it
  *  - renaming a person in the profile renames them in the office and in the list
  *  - a wardrobe change is saved to the directory
  *  - moving a department on the 2×2 map swaps the two areas
@@ -34,14 +34,19 @@ async function startDemo(): Promise<Page> {
   return page;
 }
 
-test('opening a delivery card acknowledges it; the card stays open', async () => {
+test('selecting a person keeps the delivery unseen; 查看成果 opens the card and acknowledges it', async () => {
   const page = await startDemo();
   const errors = collectPageErrors(page);
   await expect.poll(async () => (await agentsOf(page)).some((a) => a.origin === 'demo' && a.delivery), { timeout: 10_000 }).toBe(true);
   const holder = (await agentsOf(page)).find((a) => a.origin === 'demo' && a.delivery)!;
 
+  // a click on the person only selects; the detail panel's 查看成果 opens the card (OFFICE.md §2.5)
   await page.locator(`[data-agent-id="${holder.id}"]`).first().click();
   const card = page.getByTestId('delivery-card');
+  await expect(page.getByTestId('detail-delivery')).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect((await agentsOf(page)).find((a) => a.id === holder.id)?.delivery?.at).toBe(holder.delivery!.at);
+  await page.getByTestId('detail-delivery-open').click();
   await expect(card).toBeVisible();
   await expect(page.getByTestId('delivery-title')).toContainText(/完成|留了/);
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === holder.id)?.delivery, { timeout: 5_000 }).toBeUndefined();

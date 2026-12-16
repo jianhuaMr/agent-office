@@ -134,20 +134,20 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   expect(sleepy).not.toBeNull();
   await page.mouse.move(sleepy.x, sleepy.y);
   await expect.poll(async () => (await engineState(page))?.hovered).toBe('demo-sleepy');
-  const hasDelivery = !!(await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.delivery;
+  // the resting agent has just finished a sheet: a click on the person only selects (OFFICE.md §2.5)
+  const deliveryOf = async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.delivery;
+  const delivered = await deliveryOf();
+  expect(delivered).toBeDefined();
   await page.mouse.click(sleepy.x, sleepy.y);
   await expect(row('demo-sleepy')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
-  // the resting agent finished a sheet: selecting them opens the delivery card (OFFICE.md §2.5)
-  if (hasDelivery) {
-    await expect(page.getByTestId('delivery-card')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('delivery-card')).toBeHidden();
-  }
+  await expect(page.getByTestId('delivery-card')).toHaveCount(0);
 
-  // double-click → activate → the camera follows the agent
+  // double-click → activate → the camera follows the agent; the delivery is still unseen
   await page.mouse.dblclick(sleepy.x, sleepy.y);
   await expect.poll(async () => (await engineState(page))?.followId).toBe('demo-sleepy');
+  await expect(page.getByTestId('delivery-card')).toHaveCount(0);
+  expect((await deliveryOf())?.at).toBe(delivered!.at);
   await expect(page.locator('.ao-follow-chip')).toBeVisible();
   await page.locator('.ao-follow-chip button').click();
   await expect.poll(async () => (await engineState(page))?.followId).toBeNull();
