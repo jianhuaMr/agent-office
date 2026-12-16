@@ -1,25 +1,27 @@
 /** Shared presentational components: avatar, status pill, badges, switch, segmented control. */
 import { memo, useId, type ReactNode } from 'react';
+import type { AppearanceOverride } from '@shared/staff';
 import type { AgentKind, AgentOrigin, AgentStatus, Locale } from '@shared/types';
 import { statusLabel } from '@shared/tools';
 import { renderAvatarDataUrl } from '../../engine';
-import { useT } from '../hooks';
+import { useStaffOf, useT } from '../hooks';
 import { Icon, type IconName } from './Icon';
 
 /* ------------------------------------------------------------------ avatar */
 
 const avatarCache = new Map<string, string>();
 
-/** Pixel avatar data URL, memoized per seed/kind/scale/colorHint (the engine draws on canvas). */
-export function avatarUrl(seed: number, kind: AgentKind = 'main', scale = 3, colorHint?: number): string {
-  const key = `${seed}|${kind}|${scale}|${colorHint ?? ''}`;
+/** Pixel avatar data URL, memoized per seed/kind/scale/colorHint/wardrobe (the engine draws on canvas). */
+export function avatarUrl(seed: number, kind: AgentKind = 'main', scale = 3, colorHint?: number, appearance?: AppearanceOverride): string {
+  const key = `${seed}|${kind}|${scale}|${colorHint ?? ''}|${appearance ? JSON.stringify(appearance) : ''}`;
   let url = avatarCache.get(key);
   if (url === undefined) {
     try {
-      url = renderAvatarDataUrl(seed, { kind, scale, colorHint });
+      url = renderAvatarDataUrl(seed, { kind, scale, colorHint, appearance });
     } catch {
       url = '';
     }
+    if (avatarCache.size > 400) avatarCache.clear();
     avatarCache.set(key, url);
   }
   return url;
@@ -31,18 +33,21 @@ export const Avatar = memo(function Avatar({
   size = 32,
   colorHint,
   status,
-  className
+  className,
+  appearance
 }: {
   seed: number;
   kind?: AgentKind;
   size?: number;
   colorHint?: number;
+  /** (WP12) the person's wardrobe override */
+  appearance?: AppearanceOverride;
   /** draws a small status dot at the bottom-right */
   status?: AgentStatus;
   className?: string;
 }): React.JSX.Element {
   const scale = Math.max(1, Math.round(size / 16));
-  const src = avatarUrl(seed, kind, scale, colorHint);
+  const src = avatarUrl(seed, kind, scale, colorHint, appearance);
   return (
     <span
       className={`ao-avatar${className ? ` ${className}` : ''}`}
@@ -54,6 +59,22 @@ export const Avatar = memo(function Avatar({
     </span>
   );
 });
+
+/** (WP12) An agent's avatar in their own clothes (the person's wardrobe override, if any). */
+export function AgentAvatar({
+  agent,
+  size,
+  status,
+  className
+}: {
+  agent: Pick<import('@shared/types').AgentSnapshot, 'id' | 'staffId' | 'avatarSeed' | 'kind'>;
+  size?: number;
+  status?: AgentStatus;
+  className?: string;
+}): React.JSX.Element {
+  const staff = useStaffOf(agent);
+  return <Avatar seed={agent.avatarSeed} kind={agent.kind} size={size} status={status} className={className} appearance={staff?.appearance} />;
+}
 
 /* ------------------------------------------------------------------ status */
 

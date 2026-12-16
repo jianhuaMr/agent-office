@@ -1,6 +1,9 @@
 /** Small React hooks shared by the UI. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { makeT, type TFunction } from '../i18n';
+import type { StaffInfo } from '@shared/staff';
+import type { AgentSnapshot } from '@shared/types';
+import { staffOfAgent } from '../store/staff';
 import { useOffice } from '../store/store';
 
 /** `t` bound to the current UI locale (stable per locale). */
@@ -125,4 +128,11 @@ export function isTypingTarget(target: EventTarget | null): boolean {
     return !['checkbox', 'radio', 'button', 'submit', 'range', 'color'].includes(type);
   }
   return false;
+}
+
+/** (WP12) The person an agent is (staff directory), if known. */
+export function useStaffOf(a: Pick<AgentSnapshot, 'id' | 'staffId'> | undefined): StaffInfo | undefined {
+  const id = a?.id;
+  const staffId = a?.staffId;
+  return useOffice((s) => (id ? staffOfAgent(s.staff, { id, staffId }) : undefined));
 }

@@ -5,6 +5,7 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { InitialState } from '@shared/ipc';
+import type { StaffDirectory } from '@shared/staff';
 import { defaultSettings } from '@shared/settings';
 import type {
   AgentId,
@@ -16,6 +17,7 @@ import type {
   Settings
 } from '@shared/types';
 import { navigatorLocale, resolveLocale } from '../i18n';
+import type { DeliveryView } from './delivery';
 import {
   applyAgentsUpdate,
   initialAgentsSlice,
@@ -31,6 +33,18 @@ export type SettingsTab = 'general' | 'office' | 'claude' | 'hooks' | 'widget' |
 export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'office', 'claude', 'hooks', 'widget', 'about'];
 
 export type Dialog = { kind: 'dispatch' } | { kind: 'settings'; tab: SettingsTab } | null;
+
+/**
+ * (WP10/WP12) Stacked panels over the office: the team view, a profile, the wardrobe, a
+ * department's settings and the delivery card. The top one is shown above the others; Esc /
+ * close pops it (team → profile → delivery card → back to the profile → back to the team).
+ */
+export type Panel =
+  | { kind: 'team' }
+  | { kind: 'profile'; staffId: string }
+  | { kind: 'wardrobe'; staffId: string }
+  | { kind: 'department'; departmentId: string }
+  | { kind: 'delivery'; view: DeliveryView };
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
@@ -64,6 +78,8 @@ export interface UiState {
   search: string;
   collapsedGroups: Record<string, boolean>;
   feedExpanded: boolean;
+  /** (WP10/WP12) stacked panels, bottom first */
+  panels: Panel[];
 }
 
 /** One-shot camera commands for the office canvas (consumed by nonce). */
@@ -91,6 +107,8 @@ export interface OfficeState extends AgentsSlice, SelectionState {
   viewCommand: ViewCommand | null;
   /** select (and focus) this agent as soon as it shows up (e.g. right after dispatch) */
   pendingSelectId: AgentId | null;
+  /** (WP12) the staff directory (`InitialState.staff` / `staff:update`); null until known */
+  staff: StaffDirectory | null;
 }
 
 export interface OfficeActions {
@@ -122,6 +140,13 @@ export interface OfficeActions {
   setPanelWidth(width: number): void;
   setDrawerOpen(open: boolean): void;
   setFeedExpanded(open: boolean): void;
+  /** (WP12) */
+  setStaff(dir: StaffDirectory): void;
+  /** (WP10/WP12) push a panel (the same kind on top is replaced, the same panel is not stacked twice) */
+  openPanel(p: Panel): void;
+  /** pop the top panel */
+  closePanel(): void;
+  closePanels(): void;
 }
 
 export type OfficeStore = OfficeState & OfficeActions;
@@ -173,7 +198,8 @@ export function initialUi(persist = true): UiState {
     onboardingOpen: false,
     search: '',
     collapsedGroups: p.collapsedGroups && typeof p.collapsedGroups === 'object' ? { ...p.collapsedGroups } : {},
-    feedExpanded: false
+    feedExpanded: false,
+    panels: []
   };
 }
 
@@ -210,6 +236,7 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       ui: initialUi(persist),
       viewCommand: null,
       pendingSelectId: null,
+      staff: null,
 
       init(s) {
         const sys = s.settings.locale === 'auto' ? s.locale : get().systemLocale;
@@ -221,6 +248,7 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
           ready: true,
           loadError: null,
           appVersion: s.appVersion,
+          staff: s.staff ?? get().staff,
           settings: s.settings,
           systemLocale: sys,
           locale: resolveLocale(s.settings.locale, sys)
@@ -341,6 +369,25 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       },
       setFeedExpanded(open) {
         setUi({ feedExpanded: open });
+      },
+      setStaff(dir) {
+        set({ staff: dir });
+      },
+      openPanel(p) {
+        const panels = get().ui.panels;
+        const top = panels[panels.length - 1];
+        const same = (a: Panel, b: Panel): boolean => JSON.stringify(a) === JSON.stringify(b);
+        const existing = panels.findIndex((x) => same(x, p));
+        // reopening a panel that is already in the stack goes back to it
+        if (existing >= 0) setUi({ panels: panels.slice(0, existing + 1) });
+        else if (top && top.kind === p.kind) setUi({ panels: [...panels.slice(0, -1), p] });
+        else setUi({ panels: [...panels, p] });
+      },
+      closePanel() {
+        setUi({ panels: get().ui.panels.slice(0, -1) });
+      },
+      closePanels() {
+        setUi({ panels: [] });
       }
     };
   });

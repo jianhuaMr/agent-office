@@ -45,7 +45,9 @@ export function connectOffice(api: OfficeAPI, store: StoreApi<OfficeStore>, opts
     api.onOpenDispatch(() => s().openDialog({ kind: 'dispatch' })),
     api.onOpenSettings((tab) => {
       if (tab === 'hooks' || tab === 'about') s().openDialog({ kind: 'settings', tab });
-    })
+    }),
+    // (WP12) the staff directory (absent from older preloads: optional)
+    ...(typeof api.onStaff === 'function' ? [api.onStaff((dir) => s().setStaff(dir))] : [])
   ];
 
   const loadInitial = (): void => {
@@ -53,6 +55,13 @@ export function connectOffice(api: OfficeAPI, store: StoreApi<OfficeStore>, opts
       (init) => {
         if (!alive) return;
         s().init(init);
+        // (WP12) a main process that predates `InitialState.staff`: ask once (may be unsupported)
+        if (!init.staff && typeof api.getStaff === 'function') {
+          api.getStaff().then(
+            (dir) => alive && !s().staff && s().setStaff(dir),
+            () => undefined
+          );
+        }
         const buffered = pending ?? [];
         pending = null;
         for (const u of buffered) s().applyUpdate(u);

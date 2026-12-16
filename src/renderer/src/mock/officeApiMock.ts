@@ -9,11 +9,11 @@
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
-import { buildDemoDirectory } from '@shared/demoStaff';
 import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
 import { OfficeSimulation } from './simulation';
+import { StaffMock } from './staffMock';
 import { buildWidgetPreset } from './widgetPresets';
 
 export interface OfficeApiMockOptions {
@@ -66,7 +66,7 @@ function mockSettings(locale: Locale | undefined): Settings {
       onboardingDone: true,
       extraConfigDirs: [`${HOME}/work/.claude-work`],
       hooks: { token: 'k3VqZ8mN2pRx7TfL0aWc4hYe' },
-      dispatch: { recentCwds: [PROJECTS.office.cwd, PROJECTS.shop.cwd, PROJECTS.docs.cwd], roleId: 'fullstack' }
+      dispatch: { recentCwds: [PROJECTS.finance.cwd, PROJECTS.shop.cwd, PROJECTS.docs.cwd, PROJECTS.analytics.cwd], roleId: 'fullstack' }
     },
     base
   );
@@ -82,8 +82,19 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
   const listeners = new Map<EventChannel, Set<(payload: never) => void>>();
   const originalNames = new Map<string, string>();
 
-  function emit<C extends EventChannel>(channel: C, payload: IpcEvents[C]): void {
+  // (WP10/WP12) set right after the simulation exists (before anything is emitted)
+  let staff: StaffMock | null = null;
+  function deliver<C extends EventChannel>(channel: C, payload: IpcEvents[C]): void {
     for (const cb of listeners.get(channel) ?? []) (cb as (p: IpcEvents[C]) => void)(payload);
+  }
+  /** (WP12) agent updates carry `staffId` / `departmentId`, and may change the staff directory */
+  function emit<C extends EventChannel>(channel: C, payload: IpcEvents[C]): void {
+    if (channel === 'agents:update' && staff) {
+      deliver('agents:update', staff.annotate(payload as IpcEvents['agents:update']));
+      staff.changed();
+      return;
+    }
+    deliver(channel, payload);
   }
   function on<C extends EventChannel>(channel: C, cb: (payload: IpcEvents[C]) => void): Unsubscribe {
     let set = listeners.get(channel);
@@ -101,6 +112,23 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     agents: opts.agents,
     english: opts.locale === 'en'
   });
+
+  // (WP10/WP12) the live staff directory over the simulation's agents
+  staff = new StaffMock({
+    agents: () => sim.list(),
+    locale: () => resolvedLocale(),
+    now: () => Date.now(),
+    renameAgent: (agentId, name) => renameAgent(agentId, name),
+    emit: (dir) => deliver('staff:update', dir)
+  });
+  const staffMock = staff;
+  const renameAgent = (agentId: string, name: string | null): void => {
+    const a = sim.agents.get(agentId);
+    if (!a) throw new Error(`NOT_FOUND: no agent ${agentId}`);
+    if (!originalNames.has(agentId)) originalNames.set(agentId, a.displayName);
+    applySettings(sanitizeSettings({ nicknames: { [agentId]: name ?? '' } }, settings));
+    sim.rename(agentId, name, originalNames.get(agentId) ?? a.displayName);
+  };
 
   const env = (): ClaudeEnvInfo =>
     buildEnv({ cliFound, hooksInstalled, platform, appVersion, extraDirs: settings.extraConfigDirs });
@@ -130,6 +158,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     const prev = settings;
     settings = next;
     emit('settings:changed', settings);
+    if (prev.locale !== next.locale) staff?.changed();
     if (prev.demoMode !== next.demoMode) {
       if (next.demoMode === 'on' && sim.list().length === 0) {
         sim.populate('demo');
@@ -151,19 +180,13 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
 
     getInitialState: async () => {
       onConnected();
-      return { agents: sim.fullUpdate(), settings, locale: resolvedLocale(), appVersion };
+      return { agents: staffMock.annotate(sim.fullUpdate()), settings, locale: resolvedLocale(), appVersion, staff: staffMock.directory() };
     },
     getTimeline: async (agentId) => {
       await delay(60);
       return sim.timeline(agentId);
     },
-    renameAgent: async (agentId, name) => {
-      const a = sim.agents.get(agentId);
-      if (!a) throw new Error(`NOT_FOUND: no agent ${agentId}`);
-      if (!originalNames.has(agentId)) originalNames.set(agentId, a.displayName);
-      applySettings(sanitizeSettings({ nicknames: { [agentId]: name ?? '' } }, settings));
-      sim.rename(agentId, name, originalNames.get(agentId) ?? a.displayName);
-    },
+    renameAgent: async (agentId, name) => renameAgent(agentId, name),
     getSettings: async () => settings,
     updateSettings: async (patch) => applySettings(sanitizeSettings(patch, settings)),
     getEnv: async (refresh) => {
@@ -220,7 +243,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     },
     pickDirectory: async (defaultPath) => {
       await delay(200);
-      return defaultPath && defaultPath !== PROJECTS.office.cwd ? defaultPath : `${HOME}/code/new-idea`;
+      return defaultPath && defaultPath !== PROJECTS.shop.cwd ? defaultPath : `${HOME}/code/new-idea`;
     },
     openPath: async (path) => {
       console.info('[mock] openPath', path);
@@ -251,19 +274,29 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     endWidgetDrag: () => {},
     resizeWidget: () => {},
     acknowledge: async (agentId) => {
+      // the person keeps what they delivered in their history (the profile's "recent work")
+      staffMock.capture();
       sim.acknowledge(agentId);
     },
-    // (WP12) contract stubs over the synthetic demo directory; the UI lane makes them live
-    getStaff: async () => buildDemoDirectory([...sim.agents.values()], Date.now(), resolvedLocale()).directory,
-    editStaff: async (staffId) => {
-      const s = buildDemoDirectory([...sim.agents.values()], Date.now(), resolvedLocale()).directory.staff.find((x) => x.id === staffId);
-      if (!s) throw new Error(`NOT_FOUND: no staff ${staffId}`);
-      return s;
+    // (WP12) the synthetic demo directory, live: edits apply in memory and push `staff:update`
+    getStaff: async () => staffMock.directory(),
+    editStaff: async (staffId, patch) => {
+      await delay(80);
+      return staffMock.editStaff(staffId, patch);
     },
-    editDepartment: async () => buildDemoDirectory([...sim.agents.values()], Date.now(), resolvedLocale()).directory,
-    previewStaff: async (cwd) => ({ departmentName: cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd }),
-    openDelivery: async () => {
-      throw new Error('delivery:demo');
+    editDepartment: async (departmentId, patch) => {
+      await delay(80);
+      return staffMock.editDepartment(departmentId, patch);
+    },
+    previewStaff: async (cwd) => {
+      await delay(120);
+      return staffMock.preview(cwd);
+    },
+    // (WP10) checked like the main process; an allowed path is only logged (no files in a browser)
+    openDelivery: async (ref, path, action) => {
+      await delay(60);
+      staffMock.checkOpen(ref, path, action);
+      console.info('[mock] openDelivery', action, path);
     },
 
     // a browser can't self-update: pretend a check finds nothing new

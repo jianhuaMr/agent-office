@@ -13,7 +13,7 @@ import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { modEnter, resumeCommand } from '../lib/platform';
-import { Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
+import { AgentAvatar, Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
 import { Markdown } from './Markdown';
 import { sourceI18nKey, sourceOf } from '@shared/sources';
@@ -344,7 +344,7 @@ function SubagentInfo({ agent: a }: { agent: AgentSnapshot }): React.JSX.Element
             <dt>{t('detail.parent')}</dt>
             <dd>
               <button type="button" className="ao-link-chip" onClick={() => officeActions().select(parent.id, { focus: true })}>
-                <Avatar seed={parent.avatarSeed} kind={parent.kind} size={16} />
+                <AgentAvatar agent={parent} size={16} />
                 {parent.displayName}
               </button>
             </dd>
@@ -733,7 +733,7 @@ function InternsCard({ agent, locale }: { agent: AgentSnapshot; locale: Locale }
         {kids.map((k) => (
           <li key={k.id}>
             <button type="button" className="ao-intern" onClick={() => officeActions().select(k.id, { focus: true })}>
-              <Avatar seed={k.avatarSeed} kind={k.kind} size={24} status={k.status} />
+              <AgentAvatar agent={k} size={24} status={k.status} />
               <span className="ao-intern-name">{k.displayName}</span>
               <span className="ao-intern-phrase">{agentPhrase(k, locale)}</span>
             </button>

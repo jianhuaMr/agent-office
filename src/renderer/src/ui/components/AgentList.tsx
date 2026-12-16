@@ -7,7 +7,7 @@ import { formatRelativeTime } from '../../i18n/format';
 import { buildGroups, toneOf, type ListGroup } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
-import { Avatar, OriginBadge, StatusDot } from './common';
+import { AgentAvatar, OriginBadge, StatusDot } from './common';
 import { Icon } from './Icon';
 
 export function AgentList({ compact }: { compact: boolean }): React.JSX.Element {
@@ -180,7 +180,7 @@ const AgentRow = memo(function AgentRow({
       }}
     >
       {depth ? <span className="ao-row-branch" aria-hidden="true" /> : null}
-      <Avatar seed={a.avatarSeed} kind={a.kind} size={compact ? 24 : 32} status={a.status} />
+      <AgentAvatar agent={a} size={compact ? 24 : 32} status={a.status} />
       <div className="ao-row-main">
         <div className="ao-row-top">
           <span className="ao-row-name">{a.displayName}</span>

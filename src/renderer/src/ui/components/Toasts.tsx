@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { localizeFeed } from '../../i18n/agentText';
 import { officeActions, useOffice, type Toast } from '../../store/store';
 import { useT } from '../hooks';
-import { Avatar } from './common';
+import { AgentAvatar } from './common';
 import { Icon, type IconName } from './Icon';
 
 const DISMISS_MS = 6000;
@@ -73,7 +73,7 @@ function ToastItem({ toast }: { toast: Toast }): React.JSX.Element {
     >
       <button type="button" className="ao-toast-main" onClick={onClick} disabled={!clickable}>
         {agent ? (
-          <Avatar seed={agent.avatarSeed} kind={agent.kind} size={32} />
+          <AgentAvatar agent={agent} size={32} />
         ) : (
           <span className="ao-toast-icon">
             <Icon name={ICON[toast.level]} size={14} />

@@ -4,6 +4,8 @@
  * animated by ONE shared ticker at ~5 fps that stops while the window is hidden.
  */
 import { useEffect, useRef } from 'react';
+import type { DeliveryKind } from '@shared/delivery';
+import type { AppearanceOverride } from '@shared/staff';
 import type { AgentKind } from '@shared/types';
 import { FIGURE_SIZE, renderFigure } from '../../engine';
 import type { FigurePose } from '../../engine/api';
@@ -53,6 +55,10 @@ export interface FigureProps {
   /** CSS zoom applied by an ancestor (device px per CSS px = dpr × zoom) */
   zoom?: number;
   className?: string;
+  /** (WP12) the person's wardrobe override */
+  appearance?: AppearanceOverride;
+  /** (WP10) the deliverable on the little desk in front of the figure */
+  deskItem?: DeliveryKind;
 }
 
 export function Figure(p: FigureProps): React.JSX.Element {
@@ -79,7 +85,9 @@ export function Figure(p: FigureProps): React.JSX.Element {
         colorHint: q.colorHint,
         uncertain: q.uncertain,
         still: q.still,
-        marker: q.marker
+        marker: q.marker,
+        appearance: q.appearance,
+        deskItem: q.deskItem
       });
     };
     draw(performance.now());
