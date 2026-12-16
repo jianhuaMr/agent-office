@@ -10,6 +10,7 @@ import type { FigurePose } from '../../engine/api';
 import { activityPhrase, agentPhrase, lastSeenPhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatDuration } from '../../i18n/format';
 import { translate } from '../../i18n';
+import { statusLabel } from '@shared/tools';
 
 export const FORM_ORDER: readonly WidgetForm[] = ['office', 'roster', 'pill'];
 
@@ -260,6 +261,15 @@ export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild
     default:
       return agentPhrase(a, locale);
   }
+}
+
+/**
+ * (WP9) The level word of a widget tag or an empty roster time row: the legend word, and for a
+ * calm person the same word as the name tag, list, detail and tray — 休息中 when resting, else 空闲.
+ */
+export function levelWord(e: Pick<RosterEntry, 'level' | 'agent'>, locale: Locale): string {
+  if (e.level === 'calm' && e.agent.status === 'resting') return statusLabel('resting', locale);
+  return translate(locale, `wdg.level.${e.level}`);
 }
 
 /**

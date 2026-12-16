@@ -430,7 +430,7 @@ export const zhCN = {
   'wdg.more.needs': '含 {n} 人等你',
   'wdg.more.allNeed': '还有 {n} 人等你',
   'wdg.more.working': '{n} 人工作中',
-  'wdg.more.calm': '{n} 人在休息',
+  'wdg.more.calm': '{n} 人空闲',
   'wdg.more.delivered': '含 {n} 份交付',
   'wdg.more.unconfirmed': '{n} 人无动静',
   'wdg.more.mixed': '还有 {n} 人',

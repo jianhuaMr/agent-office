@@ -428,7 +428,7 @@ export const en: Record<MessageKey, string> = {
   'wdg.more.needs': '{n} need you',
   'wdg.more.allNeed': '{n} more need you',
   'wdg.more.working': '{n} working',
-  'wdg.more.calm': '{n} resting',
+  'wdg.more.calm': '{n} idle',
   'wdg.more.delivered': 'incl. {n} to review',
   'wdg.more.unconfirmed': '{n} silent',
   'wdg.more.mixed': '{n} more',

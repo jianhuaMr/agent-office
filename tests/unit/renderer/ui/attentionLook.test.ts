@@ -9,7 +9,7 @@ import { buildGroups, firstAtLevel, officeRoster, toneLabel, toneOf } from '../.
 import { awaitingToolEntry, statusLineKey, toolRowNote, toolRowState } from '../../../../src/renderer/src/ui/lib/timeline';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore, feedLook } from '../../../../src/renderer/src/store/store';
-import { hotLevel, moreLine, rosterLayout, statusLine } from '../../../../src/renderer/src/ui/widget/model';
+import { hotLevel, levelWord, moreLine, rosterLayout, statusLine } from '../../../../src/renderer/src/ui/widget/model';
 import { agentPhrase } from '../../../../src/renderer/src/i18n/agentText';
 import { buildRoster, countAttention } from '@shared/attention';
 
@@ -81,6 +81,22 @@ describe('list row text (INT-TRUTH-1)', () => {
     expect(buildGroups(agents, ['l'], '空闲', 'zh-CN').flatMap((g) => g.rows.map((r) => r.agent.id))).toEqual(['l']);
     const [e] = buildRoster([lead]);
     expect(statusLine(e!, NOW, 'zh-CN')).toBe(agentPhrase(lead, 'zh-CN'));
+  });
+});
+
+describe('widget calm word (renderer-truth-2)', () => {
+  it('a resting person is 休息中 in the widget too, an idle one 空闲 — the words of the list and the name tag', () => {
+    const resting = agent('r', { status: 'resting' });
+    const idle = agent('i', { status: 'idle' });
+    for (const locale of ['zh-CN', 'en'] as const) {
+      for (const a of [resting, idle]) {
+        const [e] = buildRoster([a]);
+        expect(e?.level).toBe('calm');
+        expect(levelWord(e!, locale)).toBe(toneLabel(a, locale));
+      }
+    }
+    expect(levelWord(buildRoster([resting])[0]!, 'zh-CN')).toBe('休息中');
+    expect(levelWord(buildRoster([idle])[0]!, 'zh-CN')).toBe('空闲');
   });
 });
 

@@ -10,7 +10,7 @@ import type { TFunction } from '../../i18n';
 import { KindIcon } from '../components/KindIcon';
 import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
-import { animatesInFocus, CARD, cardLine, deliveredKindOf, hotLevel, moreLine, pillHeads, pillText, poseFor, rosterLayout, statusLine, timeLabel, type MoreCard } from './model';
+import { animatesInFocus, CARD, cardLine, deliveredKindOf, hotLevel, levelWord, moreLine, pillHeads, pillText, poseFor, rosterLayout, statusLine, timeLabel, type MoreCard } from './model';
 
 interface FormProps {
   entries: RosterEntry[];
@@ -48,7 +48,7 @@ function RosterCard({ entry, t, locale, now, calm, zoom }: Omit<FormProps, 'entr
       </div>
       <b className="ao-wrc-name">{staff?.name ?? a.displayName}</b>
       <span className="ao-wrc-line">{cardLine(entry, now, locale)}</span>
-      <span className="ao-wrc-time">{time || t(`wdg.level.${entry.level}`)}</span>
+      <span className="ao-wrc-time">{time || levelWord(entry, locale)}</span>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { Figure } from './Figure';
 import {
   activityWithElapsed,
   deliveryFacts,
+  levelWord,
   minutesLabel,
   poseFor,
   refAgent,
@@ -52,8 +53,9 @@ function PreciseHint({ precise, t }: { precise: Common['precise']; t: TFunction 
   );
 }
 
-function LevelTag({ level, t }: { level: RosterEntry['level']; t: TFunction }): React.JSX.Element {
-  return <span className={`ao-wtag lv-${level}`}>{t(`wdg.level.${level}`)}</span>;
+function LevelTag({ entry }: { entry: Pick<RosterEntry, 'level' | 'agent'> }): React.JSX.Element {
+  const locale = useOffice((s) => s.locale);
+  return <span className={`ao-wtag lv-${entry.level}`}>{levelWord(entry, locale)}</span>;
 }
 
 /** `delivery`: the delivery the quick card was opened for (already acknowledged since). */
@@ -82,7 +84,7 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
         <span>{dept?.name ?? a.project.name}</span>
       </div>
       {shown === entry ? (
-        <LevelTag level={shown.level} t={t} />
+        <LevelTag entry={shown} />
       ) : (
         <span className="ao-wtag lv-delivered">{t('wdg.level.deliveredSeen')}</span>
       )}
