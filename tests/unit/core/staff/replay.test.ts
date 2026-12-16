@@ -4,7 +4,7 @@
  * long gone is hired and a live session keeps its person after a restart. Real AgentRegistry,
  * AckStore and StaffService; synthetic events and temp dirs only.
  */
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedEvent, NormalizedEventBody } from '@shared/events';
@@ -176,6 +176,58 @@ describe('replay, acknowledgements and the staff directory', () => {
     expect(again.reg.get('old')!.status).toBe('offline');
     expect(again.reg.get('new')!.staffId).toBe(p);
     expect(again.staff.directory().staff.map((x) => x.id)).toEqual([p]);
+  });
+
+  it('(WP10) the session end is persisted: restarted 9 minutes after it, the session stays ended and the live one keeps its person', async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const first = await boot(ud, clock);
+    await first.staff.preview(REPO);
+    const log: Ev[] = [];
+    const ev = (e: Ev): void => {
+      log.push(e);
+      first.send(...e);
+    };
+    for (const e of finished('old', T0 + 5 * MIN)) ev(e);
+    clock.t = T0 + 5 * MIN;
+    await first.reg.whenSettled();
+    first.staff.reconcile();
+    const p = first.reg.get('old')!.staffId!;
+    first.reg.acknowledge('old', first.reg.get('old')!.delivery!.at);
+    clock.t = T0 + 6 * MIN;
+    first.reg.ingest({ type: 'session.end', ref: { sessionId: 'old' }, at: clock.t, source: 'hook' } as NormalizedEvent);
+    expect(first.acks.endedAt('old')).toBe(T0 + 6 * MIN);
+    clock.t = T0 + 10 * MIN;
+    ev([{ type: 'session.meta', cwd: REPO }, 'new', clock.t]);
+    ev([{ type: 'user.prompt', text: 'next task' }, 'new', clock.t]);
+    first.staff.reconcile();
+    expect(first.reg.get('new')!.staffId).toBe(p);
+    await first.acks.flush();
+    await first.staff.flush();
+
+    clock.t = T0 + 15 * MIN; // e.g. "restart and update"
+    const again = await boot(ud, clock, log);
+    expect(again.reg.get('old')).toMatchObject({ status: 'offline' });
+    expect(again.reg.get('new')!.staffId).toBe(p);
+    again.reg.tick(clock.t + 1000);
+    again.staff.reconcile();
+    expect(again.reg.get('new')!.staffId).toBe(p);
+    await again.staff.flush();
+    const saved = JSON.parse(readFileSync(join(ud, STAFF_FILE), 'utf8')) as { staff: unknown[] };
+    expect(saved.staff).toHaveLength(1); // nobody hired
+
+    // a later prompt in that session (claude --resume) still brings it back
+    clock.t = T0 + 20 * MIN;
+    again.send({ type: 'user.prompt', text: 'resumed' }, 'old', clock.t);
+    expect(again.reg.get('old')!.status).toBe('working');
+    await again.acks.flush();
+    await again.staff.flush();
+    await again.staff.dispose();
+
+    // ...and so does that prompt when it is replayed after the next restart
+    clock.t = T0 + 22 * MIN;
+    const third = await boot(ud, clock, [...log, [{ type: 'user.prompt', text: 'resumed' }, 'old', T0 + 20 * MIN]]);
+    expect(third.reg.get('old')!.status).not.toBe('offline');
   });
 
   it('restart: an acknowledged old session does not take its person back from the session using it now', async () => {

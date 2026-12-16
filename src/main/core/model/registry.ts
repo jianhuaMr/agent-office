@@ -142,6 +142,10 @@ export interface DeliveryAcks {
   isAcked(sessionId: string, endedAt: number): boolean;
   /** the user saw `sessionId`'s turns up to `at` */
   record(sessionId: string, at: number): void;
+  /** (v0.2.0) when `sessionId` ended, as persisted (transcripts carry no session end) */
+  endedAt?(sessionId: string): number | undefined;
+  /** (v0.2.0) persist that `sessionId` ended at `at` */
+  recordEnded?(sessionId: string, at: number): void;
 }
 
 /** (WP8) limits of the widget data fields */
@@ -340,6 +344,8 @@ interface AgentState {
    * `user.prompt` or a session (re)start brings the agent back (docs/TRUST.md §2.2).
    */
   endedAt?: number;
+  /** (v0.2.0) the persisted session end (acks.json `ended`) this agent already went through */
+  endApplied?: number;
   /** (WP9) see AgentSnapshot.unconfirmedSince */
   unconfirmedSince?: number;
   /** (WP9) see AgentSnapshot.processRunning (office agents) */
@@ -502,6 +508,8 @@ export class AgentRegistry {
   /** Historical replay done: apply thresholds to rebuilt state (silently) and go live. */
   finishInitialLoad(now: number = this.clock()): void {
     this.ensureDay(now);
+    // sessions whose replay stopped before their persisted end: they ended (TRUST.md §2.2)
+    for (const a of [...this.agents.values()]) this.applyPersistedEnd(a, Number.POSITIVE_INFINITY);
     this.applyTimers(now, false);
     this.initialLoaded = true;
     // (WP10) deliveries of the replay, verified only now and only where it matters: the latest
@@ -779,6 +787,8 @@ export class AgentRegistry {
       created = true;
     }
 
+    // (v0.2.0) a session that ended before the app (re)started: end it where it ended
+    this.applyPersistedEnd(a, ev.at);
     // (WP9) ended means ended: only a later prompt / session start brings the agent back; any
     // other late event may record usage and history, never reopen a turn or change the status
     if (a.endedAt !== undefined && !this.revivesEnded(a, ev)) {
@@ -1635,6 +1645,40 @@ export class AgentRegistry {
     this.goOffline(a, e.at, live);
     this.markEnded(a, e.at);
     this.recordAck(a, dropped);
+    this.recordEnd(a, e.at);
+  }
+
+  /** (v0.2.0) persist the session end, so the replay after a restart ends the session there too */
+  private recordEnd(a: AgentState, at: number): void {
+    if (a.kind !== 'main') return;
+    a.endApplied = Math.max(a.endApplied ?? at, at);
+    if (!this.acks?.recordEnded || a.origin === 'demo') return;
+    try {
+      this.acks.recordEnded(a.ref.sessionId, at);
+    } catch (err) {
+      console.warn('[registry] cannot record the session end', err);
+    }
+  }
+
+  /**
+   * (v0.2.0) A main agent whose session ended at a persisted time E (acks.json `ended`): before the
+   * first event after E — or at once when the replay is over (`before` = +∞) or for any event that
+   * arrives afterwards — it goes offline and is marked ended at E, as it was live. A later prompt
+   * or session start then brings it back as usual (`revivesEnded`).
+   */
+  private applyPersistedEnd(a: AgentState, before: number): void {
+    if (a.kind !== 'main' || a.origin === 'demo' || !this.acks?.endedAt) return;
+    let end: number | undefined;
+    try {
+      end = this.acks.endedAt(a.ref.sessionId);
+    } catch {
+      end = undefined;
+    }
+    if (end === undefined || end <= (a.endApplied ?? Number.NEGATIVE_INFINITY)) return;
+    if (before <= end && !this.initialLoaded) return; // still the session's history before its end
+    a.endApplied = end;
+    if (a.status !== 'offline') this.goOffline(a, Math.max(end, a.statusSince), false);
+    if (a.endedAt === undefined) this.markEnded(a, end);
   }
 
   /** (WP9) the session ended: the agent and its subagents stay gone (see `endedAt`) */

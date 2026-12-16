@@ -84,6 +84,24 @@ describe('AckStore', () => {
     expect(store.firstRunAt).toBe(T0 - 100 * HOUR); // never pruned
   });
 
+  it('(v0.2.0) session ends are kept next to the acks, survive a reload, and are dropped after 48 h', async () => {
+    const p = file();
+    const clock = new FakeClock(T0);
+    const a = await AckStore.open({ filePath: p, now: clock.now, debounceMs: 5 });
+    a.recordEnded('s1', T0 + 10);
+    a.recordEnded('s1', T0 + 5); // an older end never replaces a newer one
+    a.recordEnded('', T0);
+    await a.flush();
+    expect(read(p)).toEqual({ version: 1, firstRunAt: T0, acks: {}, ended: { s1: T0 + 10 } });
+    const b = await AckStore.open({ filePath: p, now: clock.now });
+    expect(b.endedAt('s1')).toBe(T0 + 10);
+    expect(b.endedAt('s2')).toBeUndefined();
+    clock.t = T0 + 10 + ACK_RETENTION_MS;
+    expect(b.prune()).toBe(true);
+    expect(b.endedAt('s1')).toBeUndefined();
+    expect(b.toJSON()).toEqual({ version: 1, firstRunAt: T0, acks: {} });
+  });
+
   it('corrupt / foreign files do not crash: treated as a first run and rewritten', async () => {
     for (const bad of ['{not json', '[]', 'null', JSON.stringify({ version: 2, firstRunAt: T0 }), JSON.stringify({ version: 1 })]) {
       const p = file();
