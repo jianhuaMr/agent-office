@@ -59,11 +59,20 @@ export interface RegistryView {
   onFeed(cb: (f: FeedItem) => void): Disposer;
 }
 
+/** (WP12) the staff directory as other main modules see it */
+export interface StaffView {
+  directory(): import('../shared/staff').StaffDirectory;
+  /** changes, throttled (<= 2 Hz) */
+  onChange(cb: (dir: import('../shared/staff').StaffDirectory) => void): Disposer;
+}
+
 export interface CoreHandle {
   settings: SettingsStore;
   /** inject events from other sources (hooks, sdk). Marks nothing by itself. */
   sink: EventSink;
   registry: RegistryView;
+  /** (WP12) optional for older test doubles */
+  staff?: StaffView;
   /** config dirs currently being watched (resolved, absolute) */
   configDirs(): string[];
   /** number of session files seen per config dir (for env info) */

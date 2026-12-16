@@ -363,6 +363,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       const c = countAttention(buildRoster(core.registry.list()));
       setDockBadge(c.needsMe - c.maybeWaiting);
     }),
+    // (WP12) the staff directory (people, departments, statistics)
+    core.staff?.onChange((dir) => broadcast('staff:update', dir)) ?? (() => {}),
     core.registry.onFeed((f) => {
       broadcast('feed:item', f);
       notifier.handle(f);

@@ -2,9 +2,12 @@
  * Data core (WP1): settings -> config dirs -> TranscriptSource + DemoSource -> AgentRegistry.
  *
  * IPC owned here: office:getInitialState, agents:timeline, agents:rename, agents:acknowledge,
- * settings:get, settings:update. Other modules inject hook / SDK events through `CoreHandle.sink`.
+ * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit / staff:preview,
+ * (WP10) delivery:open. Other modules inject hook / SDK events through `CoreHandle.sink`.
  */
-import { app } from 'electron';
+import { app, shell } from 'electron';
+import { stat } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { NormalizedEvent } from '@shared/events';
 import type { DeepPartial } from '@shared/ipc';
@@ -16,12 +19,19 @@ import { resolveConfigDirs, watchesHomeDir, type ConfigDirEntry } from './config
 import { DemoSource } from './demoSource';
 import { AgentRegistry } from './model/registry';
 import { TranscriptSource } from './transcript/source';
+import { openDelivery } from './delivery/open';
+import { verifyCandidates } from './delivery/verify';
+import { STAFF_FILE } from './staff/file';
+import { StaffService } from './staff/service';
+import { StaffStore } from './staff/store';
 
 const TICK_MS = 1000;
 /** boot waits at most this long for the initial transcript load before showing windows */
 const INITIAL_LOAD_WAIT_MS = 4000;
 const MAX_ID = 512;
 const MAX_NAME = 64;
+/** E2E mode never launches external programs (delivery:open is validated, then only logged) */
+const E2E_NO_EXTERNAL = process.env.AGENT_OFFICE_E2E === '1' && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
 
 /* ------------------------------------ validation ------------------------------------ */
 
@@ -99,6 +109,17 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   // acknowledged deliveries live next to settings.json (in memory when settings are)
   const acks = await AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now });
 
+  // (WP12) the staff directory (staff.json next to settings.json; in memory when settings are)
+  const home = deps.homeDir ?? safeHome();
+  const staffStore = await StaffStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), STAFF_FILE) : '', now });
+  const staff = new StaffService({
+    store: staffStore,
+    locale: () => settings.locale(),
+    nicknames: () => settings.get().nicknames,
+    env: { homeDir: home, tmpDirs: tempDirs(), platform: process.platform },
+    now
+  });
+
   const registry = new AgentRegistry({
     now,
     locale: settings.locale(),
@@ -108,10 +129,17 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       activeWindowMinutes: s0.activeWindowMinutes,
       historyHours: s0.historyHours
     },
-    nicknames: s0.nicknames,
+    // (WP12) names come from the staff directory; settings.nicknames are only read once, by the
+    // migration to staff.json (and kept in settings)
+    nicknames: {},
     platform: process.platform,
-    acks
+    acks,
+    staff,
+    // (WP10) deliverables are verified on disk before a delivery is shown
+    verifyDelivery: (req) => verifyCandidates(req, { homeDir: home })
   });
+  staff.attach(registry);
+  const offStaffReconcile = registry.onUpdate(() => staff.reconcile());
 
   const sink: EventSink = {
     emit: (e: NormalizedEvent) => registry.ingest(e),
@@ -146,9 +174,14 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const initialLoad = source
     .start()
     .catch((err: unknown) => console.warn('[core] initial transcript load failed', err))
-    .then(() => {
+    .then(async () => {
       if (disposed) return;
       registry.finishInitialLoad(now());
+      // bind the replayed sessions to their people and let the replayed deliveries be verified
+      // before the windows show the office (verification is bounded: 1 s per agent chain)
+      await staff.afterInitialLoad().catch((err: unknown) => console.warn('[core] staff directory load failed', err));
+      await registry.whenSettled();
+      if (disposed) return;
       registry.flushUpdates();
       demo.start(settings.get().demoMode);
     });
@@ -172,8 +205,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       });
       source.setWindows({ historyHours: next.historyHours, activeWindowMinutes: next.activeWindowMinutes });
     }
-    if (next.locale !== prev.locale) registry.setLocale(settings.locale());
-    if (JSON.stringify(next.nicknames) !== JSON.stringify(prev.nicknames)) registry.setNicknames(next.nicknames);
+    if (next.locale !== prev.locale) {
+      registry.setLocale(settings.locale());
+      staff.setLocale();
+    }
     if (next.demoMode !== prev.demoMode) demo.setMode(next.demoMode);
     if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
       dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: next.extraConfigDirs, includeHome });
@@ -194,7 +229,8 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       agents: registry.fullUpdate(),
       settings: settings.get(),
       locale: settings.locale(),
-      appVersion: app.getVersion()
+      appVersion: app.getVersion(),
+      staff: staff.directory()
     })),
     handle('agents:timeline', (_e, agentId) => registry.timeline(requireAgentId(agentId))),
     handle('agents:rename', (_e, agentId, name) => {
@@ -202,12 +238,36 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       if (name !== null && typeof name !== 'string') throw new Error('name must be a string or null');
       const trimmed = typeof name === 'string' ? name.trim() : '';
       if (trimmed.length > MAX_NAME) throw new Error(`name is too long (max ${MAX_NAME} chars)`);
-      // '' / null removes the nickname (sanitizeSettings deletes empty entries)
-      settings.update({ nicknames: { [id]: trimmed } });
+      // (WP12) the name belongs to the person the agent is ('' / null = the generated name)
+      staff.renameAgent(id, trimmed || null);
     }),
     handle('agents:acknowledge', (_e, agentId) => {
       registry.acknowledge(requireAckTarget(agentId));
     }),
+    handle('staff:get', () => staff.directory()),
+    handle('staff:edit', (_e, staffId, patch) => staff.edit(staffId, patch)),
+    handle('departments:edit', (_e, departmentId, patch) => staff.editDepartment(departmentId, patch)),
+    handle('staff:preview', (_e, cwd) => staff.preview(cwd)),
+    handle('delivery:open', (_e, ref, path, action) =>
+      openDelivery(ref, path, action, {
+        agentDelivery: (id) => {
+          const a = registry.get(id);
+          return a ? { items: a.delivery?.items ?? [], demo: a.origin === 'demo' } : undefined;
+        },
+        staffHistory: (id) => staff.history(id),
+        stat: (p) => stat(p),
+        open: async (p) => {
+          if (E2E_NO_EXTERNAL) return console.log(`[core] E2E mode: would open ${p}`);
+          const err = await shell.openPath(p);
+          if (err) throw new Error(`delivery:not-found: ${err}`);
+        },
+        reveal: (p) => {
+          if (E2E_NO_EXTERNAL) return console.log(`[core] E2E mode: would reveal ${p}`);
+          shell.showItemInFolder(p);
+        },
+        caseInsensitive: process.platform === 'win32' || process.platform === 'darwin'
+      })
+    ),
     handle('settings:get', () => settings.get()),
     handle('settings:update', (_e, patch) => settings.update(validateSettingsPatch(patch)))
   ]);
@@ -226,6 +286,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     settings,
     sink,
     registry: view,
+    staff: {
+      directory: () => staff.directory(),
+      onChange: (cb) => staff.onChange(cb)
+    },
     configDirs: () => source.configDirs(),
     configDirStats: () => {
       const stats = source.stats();
@@ -243,9 +307,31 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       demo.stop();
       await source.stop();
       await dirsChain.catch(() => undefined);
+      offStaffReconcile();
       registry.flushUpdates();
       registry.dispose();
       await acks.flush();
+      await staff.dispose();
     }
   };
+}
+
+function safeHome(): string {
+  try {
+    return homedir();
+  } catch {
+    return '';
+  }
+}
+
+/** temporary folders (sessions there always work in the temporary project group) */
+function tempDirs(): string[] {
+  const out = new Set<string>();
+  try {
+    out.add(tmpdir());
+  } catch {
+    /* ignore */
+  }
+  if (process.platform !== 'win32') for (const d of ['/tmp', '/var/tmp', '/private/tmp']) out.add(d);
+  return [...out];
 }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 const handlers = vi.hoisted(() => new Map<string, (event: unknown, ...args: unknown[]) => unknown>());
+const shellCalls = vi.hoisted(() => [] as string[]);
 
 vi.mock('electron', () => ({
   app: { getVersion: () => '9.9.9-test', getLocale: () => 'en-US' },
@@ -17,10 +18,18 @@ vi.mock('electron', () => ({
       handlers.set(ch, fn);
     },
     removeHandler: (ch: string) => handlers.delete(ch)
+  },
+  shell: {
+    openPath: async (p: string) => {
+      shellCalls.push(`open ${p}`);
+      return '';
+    },
+    showItemInFolder: (p: string) => void shellCalls.push(`reveal ${p}`)
   }
 }));
 
 import type { InitialState } from '@shared/ipc';
+import type { StaffDirectory } from '@shared/staff';
 import type { AgentsUpdate } from '@shared/types';
 import type { CoreHandle } from '../../../src/main/contracts';
 import { startCore } from '../../../src/main/core/index';
@@ -105,17 +114,21 @@ describe('startCore', () => {
     await expect(invoke('settings:update', { nicknames: { big: 'x'.repeat(70_000) } })).rejects.toThrow(/too large/);
   });
 
-  it('renames agents via nicknames and applies settings changes live', async () => {
+  it('renames the person an agent is (staff directory) and applies settings changes live', async () => {
     const { core, settings } = await boot();
     const updates: AgentsUpdate[] = [];
     const off = core.registry.onUpdate((u) => updates.push(u));
+    const before = core.registry.get(SID)?.displayName;
+    expect(core.registry.get(SID)?.staffId).toBeTruthy();
     await invoke('agents:rename', SID, '  Captain  ');
-    expect(settings.get().nicknames[SID]).toBe('Captain');
+    // (WP12) the name is written to the bound employee, not to settings.nicknames
+    expect(settings.get().nicknames[SID]).toBeUndefined();
     expect(core.registry.get(SID)?.displayName).toBe('Captain');
+    const dir = (await invoke('staff:get')) as StaffDirectory;
+    expect(dir.staff.find((p) => p.id === core.registry.get(SID)?.staffId)).toMatchObject({ name: 'Captain', customName: true });
     await waitFor(() => updates.some((u) => u.upserts?.some((a) => a.displayName === 'Captain')));
     await invoke('agents:rename', SID, null);
-    expect(settings.get().nicknames[SID]).toBeUndefined();
-    expect(core.registry.get(SID)?.displayName).not.toBe('Captain');
+    expect(core.registry.get(SID)?.displayName).toBe(before);
 
     const next = (await invoke('settings:update', { locale: 'zh-CN', doneHoldSeconds: 5 })) as { locale: string };
     expect(next.locale).toBe('zh-CN');
@@ -166,7 +179,8 @@ describe('startCore', () => {
         { type: 'turn.end', reason: 'stop_hook', ref: { sessionId: sid }, at: t + 4000, source: 'hook' }
       ]);
     }
-    expect(core.registry.get('ack-1')?.delivery).toMatchObject({ durationSec: 4 });
+    await waitFor(() => core.registry.get('ack-2')?.delivery !== undefined);
+    expect(core.registry.get('ack-1')?.delivery).toMatchObject({ durationSec: 4, kind: 'note', text: 'placeholder result' });
     await expect(invoke('agents:acknowledge', 42)).rejects.toThrow(/agentId/);
     await expect(invoke('agents:acknowledge', '')).rejects.toThrow(/agentId/);
     await expect(invokeAs(untrusted, 'agents:acknowledge', 'all')).rejects.toThrow(/untrusted/);
@@ -225,6 +239,82 @@ describe('startCore', () => {
     core = await start();
     cleanups.push(() => core.dispose());
     expect(core.registry.get(SID)?.delivery).toBeUndefined();
+  });
+
+  it('(WP12/WP10) staff IPC: same person after a restart, verified deliveries can be opened', async () => {
+    const home = tempDir('ao-core-home-');
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const userData = join(home, 'userData');
+    const work = join(home, 'work', 'demo-ledger');
+    mkdirSync(join(work, '.git'), { recursive: true });
+    const project = join(home, '.claude', 'projects', '-work-demo-ledger');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, `${SID}.jsonl`), sessionLine(SID, 'placeholder task', work));
+    const start = async () => {
+      const settings = await createSettingsStore({ filePath: join(userData, 'settings.json'), systemLocale: () => 'en-US', log: () => {}, debounceMs: 5 });
+      settings.update({ demoMode: 'off' });
+      return startCore({ settings, homeDir: home, env: {} });
+    };
+
+    let core = await start();
+    const st = (await invoke('office:getInitialState')) as InitialState;
+    const staffId = core.registry.get(SID)?.staffId;
+    expect(staffId).toBeTruthy();
+    expect(st.staff?.departments.map((d) => d.name)).toEqual(['demo-ledger']);
+    expect(st.staff?.staff.map((p) => p.id)).toEqual([staffId]);
+    const name = st.staff?.staff[0]?.name;
+    expect(core.registry.get(SID)?.displayName).toBe(name);
+
+    // input validation
+    await expect(invoke('staff:get', 1)).resolves.toBeDefined();
+    await expect(invoke('staff:edit', 42, {})).rejects.toThrow(/staffId/);
+    await expect(invoke('staff:edit', staffId, { name: 'n'.repeat(80) })).rejects.toThrow(/too long/);
+    await expect(invoke('staff:edit', staffId, { evil: 1 })).rejects.toThrow(/unknown/);
+    await expect(invoke('departments:edit', 'nope', { pinned: true })).rejects.toThrow(/NOT_FOUND|department/);
+    await expect(invoke('departments:edit', st.staff?.departments[0]?.id, { theme: 'space' })).rejects.toThrow(/theme/);
+    await expect(invoke('staff:preview', 5)).rejects.toThrow(/cwd/);
+    expect(await invoke('staff:preview', join(work, 'sub'))).toEqual({ departmentName: 'demo-ledger' });
+    expect(((await invoke('staff:get')) as StaffDirectory).departments).toHaveLength(1); // preview persists nothing
+    expect(await invoke('staff:edit', staffId, { title: 'Ledger keeper' })).toMatchObject({ id: staffId, title: 'Ledger keeper' });
+
+    // a verified deliverable, opened through delivery:open
+    const report = join(work, 'report.md');
+    const t = Date.now();
+    core.sink.emitMany([
+      { type: 'user.prompt', text: 'placeholder', ref: { sessionId: SID }, at: t, source: 'hook' },
+      { type: 'tool.start', toolUseId: 'w1', name: 'Write', input: { file_path: report }, ref: { sessionId: SID }, at: t + 10, source: 'transcript' }
+    ]);
+    writeFileSync(report, 'placeholder');
+    core.sink.emitMany([
+      { type: 'tool.end', toolUseId: 'w1', isError: false, ref: { sessionId: SID }, at: t + 20, source: 'transcript' },
+      { type: 'assistant.text', text: 'Done.', ref: { sessionId: SID }, at: t + 30, source: 'transcript' },
+      { type: 'turn.end', reason: 'stop_hook', ref: { sessionId: SID }, at: t + 40, source: 'hook' }
+    ]);
+    await waitFor(() => core.registry.get(SID)?.delivery !== undefined);
+    expect(core.registry.get(SID)?.delivery).toMatchObject({ kind: 'doc', items: [{ path: report, kind: 'doc' }] });
+    shellCalls.length = 0;
+    await invoke('delivery:open', { agentId: SID }, report, 'open');
+    await invoke('delivery:open', { agentId: SID }, report, 'reveal');
+    expect(shellCalls).toEqual([`open ${report}`, `reveal ${report}`]);
+    await expect(invoke('delivery:open', { agentId: SID }, join(work, 'other.md'), 'open')).rejects.toThrow(/^delivery:not-allowed/);
+    await expect(invoke('delivery:open', { agentId: SID }, report, 'delete')).rejects.toThrow(/action/);
+    await waitFor(() => ((core.staff?.directory().staff[0]?.recent.length ?? 0) > 0));
+    await invoke('delivery:open', { staffId }, report, 'open');
+    rmSync(report);
+    await expect(invoke('delivery:open', { staffId }, report, 'open')).rejects.toThrow(/^delivery:not-found/);
+    await core.dispose();
+    const file = JSON.parse(readFileSync(join(userData, 'staff.json'), 'utf8')) as { version: number; staff: { id: string; title?: string }[] };
+    expect(file.version).toBe(1);
+    expect(file.staff).toEqual([expect.objectContaining({ id: staffId, title: 'Ledger keeper' })]);
+
+    // restart: the same session is the same person
+    core = await start();
+    cleanups.push(() => core.dispose());
+    expect(core.registry.get(SID)?.staffId).toBe(staffId);
+    expect(core.registry.get(SID)?.displayName).toBe(name);
+    const dir = (await invoke('staff:get')) as StaffDirectory;
+    expect(dir.staff).toHaveLength(1);
+    expect(dir.staff[0]).toMatchObject({ id: staffId, tasksDone: 1, title: 'Ledger keeper' });
   });
 
   it("shows demo agents in 'auto' mode when the office is empty", async () => {
