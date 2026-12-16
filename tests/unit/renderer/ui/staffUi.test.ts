@@ -21,6 +21,7 @@ import { presenceOf, recordStart, teamGroups, weekCounts } from '../../../../src
 import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
+import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
 import { translate } from '../../../../src/renderer/src/i18n';
 
 const NOW = new Date(2026, 11, 16, 15, 0, 0).getTime();
@@ -128,6 +129,18 @@ describe('demo directory', () => {
     expect(fin?.interns.length).toBeGreaterThan(0);
     expect(fin?.present).toBe(fin?.staff.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length);
     expect(translate('zh-CN', 'team.subInterns', { n: 2 })).toBe('2 位实习生');
+  });
+});
+
+describe('dispatch preview', () => {
+  it('re-asks when who is here or their status changes, not on every live update', () => {
+    const a = agent('a', { status: 'working' });
+    const b = agent('b', { status: 'idle' });
+    const key = presenceKey({ a, b });
+    expect(presenceKey({ a: { ...a, lastActivityAt: NOW + 5_000, liveText: { kind: 'thinking', text: 'x', at: NOW } }, b })).toBe(key);
+    expect(presenceKey({ a: { ...a, status: 'idle' }, b })).not.toBe(key);
+    expect(presenceKey({ a })).not.toBe(key);
+    expect(presenceKey({ a, b: { ...b, status: 'offline' } })).toBe(presenceKey({ a }));
   });
 });
 

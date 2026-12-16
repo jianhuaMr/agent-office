@@ -3,8 +3,8 @@
  * optional name. Pre-flight from getEnv(): install guidance when the CLI is missing,
  * SDK error when unavailable. Submit → dispatch → select + focus the new agent.
  */
-import { useEffect, useMemo, useState } from 'react';
-import type { DispatchPermissionMode, DispatchSpec, Locale, RolePreset } from '@shared/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { AgentSnapshot, DispatchPermissionMode, DispatchSpec, Locale, RolePreset } from '@shared/types';
 import type { StaffPreview } from '@shared/ipc';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
@@ -24,6 +24,18 @@ function seedOf(s: string): number {
     h = Math.imul(h, 0x01000193);
   }
   return h >>> 0;
+}
+
+/**
+ * What the dispatch preview depends on among the agents: who is here and in which status
+ * (a string, so the dialog re-asks only when that changes, not on every live update).
+ */
+export function presenceKey(agents: Record<string, AgentSnapshot>): string {
+  return Object.values(agents)
+    .filter((a) => a.status !== 'offline')
+    .map((a) => `${a.id}:${a.status}`)
+    .sort()
+    .join(',');
 }
 
 export function DispatchDialog(): React.JSX.Element {
@@ -58,14 +70,21 @@ export function DispatchDialog(): React.JSX.Element {
     );
   }, []);
 
+  // ask again when the folder changes, and when the directory or who is free changes (debounced);
+  // only a new folder shows "loading", a refresh keeps the last answer until the new one arrives
+  const staffDir = useOffice((s) => s.staff);
+  const busyKey = useOffice((s) => presenceKey(s.agents));
+  const lastCwd = useRef<string | null>(null);
   useEffect(() => {
     const dir = cwd.trim();
     if (!dir) {
+      lastCwd.current = null;
       setPreview(null);
       return;
     }
     let live = true;
-    setPreview('loading');
+    if (lastCwd.current !== dir) setPreview('loading');
+    lastCwd.current = dir;
     const timer = setTimeout(() => {
       window.office.previewStaff(dir).then(
         (p) => {
@@ -80,7 +99,7 @@ export function DispatchDialog(): React.JSX.Element {
       live = false;
       clearTimeout(timer);
     };
-  }, [cwd]);
+  }, [cwd, staffDir, busyKey]);
 
   // pick a valid role once roles arrive
   useEffect(() => {
