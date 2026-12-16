@@ -78,6 +78,12 @@
 
 挂件（横排卡片、状态条、徽章、悬停卡片和快捷卡片）、办公室（列表的状态点、详情、顶栏、动态条）、引擎的岛上徽章和托盘标记，都按这张表统一。WP8 里“已交付”用的青绿色改成蓝色。
 
+计数也只有一套（v0.2.0）：办公室顶栏、墙上信息屏、挂件、托盘都用 `countAttention(buildRoster(...))`，主管和他的实习生算一个人。同一个窗口里两个数字对不上，比没有数字更糟。
+
+- 顶栏依次是：忙碌、等你、可能在等、出错（大于 0 时出现，红色）、待看（大于 0 时出现，蓝色）、无动静、空闲。“空闲”只算平静的人，不含出错和待看。
+- “等你”只跳到确定在等的人，没有确定在等的人时不能点；“可能在等”只跳到推测在等的人；“出错”跳到出错的人。
+- 列表的分组徽章用同一套等级，包括出错。
+
 ## 3. 契约变更（WP9 第一个提交）
 
 - `src/shared/attention.ts`：新增等级 `unconfirmed`，排序为 `waiting 0, error 1, maybeWaiting 2, delivered 3, unconfirmed 4, working 5, calm 6, offline 7`。`attentionOf`：`status==='working' && unconfirmedSince !== undefined` → `unconfirmed`。`AttentionCounts` 加上 `unconfirmed`。`needsMe` 不变（≤ maybeWaiting）。`compareRoster` 里 `unconfirmed` 按 `since` 从早到晚排。

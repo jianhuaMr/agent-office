@@ -91,8 +91,13 @@ export interface IpcInvoke {
   'office:getInitialState': { args: []; ret: InitialState };
   'agents:timeline': { args: [agentId: AgentId]; ret: TimelineEntry[] };
   'agents:rename': { args: [agentId: AgentId, name: string | null]; ret: void };
-  /** (WP8) the user has seen this agent's delivery ('all' = every agent's); clears `delivery` */
-  'agents:acknowledge': { args: [agentId: AgentId | 'all']; ret: void };
+  /**
+   * (WP8) the user has seen this agent's delivery ('all' = every agent's); clears `delivery`.
+   * (v0.2.0) `at` = the `Delivery.at` the user actually saw: main clears only a delivery with
+   * `at <= this`, so a newer delivery that arrived after the renderer's snapshot stays unseen.
+   * Omitted = whatever the agent has now (older callers, 'all').
+   */
+  'agents:acknowledge': { args: [agentId: AgentId | 'all', at?: number]; ret: void };
   /** (WP12) the staff directory (docs/OFFICE.md §6.2) */
   'staff:get': { args: []; ret: StaffDirectory };
   'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
@@ -241,8 +246,8 @@ export interface OfficeAPI {
   getInitialState(): Promise<InitialState>;
   getTimeline(agentId: AgentId): Promise<TimelineEntry[]>;
   renameAgent(agentId: AgentId, name: string | null): Promise<void>;
-  /** (WP8) */
-  acknowledge(agentId: AgentId | 'all'): Promise<void>;
+  /** (WP8; v0.2.0 `at`, see 'agents:acknowledge') */
+  acknowledge(agentId: AgentId | 'all', at?: number): Promise<void>;
   /** (WP12) */
   getStaff(): Promise<StaffDirectory>;
   /** (WP12) */
