@@ -140,9 +140,9 @@ export class StaffService implements StaffHooks {
 
   /* ------------------------------------------------------------ registry hooks */
 
-  identify(agent: AgentPresence): AgentIdentity | undefined {
+  identify(agent: AgentPresence, arriving = false): AgentIdentity | undefined {
     if (!this.ready || this.disposed || agent.origin === 'demo' || !this.registry) return undefined;
-    return this.tryBind(agent, this.registry.presence());
+    return this.tryBind(agent, this.registry.presence(), arriving);
   }
 
   activity(id: AgentId, at: number): void {
@@ -339,7 +339,7 @@ export class StaffService implements StaffHooks {
 
   /* ------------------------------------------------------------ binding */
 
-  private tryBind(a: AgentPresence, all: readonly AgentPresence[]): AgentIdentity | undefined {
+  private tryBind(a: AgentPresence, all: readonly AgentPresence[], arriving = false): AgentIdentity | undefined {
     const now = this.clock();
     if (!a.cwd) return undefined;
     if (a.kind === 'subagent' && !a.role && a.status !== 'offline' && now - a.createdAt < INTERN_TYPE_WAIT_MS) {
@@ -347,10 +347,12 @@ export class StaffService implements StaffHooks {
       return undefined;
     }
     // a session that already has a person keeps it (OFFICE §1.2): never recomputed, whatever
-    // happened while the app was closed — unless someone present holds that person right now
+    // happened while the app was closed — unless someone present holds that person right now and
+    // this session is the later one: arriving now, or found sharing by reconcile (`reseat`)
     const prev = this.file.bindings[a.id];
     const known = prev ? findStaff(this.file, prev.staffId) : undefined;
-    if (known && !(this.reseat.has(a.id) && this.occupiedFor(a, all).has(known.id))) {
+    const contested = !!known && (arriving || this.reseat.has(a.id)) && a.status !== 'offline' && this.occupiedFor(a, all).has(known.id);
+    if (known && !contested) {
       prev!.at = Math.max(prev!.at, now);
       this.reseat.delete(a.id);
       this.bound.set(a.id, known.id);

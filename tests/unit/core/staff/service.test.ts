@@ -213,6 +213,41 @@ describe('StaffService with the registry', () => {
     }
   });
 
+  it('(WP12) a returning session whose person another present session holds is announced as its new person', async () => {
+    const ud = userData();
+    const first = await boot(ud, T0);
+    await first.staff.preview('/work/demo-finance');
+    first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
+    first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
+    const p = first.reg.get('old')!.staffId!;
+    expect(p).toBeTruthy();
+    await first.staff.flush();
+
+    // hours later: `old` has left, `new` takes the first seat; then `old` resumes
+    const b = await boot(ud, T0 + 5 * HOUR, {
+      replay: (r) => {
+        r.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old', at: T0, historical: true });
+        r.send({ type: 'user.prompt', text: 'one' }, { session: 'old', at: T0, historical: true });
+      }
+    });
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'new' });
+    b.send({ type: 'user.prompt', text: 'two' }, { session: 'new' });
+    expect(b.reg.get('old')!).toMatchObject({ status: 'offline', staffId: p });
+    expect(b.reg.get('new')!.staffId).toBe(p);
+    const pName = b.reg.get('new')!.displayName;
+    b.clock.t += MIN;
+    b.send({ type: 'user.prompt', text: 'back again' }, { session: 'old' });
+    const old = b.reg.get('old')!;
+    expect(old.status).toBe('working');
+    expect(old.staffId).toBeTruthy();
+    expect(old.staffId).not.toBe(p);
+    expect(old.displayName).not.toBe(pName);
+    const arrived = b.feed.filter((f) => f.kind === 'arrived' && f.agentId === 'old');
+    expect(arrived.map((f) => f.agentName)).toEqual([old.displayName]);
+    b.staff.reconcile();
+    expect([b.reg.get('new')!.staffId, b.reg.get('old')!.staffId]).toEqual([p, old.staffId]);
+  });
+
   it('(WP12) two sessions present at once on one person: the later arrival gets another seat', async () => {
     const b = await boot(userData(), T0);
     await b.staff.preview('/work/demo-finance');

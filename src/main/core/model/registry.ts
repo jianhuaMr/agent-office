@@ -843,7 +843,7 @@ export class AgentRegistry {
     // its arrival is announced, so the feed already says who it is)
     if (this.staff && a.origin !== 'demo') {
       if (ACTIVITY_EVENTS.has(ev.type)) this.staffCall(() => this.staff!.activity(a!.id, at));
-      if (!a.identity && live && this.initialLoaded) this.identifyNow(a);
+      if (!a.identity && live && this.initialLoaded) this.identifyNow(a, true);
     }
     if (created) this.afterCreate(a, live, ev);
     // fresh evidence clears "unconfirmed" at once (for the agent and its parent: a subagent at
@@ -877,9 +877,9 @@ export class AgentRegistry {
     return p;
   }
 
-  private identifyNow(a: AgentState): void {
+  private identifyNow(a: AgentState, arriving = false): void {
     this.staffCall(() => {
-      const id = this.staff!.identify(this.presenceOf(a));
+      const id = this.staff!.identify(this.presenceOf(a), arriving);
       if (id) a.identity = { ...id };
     });
   }
@@ -1802,6 +1802,9 @@ export class AgentRegistry {
   }
 
   private feedArrived(a: AgentState, at: number, first = false): void {
+    // (WP12) who arrives: a returning session whose person another present session holds now gets
+    // another seat before the feed names it (never "X arrived" while X is already here)
+    if (this.staff && a.origin !== 'demo' && this.initialLoaded && a.status !== 'offline') this.identifyNow(a, true);
     this.feed(a, 'arrived', 'info', at, a.project.name ? { project: a.project.name } : {}, first);
   }
 

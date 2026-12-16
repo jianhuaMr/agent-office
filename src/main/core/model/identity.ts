@@ -56,9 +56,12 @@ export interface TurnOutcome {
 export interface StaffHooks {
   /**
    * The identity of a live agent that has none yet, when it can be decided right now (known
-   * folder, binding rules); undefined = later (the directory calls `setIdentity` then).
+   * folder, binding rules); undefined = later (the directory calls `setIdentity` then). Also
+   * asked again when a session comes back into the office.
+   * `arriving`: the agent is coming into the office now (before its arrival is announced): a
+   * person another present session holds is not taken back, the agent gets another seat
    */
-  identify(agent: AgentPresence): AgentIdentity | undefined;
+  identify(agent: AgentPresence, arriving?: boolean): AgentIdentity | undefined;
   /** an event of `id` at `at` (work days) */
   activity(id: AgentId, at: number): void;
   /** would a turn of `id` ending at `endedAt` still be counted? (else nothing is verified for it) */
