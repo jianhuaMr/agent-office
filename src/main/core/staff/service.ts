@@ -19,7 +19,7 @@ import type { StaffPreview } from '@shared/ipc';
 import { PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import type { AgentIdentity, AgentPresence, StaffHooks, TurnOutcome } from '../model/identity';
-import { findDepartmentKey, TEMP_PROJECT_KEY, type DepartmentKey, type DepartmentKeyEnv } from './departments';
+import { findDepartmentKey, normalizeDir, TEMP_PROJECT_KEY, type DepartmentKey, type DepartmentKeyEnv } from './departments';
 import { emptyStaffFile, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 import {
   assignArea,
@@ -375,9 +375,24 @@ export class StaffService implements StaffHooks {
       return this.identityOf(known);
     }
     const key = this.keyNow(a.cwd);
-    if (!key) return undefined;
-    const { dept } = ensureDepartment(this.file, key, now);
-    if (this.file.cwdKeys[a.cwd] !== key.projectKey) this.file.cwdKeys[a.cwd] = key.projectKey;
+    let dept: StoredDepartment;
+    if (key) {
+      dept = ensureDepartment(this.file, key, now).dept;
+      if (this.file.cwdKeys[a.cwd] !== key.projectKey) this.file.cwdKeys[a.cwd] = key.projectKey;
+    } else {
+      // its folder is still being resolved. A contested person is never kept (or announced)
+      // meanwhile: inside its department's own folder the session takes another seat there now;
+      // elsewhere it goes without a person until reconcile binds it, as a later arrival
+      const home = contested ? findDepartment(this.file, known!.departmentId) : undefined;
+      if (!home || home.temporary || !this.isWithin(a.cwd, home.cwd)) {
+        if (contested) {
+          this.bound.delete(a.id);
+          this.reseat.add(a.id);
+        }
+        return undefined;
+      }
+      dept = home;
+    }
     const { staff } = bindStaff(
       this.file,
       {
@@ -398,6 +413,15 @@ export class StaffService implements StaffHooks {
     this.store.changed();
     this.changed();
     return this.identityOf(staff);
+  }
+
+  /** `cwd` is `root` or inside it (the platform's path rules) */
+  private isWithin(cwd: string, root: string): boolean {
+    const { platform } = this.opts.env;
+    const c = normalizeDir(cwd, platform);
+    const r = normalizeDir(root, platform);
+    const sep = platform === 'win32' ? '\\' : '/';
+    return c === r || c.startsWith(r.endsWith(sep) ? r : r + sep);
   }
 
   /** people bound to other agents that are in the office now (only they can block a seat) */

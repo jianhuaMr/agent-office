@@ -853,7 +853,7 @@ export class AgentRegistry {
     // its arrival is announced, so the feed already says who it is)
     if (this.staff && a.origin !== 'demo') {
       if (ACTIVITY_EVENTS.has(ev.type)) this.staffCall(() => this.staff!.activity(a!.id, at));
-      if (!a.identity && live && this.initialLoaded) this.identifyNow(a, true);
+      if (!a.identity && live) this.identifyArriving(a);
     }
     if (created) this.afterCreate(a, live, ev);
     // fresh evidence clears "unconfirmed" at once (for the agent and its parent: a subagent at
@@ -891,7 +891,17 @@ export class AgentRegistry {
     this.staffCall(() => {
       const id = this.staff!.identify(this.presenceOf(a), arriving);
       if (id) a.identity = { ...id };
+      else if (arriving) a.identity = undefined; // not decided yet: no person is better than a wrong one
     });
+  }
+
+  /**
+   * (WP12) The one entry for "who is this" when an agent comes into the office (first event of
+   * a live agent, or back from offline): asked before anything about it is announced, so every
+   * feed item and notification names the person it is finally bound to.
+   */
+  private identifyArriving(a: AgentState): void {
+    if (this.staff && a.origin !== 'demo' && this.initialLoaded && a.status !== 'offline') this.identifyNow(a, true);
   }
 
   /** a failing staff directory must never break the event pipeline */
@@ -1718,12 +1728,14 @@ export class AgentRegistry {
     return a.turnClosedAt !== undefined && at < a.turnClosedAt;
   }
 
-  private reviveIfOffline(a: AgentState, at: number, _live: Live): boolean {
+  private reviveIfOffline(a: AgentState, at: number, live: Live): boolean {
     if (a.status !== 'offline') return false;
     a.endedAt = undefined;
     a.status = 'idle';
     a.statusSince = at;
     a.turnOpen = false;
+    // back in the office: who it is now is settled before any feed item names it
+    if (live) this.identifyArriving(a);
     return true;
   }
 
@@ -1849,9 +1861,6 @@ export class AgentRegistry {
   }
 
   private feedArrived(a: AgentState, at: number, first = false): void {
-    // (WP12) who arrives: a returning session whose person another present session holds now gets
-    // another seat before the feed names it (never "X arrived" while X is already here)
-    if (this.staff && a.origin !== 'demo' && this.initialLoaded && a.status !== 'offline') this.identifyNow(a, true);
     this.feed(a, 'arrived', 'info', at, a.project.name ? { project: a.project.name } : {}, first);
   }
 

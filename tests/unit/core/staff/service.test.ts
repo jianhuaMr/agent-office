@@ -282,6 +282,78 @@ describe('StaffService with the registry', () => {
     expect(first.staff.directory().readOnly).toBeUndefined();
   });
 
+  for (const variant of ['ask', 'cwd'] as const) {
+    it(`(WP12) a returning session never announced as the held person: ${variant === 'ask' ? 'first event is a question' : 'back in a folder not resolved yet'}`, async () => {
+      const ud = userData();
+      const first = await boot(ud, T0);
+      await first.staff.preview('/work/demo-finance');
+      first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
+      first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
+      const p = first.reg.get('old')!.staffId!;
+      await first.staff.flush();
+      const b = await boot(ud, T0 + 5 * HOUR, {
+        replay: (r) => {
+          r.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old', at: T0, historical: true });
+          r.send({ type: 'user.prompt', text: 'one' }, { session: 'old', at: T0, historical: true });
+        }
+      });
+      b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'new' });
+      b.send({ type: 'user.prompt', text: 'two' }, { session: 'new' });
+      b.staff.reconcile();
+      expect(b.reg.get('new')!.staffId).toBe(p);
+      const pName = b.reg.get('new')!.displayName;
+      const before = b.staff.directory().staff.find((x) => x.id === p)!.lastWorkedAt;
+      b.clock.t += MIN;
+      if (variant === 'ask') {
+        b.send({ type: 'tool.start', toolUseId: 'tq', name: 'AskUserQuestion', input: { questions: [{ question: 'Which?' }] } }, { session: 'old' });
+      } else {
+        b.send({ type: 'session.meta', cwd: '/work/demo-finance/src' }, { session: 'old' });
+        b.send({ type: 'user.prompt', text: 'back again' }, { session: 'old' });
+      }
+      const old = b.reg.get('old')!;
+      expect(old.status).not.toBe('offline');
+      expect(old.staffId).not.toBe(p);
+      const named = b.feed.filter((f) => f.agentId === 'old').map((f) => f.agentName);
+      expect(named.length).toBeGreaterThan(0);
+      expect(named).not.toContain(pName);
+      expect(b.staff.directory().staff.find((x) => x.id === p)!.lastWorkedAt).toBe(before); // nothing credited to P
+      // once the folder is known, reconcile gives it its own seat; `new` keeps P
+      await waitFor(() => !!b.reg.get('old')!.staffId);
+      b.staff.reconcile();
+      expect(b.reg.get('new')!.staffId).toBe(p);
+      expect(b.reg.get('old')!.staffId).not.toBe(p);
+    });
+  }
+
+  it('(WP12) a returning session in another folder not resolved yet goes without a person until it is, never the held one', async () => {
+    const ud = userData();
+    const first = await boot(ud, T0);
+    await first.staff.preview('/work/demo-finance');
+    first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
+    first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
+    const p = first.reg.get('old')!.staffId!;
+    await first.staff.flush();
+    const b = await boot(ud, T0 + 5 * HOUR, {
+      replay: (r) => {
+        r.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old', at: T0, historical: true });
+        r.send({ type: 'user.prompt', text: 'one' }, { session: 'old', at: T0, historical: true });
+      }
+    });
+    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'new' });
+    b.send({ type: 'user.prompt', text: 'two' }, { session: 'new' });
+    b.staff.reconcile();
+    expect(b.reg.get('new')!.staffId).toBe(p);
+    const before = b.staff.directory().staff.find((x) => x.id === p)!.lastWorkedAt;
+    b.clock.t += MIN;
+    b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'old' });
+    b.send({ type: 'user.prompt', text: 'elsewhere' }, { session: 'old' });
+    expect(b.reg.get('old')!.staffId).toBeUndefined();
+    expect(b.staff.directory().staff.find((x) => x.id === p)!.lastWorkedAt).toBe(before);
+    await waitFor(() => !!b.reg.get('old')!.staffId);
+    expect(b.reg.get('old')!.staffId).not.toBe(p);
+    expect(b.reg.get('new')!.staffId).toBe(p);
+  });
+
   it('(WP12) two sessions present at once on one person: the later arrival gets another seat', async () => {
     const b = await boot(userData(), T0);
     await b.staff.preview('/work/demo-finance');
