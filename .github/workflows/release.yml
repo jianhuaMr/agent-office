@@ -2,13 +2,16 @@
 # everything to a DRAFT GitHub Release. Builds are not code-signed / notarized (see README:
 # first-run steps for macOS Gatekeeper and Windows SmartScreen).
 #
-# Triggers: pushing a tag `v*` (release name = tag), or manually ("Run workflow"; give a tag
-# to also create a draft release, leave it empty to only build the packages).
+# Triggers: pushing a tag `v*` (draft release named after the tag); pushing the `release`
+# branch (published pre-release `v<package.json version>`, tag created by the release); or
+# manually ("Run workflow"; give a tag to also create a draft release, leave it empty to only
+# build the packages).
 name: Release
 
 on:
   push:
     tags: ['v*']
+    branches: [release]
   workflow_dispatch:
     inputs:
       tag:
@@ -34,6 +37,10 @@ jobs:
             target: --linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # One shell everywhere: Windows runners default to pwsh; Git Bash is preinstalled there.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -50,7 +57,6 @@ jobs:
 
       # package.json ships a placeholder homepage; the deb metadata and the About tab use it
       - name: Point the homepage at this repository
-        shell: bash
         run: npm pkg set homepage="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
 
       - name: Build
@@ -66,22 +72,27 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: packages-${{ runner.os }}
+          # electron-builder leaves the NSIS uninstaller (__uninstaller-nsis-*.exe) next to the
+          # installers on Windows: it is not a download
           path: |
             release/*.dmg
             release/*.zip
             release/*.exe
             release/*.AppImage
             release/*.deb
+            !release/__uninstaller*
           if-no-files-found: error
 
   draft-release:
     name: Draft GitHub Release
     needs: package
-    if: github.ref_type == 'tag' || inputs.tag != ''
+    if: github.ref_type == 'tag' || github.ref_name == 'release' || inputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all packages
         uses: actions/download-artifact@v4
         with:
@@ -95,9 +106,16 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
         run: |
           ls -la packages
+          KIND=--draft
+          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$GITHUB_REF_NAME" = release ]; then
+            TAG="v$(node -p "require('./package.json').version")"
+            KIND=--prerelease
+            # re-running for the same version replaces that pre-release
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          fi
           gh release create "$TAG" packages/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Agent Office $TAG" \
             --generate-notes \
-            --draft
+            $KIND
