@@ -37,17 +37,26 @@ export const BUBBLE_H = 10;
 
 const BADGE: Map2 = [0, ['.ooooo.', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', '.ooooo.']];
 
+/**
+ * Tool badges are neutral (ink, white, wood, greys): the legend's status colours (amber waiting,
+ * pale amber maybe, blue delivered, red error, grey unconfirmed) belong to the status bubbles
+ * and halos alone (TRUST.md §2.6), so a reading intern never looks "delivered" at 1×.
+ */
 const TOOL_GLYPH: Record<Exclude<ToolIcon, null>, [Map2, string]> = {
-  pencil: [[1, ['....rr', '...yyr', '..yyy.', '.xyy..', '.xx...']], PAL.white],
-  book: [[1, ['.bbbb.', '.bwwb.', '.bwwb.', '.bwwb.', '.bbbb.']], PAL.white],
+  // a wooden pencil, grey eraser, ink tip
+  pencil: [[1, ['....kk', '...ttk', '..ttt.', '.xtt..', '.xx...']], PAL.white],
+  // an open book: white pages with grey lines, a brown spine, on a light grey badge
+  book: [[1, ['.cc.cc', '.lcscl', '.clscc', '.lcscl', '.xxsxx']], PAL.grey3],
   magnifier: [[1, ['.xxx..', 'x.wwx.', 'x.w.x.', '.xxx..', '....xx']], PAL.white],
-  terminal: [[1, ['......', '.g....', '..g...', '.g.gg.', '......']], PAL.grey0],
-  globe: [[1, ['..bb..', '.bgbb.', '.bggb.', '.bbgb.', '..bb..']], PAL.white],
+  terminal: [[1, ['......', '.k....', '..k...', '.k.kk.', '......']], PAL.grey0],
+  // a wireframe globe in ink
+  globe: [[1, ['..xxx.', '.x.x.x', '.xxxxx', '.x.x.x', '..xxx.']], PAL.white],
   phone: [[1, ['.xx...', '.x....', '.x....', '.xx.x.', '..xxx.']], PAL.white],
-  note: [[1, ['.yyyy.', '.yxxy.', '.yyyy.', '.yxyy.', '.yyyy.']], PAL.white],
+  // a white note with ink lines on a light grey badge (never yellow: amber means waiting)
+  note: [[1, ['.cccc.', '.cxxc.', '.cccc.', '.cxcc.', '.cccc.']], PAL.grey3],
   gear: [[1, ['..x.x.', '.xxxxx', '.xx.xx', '.xxxxx', '..x.x.']], PAL.white],
-  // (WP8) thinking: a light bulb instead of a "…" bubble
-  bulb: [[1, ['..yy..', '.yyyw.', '.yyyy.', '..yy..', '..xx..']], PAL.navy]
+  // (WP8) thinking: a light bulb instead of a "…" bubble (white, not amber)
+  bulb: [[1, ['..ww..', '.wwwk.', '.wwww.', '..ww..', '..xx..']], PAL.navy]
 };
 
 export const BADGE_W = 7;
@@ -55,12 +64,21 @@ export const BADGE_W = 7;
 const KEYS = {
   o: PAL.ink,
   x: PAL.ink,
-  r: PAL.pink,
-  y: PAL.yellow,
-  b: PAL.blue,
-  g: PAL.green2,
-  w: PAL.white
+  w: PAL.white,
+  c: PAL.white,
+  l: PAL.grey1,
+  s: PAL.wood1,
+  t: PAL.wood1,
+  k: PAL.grey3
 };
+
+/** (tests) every colour a tool badge is drawn with */
+export function toolBadgeColors(tool: Exclude<ToolIcon, null>): string[] {
+  const [[, rows], fill] = TOOL_GLYPH[tool];
+  const out = new Set<string>([fill, PAL.ink]);
+  for (const r of rows) for (const ch of r) if (ch !== '.') out.add(KEYS[ch as keyof typeof KEYS]);
+  return [...out];
+}
 
 let bubbles: Map<string, HTMLCanvasElement> | null = null;
 let badges: Map<string, HTMLCanvasElement> | null = null;
