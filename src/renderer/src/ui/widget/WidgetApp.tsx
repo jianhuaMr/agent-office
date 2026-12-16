@@ -34,7 +34,8 @@ import {
   needsMeEntries,
   nextForm,
   overlayOffset,
-  OVERLAY_WIDTH
+  OVERLAY_WIDTH,
+  refAgent
 } from './model';
 import { OfficeBody } from './OfficeBody';
 import { AwayCard, HoverCard, PillList, QuickCard, type QuickActions } from './overlays';
@@ -223,6 +224,14 @@ export function WidgetApp(): React.JSX.Element {
     setHover(null);
     void window.office.showMainWindow(id);
   }, []);
+  // (TRUST.md §2.6) open the one who needs the user — the intern who made the lead wait — like the top bar
+  const openPerson = useCallback(
+    (id: AgentId) => {
+      const e = entriesRef.current.find((x) => x.agent.id === id);
+      openMain(e ? refAgent(e).id : id);
+    },
+    [openMain]
+  );
   const cycleForm = useCallback(() => {
     setPinned(null);
     setHover(null);
@@ -334,7 +343,7 @@ export function WidgetApp(): React.JSX.Element {
     const onDbl = (e: MouseEvent): void => {
       if (drag.justDragged()) return;
       const id = agentEl(e)?.dataset.agentId;
-      if (id) openMain(id);
+      if (id) openPerson(id);
       else cycleForm();
     };
     const onCtx = (e: MouseEvent): void => {
@@ -450,7 +459,7 @@ export function WidgetApp(): React.JSX.Element {
           else openQuick(id, center);
         } else setPinned((p) => (p?.kind === 'quick' ? null : p));
       },
-      activate: (id: AgentId) => openMain(id),
+      activate: (id: AgentId) => openPerson(id),
       blankDouble: () => cycleForm(),
       context: (id: AgentId | null) => menu(id),
       over: (over: boolean) => {

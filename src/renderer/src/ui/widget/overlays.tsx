@@ -256,7 +256,7 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
             </button>
           </>
         ) : null}
-        <button type="button" className="ao-wbtn" onClick={() => actions.openDetail(a.id)}>
+        <button type="button" className="ao-wbtn" onClick={() => actions.openDetail(ref.id)}>
           {t('wdg.q.detail')}
         </button>
         <button type="button" className="ao-wbtn" disabled={!hasDelivery || p.acked} onClick={() => actions.acknowledge(a.id, (p.delivery ?? a.delivery)?.at)} data-testid="widget-quick-ack">
