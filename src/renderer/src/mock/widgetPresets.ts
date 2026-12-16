@@ -10,6 +10,8 @@
  * plus the live-thought phrases and delivery generator used by the living simulation.
  * All names, projects and texts are made up.
  */
+import { deliveryKindOf, primaryKind, type DeliveryItem } from '@shared/delivery';
+import { demoPath } from '@shared/demoStaff';
 import type { AgentSnapshot, Delivery, LiveText } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 import { PROJECTS, tool } from './scenario';
@@ -61,15 +63,19 @@ export const LIVE_THOUGHTS_EN = [
 
 const DELIVERY_ZH: { title: string; summary: string; files: string[] }[] = [
   { title: '重构 parser 的错误处理', summary: 'parser 的错误处理重构好了：拆成三个分支，补了 6 个测试，全部通过。', files: ['parser.ts', 'parser.test.ts', 'errors.ts'] },
-  { title: '打磨顶栏', summary: '顶栏的计数改成彩色圆点，等你 > 0 时轻微呼吸；组件拆成了 2 个小文件。', files: ['TopBar.tsx', 'StatusDots.tsx'] },
-  { title: '文档站侧边栏', summary: '文档站的侧边栏改好了，新增“快速开始”一节，链接都检查过。', files: ['sidebar.ts', 'quick-start.md'] },
-  { title: '修复购物车价格', summary: '购物车的价格四舍五入问题修好了，原因是浮点数累加。', files: ['cart.ts'] }
+  { title: '汇总 12 月物流费', summary: '12 月的物流费按供应商汇总好了，共 38 笔，比 11 月少 12%。', files: ['物流费用汇总.xlsx'] },
+  { title: '文档站侧边栏', summary: '文档站的侧边栏改好了，新增“快速开始”一节，链接都检查过。', files: ['quick-start.md', 'sidebar.ts'] },
+  { title: '确认发布日期', summary: '查过了：发布日期写的是 12 月 20 日，和日历一致，不需要改。', files: [] },
+  { title: '修复购物车价格', summary: '购物车的价格四舍五入问题修好了，原因是浮点数累加。', files: ['cart.ts'] },
+  { title: '季度汇报幻灯片', summary: '季度汇报做好了，一共 8 页，结论放在第 1 页。', files: ['季度汇报.pptx'] }
 ];
 const DELIVERY_EN: { title: string; summary: string; files: string[] }[] = [
   { title: 'Refactor parser errors', summary: 'Parser error handling refactored into three branches; 6 new tests, all passing.', files: ['parser.ts', 'parser.test.ts', 'errors.ts'] },
-  { title: 'Polish the top bar', summary: 'Top bar counters now use coloured dots that breathe gently when someone waits.', files: ['TopBar.tsx', 'StatusDots.tsx'] },
-  { title: 'Docs sidebar', summary: 'Docs sidebar updated with a new "Quick start" section; links checked.', files: ['sidebar.ts', 'quick-start.md'] },
-  { title: 'Fix cart prices', summary: 'Fixed cart price rounding (floating point accumulation).', files: ['cart.ts'] }
+  { title: 'Total December shipping', summary: 'December shipping costs totalled per supplier: 38 lines, 12% less than November.', files: ['物流费用汇总.xlsx'] },
+  { title: 'Docs sidebar', summary: 'Docs sidebar updated with a new "Quick start" section; links checked.', files: ['quick-start.md', 'sidebar.ts'] },
+  { title: 'Confirm the release date', summary: 'Checked: the release date says 20 December and matches the calendar. Nothing to change.', files: [] },
+  { title: 'Fix cart prices', summary: 'Fixed cart price rounding (floating point accumulation).', files: ['cart.ts'] },
+  { title: 'Quarterly review deck', summary: 'The quarterly review deck is ready: 8 slides, the conclusion on slide 1.', files: ['季度汇报.pptx'] }
 ];
 
 /** Title of the turn that produced `deliveryFor(i, …)`. */
@@ -83,14 +89,24 @@ export function liveTextFor(i: number, at: number, english = false, kind: LiveTe
   return { text: pool[((i % pool.length) + pool.length) % pool.length] ?? pool[0] ?? '', kind, at };
 }
 
-export function deliveryFor(i: number, at: number, durationSec: number, english = false): Delivery {
+/**
+ * A synthetic delivery. With `cwd`, its files are verified items under that folder (WP10:
+ * `items`, `kind`, `text`), as the main process reports them; `demo` makes them `demo://` paths.
+ */
+export function deliveryFor(i: number, at: number, durationSec: number, english = false, cwd?: string, demo = false): Delivery {
   const pool = english ? DELIVERY_EN : DELIVERY_ZH;
   const d = pool[((i % pool.length) + pool.length) % pool.length] ?? pool[0] ?? { summary: '', files: [] };
-  return { at, durationSec, summary: d.summary, edits: d.files.length * 2 + 1, commands: 3 + (i % 4), files: [...d.files] };
+  const base: Delivery = { at, durationSec, summary: d.summary, edits: d.files.length * 2 + 1, commands: 3 + (i % 4), files: [...d.files] };
+  if (cwd === undefined) return base;
+  const items: DeliveryItem[] = d.files.map((name) => {
+    const path = demo ? demoPath(cwd, name) : `${cwd}/${name}`;
+    return { path, name, kind: deliveryKindOf(path) };
+  });
+  return { ...base, kind: primaryKind(items), items: items.length ? items : undefined, text: d.summary, edits: d.files.length ? base.edits : 0 };
 }
 
 const NAMES = ['小橙', '阿蓝', 'Kiko', '布丁', 'Pixel', 'Mochi', '豆豆', '小米', '栗子', '阿青', '团子', 'Nova', '小柚', 'Kiwi', '芝麻', 'Biscuit', '阿桃', 'Juno', '可乐', '年糕'];
-const PROJ = [PROJECTS.office, PROJECTS.shop, PROJECTS.docs];
+const PROJ = [PROJECTS.shop, PROJECTS.finance, PROJECTS.docs, PROJECTS.analytics];
 
 interface Spec {
   name: string;
@@ -101,7 +117,7 @@ interface Spec {
 
 function agentFrom(spec: Spec, i: number, now: number, english: boolean): AgentSnapshot {
   const id = `w-${hashSeed(spec.name).toString(36)}`;
-  const project = { ...(PROJ[i % PROJ.length] ?? PROJECTS.office) };
+  const project = { ...(PROJ[i % PROJ.length] ?? PROJECTS.shop) };
   const since = now - spec.min * M;
   const base = {
     id,
@@ -180,7 +196,7 @@ function agentFrom(spec: Spec, i: number, now: number, english: boolean): AgentS
           activity: 'none',
           title: deliveryTitle(i, english),
           statusSince: since,
-          delivery: deliveryFor(i, since, 180 + i * 37, english)
+          delivery: deliveryFor(i, since, 180 + i * 37, english, project.cwd)
         },
         now
       );

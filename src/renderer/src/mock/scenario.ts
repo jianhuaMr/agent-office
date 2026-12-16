@@ -9,6 +9,7 @@ import type {
   AgentOrigin,
   AgentSnapshot,
   ClaudeEnvInfo,
+  Delivery,
   FeedItem,
   HooksPreview,
   RolePreset,
@@ -17,14 +18,27 @@ import type {
   ToolCall
 } from '@shared/types';
 import { classifyTool, summarizeToolInput } from '@shared/tools';
+import { DEMO_DEPARTMENTS, demoPath } from '@shared/demoStaff';
+import { deliveryKindOf, primaryKind, type DeliveryItem } from '@shared/delivery';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
 
 export const HOME = '/Users/mia';
 
+/**
+ * The scenario's projects are the four showcase departments of the demo staff directory
+ * (`DEMO_DEPARTMENTS`, src/shared/demoStaff.ts), so the mock office shows four departments:
+ * finance (top left), analytics (top right), docs (bottom left), engineering (bottom right).
+ */
+function project(i: number, gitBranch: string): { key: string; cwd: string; name: string; gitBranch: string } {
+  const cwd = DEMO_DEPARTMENTS[i]?.cwd ?? '/work/project';
+  return { key: cwd, cwd, name: cwd.split('/').pop() ?? cwd, gitBranch };
+}
+
 export const PROJECTS = {
-  office: { key: `${HOME}/code/agent-office`, cwd: `${HOME}/code/agent-office`, name: 'agent-office', gitBranch: 'feat/ui-polish' },
-  shop: { key: `${HOME}/code/pixel-shop`, cwd: `${HOME}/code/pixel-shop`, name: 'pixel-shop', gitBranch: 'main' },
-  docs: { key: `${HOME}/code/docs-site`, cwd: `${HOME}/code/docs-site`, name: 'docs-site', gitBranch: 'docs/v2' }
+  finance: project(0, 'main'),
+  analytics: project(1, 'q4-review'),
+  docs: project(2, 'docs/v2'),
+  shop: project(3, 'feat/checkout')
 } as const;
 
 export const NAME_POOL = ['团子', 'Nova', '小柚', 'Kiwi', '芝麻', 'Biscuit', '阿桃', 'Juno'];
@@ -61,6 +75,71 @@ const LAST_TEXT_ORANGE = `顶栏的计数器已经改好了，接下来把 **Top
 
 改完后我会跑一遍 \`npm run typecheck\`。`;
 
+/* ------------------------------------------------------------------ deliveries (WP10) */
+
+export const TEXT_NOON = `12 月的对账做完了，结果在 **12月对账表.xlsx**：
+
+- 银行流水 214 笔，和账面全部对上
+- 有 3 笔手续费差额（合计 ¥18.60），单独列在“差异”页
+- 物流费按供应商汇总在“物流”页
+
+差异那 3 笔需要你确认一下是否计入当月。`;
+
+export const TEXT_MI = `员工手册第 3 章“请假与加班”重写好了，导出成了 **员工手册.docx**。
+
+改动：
+1. 合并了重复的两节
+2. 加班调休改成按小时计算
+3. 补了一张审批流程表
+
+其他章节没有动。`;
+
+export const TEXT_CHESTNUT = `看过了，流程说明里的报销上限和财务部 11 月的通知一致，都是单笔 5000 元，不需要改。
+
+只有一处措辞不同：通知里写“发票抬头”，文档里写“开票单位”。建议统一成“发票抬头”。`;
+
+export const TEXT_PIXEL = `Q4 的销售分析做好了：
+
+- **季度分析.pptx**：6 页，结论在第 1 页
+- **销售趋势.png**：按周的趋势图，12 月第 2 周有一个明显的高峰
+- **地区对比.png**：华东占比 41%，比 Q3 高 6 个百分点
+
+数据来自 \`sales_2026Q4.csv\`，原始数据没有改动。`;
+
+/** The delivery summary: the reply's first lines, markup dropped, whitespace collapsed, <= 200 chars. */
+export function deliverySummaryOf(text: string): string {
+  return text.replace(/[`*#>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+/**
+ * A finished turn's delivery as the main process reports it (docs/OFFICE.md §2.4): verified
+ * files (`items`, absolute paths; `demo://` for demo agents), the desk object (`kind`), the
+ * reply in full (`text`) and its first lines (`summary`). No files = a sticky note.
+ */
+export function scenarioDelivery(
+  cwd: string,
+  files: readonly string[],
+  text: string,
+  o: { at: number; durationSec: number; edits: number; commands: number; demo?: boolean }
+): Delivery {
+  const items: DeliveryItem[] = files.map((name) => {
+    const path = o.demo ? demoPath(cwd, name) : `${cwd}/${name}`;
+    return { path, name, kind: deliveryKindOf(path) };
+  });
+  const summary = deliverySummaryOf(text);
+  return {
+    at: o.at,
+    durationSec: o.durationSec,
+    summary,
+    edits: o.edits,
+    commands: o.commands,
+    files: files.slice(0, 5),
+    kind: primaryKind(items),
+    items: items.length ? items : undefined,
+    text: text.slice(0, 4000)
+  };
+}
+
 interface CastOptions {
   now: number;
   /** origin for the CLI-style agents ('demo' when spawned by demo mode) */
@@ -71,6 +150,8 @@ interface CastOptions {
 export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[] {
   const m = 60_000;
   const cli = origin;
+  // demo agents' files are `demo://…` (never opened); the mock's "real" agents use plain paths
+  const demo = origin === 'demo';
   const ago = (ms: number): number => now - ms;
   const agents: AgentSnapshot[] = [];
 
@@ -81,7 +162,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         id: 'sess-orange',
         displayName: '小橙',
         origin: cli,
-        project: { ...PROJECTS.office },
+        project: { ...PROJECTS.shop },
         title: '重构顶栏与状态计数',
         firstPrompt: '把顶栏重构一下：状态计数要有彩色圆点，等你 > 0 时要闪烁提醒；顺便把组件拆小一点。',
         lastPrompt: '把顶栏重构一下：状态计数要有彩色圆点，等你 > 0 时要闪烁提醒；顺便把组件拆小一点。',
@@ -92,7 +173,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         activity: 'writing',
         statusSince: ago(4 * m + 12_000),
         turnStartedAt: ago(4 * m + 12_000),
-        currentTool: tool('Edit', { file_path: `${PROJECTS.office.cwd}/src/renderer/src/ui/App.tsx` }, ago(8_000)),
+        currentTool: tool('Edit', { file_path: `${PROJECTS.shop.cwd}/src/renderer/src/ui/App.tsx` }, ago(8_000)),
         todos: TODOS_ORANGE,
         usage: { input: 48_210, output: 21_904, cacheRead: 1_284_000, cacheWrite: 96_400 },
         counters: { toolCalls: 64, edits: 18, commands: 9, errors: 1, turns: 3 },
@@ -117,7 +198,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         displayName: '豆芽',
         origin: cli,
         role: 'Explore',
-        project: { ...PROJECTS.office },
+        project: { ...PROJECTS.shop },
         title: '找出所有使用 useOffice 的组件',
         model: 'claude-haiku-4-5',
         status: 'working',
@@ -141,7 +222,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         displayName: '阿蓝',
         origin: 'office',
         role: 'tester',
-        project: { ...PROJECTS.office },
+        project: { ...PROJECTS.shop },
         title: '补齐 store 的单元测试',
         firstPrompt: '给 src/renderer/src/store 补齐单元测试，覆盖 seq 处理和选中状态，跑一遍覆盖率。',
         lastPrompt: '给 src/renderer/src/store 补齐单元测试，覆盖 seq 处理和选中状态，跑一遍覆盖率。',
@@ -242,10 +323,10 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         id: 'sess-pudding',
         displayName: '布丁',
         origin: cli,
-        project: { ...PROJECTS.shop },
-        title: '升级到 Vite 8',
-        lastPrompt: '把项目升级到 Vite 8，修掉所有构建报错。',
-        lastText: '构建失败：`@vitejs/plugin-legacy` 还不兼容 Vite 8，需要先决定是否移除它。',
+        project: { ...PROJECTS.analytics },
+        title: '升级报表脚本到 pandas 3',
+        lastPrompt: '把报表脚本升级到 pandas 3，修掉所有报错。',
+        lastText: '运行失败：pandas 3 去掉了 `DataFrame.append()`，需要先决定怎么改写 `build_report.py`。',
         model: 'claude-opus-4-5',
         status: 'error',
         activity: 'none',
@@ -259,23 +340,31 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
     )
   );
 
-  // 6 — Pixel: just finished
+  // 6 — Pixel: just finished, three files (slides + two charts)
   agents.push(
     makeFakeAgent(
       {
         id: 'sess-pixel',
         displayName: 'Pixel',
         origin: cli,
-        project: { ...PROJECTS.shop },
-        title: 'Lazy-load product images',
-        lastPrompt: 'Lazy-load the product grid images and keep CLS at zero.',
-        lastText: 'Done — images now use `loading="lazy"` with reserved aspect ratios. CLS stays at **0.00**.',
+        project: { ...PROJECTS.analytics },
+        title: '季度销售分析',
+        lastPrompt: '把 Q4 的销售数据做成趋势图，再出一份 6 页的汇报幻灯片。',
+        lastText: TEXT_PIXEL,
         model: 'claude-sonnet-4-5',
         status: 'done',
         activity: 'none',
         statusSince: ago(9_000),
+        turnStartedAt: ago(7 * m + 31_000),
+        delivery: scenarioDelivery(PROJECTS.analytics.cwd, ['季度分析.pptx', '销售趋势.png', '地区对比.png'], TEXT_PIXEL, {
+          at: ago(9_000),
+          durationSec: 7 * 60 + 22,
+          edits: 2,
+          commands: 6,
+          demo
+        }),
         usage: { input: 14_000, output: 5_200, cacheRead: 260_000, cacheWrite: 18_000 },
-        counters: { toolCalls: 21, edits: 4, commands: 3, errors: 0, turns: 1 },
+        counters: { toolCalls: 21, edits: 4, commands: 6, errors: 0, turns: 1 },
         createdAt: ago(25 * m),
         lastActivityAt: ago(9_000)
       },
@@ -283,7 +372,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
     )
   );
 
-  // 7 — 小米: idle
+  // 7 — 小米: idle, delivered a Word document
   agents.push(
     makeFakeAgent(
       {
@@ -291,13 +380,15 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         displayName: '小米',
         origin: cli,
         project: { ...PROJECTS.docs },
-        title: '整理 API 文档目录',
-        lastPrompt: '把 docs/api 的目录结构整理成按模块分组。',
-        lastText: '目录已经按模块重新分组，并更新了侧边栏配置。',
+        title: '重写员工手册第 3 章',
+        lastPrompt: '把员工手册第 3 章“请假与加班”重写一遍，导出成 Word。',
+        lastText: TEXT_MI,
         model: 'claude-haiku-4-5',
         status: 'idle',
         activity: 'none',
         statusSince: ago(2 * m),
+        turnStartedAt: ago(6 * m + 12_000),
+        delivery: scenarioDelivery(PROJECTS.docs.cwd, ['员工手册.docx'], TEXT_MI, { at: ago(2 * m), durationSec: 4 * 60 + 12, edits: 3, commands: 2, demo }),
         createdAt: ago(29 * m),
         lastActivityAt: ago(2 * m + 20_000)
       },
@@ -305,7 +396,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
     )
   );
 
-  // 8 — 栗子: resting
+  // 8 — 栗子: resting; left a note (a text-only answer, no file)
   agents.push(
     makeFakeAgent(
       {
@@ -313,14 +404,17 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         displayName: '栗子',
         origin: cli,
         project: { ...PROJECTS.docs },
-        title: '写 v2 发布说明',
-        lastText: '发布说明初稿放在 `CHANGELOG.md` 顶部了，等你看看。',
+        title: '核对报销流程的口径',
+        lastPrompt: '看一下流程说明里的报销上限和财务部的通知是不是一致。',
+        lastText: TEXT_CHESTNUT,
         model: 'claude-sonnet-4-5',
         status: 'resting',
         activity: 'none',
         statusSince: ago(14 * m),
+        turnStartedAt: ago(19 * m),
+        delivery: scenarioDelivery(PROJECTS.docs.cwd, [], TEXT_CHESTNUT, { at: ago(16 * m), durationSec: 2 * 60 + 40, edits: 0, commands: 0, demo }),
         createdAt: ago(80 * m),
-        lastActivityAt: ago(19 * m)
+        lastActivityAt: ago(16 * m)
       },
       now
     )
@@ -333,7 +427,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         id: 'sess-cyan',
         displayName: '阿青',
         origin: cli,
-        project: { ...PROJECTS.office },
+        project: { ...PROJECTS.finance },
         title: '修复托盘图标在 Linux 上模糊',
         model: 'claude-sonnet-4-5',
         status: 'offline',
@@ -341,6 +435,33 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         statusSince: ago(70 * m),
         createdAt: ago(3 * 60 * m),
         lastActivityAt: ago(100 * m)
+      },
+      now
+    )
+  );
+
+  // 10 — 小午: idle in finance, delivered a spreadsheet
+  agents.push(
+    makeFakeAgent(
+      {
+        id: 'sess-noon',
+        displayName: '小午',
+        origin: cli,
+        project: { ...PROJECTS.finance },
+        title: '核对 12 月银行流水',
+        lastPrompt: '把 12 月的银行流水和账面对一遍，差异单独列出来，物流费按供应商汇总。',
+        lastText: TEXT_NOON,
+        model: 'claude-sonnet-4-5',
+        status: 'idle',
+        activity: 'none',
+        statusSince: ago(26 * m),
+        turnStartedAt: ago(30 * m + 12_000),
+        delivery: scenarioDelivery(PROJECTS.finance.cwd, ['12月对账表.xlsx'], TEXT_NOON, { at: ago(26 * m), durationSec: 4 * 60 + 12, edits: 1, commands: 5, demo }),
+        usage: { input: 21_000, output: 7_800, cacheRead: 340_000, cacheWrite: 22_000 },
+        counters: { toolCalls: 19, edits: 1, commands: 5, errors: 0, turns: 2 },
+        createdAt: ago(2 * 60 * m),
+        lastActivityAt: ago(26 * m),
+        entrypoint: 'cli'
       },
       now
     )
@@ -391,11 +512,11 @@ export function buildTimeline(a: AgentSnapshot, now: number): TimelineEntry[] {
   }
   if (a.status === 'error') {
     const start = step(2500);
-    push({ at: start, kind: 'tool', text: 'Bash', tool: tool('Bash', { command: 'npx vite build' }, start, start + 6400, true) });
+    push({ at: start, kind: 'tool', text: 'Bash', tool: tool('Bash', { command: 'python build_report.py' }, start, start + 6400, true) });
     push({
       at: Math.max(start + 6400, a.statusSince - 500),
       kind: 'error',
-      text: '[vite] Error: @vitejs/plugin-legacy@5 requires vite@^5 || ^6 (found 8.0.2)\nvite build exited with code 1'
+      text: "AttributeError: 'DataFrame' object has no attribute 'append'\npython build_report.py exited with code 1"
     });
     push({ at: a.statusSince, kind: 'status', text: 'error', status: 'error' });
   }
@@ -428,11 +549,11 @@ export function buildFeedBacklog(cast: AgentSnapshot[], now: number): FeedItem[]
     const a = by(id);
     if (a) items.push(feedItem(a, kind, now - agoMs, params));
   };
-  add('sess-cyan', 'left', 70 * 60_000, { project: 'agent-office' });
+  add('sess-cyan', 'left', 70 * 60_000, { project: PROJECTS.finance.name });
   add('sess-chestnut', 'finished', 15 * 60_000, { durationSec: 412, title: '写 v2 发布说明' });
   add('sess-mochi', 'prompt', 11 * 60_000, { text: 'The cart total is off by one cent for some discounts…' });
-  add('sess-blue', 'arrived', 7 * 60_000, { project: 'agent-office' });
-  add('sess-pudding', 'error', 3 * 60_000, { message: 'vite build exited with code 1' });
+  add('sess-blue', 'arrived', 7 * 60_000, { project: PROJECTS.shop.name });
+  add('sess-pudding', 'error', 3 * 60_000, { message: 'python build_report.py exited with code 1' });
   add('sess-mi', 'finished', 2 * 60_000 + 20_000, { durationSec: 186, title: '整理 API 文档目录' });
   add('sess-kiko', 'waiting', 95_000, { reason: 'permission', tool: 'WebFetch' });
   add('sess-orange', 'subagent', 48_000, { child: '豆芽', description: '找出所有使用 useOffice 的组件' });

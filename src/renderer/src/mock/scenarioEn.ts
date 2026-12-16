@@ -3,6 +3,8 @@
  * this table swaps whole strings so screenshots in English show English agent content too.
  * Strings missing from the table stay as they are (agent content is user data anyway).
  */
+import { TEXT_CHESTNUT, TEXT_MI, TEXT_NOON, TEXT_PIXEL } from './scenario';
+
 const EN: Record<string, string> = {
   // names
   小橙: 'Mango',
@@ -16,6 +18,21 @@ const EN: Record<string, string> = {
   小柚: 'Pomelo',
   芝麻: 'Sesame',
   阿桃: 'Peach',
+  小午: 'Noon',
+  // (WP10) the four deliveries of the demo office and the analytics / finance work
+  '升级报表脚本到 pandas 3': 'Upgrade the report script to pandas 3',
+  '把报表脚本升级到 pandas 3，修掉所有报错。': 'Upgrade the report script to pandas 3 and fix every error.',
+  '运行失败：pandas 3 去掉了 `DataFrame.append()`，需要先决定怎么改写 `build_report.py`。':
+    'The run failed: pandas 3 removed `DataFrame.append()` — we need to decide how to rewrite `build_report.py`.',
+  季度销售分析: 'Quarterly sales analysis',
+  '把 Q4 的销售数据做成趋势图，再出一份 6 页的汇报幻灯片。': 'Turn the Q4 sales data into trend charts and a 6-slide review deck.',
+  '重写员工手册第 3 章': 'Rewrite chapter 3 of the handbook',
+  '把员工手册第 3 章“请假与加班”重写一遍，导出成 Word。': 'Rewrite chapter 3 of the handbook ("Leave and overtime") and export it to Word.',
+  核对报销流程的口径: 'Check the expense policy wording',
+  '看一下流程说明里的报销上限和财务部的通知是不是一致。': 'Check that the expense limit in the process guide matches the finance notice.',
+  '核对 12 月银行流水': 'Reconcile the December bank statement',
+  '把 12 月的银行流水和账面对一遍，差异单独列出来，物流费按供应商汇总。':
+    'Reconcile the December bank statement with the books, list the differences apart and total shipping costs per supplier.',
   // titles / prompts
   重构顶栏与状态计数: 'Refactor the top bar and status counters',
   '把顶栏重构一下：状态计数要有彩色圆点，等你 > 0 时要闪烁提醒；顺便把组件拆小一点。':
@@ -84,6 +101,32 @@ const PREFIXES: [string, string][] = [
   ['已拒绝：', 'Denied: ']
 ];
 const EXACT_EXTRA: Record<string, string> = {
+  // (WP10) delivery texts
+  [TEXT_NOON]: `December is reconciled; the result is in **12月对账表.xlsx**:
+
+- 214 bank lines, all matching the books
+- 3 bank-fee differences (¥18.60 in total), listed on the "Differences" sheet
+- shipping costs totalled per supplier on the "Shipping" sheet
+
+Please confirm whether those 3 differences belong to this month.`,
+  [TEXT_MI]: `Chapter 3 of the handbook ("Leave and overtime") is rewritten and exported to **员工手册.docx**.
+
+Changes:
+1. merged two duplicate sections
+2. overtime is now compensated by the hour
+3. added an approval flow table
+
+The other chapters are unchanged.`,
+  [TEXT_CHESTNUT]: `Checked: the expense limit in the process guide matches the finance notice from November — 5,000 per claim. Nothing to change.
+
+One wording differs: the notice says "invoice title", the guide says "billing entity". I suggest using "invoice title" in both.`,
+  [TEXT_PIXEL]: `The Q4 sales analysis is ready:
+
+- **季度分析.pptx**: 6 slides, the conclusion is on slide 1
+- **销售趋势.png**: weekly trend; a clear peak in the 2nd week of December
+- **地区对比.png**: the East region is 41%, 6 points up on Q3
+
+Data from \`sales_2026Q4.csv\`; the raw data is unchanged.`,
   '已批准（本会话总是允许）': 'Approved (always allow for this session)',
   已批准: 'Approved',
   已拒绝: 'Denied'

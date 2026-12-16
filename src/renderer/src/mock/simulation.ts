@@ -16,7 +16,7 @@ import type {
   TimelineEntry
 } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
-import { buildCast, buildFeedBacklog, buildTimeline, feedItem, NAME_POOL, tool, WORK_STEPS } from './scenario';
+import { buildCast, buildFeedBacklog, buildTimeline, deliverySummaryOf, feedItem, NAME_POOL, tool, WORK_STEPS } from './scenario';
 import { enText, toEnglish } from './scenarioEn';
 import { deliveryFor, liveTextFor } from './widgetPresets';
 
@@ -156,9 +156,11 @@ export class OfficeSimulation {
   private decorate(a: AgentSnapshot, i: number, now: number): AgentSnapshot {
     const en = !!this.opts.english;
     if (a.status === 'working' && a.kind === 'main' && i % 3 !== 2) return { ...a, liveText: liveTextFor(i, now - 5_000, en) };
+    // (WP10) the scenario's deliveries carry their reply in full: the summary follows the (translated) text
+    if (a.delivery?.text) return { ...a, delivery: { ...a.delivery, summary: deliverySummaryOf(a.delivery.text) } };
     if (a.status === 'done') {
       const at = a.statusSince;
-      return { ...a, delivery: deliveryFor(i, at, Math.round((at - (a.turnStartedAt ?? at - 240_000)) / 1000), en) };
+      return { ...a, delivery: deliveryFor(i, at, Math.round((at - (a.turnStartedAt ?? at - 240_000)) / 1000), en, a.project.cwd, a.origin === 'demo') };
     }
     return a;
   }
@@ -296,7 +298,7 @@ export class OfficeSimulation {
 
   private finish(a: AgentSnapshot, st: SimState, now: number): void {
     const durationSec = Math.round((now - (a.turnStartedAt ?? a.statusSince)) / 1000);
-    const delivery = a.kind === 'main' ? deliveryFor(this.liveCounter++, now, durationSec, !!this.opts.english) : undefined;
+    const delivery = a.kind === 'main' ? deliveryFor(this.liveCounter++, now, durationSec, !!this.opts.english, a.project.cwd, a.origin === 'demo') : undefined;
     const done = this.patch(a.id, { status: 'done', activity: 'none', currentTool: undefined, liveText: undefined, delivery, lastActivityAt: now });
     st.ticks = 0;
     if (!done) return;
