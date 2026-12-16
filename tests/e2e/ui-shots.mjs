@@ -8,7 +8,7 @@
  * (src/renderer/src/mock/scenario.ts); every path is fictional. Not a Playwright spec.
  * Widget deliveries: tests/e2e/widget-shots.mjs --only v020-.
  */
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -135,8 +135,7 @@ try {
     if (v.only && !name.includes(v.only)) continue;
     for (const [dsf, sub] of [
       [2, ''],
-      [1, '1x'],
-      [0.25, 'small']
+      [1, '1x']
     ]) {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: dsf, bypassCSP: true });
       page.on('console', (m) => m.type() === 'error' && problems.push(`${name}: ${m.text()}`));
@@ -152,6 +151,19 @@ try {
       await page.close();
       console.log(path);
     }
+    // The 25 % glance is the 1× shot scaled down, the way a person sees it from across the room.
+    // (Rendering at deviceScaleFactor 0.25 instead makes the pixel canvas tile its backing store.)
+    const small = await browser.newPage({ viewport: { width: 360, height: 225 } });
+    const src = readFileSync(join(outDir, '1x', `${name}.png`)).toString('base64');
+    await small.setContent(
+      `<body style="margin:0"><img style="width:360px;height:225px;display:block" src="data:image/png;base64,${src}"></body>`
+    );
+    await small.locator('img').evaluate((img) => img.decode());
+    const smallPath = join(outDir, 'small', `${name}.png`);
+    mkdirSync(dirname(smallPath), { recursive: true });
+    await small.screenshot({ path: smallPath });
+    await small.close();
+    console.log(smallPath);
   }
 } finally {
   await browser.close();
