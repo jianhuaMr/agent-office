@@ -97,7 +97,8 @@ describe('replay, acknowledgements and the staff directory', () => {
     first.reg.ingest({ type: 'session.end', ref: { sessionId: 's1' }, at: clock.t, source: 'hook' } as NormalizedEvent);
     expect(first.reg.get('s1')).toMatchObject({ status: 'offline' });
     expect(first.reg.get('s1')!.delivery).toBeUndefined();
-    expect(first.acks.ackAt('s1')).toBe(d.at); // the dropped delivery is recorded as finished
+    expect(first.acks.ackAt('s1')).toBe(clock.t); // every turn up to the session end is finished
+    expect(clock.t).toBeGreaterThan(d.at);
     await first.acks.flush();
     await first.staff.flush();
 
@@ -127,6 +128,54 @@ describe('replay, acknowledgements and the staff directory', () => {
     clock.t = T0 + 6 * MIN;
     const again = await boot(ud, clock, log);
     expect(again.reg.get('s1')!.delivery).toBeUndefined();
+  });
+
+  it('(WP10) Stop, then SessionEnd, then the late reply: after a restart the session neither returns nor takes a person', async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const first = await boot(ud, clock);
+    const hook = (body: NormalizedEventBody, session: string, at: number): void =>
+      first.reg.ingest({ ...body, ref: { sessionId: session }, at, source: 'hook' } as NormalizedEvent);
+    const T = T0 + 2 * MIN;
+    await first.staff.preview(REPO); // the folder is known: binding is synchronous
+    hook({ type: 'session.meta', cwd: REPO, sessionStart: true }, 'old', T0);
+    hook({ type: 'user.prompt', text: 'placeholder task' }, 'old', T0);
+    clock.t = T;
+    hook({ type: 'turn.end', reason: 'stop_hook' }, 'old', T); // before the reply was read
+    clock.t = T + 50;
+    hook({ type: 'session.end' } as NormalizedEventBody, 'old', T + 50);
+    // the poller reads the transcript afterwards: the reply was written just before Stop
+    const transcript: Ev[] = [
+      [{ type: 'session.meta', cwd: REPO }, 'old', T0],
+      [{ type: 'user.prompt', text: 'placeholder task' }, 'old', T0],
+      [{ type: 'assistant.text', text: 'Done.' }, 'old', T - 100],
+      [{ type: 'turn.end', reason: 'end_turn' }, 'old', T - 100]
+    ];
+    clock.t = T + 900;
+    for (const e of transcript.slice(2)) first.send(...e);
+    await first.reg.whenSettled();
+    expect(first.reg.get('old')).toMatchObject({ status: 'offline' });
+    expect(first.reg.get('old')!.delivery).toBeUndefined();
+    expect(first.acks.ackAt('old')).toBe(T + 50);
+    const p = first.reg.get('old')!.staffId!;
+    expect(p).toBeTruthy();
+    // a new session in the same repo takes the free person
+    clock.t = T + 5 * MIN;
+    first.send({ type: 'session.meta', cwd: REPO }, 'new', clock.t);
+    first.send({ type: 'user.prompt', text: 'next task' }, 'new', clock.t);
+    first.staff.reconcile();
+    expect(first.reg.get('new')!.staffId).toBe(p);
+    await first.acks.flush();
+    await first.staff.flush();
+
+    clock.t = T + 40 * MIN;
+    const again = await boot(ud, clock, [...transcript, [{ type: 'session.meta', cwd: REPO }, 'new', T + 5 * MIN], [{ type: 'user.prompt', text: 'next task' }, 'new', T + 5 * MIN]]);
+    again.send({ type: 'assistant.text', text: 'still working' }, 'new', clock.t);
+    again.staff.reconcile();
+    expect(again.reg.get('old')!.delivery).toBeUndefined();
+    expect(again.reg.get('old')!.status).toBe('offline');
+    expect(again.reg.get('new')!.staffId).toBe(p);
+    expect(again.staff.directory().staff.map((x) => x.id)).toEqual([p]);
   });
 
   it('restart: an acknowledged old session does not take its person back from the session using it now', async () => {

@@ -1619,19 +1619,22 @@ export class AgentRegistry {
   }
 
   private onSessionEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.end' }>, live: Live): void {
+    // every turn that ended by now is finished: the agent takes its unseen delivery (or one still
+    // being verified, or a reply not read yet) with it. Recorded in acks.json, so the replay after
+    // a restart (transcripts have no session end) does not bring them back (TRUST.md §2.2)
+    const dropped = Math.max(e.at, a.delivery?.at ?? Number.NEGATIVE_INFINITY, a.pendingDeliveryAt ?? Number.NEGATIVE_INFINITY);
     if (a.status === 'offline') {
       // already gone for inactivity: the session has now ended for good
-      if (a.endedAt === undefined && e.at >= a.statusSince) this.markEnded(a, e.at);
+      if (a.endedAt === undefined && e.at >= a.statusSince) {
+        this.markEnded(a, e.at);
+        this.recordAck(a, dropped);
+      }
       return;
     }
     a.lastSemantic = 'session.end';
-    // the agent takes its unseen delivery (or one still being verified) with it: record it as
-    // finished, so the replay after a restart (transcripts have no session end) does not bring the
-    // session and its delivery back ("ended means ended", TRUST.md §2.2)
-    const dropped = Math.max(a.delivery?.at ?? Number.NEGATIVE_INFINITY, a.pendingDeliveryAt ?? Number.NEGATIVE_INFINITY);
     this.goOffline(a, e.at, live);
     this.markEnded(a, e.at);
-    if (Number.isFinite(dropped)) this.recordAck(a, dropped);
+    this.recordAck(a, dropped);
   }
 
   /** (WP9) the session ended: the agent and its subagents stay gone (see `endedAt`) */
