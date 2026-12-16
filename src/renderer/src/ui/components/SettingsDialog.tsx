@@ -12,6 +12,7 @@ import { useDebouncedCallback, useDraft, useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, prettyPath } from '../lib/platform';
 import { Badge, Segmented, SettingRow, SwitchRow } from './common';
+import { Coverage } from './Coverage';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
 
@@ -689,6 +690,9 @@ function AboutTab(): React.JSX.Element {
           <p>{t('about.privacyBody')}</p>
         </div>
       </div>
+      <Group title={t('cov.title')}>
+        <Coverage />
+      </Group>
       <UpdateGroup />
       <div className="ao-about-links">
         <button type="button" className="ao-btn sm" onClick={() => void window.office.openExternal(CLAUDE_DOCS_URL)}>

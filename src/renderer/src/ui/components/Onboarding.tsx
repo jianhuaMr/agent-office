@@ -1,9 +1,10 @@
-/** First-run onboarding overlay: three illustrated steps, env detection, demo / start. */
+/** First-run onboarding overlay: three illustrated steps, what it can see (WP9), env detection, demo / start. */
 import type { ReactNode } from 'react';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { Avatar } from './common';
+import { Coverage } from './Coverage';
 import { Icon, LogoMark } from './Icon';
 
 /** fixed seeds so the illustrations always show the same cast */
@@ -94,6 +95,13 @@ export function Onboarding(): React.JSX.Element {
               <Desk seed={CAST[4] ?? 5} status="working" bubble="…" />
             </div>
           </Step>
+          <li className="ao-onb-step ao-onb-coverage">
+            <div className="ao-onb-text">
+              <span className="ao-onb-num">4</span>
+              <h2>{t('onb.step4.title')}</h2>
+              <Coverage compact />
+            </div>
+          </li>
         </ol>
 
         <footer className="ao-onb-foot">
