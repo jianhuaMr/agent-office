@@ -16,8 +16,11 @@ export type WidgetMenuAction =
   | { type: 'agentCopyResume'; agentId: string }
   | { type: 'agentResume'; agentId: string }
   | { type: 'form'; form: WidgetForm }
-  /** `at`: when the menu was built (deliveries that arrived later stay unseen) */
-  | { type: 'ackAll'; at: number }
+  /**
+   * `seen`: the deliveries on display when the menu was built (agentId -> Delivery.at). Only these
+   * are marked seen; one that appears while the menu is open stays unseen, whatever its turn time.
+   */
+  | { type: 'ackAll'; seen: Readonly<Record<string, number>> }
   | { type: 'openOffice' }
   | { type: 'focus'; until: number | null }
   | { type: 'scale'; scale: number }
@@ -44,8 +47,8 @@ export interface WidgetMenuInput {
   alwaysOnTop: boolean;
   clickThrough: boolean;
   focusUntil?: number;
-  /** some agent holds an unseen delivery ("Mark all seen" enabled) */
-  anyDelivery: boolean;
+  /** unseen deliveries on display (agentId -> Delivery.at): "Mark all seen" marks exactly these */
+  deliveries: Readonly<Record<string, number>>;
 }
 
 /** End of the local day containing `now` (next local midnight). */
@@ -109,7 +112,7 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
         checked: input.form === form
       }))
     },
-    { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll', at: now }, enabled: input.anyDelivery },
+    { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll', seen: { ...input.deliveries } }, enabled: Object.keys(input.deliveries).length > 0 },
     { kind: 'item', label: t(locale, 'wmenu.openOffice'), action: { type: 'openOffice' } },
     { kind: 'separator' },
     { kind: 'submenu', label: focusOn ? t(locale, 'wmenu.focusOn') : t(locale, 'wmenu.focus'), items: focusItems },

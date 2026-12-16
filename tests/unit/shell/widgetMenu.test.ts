@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '../../../src/shared/types';
+import type { NormalizedEvent, NormalizedEventBody } from '../../../src/shared/events';
+import { AgentRegistry } from '../../../src/main/core/model/registry';
 import { buildWidgetMenuModel, endOfLocalDay, isFocusActive, outlineWidgetMenu, type WidgetMenuItem } from '../../../src/main/shell/widgetMenu';
 
 const NOW = new Date(2026, 5, 3, 14, 10, 0).getTime();
@@ -25,7 +27,7 @@ function agent(over: Partial<AgentSnapshot> = {}): AgentSnapshot {
   };
 }
 
-const base = { locale: 'zh-CN' as const, now: NOW, form: 'roster' as const, scale: 2, alwaysOnTop: true, clickThrough: true, anyDelivery: false };
+const base = { locale: 'zh-CN' as const, now: NOW, form: 'roster' as const, scale: 2, alwaysOnTop: true, clickThrough: true, deliveries: {} };
 
 function sub(items: WidgetMenuItem[], label: string): WidgetMenuItem[] {
   const s = items.find((i) => i.kind === 'submenu' && i.label === label);
@@ -66,7 +68,7 @@ describe('widget context menu', () => {
     const delivered = buildWidgetMenuModel({
       ...base,
       locale: 'en',
-      anyDelivery: true,
+      deliveries: { a1: NOW },
       agent: agent({ displayName: 'R&D', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 0 } })
     });
     expect(outlineWidgetMenu(delivered).slice(0, 5)).toEqual(['R&&D', 'Open Details', 'Mark as Seen', 'Copy Resume Command', 'Continue in Terminal']);
@@ -78,11 +80,46 @@ describe('widget context menu', () => {
       return i?.kind === 'item' ? i.action : undefined;
     };
     expect(actionOf('Mark as Seen')).toEqual({ type: 'agentAck', agentId: 'a1', at: NOW });
-    expect(actionOf('Mark All as Seen')).toEqual({ type: 'ackAll', at: NOW });
+    expect(actionOf('Mark All as Seen')).toEqual({ type: 'ackAll', seen: { a1: NOW } });
     const demo = buildWidgetMenuModel({ ...base, agent: agent({ origin: 'demo' }) });
     expect(outlineWidgetMenu(demo).slice(0, 5)).toEqual(['小橙', '打开详情', '(标记已阅)', '(复制恢复命令)', '(在终端继续)']);
     const first = demo[1];
     expect(first?.kind === 'item' && first.action).toEqual({ type: 'agentDetail', agentId: 'a1' });
+  });
+
+  it('(WP10) "Mark all as seen" marks exactly the deliveries the menu showed, not one that appeared while it was open', async () => {
+    let t = NOW;
+    const reg = new AgentRegistry({ now: () => t, locale: 'en', timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    reg.finishInitialLoad(t);
+    const send = (body: NormalizedEventBody, sessionId: string, at: number, source: NormalizedEvent['source']) =>
+      reg.ingest({ ...body, ref: { sessionId }, at, source } as NormalizedEvent);
+    // A delivered; B's Stop hook beat its transcript (no delivery yet)
+    send({ type: 'user.prompt', text: 'a' }, 'A', t, 'hook');
+    send({ type: 'assistant.text', text: 'Done A.' }, 'A', t + 10, 'transcript');
+    send({ type: 'turn.end', reason: 'end_turn' }, 'A', t + 10, 'transcript');
+    send({ type: 'user.prompt', text: 'b' }, 'B', t, 'hook');
+    const T = t + 1000;
+    t = T;
+    send({ type: 'turn.end', reason: 'stop_hook' }, 'B', T, 'hook');
+    await reg.whenSettled();
+    expect(reg.get('B')!.delivery).toBeUndefined();
+    // the menu is built
+    t = T + 300;
+    const deliveries = Object.fromEntries(reg.list().flatMap((a) => (a.delivery ? [[a.id, a.delivery.at]] : [])));
+    const menu = buildWidgetMenuModel({ ...base, now: t, deliveries });
+    const item = menu.find((i) => i.kind === 'item' && i.action.type === 'ackAll');
+    const action = item?.kind === 'item' ? item.action : undefined;
+    if (action?.type !== 'ackAll') throw new Error('no ackAll item');
+    // B's reply is read while the menu is open: its delivery (turn end T < build time) appears
+    t = T + 700;
+    send({ type: 'assistant.text', text: 'Done B.' }, 'B', T - 100, 'transcript');
+    await reg.whenSettled();
+    expect(reg.get('B')!.delivery).toBeDefined();
+    // the click, as shell/index.ts runs it
+    t = T + 2500;
+    for (const [id, at] of Object.entries(action.seen)) reg.acknowledge(id, at);
+    expect(reg.get('A')!.delivery).toBeUndefined();
+    expect(reg.get('B')!.delivery).toBeDefined();
   });
 
   it('focus actions: 30 min, 1 hour, end of the local day, off; the active focus shows its end time', () => {

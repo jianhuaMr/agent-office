@@ -137,7 +137,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       alwaysOnTop: w.alwaysOnTop,
       clickThrough: w.clickThrough,
       focusUntil: w.focusUntil,
-      anyDelivery: agents.some((a) => a.status !== 'offline' && !!a.delivery)
+      deliveries: Object.fromEntries(agents.flatMap((a) => (a.status !== 'offline' && a.delivery ? [[a.id, a.delivery.at]] : [])))
     });
   }
 
@@ -165,7 +165,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         settings.update({ widget: { form: action.form, placed: true } });
         break;
       case 'ackAll':
-        acknowledge('all', action.at);
+        // each delivery the menu showed, up to the time it showed (never one that appeared later)
+        for (const [id, at] of Object.entries(action.seen)) acknowledge(id, at);
         break;
       case 'openOffice':
         showMain();
