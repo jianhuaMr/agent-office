@@ -1,0 +1,118 @@
+/**
+ * (WP12) Department keys (docs/OFFICE.md §1.2): a department is a project. Its key is the nearest
+ * ancestor of the session cwd that contains `.git` (a directory, or a file for worktrees and
+ * submodules), never the home directory itself and never above it; without one, the cwd. So the
+ * sub-folders of one repository are one department.
+ *
+ * Sessions in the home directory itself, Desktop, Downloads or a temp directory (and below) are
+ * "temporary": always the temporary project group (area 4).
+ *
+ * Pure: the `.git` probe is injected (store.ts does the I/O).
+ */
+import nodePath from 'node:path';
+
+export interface DepartmentKeyEnv {
+  homeDir: string;
+  /** system temp directories (os.tmpdir(), /tmp, …) */
+  tmpDirs: readonly string[];
+  platform: NodeJS.Platform;
+}
+
+export interface DepartmentKey {
+  /** normalized root (win32: lower-case, backslashes; no trailing separator) */
+  projectKey: string;
+  /** the root as found (original case) */
+  root: string;
+  /** basename of the root: the default department name (never translated, never invented) */
+  folderName: string;
+  temporary: boolean;
+}
+
+/** names of the Desktop / Downloads folders under home (English and common localized ones) */
+const TEMP_HOME_FOLDERS = ['Desktop', 'Downloads', '桌面', '下载', '下載'];
+
+function pathFor(platform: NodeJS.Platform): typeof nodePath.posix {
+  return platform === 'win32' ? nodePath.win32 : nodePath.posix;
+}
+
+/** Trim trailing separators (keeping a root); win32: backslashes, lower-case. */
+export function normalizeDir(p: string, platform: NodeJS.Platform): string {
+  let c = p.trim();
+  while (c.length > 1 && /[\\/]$/.test(c) && !/^[A-Za-z]:[\\/]$/.test(c)) c = c.slice(0, -1);
+  return platform === 'win32' ? c.replace(/\//g, '\\').toLowerCase() : c;
+}
+
+/** `child` is `parent` or inside it (both normalized). */
+function within(child: string, parent: string, platform: NodeJS.Platform): boolean {
+  if (!parent) return false;
+  if (child === parent) return true;
+  const sep = platform === 'win32' ? '\\' : '/';
+  return child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}
+
+/** home itself, Desktop / Downloads (and below), temp directories (and below) */
+export function isTemporaryDir(cwd: string, env: DepartmentKeyEnv): boolean {
+  const c = normalizeDir(cwd, env.platform);
+  const home = env.homeDir ? normalizeDir(env.homeDir, env.platform) : '';
+  if (home && c === home) return true;
+  const path = pathFor(env.platform);
+  for (const f of TEMP_HOME_FOLDERS) {
+    if (home && within(c, normalizeDir(path.join(env.homeDir, f), env.platform), env.platform)) return true;
+  }
+  for (const t of env.tmpDirs) {
+    if (t && within(c, normalizeDir(t, env.platform), env.platform)) return true;
+  }
+  return false;
+}
+
+function folderOf(p: string, platform: NodeJS.Platform): string {
+  const base = pathFor(platform).basename(p);
+  return base || p;
+}
+
+/**
+ * The department key of `cwd`: walk up to the nearest directory containing `.git`, stopping
+ * before the home directory (and at the file system root); the cwd itself when none is found.
+ */
+export async function findDepartmentKey(
+  cwd: string,
+  env: DepartmentKeyEnv,
+  hasGitEntry: (dir: string) => Promise<boolean>
+): Promise<DepartmentKey> {
+  const path = pathFor(env.platform);
+  const start = trimDir(cwd);
+  const home = env.homeDir ? normalizeDir(env.homeDir, env.platform) : '';
+  let root = start;
+  if (path.isAbsolute(start)) {
+    let dir = start;
+    for (let depth = 0; depth < 64; depth++) {
+      const key = normalizeDir(dir, env.platform);
+      if (home && key === home) break; // never the home directory itself, never above it
+      let git = false;
+      try {
+        git = await hasGitEntry(dir);
+      } catch {
+        git = false;
+      }
+      if (git) {
+        root = dir;
+        break;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return {
+    projectKey: normalizeDir(root, env.platform),
+    root,
+    folderName: folderOf(root, env.platform),
+    temporary: isTemporaryDir(root, env) || isTemporaryDir(start, env)
+  };
+}
+
+function trimDir(p: string): string {
+  let c = p.trim();
+  while (c.length > 1 && /[\\/]$/.test(c) && !/^[A-Za-z]:[\\/]$/.test(c)) c = c.slice(0, -1);
+  return c;
+}

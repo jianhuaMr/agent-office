@@ -1,0 +1,144 @@
+/**
+ * (WP12) staff.json persistence: atomic writes, debounce, flush, corrupt files kept aside, a
+ * missing file = first run. Synthetic temp dirs only.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { emptyStaffFile, parseStaffFile, STAFF_FILE } from '../../../../src/main/core/staff/file';
+import { bindStaff, ensureDepartment } from '../../../../src/main/core/staff/logic';
+import { StaffStore, badFileName } from '../../../../src/main/core/staff/store';
+import { tempDir } from '../helpers';
+
+const T0 = Date.parse('2026-12-17T09:00:00.000Z');
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+function dir(): string {
+  const d = tempDir('ao-staff-');
+  dirs.push(d);
+  return d;
+}
+const quiet = { log: () => {} };
+
+describe('StaffStore', () => {
+  it('a missing file is the first run; changes are written atomically after the debounce', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const store = await StaffStore.open({ filePath, now: () => T0, debounceMs: 30, ...quiet });
+    expect(store.state).toBe('new');
+    expect(store.data.recordingSince).toBe(T0);
+    const dept = ensureDepartment(store.data, { projectKey: '/work/demo-finance', root: '/work/demo-finance', folderName: 'demo-finance', temporary: false }, T0).dept;
+    bindStaff(store.data, { agentId: 'sess-a', departmentId: dept.id, kind: 'staff', seed: 7 }, new Set(), T0);
+    store.changed();
+    store.changed();
+    expect(existsSync(filePath)).toBe(false); // debounced
+    await new Promise((r) => setTimeout(r, 80));
+    expect(existsSync(filePath)).toBe(true);
+    expect(readdirSync(d).filter((f) => f.includes('.tmp-'))).toEqual([]);
+    const back = parseStaffFile(readFileSync(filePath, 'utf8'));
+    expect(back?.staff).toHaveLength(1);
+    expect(back?.bindings['sess-a']?.staffId).toBe(back?.staff[0]?.id);
+
+    const again = await StaffStore.open({ filePath, ...quiet });
+    expect(again.state).toBe('loaded');
+    expect(again.data).toEqual(store.data);
+  });
+
+  it('flush writes at once; dispose flushes and stops writing', async () => {
+    const d = dir();
+    const filePath = join(d, 'nested', STAFF_FILE);
+    const store = await StaffStore.open({ filePath, now: () => T0, debounceMs: 60_000, ...quiet });
+    store.changed();
+    await store.flush();
+    expect(parseStaffFile(readFileSync(filePath, 'utf8'))?.recordingSince).toBe(T0);
+    store.data.recordingSince = T0 + 1;
+    store.changed();
+    await store.dispose();
+    expect(parseStaffFile(readFileSync(filePath, 'utf8'))?.recordingSince).toBe(T0 + 1);
+    store.data.recordingSince = T0 + 2;
+    store.changed();
+    await store.flush();
+    expect(parseStaffFile(readFileSync(filePath, 'utf8'))?.recordingSince).toBe(T0 + 1);
+  });
+
+  it('a corrupt file is kept as staff.json.bad-<time> and a fresh directory starts', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(filePath, '{ "version": 1, "staff": [ truncated');
+    const now = T0 + 5_000;
+    const store = await StaffStore.open({ filePath, now: () => now, ...quiet });
+    expect(store.state).toBe('reset');
+    expect(store.data).toEqual(emptyStaffFile(now));
+    expect(existsSync(filePath)).toBe(false);
+    expect(readFileSync(badFileName(filePath, now), 'utf8')).toContain('truncated');
+    expect(badFileName(filePath, now)).toMatch(/staff\.json\.bad-20261217T090005Z$/);
+  });
+
+  it('a file of an unknown version counts as corrupt; an unreadable path does not crash', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(filePath, JSON.stringify({ version: 99, recordingSince: T0 }));
+    expect((await StaffStore.open({ filePath, ...quiet })).state).toBe('reset');
+    const asDir = join(d, 'isadir.json');
+    mkdirSync(asDir);
+    const s = await StaffStore.open({ filePath: asDir, now: () => T0, ...quiet });
+    expect(s.state).toBe('reset');
+  });
+
+  it('in memory when there is no path', async () => {
+    const s = await StaffStore.open({ filePath: '', now: () => T0, ...quiet });
+    s.changed();
+    await s.flush();
+    expect(s.state).toBe('new');
+  });
+
+  it('probes .git directories and files', async () => {
+    const d = dir();
+    mkdirSync(join(d, 'repo', '.git'), { recursive: true });
+    mkdirSync(join(d, 'worktree'), { recursive: true });
+    writeFileSync(join(d, 'worktree', '.git'), 'gitdir: ../repo/.git/worktrees/x\n');
+    const s = await StaffStore.open({ filePath: '', ...quiet });
+    expect(await s.hasGitEntry(join(d, 'repo'))).toBe(true);
+    expect(await s.hasGitEntry(join(d, 'worktree'))).toBe(true);
+    expect(await s.hasGitEntry(d)).toBe(false);
+  });
+});
+
+describe('parseStaffFile', () => {
+  it('drops bad entries, keeps the rest; one department per area', () => {
+    const raw = {
+      version: 1,
+      recordingSince: T0,
+      departments: [
+        { id: 'd1', projectKey: '/work/a', folderName: 'a', cwd: '/work/a', theme: 'finance', themeSource: 'user', area: 0, pinned: true, temporary: false, createdAt: T0, lastActiveAt: T0 },
+        { id: 'd2', projectKey: '/work/b', area: 0, theme: 'nope' },
+        { id: '', projectKey: '/x' }
+      ],
+      staff: [
+        { id: 's1', departmentId: 'd1', kind: 'staff', slot: 0, names: { 'zh-CN': '小午', en: 'Mochi' }, seed: 5, hiredAt: T0, days: ['2026-12-17', 'bad', '2026-12-17'], tasksDone: 3, kindCounts: { sheet: 2, bogus: 9 }, recent: [{ at: T0, kind: 'sheet', items: [{ path: '/work/a/x.xlsx' }] }, { at: 'x' }], appearance: { hair: 99, shirt: 2 } },
+        { id: 's2', departmentId: 'missing', names: { 'zh-CN': 'a', en: 'b' } },
+        { id: 's3', departmentId: 'd1', names: { 'zh-CN': '花花' } }
+      ],
+      bindings: { 'sess-a': { staffId: 's1', at: T0 }, 'sess-b': { staffId: 'gone', at: T0 } },
+      counted: { 'sess-a': T0, bad: 'x' },
+      cwdKeys: { '/work/a/sub': '/work/a' }
+    };
+    const f = parseStaffFile(JSON.stringify(raw))!;
+    expect(f.departments.map((d) => [d.id, d.area, d.theme])).toEqual([
+      ['d1', 0, 'finance'],
+      ['d2', undefined, 'general']
+    ]);
+    expect(f.staff).toHaveLength(1);
+    expect(f.staff[0]).toMatchObject({ days: ['2026-12-17'], kindCounts: { sheet: 2 }, appearance: { shirt: 2 }, recent: [{ at: T0, kind: 'sheet', items: [{ path: '/work/a/x.xlsx', name: 'x.xlsx', kind: 'sheet' }] }] });
+    expect(f.bindings).toEqual({ 'sess-a': { staffId: 's1', at: T0 } });
+    expect(f.counted).toEqual({ 'sess-a': T0 });
+    expect(f.cwdKeys).toEqual({ '/work/a/sub': '/work/a' });
+  });
+  it('rejects what is not a staff file', () => {
+    expect(parseStaffFile('nope')).toBeUndefined();
+    expect(parseStaffFile('[]')).toBeUndefined();
+    expect(parseStaffFile(JSON.stringify({ version: 1 }))).toBeUndefined();
+  });
+});
