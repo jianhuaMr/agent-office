@@ -3,13 +3,17 @@
  * (no `window.office`). URL params (deterministic screenshots):
  *   ?scene=office|widget &preset=showcase|crowd|story|empty|avatars|sprites &time=HH:MM &seed=1
  *   &step=<ms> &scale=<n> &select=<agentIndex> &locale=zh-CN|en &panel=0|1 &reduced=1 &sound=1
+ *   (WP8) &preset=w1|w5|w20 — widget crews: 1 / 5 / 20 people with 1 waiting, 1 maybe waiting,
+ *         1 error, 2 delivered, the rest working with Chinese live text (w1: one agent, &lone=
+ *         working|waiting|delivered) · &focus=1 focus mode · &bg=0 transparent page background ·
+ *         &preset=figures — every renderFigure pose for a few looks (&still=1 frozen)
  * Exposes `window.__engine`, `window.__playground`; sets `window.__playgroundReady` after the
  * first frame. `preset=crowd` logs the average frame time over 5 s (`window.__perf`).
  */
 import type { AgentActivity, AgentSnapshot, AgentStatus, Locale, OfficeStats, ToolCall } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './mock/fakeAgents';
-import { createOfficeEngine, renderAvatarDataUrl } from './engine';
-import type { OfficeEngine, SceneKind } from './engine/api';
+import { createOfficeEngine, FIGURE_SIZE, renderAvatarDataUrl, renderFigure } from './engine';
+import type { FigurePose, OfficeEngine, SceneKind } from './engine/api';
 
 interface PerfResult {
   frames: number;
@@ -54,6 +58,8 @@ const showPanel = params.get('panel') !== '0';
 let reduced = params.get('reduced') === '1';
 let sound = params.get('sound') === '1';
 const scaleParam = num('scale');
+let focus = params.get('focus') === '1';
+const transparentBg = params.get('bg') === '0';
 
 // ------------------------------------------------------------------ clock (time=HH:MM)
 
@@ -166,7 +172,13 @@ function showcase(): AgentSnapshot[] {
   ];
   list.push(mk({ id: 'sc-waiting', name: name(), project: 0, status: 'waiting', age: 20, extra: { waiting: { reason: 'permission', certain: true, message: 'Bash: rm -rf dist' } } }));
   list.push(mk({ id: 'sc-unsure', name: name(), project: 1, status: 'waiting', age: 25, extra: { waiting: { reason: 'unknown', certain: false } } }));
-  list.push(mk({ id: 'sc-done', name: name(), project: 2, status: 'done', age: 3 }));
+  list.push(
+    mk({ id: 'sc-done', name: name(), project: 2, status: 'done', age: 3, extra: { delivery: { at: clock() - 3000, durationSec: 210, summary: '修好了登录页的跳转问题', edits: 2, commands: 3 } } })
+  );
+  // (WP8) a delivery nobody has looked at for a while: stays at the desk holding it, no lounge
+  list.push(
+    mk({ id: 'sc-delivered', name: name(), project: 1, status: 'idle', age: 400, extra: { delivery: { at: clock() - 400_000, durationSec: 95, summary: 'Updated the changelog', edits: 1, commands: 0 } } })
+  );
   list.push(mk({ id: 'sc-idle', name: name(), project: 3, status: 'idle', age: 12 }));
   list.push(mk({ id: 'sc-lounge', name: name(), project: 1, status: 'idle', age: 200 }));
   list.push(mk({ id: 'sc-resting', name: name(), project: 2, status: 'resting', age: 900 }));
@@ -232,6 +244,94 @@ function crowd(): AgentSnapshot[] {
   return list;
 }
 
+// ------------------------------------------------------------------ (WP8) widget crews
+
+const LIVE_TEXTS = [
+  '先把 parser 的错误分支拆出来，再补上对应的单元测试',
+  '这个组件的 props 太多了，考虑拆成两个小组件',
+  '测试里的时间要用假时钟，不然会偶发失败',
+  'The flaky test comes from a race in the watcher; adding a settle delay',
+  '看了一下日志，是缓存没有在切换项目时清空',
+  '把重复的格式化逻辑提到 utils 里统一处理',
+  'Let me check how the router handles trailing slashes first',
+  '先确认一下接口返回的分页字段，再改前端',
+  '数据库迁移需要先备份，我写一个回滚脚本',
+  '这里的正则会误伤中文标点，换成 Unicode 属性类'
+];
+
+const CREW_ACTS: AgentActivity[] = ['writing', 'thinking', 'running', 'reading', 'searching', 'writing', 'planning', 'thinking', 'browsing', 'running'];
+
+/**
+ * A widget crew of `n` people (WIDGET.md §9): 1 waiting (2.5 min, so the pulse shows), 1 maybe
+ * waiting, 1 error, 2 delivered, everybody else working with live text — in that order of
+ * creation shuffled a little, so seating has to sort them.
+ */
+function crew(n: number): AgentSnapshot[] {
+  const now = clock();
+  const list: AgentSnapshot[] = [];
+  const working = (i: number, name: string): AgentSnapshot => {
+    const activity = CREW_ACTS[i % CREW_ACTS.length]!;
+    const live = i % 4 === 3 ? undefined : { text: LIVE_TEXTS[i % LIVE_TEXTS.length]!, kind: (i % 2 ? 'thinking' : 'text') as 'thinking' | 'text', at: now - (i * 7 + 2) * 1000 };
+    return mk({ id: `crew-${i}`, name, project: i % 5, status: 'working', activity, age: 40 + i * 13, extra: { liveText: live, turnStartedAt: now - (40 + i * 13) * 1000 } });
+  };
+  const waiting = mk({
+    id: 'crew-waiting',
+    name: '阿蓝',
+    project: 0,
+    status: 'waiting',
+    age: 150,
+    extra: { waiting: { reason: 'permission', certain: true, message: 'Bash npm publish' }, currentTool: { id: 'cw-t', name: 'Bash', activity: 'running', summary: 'npm publish', startedAt: now - 150_000 } }
+  });
+  const maybe = mk({
+    id: 'crew-maybe',
+    name: '豆豆',
+    project: 1,
+    status: 'waiting',
+    age: 35,
+    extra: { waiting: { reason: 'unknown', certain: false }, currentTool: { id: 'cm-t', name: 'Bash', activity: 'running', summary: 'rm -rf build', startedAt: now - 35_000 } }
+  });
+  const error = mk({ id: 'crew-error', name: '小米', project: 2, status: 'error', age: 50, extra: { lastError: 'API Error: 529 overloaded' } });
+  const delivered = (k: number): AgentSnapshot => {
+    const at = now - (k === 0 ? 4 : 19) * 60_000;
+    return mk({
+      id: `crew-delivered-${k}`,
+      name: k === 0 ? 'Mochi' : '糖糖',
+      project: 3 + k,
+      status: 'idle',
+      age: (now - at) / 1000,
+      extra: {
+        delivery: {
+          at,
+          durationSec: k === 0 ? 252 : 96,
+          summary: k === 0 ? '重构了 parser 的错误处理，并补上 6 个测试' : 'Updated the README install section',
+          edits: k === 0 ? 3 : 1,
+          commands: k === 0 ? 5 : 0,
+          files: k === 0 ? ['parser.ts', 'parser.test.ts', 'errors.ts'] : ['README.md']
+        }
+      }
+    });
+  };
+  if (n <= 1) {
+    const lone = params.get('lone');
+    if (lone === 'waiting') return [waiting];
+    if (lone === 'delivered') return [delivered(0)];
+    return [working(0, '小橙')];
+  }
+  const special = [waiting, maybe, error, delivered(0), delivered(1)];
+  const names = ['小橙', 'Pixel', 'Nova', '阿杰', 'Kiki', 'Leo', '小白', 'Ruby', '大熊', 'Iris', '七七', 'Toby', '南瓜', 'Zed', '花卷', 'Juno', '阿福'];
+  for (let i = 0; list.length + special.length < n; i++) list.push(working(i, names[i % names.length]!));
+  // interleave so the input order is not already the priority order
+  const out: AgentSnapshot[] = [];
+  let w = 0;
+  let sp = 0;
+  while (out.length < n) {
+    if (w < list.length && (out.length % 3 !== 1 || sp >= special.length)) out.push(list[w++]!);
+    else if (sp < special.length) out.push(special[sp++]!);
+    else break;
+  }
+  return out;
+}
+
 function statsFor(list: AgentSnapshot[]): OfficeStats {
   const c = (p: (a: AgentSnapshot) => boolean): number => list.filter(p).length;
   return {
@@ -245,7 +345,8 @@ function statsFor(list: AgentSnapshot[]): OfficeStats {
       toolCalls: 342 + list.length * 7,
       sessions: list.length,
       edits: 58,
-      commands: 41
+      commands: 41,
+      deliveries: 7
     }
   };
 }
@@ -307,6 +408,10 @@ const style = document.createElement('style');
 style.textContent = `
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1820; color: #f2e9dc;
     font: 12px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; }
+  body.is-clear, body.is-clear.is-widget { background: transparent !important; }
+  #pg-figures { position: fixed; inset: 0; overflow: auto; padding: 12px; }
+  #pg-figures table { border-collapse: collapse; }
+  #pg-figures td, #pg-figures th { padding: 2px 6px; font-weight: 400; color: #8b7d93; text-align: left; font-size: 12px; }
   body.is-widget { background-color: #d9d4de;
     background-image: linear-gradient(45deg,#c4bccb 25%,transparent 25%),linear-gradient(-45deg,#c4bccb 25%,transparent 25%),
       linear-gradient(45deg,transparent 75%,#c4bccb 75%),linear-gradient(-45deg,transparent 75%,#c4bccb 75%);
@@ -349,6 +454,7 @@ function push(): void {
 function createEngine(): void {
   engine?.destroy();
   document.body.classList.toggle('is-widget', scene === 'widget');
+  document.body.classList.toggle('is-clear', transparentBg);
   engine = createOfficeEngine({
     canvas,
     scene,
@@ -357,7 +463,8 @@ function createEngine(): void {
     reducedMotion: reduced,
     sound,
     scale: scaleParam ?? (scene === 'widget' ? 2 : 'auto'),
-    now: clock
+    now: clock,
+    focusMode: focus
   });
   window.__engine = engine;
   engine.on('select', (id) => {
@@ -372,7 +479,8 @@ let selectedId: string | null = null;
 function preset(name: string): void {
   currentPreset = name;
   story = null;
-  if (name === 'crowd') agents = crowd();
+  if (name === 'w1' || name === 'w5' || name === 'w20') agents = crew(Number(name.slice(1)));
+  else if (name === 'crowd') agents = crowd();
   else if (name === 'empty') agents = [];
   else if (name === 'story') {
     agents = [mk({ id: 'story-bg1', name: 'Mochi', project: 1, status: 'working', activity: 'writing' }), mk({ id: 'story-bg2', name: '阿蓝', project: 1, status: 'working', activity: 'reading' })];
@@ -452,7 +560,7 @@ function buildPanel(): HTMLElement {
         engine?.setLocale(locale);
       })
     ]),
-    el('div', { className: 'row' }, ['showcase', 'crowd', 'story', 'empty'].map((p) => button(p, () => preset(p)))),
+    el('div', { className: 'row' }, ['showcase', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
     el('h3', { textContent: 'Add agent' }),
     el('div', { className: 'row' }, [statusSel, actSel, projSel]),
     el('div', { className: 'row' }, [
@@ -481,7 +589,11 @@ function buildPanel(): HTMLElement {
     el('div', { className: 'row' }, [
       button('work', () => patchTarget({ status: 'working', activity: 'thinking' })),
       button('wait', () => patchTarget({ status: 'waiting', waiting: { reason: 'permission', certain: true, message: 'Bash: npm publish' } })),
+      button('maybe', () => patchTarget({ status: 'waiting', waiting: { reason: 'unknown', certain: false } })),
       button('finish', () => patchTarget({ status: 'done' })),
+      button('deliver', () => patchTarget({ status: 'done', delivery: { at: clock(), durationSec: 95, summary: '完成了一轮修改', edits: 2, commands: 1 } })),
+      button('ack', () => patchTarget({ delivery: undefined })),
+      button('think', () => patchTarget({ status: 'working', activity: 'thinking', liveText: { text: LIVE_TEXTS[serial++ % LIVE_TEXTS.length]!, kind: 'thinking', at: clock() } })),
       button('error', () => patchTarget({ status: 'error' })),
       button('idle', () => patchTarget({ status: 'idle' })),
       button('rest', () => patchTarget({ status: 'resting' })),
@@ -509,6 +621,11 @@ function buildPanel(): HTMLElement {
         reduced = !reduced;
         this.textContent = reduced ? 'motion: reduced' : 'motion: full';
         engine?.setOptions({ reducedMotion: reduced });
+      }),
+      button(focus ? 'focus: on' : 'focus: off', function (this: HTMLButtonElement) {
+        focus = !focus;
+        this.textContent = focus ? 'focus: on' : 'focus: off';
+        engine?.setOptions({ focusMode: focus });
       }),
       button(sound ? 'sound: on' : 'sound: off', function (this: HTMLButtonElement) {
         sound = !sound;
@@ -575,6 +692,55 @@ function bootAvatars(): void {
   requestAnimationFrame(() => (window.__playgroundReady = true));
 }
 
+/** (WP8) every renderFigure pose for a few looks, animated at 5 fps (as the roster form does) */
+function bootFigures(): void {
+  const still = params.get('still') === '1';
+  const zoom = num('zoom') ?? 4;
+  const rows: [FigurePose, boolean, string][] = [
+    ['work', false, 'work'],
+    ['think', false, 'think'],
+    ['raiseHand', false, 'raiseHand !'],
+    ['raiseHand', true, 'raiseHand ?'],
+    ['holdFile', false, 'holdFile'],
+    ['error', false, 'error'],
+    ['idle', false, 'idle'],
+    ['sleep', false, 'sleep']
+  ];
+  const seeds = [0, 1, 2, 3, 4, 5].map((i) => hashSeed(`figure-${i}`));
+  const wrap = el('div', { id: 'pg-figures' });
+  const table = el('table');
+  const cells: { c: HTMLCanvasElement; seed: number; pose: FigurePose; uncertain: boolean; kind: 'main' | 'subagent' }[] = [];
+  for (const [pose, uncertain, label] of rows) {
+    const tr = el('tr', {}, [el('th', { textContent: label })]);
+    seeds.forEach((seed, i) => {
+      const c = el('canvas');
+      c.width = FIGURE_SIZE.width * zoom;
+      c.height = FIGURE_SIZE.height * zoom;
+      c.style.width = `${(FIGURE_SIZE.width * zoom) / devicePixelRatio}px`;
+      c.style.height = `${(FIGURE_SIZE.height * zoom) / devicePixelRatio}px`;
+      cells.push({ c, seed, pose, uncertain, kind: i === 5 ? 'subagent' : 'main' });
+      tr.append(el('td', {}, [c]));
+    });
+    table.append(tr);
+  }
+  wrap.append(table);
+  root.append(wrap);
+  document.body.classList.toggle('is-clear', true);
+  const t0f = performance.now();
+  const draw = (): void => {
+    const t = (performance.now() - t0f) + (num('t') ?? 0);
+    for (const cell of cells) {
+      const g = cell.c.getContext('2d');
+      if (!g) continue;
+      g.clearRect(0, 0, cell.c.width, cell.c.height);
+      renderFigure(g, cell.seed, 0, 0, zoom, { pose: cell.pose, t, uncertain: cell.uncertain, kind: cell.kind, still });
+    }
+  };
+  draw();
+  if (num('t') === null) setInterval(draw, 200);
+  requestAnimationFrame(() => (window.__playgroundReady = true));
+}
+
 function bootSprites(): void {
   void import('./engine/render/spriteSheet').then(({ renderSpriteSheet }) => {
     const c = renderSpriteSheet(num('zoom') ?? 3);
@@ -587,6 +753,7 @@ function bootSprites(): void {
 function boot(): void {
   if (presetParam === 'avatars') return bootAvatars();
   if (presetParam === 'sprites') return bootSprites();
+  if (presetParam === 'figures') return bootFigures();
   root.append(canvas);
   if (showPanel) root.append(buildPanel());
   preset(presetParam);
@@ -602,7 +769,9 @@ function boot(): void {
     engine.step(stepMs);
     if (presetParam === 'showcase') {
       // a couple of fresh lines so speech bubbles show up in screenshots
-      agents = agents.map((a, i) => (i === 1 || i === 6 ? stamp(a, { lastText: i === 1 ? '好的，这个组件我来改。' : 'Found 3 call sites, updating them.' }) : a));
+      agents = agents.map((a, i) =>
+        i === 1 || i === 6 ? stamp(a, { liveText: { text: i === 1 ? '先把 parser 的错误分支拆出来，再补测试' : 'Found 3 call sites, updating them.', kind: 'thinking', at: clock() } }) : a
+      );
       push();
       engine.step(1200);
     }

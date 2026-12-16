@@ -97,6 +97,24 @@ export class Seating {
     return spot;
   }
 
+  /**
+   * (WP8) widget priority seating: make `spot` the agent's home (its previous home is released).
+   * The caller has already made sure nobody else holds the spot as a home.
+   */
+  assignTo(id: AgentId, spot: SpotDef): void {
+    const h = this.home.get(id);
+    if (h && this.occupant.get(h.id) === id) this.occupant.delete(h.id);
+    if (!this.members.has(id)) this.members.set(id, { projectKey: '', projectName: '', kind: 'main', order: this.order++ });
+    this.home.set(id, spot);
+    this.occupant.set(spot.id, id);
+    this.lastHome.set(id, spot.id);
+  }
+
+  /** (WP8) the spot the agent last had as its home (kept after release) */
+  lastHomeOf(id: AgentId): string | undefined {
+    return this.lastHome.get(id);
+  }
+
   /** Release everything the agent holds (home + temp). */
   release(id: AgentId): void {
     const h = this.home.get(id);

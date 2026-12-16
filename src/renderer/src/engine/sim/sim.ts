@@ -2,20 +2,33 @@
  * Office simulation (pure, no DOM): actors, movement, spot reservations, lifecycle
  * (arrive → work → lounge/sofa → report → leave). Fixed-timestep friendly: `update(dt)`.
  */
+import { ATTENTION_RANK, attentionOf, buildRoster, needsMe, type AttentionLevel, type RosterEntry } from '../../../../shared/attention';
 import type { AgentId, AgentSnapshot, AgentStatus } from '../../../../shared/types';
 import { appearanceFromSeed, type Appearance } from '../core/appearance';
 import { ACCENTS } from '../core/palette';
 import { hashString, mulberry32 } from '../core/rng';
 import { buildGrid, findPath, isWalkable, type Grid } from '../world/pathfinding';
 import { TILE, type Facing, type SeatKind, type SpotDef, type WorldDef } from '../world/types';
-import { behaviourFor, IDLE_TO_LOUNGE_S, STATUS_PRIORITY, type Behaviour, type Pose } from './director';
+import { clipUnits } from '../text';
+import { WIDGET_LOUNGE_SPOTS } from '../world/widgetMap';
+import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose } from './director';
 import { Seating } from './seating';
+import { planWidgetSeats, type SeatCandidate, type SeatState } from './widgetSeats';
 
 export const WALK_SPEED = 2.5 * TILE; // px / s
 export const HURRY_SPEED = 4 * TILE;
 /** agents first seen with a status older than this are placed directly (no parade) */
 export const PLACE_DIRECTLY_AFTER_MS = 10_000;
 const BUBBLE_MS = 5200;
+/** (WP8) the one-off "just finished" celebration */
+export const CELEBRATE_MS = 1500;
+/** (WP8) widget life budget: one idle gesture / coffee walk per agent every 40–90 s … */
+export const LIFE_MIN_MS = 40_000;
+export const LIFE_SPREAD_MS = 50_000;
+/** … and the widget re-checks its seating plan this often (hysteresis timers) */
+const REPLAN_MS = 1000;
+/** (WP8) office speech bubbles: ≈ 20 CJK / 34 Latin characters (text.ts bubbleBudget) */
+const OFFICE_BUBBLE_UNITS = 40;
 const REPORT_MS = 1900;
 const FADE_MS = 350;
 
@@ -81,21 +94,47 @@ export interface Actor {
   wasLounge: boolean;
   /** widget: place directly (no parade) once a desk frees up */
   directPlace: boolean;
+  /** (WP8) attention level (widget: rolled up from subagents, see shared/attention.ts) */
+  level: AttentionLevel;
+  /** (WP8) sim time when `level` started (from the snapshot's clock) */
+  levelSince: number;
+  /** (WP8) the snapshot `level` comes from (a subagent when it escalated its parent) */
+  levelSnap: AgentSnapshot;
+  /** (WP8) present subagents rolled up into this widget entry */
+  children: number;
+  /** (WP8) sim time the one-off celebration ends (0 = none) */
+  celebrateUntil: number;
+  /** (WP8) widget: walking out to the elevator because it was folded into "+N" */
+  folding: boolean;
+  /** (WP8) widget: on a coffee walk until this sim time (0 = none) */
+  wanderUntil: number;
+  /** (WP8) widget: earliest sim time of the next idle gesture / coffee walk */
+  nextLifeAt: number;
+  /** (WP8) office: last live text shown in a bubble */
+  liveShown: string | undefined;
+  /** (WP8) widget: set by the engine each frame when the HUD draws a text bubble for the agent */
+  textBubble: boolean;
 }
 
 export interface SimOptions {
   seed?: number;
   scene: 'office' | 'widget';
-  /** max seconds simulated per update call (safety) */
+  /** (WP8) focus mode at start (see `OfficeSim.setFocus`) */
+  focus?: boolean;
 }
 
 export function statusAgeMs(snap: AgentSnapshot, nowMs: number): number {
   return Math.max(0, nowMs - (snap.statusSince || nowMs));
 }
 
-function clipText(s: string, n: number): string {
-  const one = s.replace(/\s+/g, ' ').trim();
-  return one.length > n ? one.slice(0, n - 1) + '…' : one;
+/** sim-clock time a level started, from its wall-clock start */
+function levelStart(simNow: number, wallNow: number, since: number): number {
+  return simNow - Math.max(0, wallNow - (since || wallNow));
+}
+
+/** wall-clock start of an agent's own level (delivered: the delivery time) */
+function ownLevelSince(snap: AgentSnapshot, level: AttentionLevel): number {
+  return level === 'delivered' ? (snap.delivery?.at ?? snap.statusSince) : snap.statusSince;
 }
 
 export class OfficeSim {
@@ -108,6 +147,16 @@ export class OfficeSim {
   time = 0;
   doorOpen = 0;
   hiddenCount = 0;
+  /** (WP8) widget: how many of the folded ("+N") agents need the user */
+  hiddenNeedsMe = 0;
+  /** (WP8) widget: main agents in priority order (subagents rolled up), as last fed */
+  roster: RosterEntry[] = [];
+  /** (WP8) focus mode: no wandering, idle gestures or celebrations */
+  focus: boolean;
+  private seatPlan = new Map<AgentId, SeatState>();
+  private lastPlanAt = 0;
+  /** (WP8) widget: the one idle gesture / coffee walk allowed at a time ends at this sim time */
+  private lifeBusyUntil = 0;
   private first = true;
   private orderSeq = 0;
   private readonly seed: number;
@@ -126,6 +175,21 @@ export class OfficeSim {
     if (!door) throw new Error('world has no door spot');
     this.doorSpot = door;
     this.occupiedCost = new Float32Array(world.cols * world.rows);
+    this.focus = opts.focus ?? false;
+  }
+
+  /** (WP8) focus mode: ambient life stops at once (walks back, no gestures, no celebration) */
+  setFocus(on: boolean): void {
+    if (on === this.focus) return;
+    this.focus = on;
+    if (!on) return;
+    for (const a of this.list) {
+      if (a.wanderUntil > 0 || a.celebrateUntil > 0 || a.micro !== 'none' || a.beh.zone === 'lounge') a.dirty = true;
+      a.wanderUntil = 0;
+      a.celebrateUntil = 0;
+      a.micro = 'none';
+    }
+    this.lifeBusyUntil = 0;
   }
 
   get widget(): boolean {
@@ -135,12 +199,26 @@ export class OfficeSim {
   /** Feed the full agent list. `nowMs` = wall clock (epoch ms) used for status ages. */
   setAgents(list: readonly AgentSnapshot[], nowMs: number): void {
     const present = new Set<AgentId>();
-    const incoming = this.widget ? list.filter((a) => a.status !== 'offline') : list;
-    for (const snap of incoming) {
-      present.add(snap.id);
-      const a = this.actors.get(snap.id);
-      if (a) this.updateActor(a, snap, nowMs);
-      else if (snap.status !== 'offline') this.addActor(snap, nowMs);
+    if (this.widget) {
+      // one entry per main agent, subagents rolled up (WIDGET.md §1): a subagent never takes a seat
+      this.roster = buildRoster(list);
+      for (const e of this.roster) {
+        present.add(e.agent.id);
+        const ref = e.urgentChild ?? e.agent;
+        const since = e.urgentChild ? e.urgentChild.statusSince : ownLevelSince(e.agent, e.level);
+        let a = this.actors.get(e.agent.id);
+        if (a) this.updateActor(a, e.agent, nowMs, e.level, since, ref);
+        else a = this.addActor(e.agent, nowMs, e.level, since, ref);
+        a.children = e.children.length;
+      }
+    } else {
+      for (const snap of list) {
+        present.add(snap.id);
+        const a = this.actors.get(snap.id);
+        const level = attentionOf(snap);
+        if (a) this.updateActor(a, snap, nowMs, level, ownLevelSince(snap, level), snap);
+        else if (snap.status !== 'offline') this.addActor(snap, nowMs, level, ownLevelSince(snap, level), snap);
+      }
     }
     for (const a of this.list) {
       if (!present.has(a.id) && !a.removed) {
@@ -148,13 +226,14 @@ export class OfficeSim {
         this.startLeaving(a);
       }
     }
-    if (this.widget) this.allocateWidget(nowMs);
+    if (this.widget) this.allocateWidget(true);
     this.first = false;
   }
 
   /** advance the simulation by dt ms */
   update(dt: number): void {
     this.time += dt;
+    if (this.widget && this.time - this.lastPlanAt >= REPLAN_MS) this.allocateWidget(false);
     let doorWanted = false;
     for (let i = 0; i < this.list.length; i++) {
       const a = this.list[i]!;
@@ -169,11 +248,20 @@ export class OfficeSim {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const a = this.list[i]!;
       if (a.phase === 'exiting' && a.alpha <= 0) {
+        if (a.folding && !a.leaving) {
+          // folded into "+N": out of sight, but still in the roster
+          a.folding = false;
+          a.hidden = true;
+          a.phase = 'at';
+          a.atSpot = false;
+          a.spot = null;
+          continue;
+        }
         this.list.splice(i, 1);
         this.actors.delete(a.id);
         this.seating.release(a.id);
         this.events.push({ type: 'leave', id: a.id });
-        if (this.widget) this.allocateWidget(null);
+        if (this.widget) this.allocateWidget(false);
       }
     }
     const k = dt / 260;
@@ -187,7 +275,7 @@ export class OfficeSim {
 
   // ------------------------------------------------------------------------------------
 
-  private addActor(snap: AgentSnapshot, nowMs: number): void {
+  private addActor(snap: AgentSnapshot, nowMs: number, level: AttentionLevel, levelSinceMs: number, levelSnap: AgentSnapshot): Actor {
     const age = statusAgeMs(snap, nowMs);
     const seedMix = (this.seed ^ hashString(snap.id)) >>> 0;
     const a: Actor = {
@@ -204,7 +292,7 @@ export class OfficeSim {
       path: [],
       pathI: 0,
       speed: WALK_SPEED,
-      beh: behaviourFor({ status: snap.status, activity: snap.activity, kind: snap.kind, statusAge: age / 1000, certain: snap.waiting?.certain }),
+      beh: behaviourFor({ status: snap.status, activity: snap.activity, kind: snap.kind, statusAge: age / 1000, certain: snap.waiting?.certain, level, celebrating: false }),
       pose: 'walk',
       seat: 'stand',
       alpha: 0,
@@ -231,9 +319,21 @@ export class OfficeSim {
       order: this.orderSeq++,
       dirty: true,
       wasLounge: false,
-      directPlace: false
+      directPlace: false,
+      level,
+      levelSince: levelStart(this.time, nowMs, levelSinceMs),
+      levelSnap,
+      children: 0,
+      celebrateUntil: 0,
+      folding: false,
+      wanderUntil: 0,
+      nextLifeAt: 0,
+      liveShown: snap.liveText?.text,
+      textBubble: false
     };
     a.nextMicroAt = this.time + 2000 + a.rnd() * 6000;
+    // stagger the widget's first idle gesture over the first minute
+    a.nextLifeAt = this.time + 8000 + a.rnd() * LIFE_MIN_MS;
     this.actors.set(a.id, a);
     this.list.push(a);
     const direct = this.first || age > PLACE_DIRECTLY_AFTER_MS;
@@ -241,11 +341,12 @@ export class OfficeSim {
       // widget allocation decides visibility; place directly unless it is a fresh arrival
       a.hidden = true;
       a.directPlace = direct;
-      return;
+      return a;
     }
     this.seat(a);
     if (direct) this.placeAtTarget(a);
     else this.arriveFromDoor(a);
+    return a;
   }
 
   private seat(a: Actor): SpotDef | null {
@@ -289,9 +390,23 @@ export class OfficeSim {
     this.onArrived(a);
   }
 
-  private updateActor(a: Actor, snap: AgentSnapshot, nowMs: number): void {
+  private updateActor(a: Actor, snap: AgentSnapshot, nowMs: number, level: AttentionLevel, levelSinceMs: number, levelSnap: AgentSnapshot): void {
     const prev = a.snap;
+    const prevLevel = a.level;
     a.snap = snap;
+    a.levelSnap = levelSnap;
+    if (level !== prevLevel || levelStart(this.time, nowMs, levelSinceMs) !== a.levelSince) {
+      a.levelSince = levelStart(this.time, nowMs, levelSinceMs);
+    }
+    if (level !== prevLevel) {
+      a.level = level;
+      a.dirty = true;
+      if (level !== 'calm') a.wanderUntil = 0;
+      // one short celebration when a turn just finished (WIDGET.md §4), never in focus mode
+      const finished = level === 'delivered' || (snap.status === 'done' && prev.status !== 'done');
+      if (finished && prevLevel !== 'delivered' && !this.focus && !a.hidden) a.celebrateUntil = this.time + CELEBRATE_MS;
+      else if (level !== 'delivered' && level !== 'calm') a.celebrateUntil = 0;
+    }
     if (a.removed && snap.status !== 'offline') {
       // came back before despawning
       a.removed = false;
@@ -306,9 +421,17 @@ export class OfficeSim {
     if (key !== a.statusKey || snap.waiting?.certain !== prev.waiting?.certain) a.dirty = true;
     a.statusKey = key;
     if (snap.project.key !== prev.project.key) a.accent = hashString(snap.project.key) % ACCENTS.length;
-    if (snap.lastText && snap.lastText !== a.lastText && !this.widget) {
-      a.bubble = clipText(snap.lastText, 40);
-      a.bubbleUntil = this.time + BUBBLE_MS;
+    if (!this.widget) {
+      // office speech bubble: the live text (thinking / saying) when it changes; else a new final text
+      const live = snap.liveText?.text;
+      if (live && live !== a.liveShown) {
+        a.bubble = clipUnits(live, OFFICE_BUBBLE_UNITS);
+        a.bubbleUntil = this.time + BUBBLE_MS;
+      } else if (!live && snap.lastText && snap.lastText !== a.lastText) {
+        a.bubble = clipUnits(snap.lastText, OFFICE_BUBBLE_UNITS);
+        a.bubbleUntil = this.time + BUBBLE_MS;
+      }
+      a.liveShown = live;
     }
     a.lastText = snap.lastText;
     if (snap.status === 'offline') {
@@ -318,7 +441,7 @@ export class OfficeSim {
       a.leaving = false;
       a.reported = false;
       if (a.phase === 'exiting' || a.phase === 'reporting' || a.phase === 'leaving') a.phase = 'walking';
-      if (!this.widget || !a.hidden) this.seat(a);
+      if (!this.widget) this.seat(a);
       a.spot = null;
       a.atSpot = false;
       a.alpha = Math.max(a.alpha, 0.2);
@@ -347,7 +470,8 @@ export class OfficeSim {
     const snap = a.snap;
     const age = (a.statusAgeAtSeen + (this.time - a.statusSeenAt)) / 1000;
     const status: AgentStatus = a.leaving ? 'offline' : snap.status;
-    a.beh = behaviourFor({ status, activity: snap.activity, kind: snap.kind, statusAge: age, certain: snap.waiting?.certain });
+    const celebrating = a.celebrateUntil > this.time;
+    a.beh = behaviourFor({ status, activity: snap.activity, kind: snap.kind, statusAge: age, certain: snap.waiting?.certain, level: a.leaving ? 'offline' : a.level, celebrating });
     if (a.leaving) {
       if (!a.reported && snap.kind === 'subagent' && !this.widget) {
         const r = this.reportSpot(a);
@@ -356,10 +480,16 @@ export class OfficeSim {
       }
       return this.doorSpot;
     }
+    if (this.widget) return this.widgetTarget(a);
     const home = this.seating.homeOf(a.id) ?? this.seat(a);
     switch (a.beh.zone) {
       case 'lounge': {
-        if (this.widget) return home;
+        if (this.focus) {
+          // focus mode: no strolling to the lounge
+          this.seating.releaseTemp(a.id);
+          a.loungeUntil = 0;
+          return home;
+        }
         if (a.loungeUntil > 0 && this.time > a.loungeUntil && a.atSpot) {
           // rotate to another hang-out spot from time to time
           const cur = this.seating.tempOf(a.id);
@@ -377,7 +507,6 @@ export class OfficeSim {
         return t ?? home;
       }
       case 'sofa': {
-        if (this.widget) return home;
         const t = this.seating.reserveTemp(a.id, ['sofa'], (free) => free[0]);
         return t ?? home;
       }
@@ -388,6 +517,22 @@ export class OfficeSim {
         a.loungeUntil = 0;
         return home;
     }
+  }
+
+  /** (WP8) widget: the seat from the priority plan, a coffee walk, or the elevator when folded */
+  private widgetTarget(a: Actor): SpotDef | null {
+    if (a.folding) {
+      this.seating.releaseTemp(a.id);
+      return this.doorSpot;
+    }
+    const home = this.seating.homeOf(a.id) ?? null;
+    if (a.wanderUntil > this.time && home?.kind === 'desk' && a.level === 'calm' && !this.focus) {
+      const t = this.seating.reserveTemp(a.id, ['idle'], (free) => free[0]);
+      if (t) return t;
+    }
+    a.wanderUntil = 0;
+    this.seating.releaseTemp(a.id);
+    return home;
   }
 
   /** report position next to the parent (intern hand-over) */
@@ -427,6 +572,14 @@ export class OfficeSim {
       a.reported = true;
       a.phase = 'walking';
       a.spot = null;
+      a.dirty = true;
+    }
+    if (a.celebrateUntil > 0 && this.time >= a.celebrateUntil) {
+      a.celebrateUntil = 0;
+      a.dirty = true;
+    }
+    if (a.wanderUntil > 0 && this.time >= a.wanderUntil) {
+      a.wanderUntil = 0;
       a.dirty = true;
     }
     if (!a.leaving && a.snap.status === 'idle') {
@@ -541,7 +694,7 @@ export class OfficeSim {
   private arrive(a: Actor): void {
     const s = a.spot;
     if (!s) return;
-    if (s.id === this.world.doorSpot && (a.leaving || a.beh.zone === 'exit')) {
+    if (s.id === this.world.doorSpot && (a.leaving || a.folding || a.beh.zone === 'exit')) {
       a.phase = 'exiting';
       a.facing = 'up';
       return;
@@ -569,8 +722,10 @@ export class OfficeSim {
   }
 
   private animate(a: Actor): void {
-    // micro behaviours (seeded)
-    if (a.atSpot && this.time >= a.nextMicroAt) {
+    if (this.widget) this.widgetLife(a);
+    // micro behaviours (seeded); the widget runs its own budget (widgetLife), focus mode none
+    else if (this.focus) a.micro = 'none';
+    else if (a.atSpot && this.time >= a.nextMicroAt) {
       const r = a.rnd();
       const standing = a.seat === 'stand';
       if (a.beh.pose === 'idle' || a.beh.zone === 'lounge' || a.beh.pose === 'drink') {
@@ -589,13 +744,37 @@ export class OfficeSim {
     a.pose = this.poseOf(a);
   }
 
+  /**
+   * (WP8) widget life budget (WIDGET.md §3): a calm agent at its desk does one idle gesture (sip,
+   * stretch, look around) or a coffee walk at most every 40–90 s, and only one agent on the whole
+   * island does so at a time. Nothing in focus mode.
+   */
+  private widgetLife(a: Actor): void {
+    if (a.micro !== 'none' && (this.focus || a.level !== 'calm')) a.micro = 'none';
+    if (this.focus || this.time < a.nextLifeAt || this.time < this.lifeBusyUntil) return;
+    const home = this.seating.homeOf(a.id);
+    if (!a.atSpot || a.level !== 'calm' || (a.beh.pose !== 'idle' && a.beh.pose !== 'drink') || !home || home.kind !== 'desk' || a.spot !== home) return;
+    const r = a.rnd();
+    if (r < 0.35 && this.seating.isFree('idle:coffee')) {
+      a.wanderUntil = this.time + 7000 + a.rnd() * 4000;
+      this.lifeBusyUntil = a.wanderUntil + 6000;
+      a.dirty = true;
+    } else {
+      a.micro = r < 0.6 ? 'sip' : r < 0.82 ? 'stretch' : 'look';
+      if (a.micro === 'look') a.lookFacing = a.rnd() < 0.5 ? 'left' : 'right';
+      a.microUntil = this.time + 1500 + a.rnd() * 1000;
+      this.lifeBusyUntil = a.microUntil;
+    }
+    a.nextLifeAt = this.time + LIFE_MIN_MS + a.rnd() * LIFE_SPREAD_MS;
+  }
+
   private poseOf(a: Actor): Pose {
     if (a.phase === 'reporting') return 'handOver';
     if (!a.atSpot) return 'walk';
     const b = a.beh;
     if (a.seat === 'stand') {
       const prop = a.spot?.prop;
-      if (b.zone === 'lounge') {
+      if (b.zone === 'lounge' || (this.widget && a.spot?.kind === 'idle' && a.level === 'calm')) {
         if (prop === 'coffee' || prop === 'water') return 'drink';
         if (prop === 'books' || prop === 'window') return 'look';
         if (prop === 'chat') return 'chat';
@@ -603,6 +782,8 @@ export class OfficeSim {
       }
       switch (b.pose) {
         case 'raiseHand':
+        case 'raiseHalf':
+        case 'holdFile':
         case 'celebrate':
         case 'error':
           return b.pose;
@@ -619,25 +800,94 @@ export class OfficeSim {
 
   // ---------------------------------------------------------------- widget allocation
 
-  /** Widget: at most N desks; extra agents are hidden (+N chip). */
-  private allocateWidget(nowMs: number | null): void {
-    const desks = this.seating.spots('desk').length;
-    const candidates = this.list.filter((a) => !a.leaving);
-    let seated = candidates.filter((a) => !a.hidden).length;
-    const waiting = candidates
-      .filter((a) => a.hidden)
-      .sort((x, y) => STATUS_PRIORITY[x.snap.status] - STATUS_PRIORITY[y.snap.status] || x.order - y.order);
-    for (const a of waiting) {
-      if (seated >= desks) break;
-      const s = this.seat(a);
-      if (!s) break;
-      a.hidden = false;
-      seated++;
-      const direct = a.directPlace;
-      a.directPlace = false;
-      if (direct && nowMs !== null) this.placeAtTarget(a);
-      else this.arriveFromDoor(a);
+  /**
+   * (WP8) Widget priority seating (sim/widgetSeats.ts): needs-me agents always get a desk, whoever
+   * loses a desk moves to the lounge, the rest walk out to the elevator and are counted in "+N".
+   * `fromFeed`: called from setAgents (agents first seen long ago may be placed directly).
+   */
+  private allocateWidget(fromFeed: boolean): void {
+    this.lastPlanAt = this.time;
+    const order: SeatCandidate[] = [];
+    for (const e of this.roster) {
+      const a = this.actors.get(e.agent.id);
+      if (!a || a.leaving || a.removed) continue;
+      order.push({ id: a.id, rank: ATTENTION_RANK[a.level] });
     }
-    this.hiddenCount = candidates.filter((a) => a.hidden).length;
+    const plan = planWidgetSeats(order, this.seatPlan, { desks: this.seating.spots('desk').length, lounge: WIDGET_LOUNGE_SPOTS.length, now: this.time });
+    this.seatPlan = plan;
+    const toSeat: Actor[] = [];
+    let hidden = 0;
+    let hiddenNeed = 0;
+    for (const c of order) {
+      const a = this.actors.get(c.id)!;
+      const tier = plan.get(c.id)?.tier ?? null;
+      if (tier === null) {
+        hidden++;
+        if (needsMe(a.level)) hiddenNeed++;
+      }
+      const home = this.seating.homeOf(a.id);
+      const homeTier = home ? (home.kind === 'desk' ? 'desk' : 'lounge') : null;
+      if (home && tier === homeTier) continue;
+      if (home) this.seating.release(a.id);
+      if (tier === null) {
+        if (!a.hidden && !a.folding) {
+          a.folding = true;
+          a.wanderUntil = 0;
+          a.dirty = true;
+        }
+      } else toSeat.push(a);
+    }
+    for (const a of toSeat) {
+      const tier = plan.get(a.id)!.tier;
+      const spot = tier === 'desk' ? this.freeDesk(a.id) : this.freeLounge(a);
+      if (!spot) continue;
+      this.seating.assignTo(a.id, spot);
+      if (a.hidden) {
+        a.hidden = false;
+        a.folding = false;
+        const direct = a.directPlace && fromFeed;
+        a.directPlace = false;
+        if (direct) this.placeAtTarget(a);
+        else this.arriveFromDoor(a);
+      } else {
+        a.folding = false;
+        if (a.phase === 'exiting') a.phase = 'walking';
+        a.dirty = true;
+      }
+    }
+    this.hiddenCount = hidden;
+    this.hiddenNeedsMe = hiddenNeed;
+  }
+
+  /** a free desk, preferring the one the agent had last */
+  private freeDesk(id: AgentId): SpotDef | null {
+    const desks = this.seating.spots('desk');
+    const last = this.seating.lastHomeOf(id);
+    const mine = last ? desks.find((s) => s.id === last) : undefined;
+    if (mine && this.takeable(mine)) return mine;
+    return desks.find((s) => this.takeable(s)) ?? null;
+  }
+
+  /** a free lounge spot: the loveseat first (laptop on the lap), then the coffee spot */
+  private freeLounge(a: Actor): SpotDef | null {
+    const last = this.seating.lastHomeOf(a.id);
+    const spots = WIDGET_LOUNGE_SPOTS.map((id) => this.world.spots.find((s) => s.id === id)).filter((s): s is SpotDef => !!s);
+    const mine = last ? spots.find((s) => s.id === last) : undefined;
+    if (mine && this.takeable(mine)) return mine;
+    return spots.find((s) => this.takeable(s)) ?? null;
+  }
+
+  /** free, or only borrowed by a coffee walk (which then ends) */
+  private takeable(s: SpotDef): boolean {
+    const who = this.seating.occupantOf(s.id);
+    if (!who) return true;
+    if (this.seating.homeOf(who)?.id === s.id) return false;
+    this.seating.releaseTemp(who);
+    const w = this.actors.get(who);
+    if (w) {
+      w.wanderUntil = 0;
+      w.dirty = true;
+    }
+    return true;
   }
 }

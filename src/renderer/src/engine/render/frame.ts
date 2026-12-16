@@ -17,6 +17,9 @@ export interface FrameInfo {
   /** agents whose activity is `running` (server LEDs) */
   running: number;
   reduced: boolean;
+  /** (WP8) focus mode: furniture animates on the frozen `focusT` instead of `t` */
+  focus: boolean;
+  focusT: number;
   stats: OfficeStats | null;
   /** whiteboard content */
   board: { name: string; todos: readonly TodoItem[] } | null;

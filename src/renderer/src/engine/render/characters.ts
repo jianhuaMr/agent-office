@@ -35,6 +35,7 @@ import {
   LEGS_FRONT,
   LEGS_SIDE,
   PROP_BOOK_FRONT,
+  PROP_FILE,
   PROP_LAPTOP_LAP,
   PROP_MUG_SIDE,
   PROP_PAPER_FRONT,
@@ -97,6 +98,8 @@ const TB = TORSO_BACK;
 const TS = TORSO_SIDE;
 const LF = LEGS_FRONT;
 const LS = LEGS_SIDE;
+/** (WP8) the delivered document, held in front of the chest */
+const FILE: readonly [PixMap, number, number] = [PROP_FILE, 0, 0];
 
 // ------------------------------------------------------------------ animation table
 
@@ -123,6 +126,14 @@ const STAND_FRONT: PoseTable = {
   raiseHand: anim('front', { legs: LF.stand }, [
     [{ torso: TF.raise0 }, 360],
     [{ torso: TF.raise1, face: 'talk' }, 360]
+  ]),
+  raiseHalf: anim('front', { legs: LF.stand }, [
+    [{ torso: TF.raiseHalfStand0 }, 520],
+    [{ torso: TF.raiseHalfStand1 }, 520]
+  ]),
+  holdFile: anim('front', { legs: LF.stand, face: 'happy' }, [
+    [{ torso: TF.hold, props: [FILE] }, 1300],
+    [{ torso: TF.hold, props: [[PROP_FILE, 0, -1]], hy: -1, by: -1 }, 500]
   ]),
   drink: anim('front', { legs: LF.stand }, [
     [{ torso: TF.mug }, 1500],
@@ -242,6 +253,14 @@ const BEHIND: PoseTable = (() => {
       [{ torso: TF.raiseSit0 }, 340],
       [{ torso: TF.raiseSit1, face: 'talk' }, 340]
     ]),
+    raiseHalf: anim('front', { ...d, face: 'open' }, [
+      [{ torso: TF.raiseHalf0 }, 520],
+      [{ torso: TF.raiseHalf1 }, 520]
+    ]),
+    holdFile: anim('front', { ...d, face: 'happy' }, [
+      [{ torso: TF.holdFileSit, props: [FILE] }, 1300],
+      [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, -1]], hy: -1 }, 500]
+    ]),
     phoneCall: anim('front', { ...d, face: 'talk' }, [
       [{ torso: TF.phoneEarSit }, 300],
       [{ torso: TF.phoneEarSit, face: 'open' }, 300],
@@ -291,6 +310,10 @@ const FRONT_DESK: PoseTable = (() => {
       [{ torso: TB.raise0 }, 340],
       [{ torso: TB.raise1 }, 340]
     ]),
+    holdFile: anim('back', d, [
+      [{ torso: TB.hold }, 1300],
+      [{ torso: TB.hold, hy: 1 }, 500]
+    ]),
     phoneCall: anim('back', d, [
       [{ torso: TB.phoneEar }, 400],
       [{ torso: TB.phoneEar, hy: 1 }, 400]
@@ -338,6 +361,14 @@ const LAP: PoseTable = (() => {
       [{ torso: TF.raiseSit0 }, 340],
       [{ torso: TF.raiseSit1, face: 'talk' }, 340]
     ]),
+    raiseHalf: anim('front', { ...d, face: 'open' }, [
+      [{ torso: TF.raiseHalf0 }, 520],
+      [{ torso: TF.raiseHalf1 }, 520]
+    ]),
+    holdFile: anim('front', { ...d, face: 'happy', props: [] }, [
+      [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 4]] }, 1300],
+      [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 3]], hy: 3 }, 500]
+    ]),
     phoneCall: anim('front', { ...d, face: 'talk' }, [
       [{ torso: TF.phoneEarSit }, 300],
       [{ torso: TF.phoneEarSit, face: 'open' }, 300]
@@ -358,6 +389,10 @@ const LAP: PoseTable = (() => {
 })();
 
 const SOFA: PoseTable = {
+  holdFile: anim('front', { legs: LF.sit, ty: 4, hy: 4, face: 'happy' }, [
+    [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 4]] }, 1300],
+    [{ torso: TF.holdFileSit, props: [[PROP_FILE, 0, 3]], hy: 3 }, 500]
+  ]),
   idle: anim('front', { legs: LF.sit, ty: 4, hy: 4 }, [
     [{ torso: TF.down }, 1500],
     [{ torso: TF.down, hy: 5 }, 1500],
@@ -404,11 +439,32 @@ export function animFor(posture: Posture, facing: Facing, pose: Pose): AnimDef {
     if (a) return a;
     // standing-only poses performed while seated
     if (posture !== 'stand' && pose === 'celebrate') return (dir === 'up' ? STAND_BACK : STAND_FRONT).celebrate!;
+    // (WP8) a smaller raise falls back to the full one where a view has no art for it
+    if (pose === 'raiseHalf' && table.raiseHand) return table.raiseHand;
     const fallback = table.idle;
     if (fallback) return fallback;
   }
   const st = TABLE.stand[dir] ?? STAND_FRONT;
   return st[pose] ?? st.idle ?? STAND_FRONT.idle!;
+}
+
+const calmTyping = new Map<AnimDef, AnimDef>();
+const slowTyping = new Map<AnimDef, AnimDef>();
+
+/**
+ * (WP8) The widget's "light 2-frame typing" (WIDGET.md §3) and focus mode's slower one: the
+ * first two frames of a typing animation at 320 ms (calm) or 750 ms (slow). Cached per source.
+ */
+export function quietTyping(src: AnimDef, slow: boolean): AnimDef {
+  const cache = slow ? slowTyping : calmTyping;
+  let a = cache.get(src);
+  if (!a) {
+    const ms = slow ? 750 : 320;
+    const frames = src.frames.slice(0, Math.min(2, src.frames.length));
+    a = { frames, durations: frames.map(() => ms), total: frames.length * ms };
+    cache.set(src, a);
+  }
+  return a;
 }
 
 export function frameIndex(a: AnimDef, t: number): number {
@@ -472,6 +528,8 @@ export function characterColors(app: Appearance, accent: number): Record<string,
     C: PAL.wood2,
     d: PAL.grey0,
     D: PAL.teal3,
+    f: PAL.teal2,
+    F: PAL.teal1,
     v: PAL.grey3,
     V: PAL.grey2
   };

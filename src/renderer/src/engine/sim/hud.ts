@@ -1,0 +1,98 @@
+/**
+ * (WP8) Widget HUD choices (WIDGET.md §2.1, §3). Pure, unit-tested:
+ *   - which agents get one of the (at most 2) text bubbles at a time;
+ *   - which agent the caption strip shows (rotation every 5 s, pinned while somebody needs me).
+ */
+import { ATTENTION_RANK, needsMe, type AttentionLevel } from '../../../../shared/attention';
+
+export interface BubbleCandidate {
+  id: string;
+  level: AttentionLevel;
+  /** when the level started (epoch ms or sim ms — only compared with each other) */
+  since: number;
+  /** `liveText.at` when the agent has live text */
+  liveAt?: number;
+  /** roster position (tie breaker) */
+  order: number;
+}
+
+export const MAX_TEXT_BUBBLES = 2;
+
+/**
+ * At most `max` agents get a text bubble: needs-me agents first (most urgent level, then the one
+ * waiting longest), then working agents whose live text changed most recently, then other working
+ * agents (longest running first). Calm / delivered agents only keep their head icon.
+ */
+export function pickBubbles(cands: readonly BubbleCandidate[], max = MAX_TEXT_BUBBLES): string[] {
+  const need = cands.filter((c) => needsMe(c.level));
+  need.sort((a, b) => ATTENTION_RANK[a.level] - ATTENTION_RANK[b.level] || a.since - b.since || a.order - b.order);
+  const out = need.slice(0, max).map((c) => c.id);
+  if (out.length >= max) return out;
+  const working = cands.filter((c) => c.level === 'working');
+  working.sort((a, b) => {
+    const la = a.liveAt ?? -Infinity;
+    const lb = b.liveAt ?? -Infinity;
+    if (la !== lb) return lb > la ? 1 : -1;
+    return a.since - b.since || a.order - b.order;
+  });
+  for (const c of working) {
+    if (out.length >= max) break;
+    out.push(c.id);
+  }
+  return out;
+}
+
+export interface CaptionCandidate {
+  id: string;
+  level: AttentionLevel;
+}
+
+export const CAPTION_ROTATE_MS = 5000;
+
+/**
+ * Caption strip subject. `entries` come in roster order (most urgent first):
+ *   - somebody needs me → pinned to the most urgent one (the first entry);
+ *   - else working agents take turns, `CAPTION_ROTATE_MS` each, in roster order;
+ *   - else delivered agents take turns the same way;
+ *   - else null (the strip shows a calm summary).
+ */
+export class CaptionRotator {
+  private current: string | null = null;
+  private since = 0;
+  private pinned = false;
+
+  constructor(private readonly period = CAPTION_ROTATE_MS) {}
+
+  pick(entries: readonly CaptionCandidate[], now: number): string | null {
+    const first = entries[0];
+    if (first && needsMe(first.level)) {
+      if (!this.pinned || this.current !== first.id) this.since = now;
+      this.current = first.id;
+      this.pinned = true;
+      return first.id;
+    }
+    const wasPinned = this.pinned;
+    this.pinned = false;
+    let pool = entries.filter((e) => e.level === 'working');
+    if (pool.length === 0) pool = entries.filter((e) => e.level === 'delivered');
+    if (pool.length === 0) {
+      this.current = null;
+      return null;
+    }
+    const i = this.current === null ? -1 : pool.findIndex((e) => e.id === this.current);
+    if (i < 0 || wasPinned) {
+      // nobody shown yet, the shown one is gone or no longer eligible, or a pin just ended
+      this.current = pool[0]!.id;
+      this.since = now;
+    } else if (now - this.since >= this.period) {
+      this.current = pool[(i + 1) % pool.length]!.id;
+      this.since = now;
+    }
+    return this.current;
+  }
+
+  /** for tests */
+  get shownSince(): number {
+    return this.since;
+  }
+}

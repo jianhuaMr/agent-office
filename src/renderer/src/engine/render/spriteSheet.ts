@@ -12,7 +12,10 @@ const ROWS: [Posture, Facing, Pose][] = [
   ['deskBehind', 'down', 'type'], ['deskBehind', 'down', 'read'], ['deskBehind', 'down', 'think'], ['deskBehind', 'down', 'raiseHand'], ['deskBehind', 'down', 'phoneCall'],
   ['deskBehind', 'down', 'sleep'], ['deskBehind', 'down', 'error'], ['deskBehind', 'down', 'celebrate'],
   ['deskFront', 'up', 'type'], ['deskFront', 'up', 'think'], ['deskFront', 'up', 'raiseHand'], ['deskFront', 'up', 'phoneCall'], ['deskFront', 'up', 'sleep'],
-  ['lap', 'down', 'type'], ['lap', 'down', 'raiseHand'], ['sofa', 'down', 'idle'], ['sofa', 'down', 'sleep']
+  ['lap', 'down', 'type'], ['lap', 'down', 'raiseHand'], ['sofa', 'down', 'idle'], ['sofa', 'down', 'sleep'],
+  // (WP8)
+  ['deskBehind', 'down', 'raiseHalf'], ['deskBehind', 'down', 'holdFile'], ['stand', 'down', 'raiseHalf'], ['stand', 'down', 'holdFile'],
+  ['lap', 'down', 'raiseHalf'], ['lap', 'down', 'holdFile'], ['sofa', 'down', 'holdFile'], ['deskFront', 'up', 'holdFile']
 ];
 
 export function renderSpriteSheet(zoom = 4): HTMLCanvasElement {

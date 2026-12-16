@@ -13,7 +13,9 @@ const GLYPH: Record<Exclude<HeadIcon, null | 'zz'>, Map2> = {
   exclaim: [1, ['.....x.....', '....xxx....', '....xxx....', '.....x.....', '...........', '.....x.....']],
   question: [1, ['....xxx....', '...x...x...', '......x....', '.....x.....', '...........', '.....x.....']],
   check: [1, ['........x..', '.......xx..', '..x...xx...', '..xx.xx....', '...xxx.....', '....x......']],
-  cross: [1, ['...x...x...', '....x.x....', '.....x.....', '....x.x....', '...x...x...']]
+  cross: [1, ['...x...x...', '....x.x....', '.....x.....', '....x.x....', '...x...x...']],
+  // (WP8) a document (delivered work); drawn white on teal with ink lines, see bakeBubble
+  file: [1, ['...xxxx....', '...x..xx...', '...x...x...', '...x.x.x...', '...x...x...', '...xxxxx...']]
 };
 
 const BUBBLE_FILL: Record<Exclude<HeadIcon, null | 'zz'>, [string, string]> = {
@@ -21,7 +23,8 @@ const BUBBLE_FILL: Record<Exclude<HeadIcon, null | 'zz'>, [string, string]> = {
   exclaim: [PAL.yellow, PAL.ink],
   question: [PAL.yellow1, PAL.ink],
   check: [PAL.green2, PAL.white],
-  cross: [PAL.red, PAL.white]
+  cross: [PAL.red, PAL.white],
+  file: [PAL.teal2, PAL.ink]
 };
 
 export const BUBBLE_W = 11;
@@ -37,7 +40,9 @@ const TOOL_GLYPH: Record<Exclude<ToolIcon, null>, [Map2, string]> = {
   globe: [[1, ['..bb..', '.bgbb.', '.bggb.', '.bbgb.', '..bb..']], PAL.white],
   phone: [[1, ['.xx...', '.x....', '.x....', '.xx.x.', '..xxx.']], PAL.white],
   note: [[1, ['.yyyy.', '.yxxy.', '.yyyy.', '.yxyy.', '.yyyy.']], PAL.white],
-  gear: [[1, ['..x.x.', '.xxxxx', '.xx.xx', '.xxxxx', '..x.x.']], PAL.white]
+  gear: [[1, ['..x.x.', '.xxxxx', '.xx.xx', '.xxxxx', '..x.x.']], PAL.white],
+  // (WP8) thinking: a light bulb instead of a "…" bubble
+  bulb: [[1, ['..yy..', '.yyyw.', '.yyyy.', '..yy..', '..xx..']], PAL.navy]
 };
 
 export const BADGE_W = 7;
@@ -61,6 +66,11 @@ function bakeBubble(icon: Exclude<HeadIcon, null | 'zz'>, dotsN: number): HTMLCa
   b.stamp(BUBBLE, packKeys({ o: PAL.ink, w: fill }), 0, 0, false, BUBBLE_W);
   let g = GLYPH[icon];
   if (icon === 'dots') g = [4, [['..x........', '..x..x.....', '..x..x..x..'][Math.min(2, Math.max(0, dotsN - 1))]!]];
+  if (icon === 'file') {
+    // white sheet with an ink outline and two text lines
+    b.stamp([2, ['....ww.....', '....www....', '....www....', '....www....']], packKeys({ w: PAL.white }), 0, 0, false, BUBBLE_W);
+    b.stamp([4, ['.....x.....']], packKeys({ x: PAL.grey2 }), 0, 0, false, BUBBLE_W);
+  }
   b.stamp(g, packKeys({ x: ink }), 0, 0, false, BUBBLE_W);
   return b.toCanvas();
 }
@@ -119,4 +129,70 @@ export function sweatCanvas(): HTMLCanvasElement {
     sweat = b.toCanvas();
   }
   return sweat;
+}
+
+// ------------------------------------------------------------------ (WP8) attention pulse
+
+const rings = new Map<string, HTMLCanvasElement>();
+
+/**
+ * 1px pixel ellipse outline (rx × ry) in `color`, for the faint "still waiting" pulse around an
+ * agent that has needed the user for more than 2 minutes. Canvas size (2rx+1) × (2ry+1).
+ */
+export function ringCanvas(rx: number, ry: number, color: string): HTMLCanvasElement {
+  const key = `${rx}|${ry}|${color}`;
+  let c = rings.get(key);
+  if (!c) {
+    const w = 2 * rx + 1;
+    const h = 2 * ry + 1;
+    const b = new PixBuf(w, h);
+    const col = packKeys({ x: color }).x!;
+    for (let k = 0; k < 360; k++) {
+      const a = (k / 360) * Math.PI * 2;
+      b.set(Math.round(rx + Math.cos(a) * rx), Math.round(ry + Math.sin(a) * ry), col);
+    }
+    c = b.toCanvas();
+    rings.set(key, c);
+  }
+  return c;
+}
+
+// ------------------------------------------------------------------ (WP8) figure markers
+
+export type FigureMarker = 'exclaim' | 'question' | 'cross' | 'file' | 'zz';
+
+/** compact head markers for `renderFigure` (7 × 9 px incl. outline), as pixel maps */
+export const MARKER_W = 7;
+export const MARKER_H = 9;
+
+const MARKER_BOX: Map2 = [0, ['.ooooo.', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', 'oFFFFFo', '.ooooo.']];
+const MARKER_GLYPH: Record<Exclude<FigureMarker, 'zz'>, Map2> = {
+  exclaim: [2, ['...x...', '...x...', '...x...', '.......', '...x...']],
+  question: [1, ['..xxx..', '.x...x.', '....x..', '...x...', '.......', '...x...']],
+  cross: [2, ['.x...x.', '..x.x..', '...x...', '..x.x..', '.x...x.']],
+  file: [1, ['.wwww..', '.wXXww.', '.wwwww.', '.wXXXw.', '.wwwww.', '.wwwww.']]
+};
+const MARKER_FILL: Record<Exclude<FigureMarker, 'zz'>, [string, string]> = {
+  exclaim: [PAL.yellow, PAL.ink],
+  question: [PAL.yellow1, PAL.ink],
+  cross: [PAL.red, PAL.white],
+  file: [PAL.teal2, PAL.ink]
+};
+
+/** stamp a figure marker into a pixel buffer at (x, y) */
+export function stampMarker(b: PixBuf, m: FigureMarker, x: number, y: number): void {
+  if (m === 'zz') {
+    // a big outlined "Z" and a small one above it
+    const ink = packKeys({ x: PAL.ink });
+    const big: Map2 = [0, ['xxxx', '..x.', '.x..', 'xxxx']];
+    const small: Map2 = [0, ['xxx', '.x.', 'xxx']];
+    for (const [m2, ox, oy] of [[big, x, y + 3], [small, x + 4, y]] as const) {
+      for (const [dx, dy] of [[0, 1], [2, 1], [1, 0], [1, 2], [0, 0], [2, 2], [0, 2], [2, 0]] as const) b.stamp(m2, ink, ox + dx, oy + dy, false, 64);
+      b.stamp(m2, packKeys({ x: PAL.sky1 }), ox + 1, oy + 1, false, 64);
+    }
+    return;
+  }
+  const [fill, ink] = MARKER_FILL[m];
+  b.stamp(MARKER_BOX, packKeys({ o: PAL.ink, F: fill }), x, y, false, 64);
+  b.stamp(MARKER_GLYPH[m], packKeys({ x: ink, w: PAL.white, X: PAL.grey2 }), x, y, false, 64);
 }

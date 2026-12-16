@@ -174,10 +174,13 @@ export const TORSO_FRONT = {
   rest: [14, ['....otttttto....', '...otttttttto...', '..otttttttttto..', '..oTttttttttTo..', '...oTttttttTo...', '...ossoooooso...', '....oo....oo....']],
   /** right hand on chin (thinking) */
   chin: [11, ['..........oso...', '..........oSso..', '..........otto..', '....ottttttto...', '...otttttttTo...', '..otttttttTto...', '..oTttttttTo....', '...oTttttto.....', '...osso..oo.....', '....oo..........']],
-  raise0: [5, [
-    '............oso.',
-    '............oso.',
-    '............oto.',
+  raise0: [2, [
+    '.............oo.',
+    '............osso',
+    '............osSo',
+    '.............oto',
+    '.............oto',
+    '.............oto',
     '............oto.',
     '............oto.',
     '............oto.',
@@ -191,9 +194,12 @@ export const TORSO_FRONT = {
     '..otTttttttTo...',
     '..osopppppppo...'
   ]],
-  raise1: [5, [
-    '.............oso',
-    '.............oso',
+  raise1: [2, [
+    '............oo..',
+    '...........osso.',
+    '...........osSo.',
+    '............oto.',
+    '............oto.',
     '............oto.',
     '............oto.',
     '............oto.',
@@ -209,10 +215,13 @@ export const TORSO_FRONT = {
     '..osopppppppo...'
   ]],
   /** seated raise (hand only reaches over the desk edge) */
-  raiseSit0: [5, [
-    '............oso.',
-    '............oso.',
-    '............oto.',
+  raiseSit0: [2, [
+    '.............oo.',
+    '............osso',
+    '............osSo',
+    '.............oto',
+    '.............oto',
+    '.............oto',
     '............oto.',
     '............oto.',
     '............oto.',
@@ -227,9 +236,12 @@ export const TORSO_FRONT = {
     '...osso.........',
     '....oo..........'
   ]],
-  raiseSit1: [5, [
-    '.............oso',
-    '.............oso',
+  raiseSit1: [2, [
+    '............oo..',
+    '...........osso.',
+    '...........osSo.',
+    '............oto.',
+    '............oto.',
     '............oto.',
     '............oto.',
     '............oto.',
@@ -310,6 +322,66 @@ export const TORSO_FRONT = {
     '...osso.........',
     '....oo..........'
   ]],
+  /** (WP8) seated small raise ("maybe waiting"): the hand only reaches ear height (two frames) */
+  raiseHalf0: [8, [
+    '.............oo.',
+    '............osso',
+    '............osSo',
+    '.............oto',
+    '............oto.',
+    '............oto.',
+    '....otttttttto..',
+    '...ottttttttto..',
+    '..otttttttttto..',
+    '..oTttttttttTo..',
+    '...oTttttttTo...',
+    '...osso.........',
+    '....oo..........'
+  ]],
+  raiseHalf1: [9, [
+    '.............oo.',
+    '............osso',
+    '............osSo',
+    '............oto.',
+    '............oto.',
+    '....otttttttto..',
+    '...ottttttttto..',
+    '..otttttttttto..',
+    '..oTttttttttTo..',
+    '...oTttttttTo...',
+    '...osso.........',
+    '....oo..........'
+  ]],
+  /** (WP8) standing small raise */
+  raiseHalfStand0: [8, [
+    '.............oo.',
+    '............osso',
+    '............osSo',
+    '.............oto',
+    '............oto.',
+    '............oto.',
+    '....otttttttto..',
+    '...ottttttttto..',
+    '..otTttttttto...',
+    '..otTttttttTo...',
+    '..otTttttttTo...',
+    '..osopppppppo...'
+  ]],
+  raiseHalfStand1: [9, [
+    '.............oo.',
+    '............osso',
+    '............osSo',
+    '............oto.',
+    '............oto.',
+    '....otttttttto..',
+    '...ottttttttto..',
+    '..otTttttttto...',
+    '..otTttttttTo...',
+    '..otTttttttTo...',
+    '..osopppppppo...'
+  ]],
+  /** (WP8) seated, both forearms up holding a document at chest height (PROP_FILE on top) */
+  holdFileSit: [14, ['....otttttto....', '...otttttttto...', '..otttttttttto..', '..oTttttttttTo..', '..oTttttttttTo..', '...oTTTTTTTTo...', '....oooooooo....']],
   /** holding something with both hands in front of the chest */
   hold: [14, ['....otttttto....', '...otttttttto...', '..otTttttttTto..', '..otTossssoTto..', '..ottoSsssoTto..', '..oopppppppoo...']],
   /** mug in the right hand at chest height / at the mouth */
@@ -542,3 +614,8 @@ export const PROP_MUG_SIDE: PixMap = [16, ['..........occo..', '..........oCco..
 export const PROP_BOOK_FRONT: PixMap = [15, ['....oaaaaaao....', '....oawwwwAo....', '....oawXXwAo....', '....oaaaaaao....']];
 /** laptop on the lap, lid facing the character (we see its back) */
 export const PROP_LAPTOP_LAP: PixMap = [20, ['....oooooooo....', '....ovvvvvvo....', '....ovvlvvVo....', '...oooooooooo...', '...oVVVVVVVVo...', '....oooooooo....']];
+/**
+ * (WP8) a finished piece of work ("delivery"): a white sheet in a teal folder, held with both
+ * hands in front of the chest (hands = the skin pixels at the sides).
+ */
+export const PROP_FILE: PixMap = [13, ['.....oooooo.....', '....owwwwwwo....', '....owXXXXwo....', '....owwwwwwo....', '...ooffffffoo...', '..osoffFFffoso..', '..oSoffffffoSo..', '...oooooooooo...']];

@@ -187,22 +187,195 @@ export function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number
   ctx.fillText(s, align === 'center' ? Math.round(x + w / 2) : Math.round(x), Math.round(y + h / 2 + px * 0.05));
 }
 
-/** "+N" chip; (right, bottom) = anchor corner. Returns [x, y, w, h]. */
-export function drawChip(ctx: CanvasRenderingContext2D, text: string, right: number, bottom: number, d: number, out: Float32Array): Float32Array {
+/**
+ * "+N" chip; anchor = (left or right edge, bottom). `hot` = some of the folded agents need the
+ * user (amber), else a quiet cream chip. Returns [x, y, w, h].
+ */
+export function drawChip(ctx: CanvasRenderingContext2D, text: string, edge: number, bottom: number, d: number, out: Float32Array, hot = true, anchorLeft = false): Float32Array {
   const u = Math.max(1, Math.round(d));
   const f = font(11 * d, true);
   const w = Math.ceil(textWidth(ctx, f, text) + 12 * d);
   const h = Math.round(18 * d);
-  const x = Math.round(right - w);
+  const x = Math.round(anchorLeft ? edge : edge - w);
   const y = Math.round(bottom - h);
-  pixelBox(ctx, x, y, w, h, u, PAL.ink, PAL.yellow);
-  ctx.fillStyle = PAL.yellow1;
+  pixelBox(ctx, x, y, w, h, u, PAL.ink, hot ? PAL.yellow : PAL.cream2);
+  ctx.fillStyle = hot ? PAL.yellow1 : PAL.white;
   ctx.fillRect(x + 2 * u, y + u, w - 4 * u, u);
   ctx.font = f;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.ink;
   ctx.fillText(text, x + w / 2, y + h / 2 + 0.5 * d);
+  out[0] = x;
+  out[1] = y;
+  out[2] = w;
+  out[3] = h;
+  return out;
+}
+
+// ------------------------------------------------------------------ (WP8) widget HUD
+
+/** look of a widget bubble / caption / badge by attention level */
+export interface HudStyle {
+  fill: string;
+  text: string;
+  /** marker cell: glyph + its colours ('' = no marker cell) */
+  glyph: '' | '!' | '?' | '×' | 'doc' | 'live';
+  glyphFill: string;
+  glyphInk: string;
+}
+
+export const HUD_STYLE = {
+  waiting: { fill: '#ffd23f', text: PAL.ink, glyph: '!', glyphFill: PAL.ink, glyphInk: '#ffd23f' },
+  maybeWaiting: { fill: '#fff0a6', text: PAL.ink, glyph: '?', glyphFill: PAL.ink, glyphInk: '#fff0a6' },
+  error: { fill: '#ff5d73', text: '#fffaf0', glyph: '×', glyphFill: PAL.ink, glyphInk: '#ff8a97' },
+  delivered: { fill: '#9fe6d6', text: PAL.ink, glyph: 'doc', glyphFill: PAL.ink, glyphInk: '#4ad6c4' },
+  working: { fill: '#fffaf0', text: PAL.ink, glyph: '', glyphFill: '', glyphInk: '' },
+  /** caption strip while it rotates through working agents */
+  strip: { fill: '#3b2a3f', text: '#f4ead8', glyph: 'live', glyphFill: '#3b2a3f', glyphInk: '#4ad6c4' },
+  quiet: { fill: '#3b2a3f', text: '#b9a7c9', glyph: '', glyphFill: '', glyphInk: '' }
+} as const satisfies Record<string, HudStyle>;
+
+/** a small document glyph (ink outline, white sheet) centred at (cx, cy), size ≈ 8 × 10 CSS px */
+function docGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, d: number, ink: string): void {
+  const u = Math.max(1, Math.round(d));
+  const w = 7 * u;
+  const h = 9 * u;
+  const x = Math.round(cx - w / 2);
+  const y = Math.round(cy - h / 2);
+  ctx.fillStyle = ink;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(x + u, y + u, w - 2 * u, h - 2 * u);
+  ctx.fillStyle = ink;
+  ctx.fillRect(x + 2 * u, y + 3 * u, w - 4 * u, u);
+  ctx.fillRect(x + 2 * u, y + 5 * u, w - 4 * u, u);
+}
+
+/** marker cell (square, glyph-coloured on dark) at (x, y) of size s; returns its width */
+function markerCell(ctx: CanvasRenderingContext2D, st: HudStyle, x: number, y: number, s: number, d: number): number {
+  if (!st.glyph) return 0;
+  if (st.glyph === 'live') {
+    // a small "on air" dot
+    const r = Math.round(3 * d);
+    ctx.fillStyle = st.glyphInk;
+    ctx.fillRect(Math.round(x + s / 2 - r), Math.round(y + s / 2 - r), 2 * r, 2 * r);
+    return s;
+  }
+  ctx.fillStyle = st.glyphFill;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(s), Math.round(s));
+  if (st.glyph === 'doc') docGlyph(ctx, x + s / 2, y + s / 2, d * 0.85, PAL.ink);
+  else {
+    ctx.font = font(s * 0.78, true);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = st.glyphInk;
+    ctx.fillText(st.glyph, Math.round(x + s / 2), Math.round(y + s / 2 + 0.5 * d));
+  }
+  return s;
+}
+
+export interface BubbleBox {
+  /** fitted text */
+  text: string;
+  w: number;
+  h: number;
+}
+
+/** measure a widget bubble (text fitted to `maxW` device px incl. padding and marker cell) */
+export function measureHudBubble(ctx: CanvasRenderingContext2D, text: string, st: HudStyle, d: number, maxW: number, out: BubbleBox): BubbleBox {
+  const f = font(10.5 * d, st.glyph !== '');
+  const h = Math.round(17 * d);
+  const cell = st.glyph ? h : 0;
+  const pad = 6 * d;
+  const s = fitText(ctx, f, text, Math.max(10 * d, maxW - pad * 2 - cell));
+  out.text = s;
+  out.w = Math.ceil(textWidth(ctx, f, s) + pad * 2 + cell);
+  out.h = h;
+  return out;
+}
+
+/** paint a measured widget bubble with its box at (x, y) and the tail tip at (cx, y + h + 3u) */
+export function paintHudBubble(ctx: CanvasRenderingContext2D, b: BubbleBox, st: HudStyle, x: number, y: number, cx: number, d: number): void {
+  const u = Math.max(1, Math.round(d * 1.5));
+  const ui = Math.max(1, Math.round(d));
+  x = Math.round(x);
+  y = Math.round(y);
+  pixelBox(ctx, x, y, b.w, b.h, ui, PAL.ink, st.fill);
+  // tail (clamped inside the box)
+  const tx = Math.min(x + b.w - 4 * u, Math.max(x + 4 * u, cx));
+  ctx.fillStyle = PAL.ink;
+  ctx.fillRect(tx - 2 * u, y + b.h - ui, 4 * u, ui);
+  ctx.fillRect(tx - u, y + b.h, 2 * u, 2 * u);
+  ctx.fillStyle = st.fill;
+  ctx.fillRect(tx - u, y + b.h - ui, 2 * u, ui);
+  ctx.fillRect(Math.round(tx - u / 2), y + b.h, Math.max(1, Math.round(u)), u);
+  const cell = st.glyph ? b.h : 0;
+  if (cell) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x + ui, y + ui, cell - ui, b.h - 2 * ui);
+    ctx.clip();
+    markerCell(ctx, st, x + ui, y + ui, b.h - 2 * ui, d);
+    ctx.restore();
+  }
+  ctx.font = font(10.5 * d, st.glyph !== '');
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = st.text;
+  ctx.fillText(b.text, x + cell + 6 * d, y + b.h / 2 + 0.5 * d);
+}
+
+/**
+ * The caption strip under the island: [marker] name + text, one line, ellipsized (no marquee).
+ * (x, y, w, h) in device px.
+ */
+export function drawStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, name: string, text: string, st: HudStyle, d: number): void {
+  const u = Math.max(1, Math.round(d));
+  pixelBox(ctx, x, y, w, h, u, PAL.ink, st.fill, false);
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillRect(Math.round(x + 2 * u), Math.round(y + u), Math.round(w - 4 * u), u);
+  const cellS = h - 2 * u;
+  const cell = markerCell(ctx, st, x + u, y + u, cellS, d);
+  let cx = x + u + (cell ? cell + 5 * d : 8 * d);
+  const right = x + w - 8 * d;
+  const fb = font(11 * d, true);
+  const fr = font(11 * d, false);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const cy = Math.round(y + h / 2 + 0.5 * d);
+  if (name) {
+    const n = fitText(ctx, fb, name, Math.max(20 * d, (right - cx) * 0.45));
+    ctx.font = fb;
+    ctx.fillStyle = st === HUD_STYLE.strip ? '#9fe6d6' : st.text;
+    ctx.fillText(n, cx, cy);
+    cx += textWidth(ctx, fb, n);
+  }
+  if (text) {
+    const t = fitText(ctx, fr, text, Math.max(10 * d, right - cx));
+    ctx.font = fr;
+    ctx.fillStyle = st.text;
+    ctx.fillText(t, cx, cy);
+  }
+}
+
+/** a count badge ([marker] n) with its top-right corner at (right, top); returns [x, y, w, h] */
+export function drawBadge(ctx: CanvasRenderingContext2D, n: number, st: HudStyle, right: number, top: number, d: number, out: Float32Array): Float32Array {
+  const u = Math.max(1, Math.round(d));
+  const f = font(11 * d, true);
+  const label = n > 99 ? '99+' : String(n);
+  const h = Math.round(16 * d);
+  const cell = h - 2 * u;
+  const w = Math.ceil(cell + textWidth(ctx, f, label) + 8 * d);
+  const x = Math.round(right - w);
+  const y = Math.round(top);
+  pixelBox(ctx, x, y, w, h, u, PAL.ink, st.fill);
+  markerCell(ctx, st, x + u, y + u, cell, d);
+  ctx.font = f;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = st.text;
+  ctx.fillText(label, x + u + cell + 3 * d, y + h / 2 + 0.5 * d);
   out[0] = x;
   out[1] = y;
   out[2] = w;

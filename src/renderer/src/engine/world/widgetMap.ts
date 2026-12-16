@@ -1,12 +1,19 @@
 /**
- * The desktop widget "office island": a floating wooden slab with up to 6 mini desks
- * (two rows of three, everyone facing the viewer) and a tiny door on the right (the UI puts
- * its status chip in the top-left corner).
+ * The desktop widget "office island": a floating wooden slab with 6 mini desks (two rows of
+ * three, everyone facing the viewer), a little elevator door on the right, and (WP8) a lounge
+ * for whoever has no desk right now: a loveseat on the left (2 seats) and a coffee spot on the
+ * right (1 standing spot). A small board top-left shows today's deliveries.
+ *
+ * Seating is decided by priority (sim/widgetSeats.ts): desks first, then the lounge, the rest is
+ * folded into the "+N" chip.
  */
 import { TILE, type FurnitureDef, type SpotDef, type WorldDef } from './types';
 
 const COLS = 12;
 const ROWS = 5;
+
+/** world px of the loveseat sprite (top-left) */
+export const WIDGET_SOFA = { x: 2, y: 22 } as const;
 
 function buildWidget(): WorldDef {
   const spots: SpotDef[] = [];
@@ -23,10 +30,17 @@ function buildWidget(): WorldDef {
       i++;
     }
   }
+  // lounge: loveseat (laptop on the lap while working there) + coffee spot by the door
+  furniture.push({ kind: 'loveseat', tx: 0, ty: 2, w: 2, h: 1 });
+  spots.push(
+    { id: 'sofa:0', kind: 'sofa', tx: 0, ty: 3, x: WIDGET_SOFA.x + 9, y: 44, facing: 'down', seat: 'beanbag' },
+    { id: 'sofa:1', kind: 'sofa', tx: 1, ty: 3, x: WIDGET_SOFA.x + 25, y: 44, facing: 'down', seat: 'beanbag' },
+    { id: 'idle:coffee', kind: 'idle', tx: 11, ty: 4, x: 11 * TILE + 8, y: 4 * TILE + 10, facing: 'down', seat: 'stand', prop: 'coffee' }
+  );
   furniture.push(
     { kind: 'miniDoor', tx: 11, ty: 0, w: 1, h: 1, block: false },
     { kind: 'plantSmall', tx: 0, ty: 0, w: 1, h: 1 },
-    { kind: 'plantBush', tx: 0, ty: 4, w: 1, h: 1 }
+    { kind: 'todayBoard', tx: 1, ty: 0, w: 1, h: 1, block: false }
   );
   spots.push({ id: 'door', kind: 'door', tx: 11, ty: 0, x: 11 * TILE + 8, y: 6, facing: 'down', seat: 'stand' });
   return {
@@ -45,3 +59,5 @@ function buildWidget(): WorldDef {
 
 export const WIDGET_WORLD: WorldDef = buildWidget();
 export const WIDGET_MAX_DESKS = 6;
+/** (WP8) visible places for agents without a desk: loveseat seats + the coffee spot */
+export const WIDGET_LOUNGE_SPOTS = ['sofa:0', 'sofa:1', 'idle:coffee'] as const;

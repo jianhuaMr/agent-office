@@ -2,6 +2,7 @@
  * The pixel office engine: owns the simulation, the scene renderer, the camera, input and the
  * frame loop. Implements the `OfficeEngine` contract from ./api.ts.
  */
+import { countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
 import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../shared/types';
 import { activityLabel, statusLabel } from '../../../shared/tools';
 import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
@@ -10,9 +11,25 @@ import { autoFitK, manualK, maxZoomK, minZoomK, wheelZoomFactor, zoomScale } fro
 import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
 import type { FrameInfo } from './render/frame';
-import { drawChip, drawLabel, drawNameTag, drawSpeech, type TagText } from './render/overlay';
-import { actorBox, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND } from './render/scene';
+import {
+  drawBadge,
+  drawChip,
+  drawLabel,
+  drawNameTag,
+  drawSpeech,
+  drawStrip,
+  HUD_STYLE,
+  measureHudBubble,
+  paintHudBubble,
+  type BubbleBox,
+  type HudStyle,
+  type TagText
+} from './render/overlay';
+import { BUBBLE_H } from './render/icons';
+import { actorBox, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
+import { CaptionRotator, pickBubbles, type BubbleCandidate, type CaptionCandidate } from './sim/hud';
 import { OfficeSim, type Actor } from './sim/sim';
+import { bubbleBudget, clipUnits, engineStrings, levelLine } from './text';
 import { SoundFx } from './sound';
 import { OFFICE_WORLD } from './world/officeMap';
 import { TILE } from './world/types';
@@ -32,6 +49,30 @@ interface CamAnim {
   toY: number;
   t: number;
   dur: number;
+}
+
+/** widget HUD style per attention level (bubbles, pinned caption) */
+function hudStyleOf(level: AttentionLevel): HudStyle {
+  switch (level) {
+    case 'waiting':
+      return HUD_STYLE.waiting;
+    case 'maybeWaiting':
+      return HUD_STYLE.maybeWaiting;
+    case 'error':
+      return HUD_STYLE.error;
+    case 'delivered':
+      return HUD_STYLE.delivered;
+    default:
+      return HUD_STYLE.working;
+  }
+}
+
+interface HudRect {
+  id: AgentId | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 interface TagCache {
@@ -98,13 +139,29 @@ export class Engine implements OfficeEngine {
   private readonly box = new Float32Array(4);
   private readonly chip = new Float32Array(4);
   private chipVisible = false;
-  private chipN = -1;
+  private chipKey = '';
   private chipText = '';
   private ox0 = 0;
   private oy0 = 0;
   private readonly board = (OFFICE_WORLD.furniture.find((fd) => fd.kind === 'whiteboard') ?? null);
   private readonly tags = new Map<AgentId, TagCache>();
   private readonly cleanups: (() => void)[] = [];
+  // (WP8) widget HUD
+  private focusMode: boolean;
+  private readonly caption = new CaptionRotator();
+  private captionRoster: unknown = null;
+  private captionCands: CaptionCandidate[] = [];
+  private captionId: AgentId | null = null;
+  private readonly hudBubbles: Actor[] = [];
+  private readonly bubbleCands: BubbleCandidate[] = [];
+  private readonly boxes: [BubbleBox, BubbleBox] = [
+    { text: '', w: 0, h: 0 },
+    { text: '', w: 0, h: 0 }
+  ];
+  /** device-px rects of the HUD pieces drawn last frame (hit testing / pointerOverContent) */
+  private readonly hudRects: HudRect[] = [];
+  private readonly badge = new Float32Array(4);
+  private readonly obstacles: number[] = [];
   /** frame-time samples for perf logging (ms) */
   readonly perf = { frames: 0, total: 0, max: 0 };
 
@@ -121,7 +178,8 @@ export class Engine implements OfficeEngine {
     this.now = opts.now ?? (() => Date.now());
     this.sound = new SoundFx(opts.sound ?? false);
     const world = opts.scene === 'widget' ? WIDGET_WORLD : OFFICE_WORLD;
-    this.sim = new OfficeSim(world, { seed: opts.seed ?? 1, scene: opts.scene });
+    this.focusMode = opts.focusMode ?? false;
+    this.sim = new OfficeSim(world, { seed: opts.seed ?? 1, scene: opts.scene, focus: this.focusMode });
     this.renderer = new SceneRenderer(world);
     const hour0 = localHour(this.now());
     this.frame = {
@@ -133,6 +191,8 @@ export class Engine implements OfficeEngine {
       homes: new Map(),
       running: 0,
       reduced: this.reduced,
+      focus: this.focusMode,
+      focusT: 0,
       stats: null,
       board: null,
       doorOpen: 0,
@@ -184,7 +244,13 @@ export class Engine implements OfficeEngine {
     this.locale = locale;
   }
 
-  setOptions(opts: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale'>>): void {
+  setOptions(opts: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
+    if (opts.focusMode !== undefined && opts.focusMode !== this.focusMode) {
+      this.focusMode = opts.focusMode;
+      this.sim.setFocus(opts.focusMode);
+      this.frame.focus = opts.focusMode;
+      this.frame.focusT = this.sim.time;
+    }
     if (opts.reducedMotion !== undefined) {
       this.reduced = opts.reducedMotion;
       this.frame.reduced = opts.reducedMotion;
@@ -254,7 +320,7 @@ export class Engine implements OfficeEngine {
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null {
     const a = this.sim.actors.get(id);
     if (!a || a.hidden || a.alpha <= 0.01) return null;
-    const v = resolveVisual(a, this.reduced, this.vis);
+    const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, this.scene === 'widget');
     const b = actorBox(a, v, this.box);
     const { ox, oy } = this.renderer.layout;
     const K = this.K;
@@ -281,6 +347,7 @@ export class Engine implements OfficeEngine {
     auto: boolean;
     paused: boolean;
     reducedMotion: boolean;
+    focusMode: boolean;
     frames: number;
     actors: number;
     hour: number;
@@ -297,6 +364,7 @@ export class Engine implements OfficeEngine {
       auto: this.scaleOpt === 'auto',
       paused: this.paused || this.docHidden,
       reducedMotion: this.reduced,
+      focusMode: this.focusMode,
       frames: this.perf.frames,
       actors: this.sim.list.filter((a) => !a.hidden).length,
       hour: this.frame.hour,
@@ -569,6 +637,15 @@ export class Engine implements OfficeEngine {
 
   /** topmost agent under a device-pixel point */
   private hitDevice(dx: number, dy: number): AgentId | null {
+    // widget HUD on top: a text bubble or the caption strip stands for its agent
+    for (let i = 0; i < this.hudRects.length; i++) {
+      const r = this.hudRects[i]!;
+      if (r.id && dx >= r.x && dx < r.x + r.w && dy >= r.y && dy < r.y + r.h && this.sim.actors.has(r.id)) {
+        const a = this.sim.actors.get(r.id)!;
+        // a folded agent (not drawn) still answers through the caption: hover / click open its card
+        if (!a.leaving) return r.id;
+      }
+    }
     const { ox, oy } = this.renderer.layout;
     const wx = (dx - this.offX()) / this.K - ox;
     const wy = (dy - this.offY()) / this.K - oy;
@@ -577,7 +654,7 @@ export class Engine implements OfficeEngine {
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
       if (a.hidden || a.alpha < 0.3) continue;
-      const b = actorBox(a, resolveVisual(a, this.reduced, this.vis), this.box);
+      const b = actorBox(a, resolveVisual(a, this.reduced, this.vis, this.focusMode, this.scene === 'widget'), this.box);
       if (wx >= b[0]! && wx < b[2]! && wy >= b[1]! && wy < b[3]!) {
         if (!best || a.y > best.y) best = a;
       }
@@ -587,6 +664,10 @@ export class Engine implements OfficeEngine {
 
   /** widget: opaque island / door / chip under a device point */
   private contentAt(dx: number, dy: number): boolean {
+    for (let i = 0; i < this.hudRects.length; i++) {
+      const r = this.hudRects[i]!;
+      if (dx >= r.x && dx < r.x + r.w && dy >= r.y && dy < r.y + r.h) return true;
+    }
     if (this.chipVisible) {
       const c = this.chip;
       if (dx >= c[0]! && dx < c[0]! + c[2]! && dy >= c[1]! && dy < c[1]! + c[3]!) return true;
@@ -716,6 +797,7 @@ export class Engine implements OfficeEngine {
       }
     }
     f.reduced = this.reduced;
+    f.focus = this.focusMode;
     f.doorOpen = sim.doorOpen;
     f.occ.clear();
     f.homes.clear();
@@ -739,6 +821,7 @@ export class Engine implements OfficeEngine {
   private renderFrame(): void {
     if (this.destroyed) return;
     this.updateFrameInfo();
+    if (this.scene === 'widget') this.chooseHud();
     const r = this.renderer;
     r.render(this.sim.list, this.frame, this.scene === 'office' ? this.selected : null, this.hovered);
     const ctx = this.ctx;
@@ -896,7 +979,7 @@ export class Engine implements OfficeEngine {
       const showTag = this.scene === 'office' && (a.id === this.selected || a.id === this.hovered);
       const bubble = this.scene === 'office' ? a.bubble : null;
       if (!showTag && !bubble) continue;
-      resolveVisual(a, this.reduced, v);
+      resolveVisual(a, this.reduced, v, this.focusMode, false);
       const cx = this.sx(Math.round(a.x));
       let top = this.sy(v.headTop - 2 - (a.beh.headIcon && a.beh.headIcon !== 'zz' ? 12 : 0));
       if (cx < -300 * d || cx > this.cw + 300 * d || top < -200 * d || top > this.ch + 200 * d) continue;
@@ -907,24 +990,191 @@ export class Engine implements OfficeEngine {
       }
       if (showTag) drawNameTag(ctx, cx, top, this.tagFor(a), d);
     }
-    // widget: "+N" chip
-    this.chipVisible = false;
-    if (this.scene === 'widget' && this.sim.hiddenCount > 0) {
-      const right = this.sx(WIDGET_ISLAND.w - 2);
-      const bottom = this.sy(WIDGET_ISLAND.h + 7);
-      if (this.chipN !== this.sim.hiddenCount) {
-        this.chipN = this.sim.hiddenCount;
-        this.chipText = `+${this.chipN}`;
-      }
-      drawChip(ctx, this.chipText, right, bottom, this.dpr, this.chip);
-      this.chipVisible = true;
-    }
+    if (this.scene === 'widget') this.drawHud(ctx);
     if (this.lastPointer && !this.down) {
       // keep hover / pointerOverContent fresh while things move under a still pointer
       this.updateHover(this.lastPointer);
     }
   }
+
+  // ------------------------------------------------------------------ (WP8) widget HUD
+
+  /**
+   * Before the scene is drawn: who gets one of the two text bubbles (their pixel head icon is
+   * then left out, the bubble carries the marker) and whom the caption strip shows.
+   */
+  private chooseHud(): void {
+    const list = this.sim.list;
+    const cands = this.bubbleCands;
+    cands.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i]!;
+      a.textBubble = false;
+      if (a.hidden || a.alpha < 0.5 || a.leaving || a.folding || !a.atSpot) continue;
+      cands.push({ id: a.id, level: a.level, since: a.levelSince, liveAt: a.snap.liveText?.at, order: a.order });
+    }
+    const ids = pickBubbles(cands);
+    this.hudBubbles.length = 0;
+    for (const id of ids) {
+      const a = this.sim.actors.get(id);
+      if (!a) continue;
+      a.textBubble = true;
+      this.hudBubbles.push(a);
+    }
+    if (this.captionRoster !== this.sim.roster) {
+      this.captionRoster = this.sim.roster;
+      this.captionCands = this.sim.roster.map((e) => ({ id: e.agent.id, level: e.level }));
+    }
+    this.captionId = this.caption.pick(this.captionCands, this.sim.time);
+  }
+
+  /** device-px rects (x0, y0, x1, y1 …) a text bubble must not cover: pixel markers of agents who need the user, the door */
+  private hudObstacles(): number[] {
+    const out = this.obstacles;
+    out.length = 0;
+    for (const a of this.sim.list) {
+      if (a.hidden || a.textBubble || a.alpha < 0.5 || !needsMe(a.level) || !a.beh.headIcon) continue;
+      const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true);
+      out.push(this.sx(Math.round(a.x) - 6), this.sy(v.headTop - BUBBLE_H - 4), this.sx(Math.round(a.x) + 6), this.sy(v.headTop));
+    }
+    const door = WIDGET_WORLD.furniture.find((fd) => fd.kind === 'miniDoor');
+    if (door) out.push(this.sx(door.tx * TILE - 1), this.sy(-21), this.sx(door.tx * TILE + 17), this.sy(0));
+    return out;
+  }
+
+  /** text bubbles (≤ 2, kept apart and inside the canvas), caption strip, badges and "+N" */
+  private drawHud(ctx: CanvasRenderingContext2D): void {
+    const d = this.dpr;
+    const K = this.K;
+    const now = this.now();
+    const S = engineStrings(this.locale);
+    const rects = this.hudRects;
+    rects.length = 0;
+    const margin = 2 * d;
+    const u = Math.max(1, Math.round(d * 1.5));
+
+    // --- bubbles
+    const n = this.hudBubbles.length;
+    const xs = [0, 0];
+    const ys = [0, 0];
+    const cxs = [0, 0];
+    const styles: HudStyle[] = [HUD_STYLE.working, HUD_STYLE.working];
+    const texts = ['', ''];
+    const budget = bubbleBudget('widget', this.locale);
+    const maxW = 176 * d;
+    for (let i = 0; i < n; i++) {
+      const a = this.hudBubbles[i]!;
+      const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true);
+      const st = hudStyleOf(a.level);
+      styles[i] = st;
+      texts[i] = clipUnits(levelLine(a.level, a.levelSnap, now, this.locale), budget);
+      const box = measureHudBubble(ctx, texts[i]!, st, d, maxW, this.boxes[i]!);
+      const cx = this.sx(Math.round(a.x));
+      // needs-me bubbles bob like the pixel "!" they replace (not in reduced motion)
+      const bob = a.level !== 'working' && !this.reduced && Math.floor(a.t / 300) % 2 === 1 ? d : 0;
+      cxs[i] = cx;
+      xs[i] = Math.min(this.cw - margin - box.w, Math.max(margin, cx - box.w / 2));
+      ys[i] = Math.max(margin, this.sy(v.headTop - 1) - 3 * u - box.h - bob);
+    }
+    // horizontal room per bubble: never over another needs-me agent's pixel marker or the door
+    const obs = this.hudObstacles();
+    const gap = 3 * d;
+    const minRoom = 48 * d;
+    const los = [margin, margin];
+    const his = [this.cw - margin, this.cw - margin];
+    for (let i = 0; i < n; i++) {
+      const h = this.boxes[i]!.h;
+      for (let k = 0; k < obs.length; k += 4) {
+        const x0 = obs[k]!;
+        const y0 = obs[k + 1]!;
+        const x1 = obs[k + 2]!;
+        const y1 = obs[k + 3]!;
+        if (y1 <= ys[i]! || y0 >= ys[i]! + h) continue;
+        if (x1 + gap <= cxs[i]! - 6 * d) los[i] = Math.max(los[i]!, x1 + gap);
+        else if (x0 - gap >= cxs[i]! + 6 * d) his[i] = Math.min(his[i]!, x0 - gap);
+      }
+      if (his[i]! - los[i]! < minRoom) {
+        los[i] = margin;
+        his[i] = this.cw - margin;
+      }
+    }
+    if (n === 2) {
+      const [b0, b1] = this.boxes;
+      const overlapY = ys[0]! < ys[1]! + b1.h + 2 * u && ys[1]! < ys[0]! + b0.h + 2 * u;
+      const overlapX = xs[0]! < xs[1]! + b1.w + margin && xs[1]! < xs[0]! + b0.w + margin;
+      if (overlapY && overlapX) {
+        // left one ends before the midpoint between the two agents, right one starts after it
+        const L = cxs[0]! <= cxs[1]! ? 0 : 1;
+        const R = 1 - L;
+        const mid = (cxs[L]! + cxs[R]!) / 2;
+        his[L] = Math.min(his[L]!, mid - gap / 2);
+        los[R] = Math.max(los[R]!, mid + gap / 2);
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const room = his[i]! - los[i]!;
+      if (this.boxes[i]!.w > room) measureHudBubble(ctx, texts[i]!, styles[i]!, d, room, this.boxes[i]!);
+      const w = this.boxes[i]!.w;
+      xs[i] = Math.max(los[i]!, Math.min(his[i]! - w, cxs[i]! - w / 2));
+    }
+    for (let i = 0; i < n; i++) {
+      const box = this.boxes[i]!;
+      paintHudBubble(ctx, box, styles[i]!, xs[i]!, ys[i]!, cxs[i]!, d);
+      rects.push({ id: this.hudBubbles[i]!.id, x: xs[i]!, y: ys[i]!, w: box.w, h: box.h });
+    }
+
+    // --- caption strip
+    const L = this.renderer.layout;
+    const stripX = Math.round((L.ox + WIDGET_STRIP.x) * K + this.offX());
+    const stripY = Math.round((L.oy + WIDGET_STRIP.y) * K + this.offY());
+    const stripW = Math.round(WIDGET_STRIP.w * K);
+    const stripH = Math.round(WIDGET_STRIP.h * K);
+    const subj = this.captionId ? this.sim.actors.get(this.captionId) : undefined;
+    if (subj) {
+      const level = subj.level;
+      const calmish = level === 'working' || level === 'calm';
+      const st = calmish ? HUD_STYLE.strip : hudStyleOf(level);
+      const name = calmish ? `${subj.snap.displayName}${S.colon}` : `${subj.snap.displayName} `;
+      drawStrip(ctx, stripX, stripY, stripW, stripH, name, levelLine(level, subj.levelSnap, now, this.locale), st, d);
+      rects.push({ id: subj.id, x: stripX, y: stripY, w: stripW, h: stripH });
+    } else {
+      drawStrip(ctx, stripX, stripY, stripW, stripH, '', this.sim.roster.length > 0 ? S.calm : S.empty, HUD_STYLE.quiet, d);
+      rects.push({ id: null, x: stripX, y: stripY, w: stripW, h: stripH });
+    }
+
+    // --- badges (top right): needs me (amber), errors (red), deliveries (teal); hidden at 0
+    const c = countAttention(this.sim.roster);
+    const right = Math.round((L.ox + WIDGET_ISLAND.w + 6) * K + this.offX());
+    let top = Math.round((L.oy + 1) * K + this.offY());
+    const items: [number, HudStyle][] = [
+      [c.waiting + c.maybeWaiting, HUD_STYLE.waiting],
+      [c.error, HUD_STYLE.error],
+      [c.delivered, HUD_STYLE.delivered]
+    ];
+    for (const [count, st] of items) {
+      if (count <= 0) continue;
+      const r = drawBadge(ctx, count, st, right, top, d, this.badge);
+      rects.push({ id: null, x: r[0]!, y: r[1]!, w: r[2]!, h: r[3]! });
+      top += r[3]! + 2 * d;
+    }
+
+    // --- "+N" chip (bottom left): amber when some of the folded agents need the user
+    this.chipVisible = false;
+    const hidden = this.sim.hiddenCount;
+    if (hidden > 0) {
+      const need = this.sim.hiddenNeedsMe;
+      const key = `${hidden}|${need}|${this.locale}`;
+      if (key !== this.chipKey) {
+        this.chipKey = key;
+        this.chipText = need > 0 ? `+${hidden} · ${S.foldedNeed(need)}` : `+${hidden}`;
+      }
+      drawChip(ctx, this.chipText, this.sx(1), this.sy(WIDGET_ISLAND.h + 7), d, this.chip, need > 0, true);
+      this.chipVisible = true;
+    }
+  }
 }
+
+// ------------------------------------------------------------------ (WP8) widget HUD
 
 export function createEngine(opts: EngineOptions): OfficeEngine {
   return new Engine(opts);

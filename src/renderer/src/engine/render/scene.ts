@@ -3,16 +3,17 @@
  * characters, night lighting (multiply light map + additive bloom) and head icons — all at
  * native resolution into an offscreen canvas. The engine blits it with an integer scale.
  */
+import { needsMe } from '../../../../shared/attention';
 import type { AgentId } from '../../../../shared/types';
 import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
 import type { Pose } from '../sim/director';
 import type { Actor } from '../sim/sim';
 import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
-import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, spritesFor, type AnimDef, type Posture } from './characters';
+import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
 import { LightPool, type Drawable, type FrameInfo } from './frame';
 import { buildFurniture, smallSprites, type BuiltFurniture } from './furniture';
-import { BUBBLE_H, headIconCanvas, sweatCanvas, toolBadgeCanvas, zCanvases } from './icons';
+import { BUBBLE_H, headIconCanvas, ringCanvas, sweatCanvas, toolBadgeCanvas, zCanvases } from './icons';
 import { bake } from './paint';
 import { ctxOf, makeCanvas } from './pixbuf';
 
@@ -26,9 +27,17 @@ export interface SceneLayout {
 }
 
 export const WIDGET_ISLAND = { w: 192, h: 80 } as const;
+/**
+ * (WP8) widget caption strip, world px relative to the island origin: 14 native px under the
+ * island (native y 110..124); its text is drawn in screen space by the engine overlay.
+ */
+export const WIDGET_STRIP = { x: 0, y: 89, w: 192, h: 13 } as const;
+/** (WP8) waiting longer than this gets a faint pulse ring (WIDGET.md §3) */
+export const PULSE_AFTER_MS = 120_000;
 
 export function layoutFor(world: WorldDef): SceneLayout {
-  if (world.name === 'widget') return { W: 210, H: 110, ox: 9, oy: 22 };
+  // (WP8) native 210×124: the island (110) + the caption strip (14)
+  if (world.name === 'widget') return { W: 210, H: 124, ox: 9, oy: 22 };
   return { W: world.cols * TILE, H: world.rows * TILE, ox: 0, oy: 0 };
 }
 
@@ -47,7 +56,11 @@ export interface ActorVisual {
   clip: number;
 }
 
-export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual): ActorVisual {
+/**
+ * `focus`: focus mode — typing slows to a 2-frame loop and every other pose of an agent that does
+ * not need the user holds still. `widget`: the widget's light 2-frame typing (WIDGET.md §3).
+ */
+export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focus = false, widget = false): ActorVisual {
   const seated = a.atSpot && a.seat !== 'stand';
   const posture = postureOf(a.seat, seated);
   let pose: Pose = a.pose;
@@ -56,8 +69,11 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual): Act
   else if (a.micro === 'stretch' && (p === 'idle' || p === 'drink' || p === 'look')) pose = 'celebrate';
   else if (a.micro === 'look' && seated && (p === 'idle' || p === 'think' || p === 'read')) pose = 'look';
   const facing: Facing = !seated && a.atSpot && a.micro === 'look' ? a.lookFacing : a.facing;
-  const anim = animFor(posture, facing, pose);
-  const fi = reduced && pose !== 'walk' ? 0 : frameIndex(anim, a.t);
+  let anim = animFor(posture, facing, pose);
+  const typing = pose === 'type' || pose === 'typeFast';
+  if (typing && (widget || focus)) anim = quietTyping(anim, focus);
+  const still = reduced ? pose !== 'walk' : focus && !typing && pose !== 'walk' && !needsMe(a.level);
+  const fi = still ? 0 : frameIndex(anim, a.t);
   const fr = anim.frames[fi] ?? anim.frames[0]!;
   out.anim = anim;
   out.fi = fi;
@@ -80,7 +96,7 @@ export function actorBox(a: Actor, v: ActorVisual, out: Float32Array): Float32Ar
   const x = Math.round(a.x);
   const y = Math.round(a.y) - CHAR_AY;
   out[0] = x - 6;
-  out[1] = Math.min(y + 2, v.headTop - 2) - (a.beh.headIcon && a.beh.headIcon !== 'zz' ? BUBBLE_H + 2 : 0);
+  out[1] = Math.min(y + 2, v.headTop - 2) - (a.beh.headIcon && a.beh.headIcon !== 'zz' && !a.textBubble ? BUBBLE_H + 2 : 0);
   out[2] = x + 6;
   out[3] = y + Math.min(v.clip, 26);
   return out;
@@ -503,6 +519,9 @@ export class SceneRenderer {
     if (this.widget) g.clearRect(0, 0, W, H);
     g.drawImage(this.staticLayer, 0, 0);
     g.setTransform(1, 0, 0, 1, ox, oy);
+    // focus mode: the room holds still (screens, steam, blinking lamps) — agents keep their clocks
+    const liveT = f.t;
+    if (f.focus) f.t = f.focusT;
     // daylight shafts under the windows
     const day = 1 - f.light.darkness;
     if (day > 0.05 && this.shafts.length) {
@@ -554,6 +573,7 @@ export class SceneRenderer {
       }
     }
 
+    f.t = liveT;
     // head icons stay bright (after lighting)
     g.setTransform(1, 0, 0, 1, ox, oy);
     for (let k = 0; k < arr.length; k++) this.drawIcons(g, arr[k]!, f);
@@ -562,7 +582,7 @@ export class SceneRenderer {
   }
 
   private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, selected: boolean, hovered: boolean): void {
-    const v = resolveVisual(a, f.reduced, this.vis);
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
     const sp = spritesFor(a.app, a.accent);
     const img = sp.frame(v.anim, v.fi, v.flip);
     const x = Math.round(a.x);
@@ -598,12 +618,24 @@ export class SceneRenderer {
 
   private drawIcons(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo): void {
     if (a.alpha < 0.5) return;
-    const v = resolveVisual(a, f.reduced, this.vis);
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
     const b = a.beh;
     const cx = Math.round(a.x);
     const top = v.headTop;
     const t = a.t;
-    if (b.headIcon === 'zz') {
+    if (needsMe(a.level) && a.atSpot && !a.leaving && f.t - a.levelSince >= PULSE_AFTER_MS) {
+      // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash
+      const color = a.level === 'error' ? PAL.red : a.level === 'maybeWaiting' ? PAL.yellow1 : PAL.yellow;
+      const ph = f.reduced ? 0.35 : (f.t % 2000) / 2000;
+      const rx = 10 + Math.round(ph * 4);
+      const ry = 9 + Math.round(ph * 3);
+      g.globalAlpha = f.reduced ? 0.4 : 0.55 * (1 - ph);
+      g.drawImage(ringCanvas(rx, ry, color), cx - rx, top + 6 - ry);
+      g.globalAlpha = 1;
+    }
+    if (a.textBubble && b.headIcon !== 'zz') {
+      // the overlay draws a text bubble (with the same marker) for this agent instead
+    } else if (b.headIcon === 'zz') {
       if (a.atSpot) {
         const [big, small] = zCanvases();
         if (f.reduced) g.drawImage(big, cx + 3, top - 8);
