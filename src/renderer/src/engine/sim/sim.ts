@@ -141,6 +141,8 @@ export interface Actor {
   handInUntil: number;
   /** the last status before going offline (a hand-over needs a real turn end) */
   lastLive: AgentStatus;
+  /** (WP10) sim time the person became idle: the end of the turn, kept through delivered → calm and done → idle */
+  calmSince: number;
   /** (WP8) widget: walking out to the elevator because it was folded into "+N" */
   folding: boolean;
   /** (WP8) widget: on a coffee walk until this sim time (0 = none) */
@@ -192,6 +194,12 @@ function wantsChair(row: MeetingRow): boolean {
 /** the turn ended normally (an intern that ends like this has a report to hand over) */
 function turnEnded(st: AgentStatus): boolean {
   return st === 'done' || st === 'idle' || st === 'resting';
+}
+
+/** wall-clock start of idle time: the end of the turn (the level's start or the last activity, earliest) */
+function calmStartWall(snap: AgentSnapshot, since: number): number {
+  const last = snap.lastActivityAt;
+  return last && last < since ? last : since;
 }
 
 /** idle people (nothing unseen, or a deliverable on the desk): the only ones with a life */
@@ -283,14 +291,26 @@ export class OfficeSim {
   /** (WP10) reduced motion: rituals in progress end at once (the deliverables appear) */
   setReducedMotion(on: boolean): void {
     this.reduced = on;
-    if (on) for (const a of this.list) if (a.ritual !== 'none') this.place(a);
+    if (!on) return;
+    for (const a of this.list) {
+      if (a.ritual !== 'none') this.place(a);
+      // no stretching, no book or phone brought up: gestures end at once
+      if (a.gesture !== 'none') {
+        a.gesture = 'none';
+        a.dirty = true;
+      }
+    }
   }
 
   /** (WP8) focus mode: ambient life stops at once (walks back, no gestures, no celebration) */
   setFocus(on: boolean): void {
     if (on === this.focus) return;
     this.focus = on;
-    if (!on) return;
+    if (!on) {
+      // idle people may go for a break again
+      for (const a of this.list) if (calmLevel(a.level)) a.dirty = true;
+      return;
+    }
     for (const a of this.list) {
       if (a.wanderUntil > 0 || a.micro !== 'none' || a.gesture !== 'none' || a.beh.zone === 'lounge') a.dirty = true;
       if (a.ritual !== 'none') this.place(a);
@@ -467,6 +487,7 @@ export class OfficeSim {
       dismissed: false,
       handInUntil: 0,
       lastLive: snap.status === 'offline' ? 'working' : snap.status,
+      calmSince: levelStart(this.time, nowMs, calmStartWall(snap, levelSinceMs)),
       folding: false,
       wanderUntil: 0,
       nextLifeAt: 0,
@@ -545,10 +566,16 @@ export class OfficeSim {
     if (level !== prevLevel) {
       a.level = level;
       a.dirty = true;
-      if (level !== 'calm' && level !== 'delivered') {
-        // life is for idle people only: anything else ends a walk or a gesture at once
+      if (!calmLevel(level)) {
+        // life is for idle people only: anything else ends a walk, a gesture or a glance at once
+        // (someone waiting for you does not stand sideways without the raised hand)
         a.wanderUntil = 0;
         a.gesture = 'none';
+        a.micro = 'none';
+        a.microUntil = 0;
+      } else if (!calmLevel(prevLevel)) {
+        // (WP10) idle time counts from the end of the turn; delivered → calm and done → idle keep it
+        a.calmSince = levelStart(this.time, nowMs, calmStartWall(snap, levelSinceMs));
       }
       // (WP11b) a dismissed intern works or waits again: back to its chair
       if (a.dismissed && collaborating(level) && !a.removed) this.recall(a);
@@ -726,11 +753,12 @@ export class OfficeSim {
   }
 
   /**
-   * Seconds of idle time for the director's lounge rule: since the turn ended for a delivered
-   * person (the deliverable's time), else since the status began.
+   * Seconds of idle time for the director's lounge rule: since the turn ended for an idle or
+   * delivered person (`calmSince`), else since the status began.
    */
   private calmAge(a: Actor): number {
-    if (a.level === 'delivered') return Math.max(0, this.time - a.levelSince) / 1000;
+    // (WP10) from the end of the turn: neither the done → idle hold nor confirming a delivery restarts it
+    if (calmLevel(a.level)) return Math.max(0, this.time - a.calmSince) / 1000;
     return (a.statusAgeAtSeen + (this.time - a.statusSeenAt)) / 1000;
   }
 
@@ -960,7 +988,8 @@ export class OfficeSim {
         // which would turn the person away from what they are holding
       } else if (calm && this.onBreak(a)) {
         // (WP12) at a break spot: the person's own habit about half the time, else a sip / a look
-        const g = nextGesture(a.traits.restHabit, r);
+        // (reduced motion: no stretching, no book or phone brought up)
+        const g = this.reduced ? 'none' : nextGesture(a.traits.restHabit, r);
         if (g !== 'none') {
           const [min, spread] = GESTURE_MS[g];
           a.gesture = g;
@@ -969,7 +998,7 @@ export class OfficeSim {
       } else if (calm && a.beh.pose === 'idle') {
         // idle at the desk: look around, sip, now and then a seated stretch
         a.micro = r < 0.4 ? 'look' : r < 0.75 ? 'sip' : 'none';
-        if (r >= 0.88) {
+        if (r >= 0.88 && !this.reduced) {
           a.gesture = 'stretch';
           a.gestureUntil = this.time + GESTURE_MS.stretch[0];
         }
@@ -1023,7 +1052,7 @@ export class OfficeSim {
     } else {
       a.micro = 'none';
       if (r < 0.6) a.micro = 'sip';
-      else if (r < 0.82) {
+      else if (r < 0.82 && !this.reduced) {
         a.gesture = 'stretch';
         a.gestureUntil = this.time + GESTURE_MS.stretch[0];
       } else {
@@ -1144,6 +1173,15 @@ export class OfficeSim {
       if (!a.atSpot || a.spot?.id !== home.id) return;
       a.ritual = 'stretch';
       a.ritualUntil = this.time + STRETCH_MS;
+      a.dirty = true;
+      return;
+    }
+    const home = this.seating.homeOf(a.id);
+    if (!home || !a.atSpot || a.spot?.id !== home.id) {
+      // the desk changed mid-ritual: it is played again at the new desk
+      a.ritual = 'pending';
+      a.ritualSince = this.time;
+      a.ritualUntil = 0;
       a.dirty = true;
       return;
     }

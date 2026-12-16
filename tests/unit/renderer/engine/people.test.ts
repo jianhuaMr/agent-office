@@ -125,7 +125,7 @@ describe('(WP10) the delivery ritual in the office', () => {
     expect(a.ritual).toBe('none');
   });
 
-  it('a new prompt during the stretch: the deliverable is put down, the person gets to work', () => {
+  it('a new prompt during the stretch (delivery still listed): it is put down, the person thinks at once', () => {
     const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
     const a = finishTurn(sim, 'a');
     run(sim, 400);
@@ -133,7 +133,106 @@ describe('(WP10) the delivery ritual in the office', () => {
     run(sim, 200);
     expect(a.placed).toBe(true);
     expect(a.ritual).toBe('none');
-    expect(['type', 'think', 'read', 'idle']).toContain(a.pose);
+    expect(a.pose).toBe('think');
+    expect(a.beh.lamp).toBe('on');
+  });
+
+  it('a new prompt during the stretch (the registry clears the delivery): no deliverable, no ritual, at work', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    const a = finishTurn(sim, 'a');
+    run(sim, 400);
+    expect(a.ritual).toBe('stretch');
+    sim.events.length = 0;
+    sim.setAgents([snap('a', { status: 'working', statusSince: NOW + 2400 })], NOW + 2400);
+    run(sim, 2000);
+    expect(a.ritual).toBe('none');
+    expect(a.placed).toBe(false);
+    expect(sim.events.some((e) => e.type === 'placed')).toBe(false);
+    expect(a.pose).toBe('think');
+  });
+
+  it('the desk moves during the stretch: nothing appears on the new desk until the ritual is played there', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    const a = finishTurn(sim, 'a');
+    run(sim, 300);
+    expect(a.ritual).toBe('stretch');
+    const old = sim.seating.homeOf('a')!;
+    const other = sim.seating.spots('desk').find((s) => s.id !== old.id && sim.seating.isFree(s.id) && Math.abs(s.tx - old.tx) + Math.abs(s.ty - old.ty) > 10)!;
+    sim.seating.release('a');
+    sim.seating.assignTo('a', other);
+    a.dirty = true;
+    let placedAway = false;
+    const poses: string[] = [];
+    run(sim, 20_000, () => {
+      if (a.placed && !(a.atSpot && a.spot?.id === other.id)) placedAway = true;
+      if (a.atSpot && a.spot?.id === other.id && poses[poses.length - 1] !== a.pose) poses.push(a.pose);
+    });
+    expect(placedAway).toBe(false);
+    // (the arrival frame may show the person idle before the stretch starts)
+    expect(poses.filter((p) => p !== 'idle').slice(0, 2)).toEqual(['stretch', 'putDown']);
+    expect(a.placed).toBe(true);
+  });
+
+  it('reduced motion: no stretch gestures or habit gestures; switching it on ends a running one', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 4, reduced: true });
+    const crew = Array.from({ length: 10 }, (_, i) => snap(`r${i}`, { avatarSeed: 300 + i * 17, status: 'idle', activity: 'none', statusSince: NOW - 5000 }));
+    sim.setAgents(crew, NOW);
+    let gestures = 0;
+    run(sim, 60_000, () => {
+      for (const a of sim.list) if (a.gesture !== 'none' || a.pose === 'stretch') gestures++;
+    });
+    expect(gestures).toBe(0);
+    const sim2 = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 4 });
+    sim2.setAgents(crew, NOW);
+    for (let t = 0; t < 240_000 && !sim2.list.some((a) => a.gesture !== 'none'); t += STEP) sim2.update(STEP);
+    expect(sim2.list.some((a) => a.gesture !== 'none')).toBe(true);
+    sim2.setReducedMotion(true);
+    expect(sim2.list.every((a) => a.gesture === 'none')).toBe(true);
+  });
+
+  it('a person who starts waiting stops looking round at once (the raised hand shows)', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    sim.setAgents([snap('a')], NOW);
+    const a = sim.actors.get('a')!;
+    run(sim, 500);
+    a.micro = 'look';
+    a.microUntil = sim.time + 2000;
+    sim.setAgents([snap('a', { status: 'waiting', statusSince: NOW + 500, waiting: { reason: 'permission', certain: true } })], NOW + 500);
+    expect(a.micro).toBe('none');
+    run(sim, STEP);
+    expect(a.pose).toBe('raiseHand');
+  });
+
+  it('after focus mode the idle go back to their breaks', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    sim.setAgents([snap('a', { status: 'idle', activity: 'none', statusSince: NOW - 120_000 })], NOW);
+    const a = sim.actors.get('a')!;
+    run(sim, 20_000);
+    expect(['idle', 'sofa']).toContain(a.spot?.kind);
+    sim.setFocus(true);
+    run(sim, 20_000);
+    expect(a.spot?.kind).toBe('desk');
+    sim.setFocus(false);
+    run(sim, 20_000);
+    expect(['idle', 'sofa']).toContain(a.spot?.kind);
+  });
+
+  it('opening the deliverable does not call a person back from the break (idle time counts from the turn end)', () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 3 });
+    const a = finishTurn(sim, 'a');
+    const T = NOW + 2000;
+    run(sim, 20_000);
+    // the registry: done → idle after 20 s, statusSince = turn end + 20 s
+    sim.setAgents([snap('a', { status: 'idle', activity: 'none', statusSince: T + 20_000, delivery: delivered(T) })], T + 20_000);
+    run(sim, 16_000);
+    expect(['idle', 'sofa']).toContain(a.spot?.kind);
+    // the user opens the deliverable at T + 36 s
+    sim.setAgents([snap('a', { status: 'idle', activity: 'none', statusSince: T + 20_000 })], T + 36_000);
+    let back = false;
+    run(sim, 20_000, () => {
+      if (a.spot?.kind === 'desk') back = true;
+    });
+    expect(back).toBe(false);
   });
 });
 
