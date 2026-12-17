@@ -2,6 +2,247 @@
 
 本文件记录 Agent Office 每个版本改了什么、为什么改，最新的版本在最上面。GitHub Releases 页面的说明文字取自这里。写法与发版规则见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## v0.2.0 — 2026-12-17
+
+这次是大版本更新：办公室里的员工变成了固定的人，完成的工作会留在桌上等你查看；桌面挂件重新设计；所有状态都以可以核实的证据为准。
+
+### 新功能
+
+**员工和部门**
+- **项目就是部门，部门里的人是固定的。** 同一个项目（同一个 Git 仓库）的会话由同一批员工负责：名字、长相、工位都不变，重启应用以后也还是同一个人。主目录、桌面、下载、临时目录里的零散会话归入同一个“临时项目组”。
+- **员工档案**：显示已经陪你工作了多少天、完成了多少项任务、最近 7 天和累计的交付，以及最近完成的文件（可以直接打开），还有这个员工的性格和习惯。统计从“记录始于”那天算起，没有等级、金币、抽卡或签到。
+- **换装**：发型、发色、上衣、裤子、鞋、配饰和胡子都可以改。办公室、挂件和头像里同时生效。
+- **团队视图**：按部门列出所有员工，包括今天不在的，标注在岗、已下班或今天没来。
+- **部门设置**：可以改名、选主题（自动或手动）、换位置（左上、右上、左下、右下）、固定位置。
+- **派活预览**：派活对话框会提前告诉你“将由 小午（财务部）接手”，或者“将招聘一位新员工”。
+
+**交付物**
+- **成果放在桌上，人可以去休息。** 一轮工作正常结束时，员工伸个懒腰，把交付物放到桌上，然后照常去休息；交付物一直留在桌上，直到你看过。
+- **按文件类型显示不同物件**：表格是绿色文件夹，文档是蓝色文档，演示是橙色幻灯片夹，图片是小相框，代码是灰紫色文件夹；只有文字回答时是一张米白色便签。
+- **交付卡片**：点桌上的物件，或者在详情、挂件、档案里点“查看成果”，可以看到这一轮的完整回复和写出的文件，文件可以直接打开或在文件夹中显示。打开卡片就算看过了。
+- **交付只认真实文件**：只显示这一轮成功写出、经检查确实存在于本机的文件。回复里提到的旧文件、没写成功的文件都不会出现。
+
+**办公室**
+- **新的办公室布局**：地图收紧，人物更大；四个部门各有固定区域、主题装饰和铭牌。另外有会议室、休息区、茶水间，人多时启用备用工位和站立工位。
+- **人物是主角**：在等你处理的员工是整个画面最醒目的地方，白天和深夜都一样。
+- **五段昼夜**：清晨、白天、傍晚、夜晚、深夜光照各不相同。深夜顶灯关闭，只有工作中工位的台灯亮着。
+- **会议室只在真实协作时使用**：主管同时带着两个以上实习生工作时，大家进会议室。白板显示谁在做、谁交回了、谁在等你、谁遇到了困难，交回的报告放在会议桌上。
+- **工位会积累生活痕迹**：招牌物件、小绿植、相框、老员工的纪念物，以及越堆越高的已完成文件，全部来自真实的工作天数和任务数。
+- **办公室信息屏**：显示等你、出错、工作中的人数，以及今日交付数。
+
+**桌面挂件（重新设计）**
+- **三种形态**：迷你办公室（适合副屏）、员工横排（适合屏幕角落）、极简状态条（适合专注工作）。双击空白处或从右键菜单切换。
+- **实时思考**：直接显示员工此刻在想什么，例如“先把 parser 的错误分支拆出来…”，不再只是“…”。
+- **离开回来时的摘要**：离开 5 分钟以上再回来，挂件会告诉你这段时间里谁完成了、谁在等你、谁出错了。
+- **专注模式**：右键选择专注 30 分钟、1 小时或到今天结束，期间只有需要你的员工会动。
+- **双屏**：第一次打开时，多屏默认放在副屏右下角，单屏默认放在主屏右下角。拔掉副屏时挂件移回主屏，插回来后回到原位。
+
+### 改进
+
+**状态更可信**
+- **一套图例，所有窗口统一**：等你是琥珀色，可能在等是浅琥珀，出错是红色，交付待看是蓝色，工作中是绿色。顶栏、列表、办公室、信息屏、挂件、托盘的计数和用词完全一致。
+- **“暂时无法确认”**：一段时间没有新证据时，员工安静地坐着，头上一个灰色的“?”，不会假装还在工作。
+- **推测要说明是推测**：没开精准模式时，“等你授权”是根据迹象推测的，标成“可能在等你”并单独计数，不和确定在等的混在一起。
+- **时态诚实**：只有工具真正执行成功后，才会说“改了某个文件”。
+- **结束就是结束**：会话结束后不会再“复活”，重启应用以后也一样；结束的会话会带走它没看的交付，文件仍可以从档案里打开。
+- **来源和覆盖说明**：每个员工显示来源（终端、VS Code、JetBrains、SDK 程序、办公室派活等）。首次引导和“设置 → 关于”里说明了办公室能看到哪些对话、看不到哪些（例如 claude.ai 网页版和桌面版里的普通聊天）。
+
+**操作**
+- 在办公室里单击一个人只是选中它，双击才是跟随；交付卡片从桌上的物件、详情、挂件或档案打开。
+- 员工列表按部门分组。
+- 托盘和挂件打开的是真正需要你的那个人，包括主管手下在等你的实习生。
+
+### 注意事项
+- **第一次运行 v0.2.0 时**：已有的会话全部视为已看过，不会一打开就满屏文件。已有的项目自动成为部门，已有的会话自动分配给员工，以前起的昵称会保留。
+- 应用会在本机的数据目录里新建两个文件：`staff.json`（员工和部门）和 `acks.json`（已看过的交付）。数据只存在本机，不上传，没有遥测。
+- 如果员工记录暂时读不到（例如文件被其他程序占用），团队和档案页会提示“员工记录暂时读不到，改动不会保存”，此时不能编辑；文件能读后会自动恢复。
+- 交付物只在会话还在时留在桌上，最多 12 小时。
+- 从 v0.1.4 或更新的版本可以应用内自动更新；从 v0.1.0 升级需要手动下载一次。
+
+### 开发记录
+从 v0.1.5（`854e0d2`）之后的全部提交，新的在前。
+
+- `59e7cd4` [WP10] Delivery contract comment: an ended session takes its delivery with it
+- `12e3494` [WP9] Tray: English counts errors as "1 error" / "2 errors"
+- `3024282` [WP12] A demo department is refused only the areas real departments hold
+- `a15f291` [WP12] A staff.json that could not be read is read again in the background
+- `bee7300` [WP12] Department settings: a demo department's map closes the spots real departments hold
+- `6cea6a7` [WP9] Widget roster: a lone guessed wait's name is pale amber, not certain-wait amber
+- `c0ad807` [WP12] Detail header: the rename pencil is closed while the staff record is read-only
+- `8a0fc8c` [WP12] Every way back into the office settles who it is before anything is announced
+- `4b8d245` [WP11b] Meeting table: sheets on the lead's pile are spread enough to count
+- `92d7321` [WP9] English: one word per attention level on every surface
+- `69e3b78` [WP10] Widget island: someone working at the coffee spot works on a tablet, with the tool badge
+- `39033d2` [WP11b] Meeting: one sheet per hand-in, urgent rows first on a small board, unconfirmed interns named
+- `e2c4d98` [WP10] Docs: an ended session takes its unseen delivery with it, for good
+- `bf19b6e` [WP10] "Mark all as seen" marks exactly the deliveries its menu showed
+- `ff34926` [WP10] Persist session ends in acks.json; the replay ends those sessions again
+  - 为什么：“已结束”原来只在内存里；回放转录时无法知道会话已结束，重启后它会在办公室多待最多 30 分钟，并把正在用的会话挤到新招的人身上。
+- `7ff1c53` [WP9] Widget: a resting person reads 休息中, like the name tag, list and tray
+- `6c95cef` [WP10] A session that ends records its end: every turn up to it is finished
+  - 为什么：Stop 先到、回复后读到的情况下，结束时没有交付可记，重启回放会把这一轮当成未看的交付请回来。
+- `81fd09b` [WP9] A finished turn with nothing to review reads 空闲 everywhere, never 刚完成
+- `8f10420` [WP12] Auto theme: every English keyword only matches as a whole word
+- `76793b7` [WP9] Tray: calm agents read idle or resting; unseen delivery reads 交付待看
+- `3435a52` [WP9] Tray item of a lead escalated by an intern opens the intern
+- `1b4339f` [WP12] Names and titles are measured in code points on edit and on load
+- `5ddfb00` [WP12] Refuse moving a demo department while real departments hold areas
+- `3207b5b` [WP12] An unreadable staff.json: no migration, no hires, read-only directory
+- `10734c8` [WP12] Show a read-only staff record and close its edit entry points
+- `a2d7b09` [WP12] A returning session never arrives as a person someone present holds
+- `4a1aae5` [WP10] Widget menu marks seen only what it showed; acks record the turn end
+- `479b844` [WP9] Office name tag: a calm agent says 空闲 / 休息中 with the calm dot, every level its legend colour
+- `56e1905` [WP10] A session that ends records its dropped delivery as finished
+- `c34466c` [WP12] Profile habits name the signature desk item; drop translations nothing uses
+- `fc1830c` [WP12] Auto theme: short English keywords only match whole words
+  - 为什么：“quickstart”“gui-tools”这类名字里含有 art、ui，会被误判为设计部门。
+- `bb18644` [WP12] Staff directory: a readOnly flag for when the staff record can't be read
+- `4b247e6` [WP10] Replay: a turn already seen or older than 12 h keeps no session in the office
+  - 为什么：回放时已看过或超过 12 小时的回合仍被当成未看交付，首次升级会把早已结束的会话全部招成员工。
+- `5795b1c` [WP9] Widget island "+N" chip: waits, errors and guesses worded apart, coloured by the most urgent
+- `658082c` [WP9] Widget: double-click and the quick card's 详情 open the intern who needs you
+- `db8d808` [WP9] Detail: a guessed wait gets a pale-amber card titled 可能在等你, without a reason tag
+- `49eb956` [WP9] List rows: an agent with an unseen delivery says 交付待看, not 空闲 or 打盹
+- `1592a2a` [WP9] Widget: a finished turn with nothing to show reads 空闲, not 刚完成一轮工作
+- `d62eff7` [WP11] Space brief: state the goals as requirements instead of quoted feedback
+- `ef1b743` [WP11b] Meeting table: a second report from the same chair lies beside the first
+- `08910b9` [WP12] People: rest habits only at break spots, standing desks look like work, no lone chat corner
+- `efe0ef7` [WP10] People: ritual replays at a new desk, reduced motion without gestures, honest idle time
+- `4a0f569` [WP10] Widget island: a delivered person pushed to the lounge holds the deliverable
+- `a1799de` [WP11b] Meeting board: count every intern, mark who left, sort by urgency, fold before rows overlap
+- `1453b11` [WP12] Demo directory: temporary places share one group, as in main
+- `35c2b6f` [WP9] Office name tag: an unseen delivery says 交付待看, not 空闲
+- `4982845` [WP10] Widget presets and shots for the pill's colours and a "+N" that hides deliveries
+- `8d3151f` [WP11] Make tool badges neutral so none reads as a status colour
+- `9cdd27a` [WP12] UI screenshots: the temporary group's department settings
+- `cb08dba` [WP10] Browser mock counts today's deliveries
+- `88a9c4e` [WP12] Office list groups by department: its name and theme icon, the folders in the tooltip
+- `2e01714` [WP12] Department settings: the temporary group shows where its talks come from; a bump is announced
+- `2ab97a0` [WP12] Browser mock departments: names up to 40, a bumped holder goes to the temporary group
+- `c41282a` [WP11] Top-row desk things go down before their sitter, under the waiting halo
+- `a366209` [WP12] A saved name, title or look shows at once; the mock pushes staff:update throttled like main
+- `4fb3ff6` [WP12] Profile: an empty week says "最近 7 天没有交付", a short record says since when; save errors are localized
+- `573b1ed` [WP11] Playground lunch preset uses the real behaviour
+- `eade9af` [WP11] Scene: drop the dead stretch micro mapping; every walking style keeps its steps
+- `ec66ff4` [WP11b] Handed-in reports stay on the meeting table at their seats
+- `2974d7b` [WP12] Dispatch preview asks again when the directory or who is free changes
+- `719a856` [WP12] Team view subtitle: people and present both count staff only; interns counted apart
+- `8ed4069` [WP10] Widget: pill and "+N" take the most urgent colour; "+N" names hidden deliveries; hover card shows names only
+- `6a874e7` [WP11] Overflow: two more hot desks in the lobby and standing desks after that
+- `3a5a496` [WP9] Timeline: "no news since" the last evidence; the tool awaiting approval is not running
+- `b6cf40c` [WP9] Top bar and list badges count like the info screen, the widget and the tray
+- `d8e4efd` [WP12] Moving a department into a held area never displaces a third one
+- `f9b1a7d` [WP11] Seating: interns follow their lead to the lead's new desk
+- `c725dd9` [WP12] Demo rename checks the name against the whole demo directory
+- `8ea900a` [WP10] The delivery just acknowledged stays openable from its card
+- `a28fa2c` [WP11b] Meeting room: a real meeting when a lead works with two or more interns at once
+- `3bbc8b8` [WP10] Acknowledge the delivery on screen; a pinned quick card follows a newer one; say where a card came from
+- `f6e2d01` [WP10] A click on a person only selects; the delivery card opens from the desk, detail, widget or profile
+- `5e20f84` [WP10] People: stretch and put the deliverable down, then live by the idle rules, each in their own way
+- `f62eee7` [WP12] Characters: four walking styles, a stretch, a put-down, a book and a phone on breaks
+- `34b7c1e` [WP10] agents:acknowledge(agentId, at) clears only the delivery the user saw
+- `a76c6aa` [WP11] Desk slots: every thing on a desk has its own place, tested for overlap
+- `989a113` [WP10] Review decisions: person click only selects, ack carries the seen delivery, one way to count
+- `e50a9e5` [WP11] Info screen: errors as their own red count; the count line always fits
+- `d435f0b` [WP11] City lights fade from the late-night share at dawn instead of jumping
+- `666030b` [WP11] Deliverable click box is the sprite only; bubbles also keep off its badge
+- `6f44527` [WP10] Engine E2E: close the delivery card the resting agent's click opens
+- `39e037f` [WP10] Widget quick card: a viewed delivery is tagged 已交付, not 交付待看
+- `d7664a7` [WP12] UI screenshots: make the 25% glance by scaling down the 1x shot
+- `9b2fa8e` [WP11] Deliverables: big, front-centre, on a tray of blue light
+- `9740136` [WP11] E2E auto-fit check reads the office size from the engine
+- `d6f1b65` [WP12] Screenshot pass: readable note text, centred wardrobe preview, consistent dates
+- `407c5db` [WP12] Temporary locations share one department; fold older per-folder ones into it
+  - 为什么：主目录、桌面、下载这类地方不是项目，每个文件夹各成一个部门会把地图占满。
+- `9033d9d` [WP11] Squint test script for the office
+  - 为什么：把画面模糊后测量显著度，用数字检验“等你的人是最醒目的”。
+- `3c95718` [WP11] Playground: staffed office, deliveries and tenure presets
+- `fb27335` [WP11] Engine: staff directory, plates, info screen and desk click targets
+- `08eca56` [WP11] Scene: department themes, desk items and deliveries, people first
+- `892fffb` [WP11] Day and night in five periods, drawn as one cached light layer
+  - 为什么：光照画成一层缓存的光照图，而不是整体压暗，深夜里人物仍然清楚。
+- `ee579a9` [WP11] Office map: 38×22 with department areas, meeting room and seating by staff
+- `72cc75d` [WP12] Design: sessions in home, Desktop, Downloads and temp dirs share one temporary department
+- `2bfdada` [WP12] Rebuild the demo directory from the demo agents' own names and seeds
+- `02e06b2` [WP12] Show the office within 2 s even if folders or files are slow to answer
+  - 为什么：部门要按最近的 .git 目录确定，慢盘或网络盘上的文件检查不能挡住首屏。
+- `321a099` [WP12] Never overwrite a staff.json that could not be read
+  - 为什么：读不了的员工记录如果被当成新文件覆盖，所有员工和部门会丢失。
+- `35dfc8c` [WP12] E2E: delivery card acknowledges, profile rename, wardrobe, department swap, dispatch preview
+- `324bb06` [WP12] Keep staff names unique when migrating nicknames and dispatch names
+- `37f55f7` [WP12] A session keeps its person across restarts; replays never count twice
+- `349e7b8` [WP12] Browser mock: a newly arrived agent's record starts today
+- `66679ee` [WP10] Widget deliveries: work on the little desk, files in the cards, kind on the pill
+- `d77f2f2` [WP10] Keep document candidates when trimming to 50
+- `bb0f47c` [WP10] Verify only deliveries that will be shown or recorded
+- `f8e741e` [WP10] Deliverables: local regular files written during the turn, opened safely
+- `14ff3ca` [WP12] Profiles, wardrobe, team view and department settings in the main window
+- `34eb368` [WP10] Delivery card, shared file list and kind icons
+- `5611bbe` [WP12] Demo directory: number a veteran's name instead of looping when all are taken
+- `1551ab9` [WP10] Contract: delivery:open-failed for a file that exists but could not be opened
+- `56bfb8a` [WP9] Widget "+N" card: count errors apart from waits
+- `21a631d` [WP9] Toasts and feed rows: a guessed wait is headed 可能在等你 in pale amber
+- `2069d00` [WP12] Demo office works in the four showcase departments
+- `6cb5966` [WP9] Timeline: guessed waits read as a guess; a silent agent's open tool is not "running"
+- `e9b9312` [WP9] Office list, group badges, avatar dots and detail pill follow the attention level
+- `ba8cb4d` [WP9] Tray: count errored agents apart from the ones waiting for you
+- `f866050` [WP9] Count every SDK message of an office agent as evidence
+- `c5b45cd` [WP9] Close any open turn as an error when an office agent's process exits
+- `37f453b` [WP9] Office name tag: wording and dot follow the attention level
+- `5bfe9ad` [WP12] Staff directory in the renderer: store, selectors, live mock IPC, wardrobe-aware avatars
+- `cad8edd` [WP10] Mock office: four demo departments, deliveries of every kind with verified items and full text
+- `2205367` [WP9] Mark guessed waits as uncertain in the timeline
+- `026c3b4` [WP9] Contract: timeline entries can be marked as inferred (a guessed wait)
+- `b005e78` [WP12] E2E: a session stays the same person across a restart
+- `197ece3` [WP12] Wire the staff directory and verified deliveries into the core and IPC
+- `f1292a8` [WP12] Staff service: bind agents to people, count their work, demo directory in memory
+- `f6a4b8e` [WP10] Deliveries carry their kind, verified files and the full reply
+- `b7c6c00` [WP9] Mock casts and widget shots for the trust states
+- `1885a39` [WP9] Detail and coverage polish from the screenshot review
+- `fbec659` [WP12] Staff directory core: department keys, seat binding, honest stats, areas, staff.json store
+- `cd7d399` [WP9] Widget office: an unconfirmed agent is named in the caption and its "?" is never covered
+- `2bc095a` [WP10] Delivery verification helpers: candidate paths, on-disk check, safe open
+- `9e4b6a8` [WP9] Timeline: entries from the same millisecond keep their real order
+- `b2a75ec` [WP9] E2E: stop while an approval is pending goes offline at once and stays offline
+- `ebdc6ad` [WP9] Regression corpus: 13 synthetic scenarios replayed through the real pipeline with golden checkpoints
+  - 为什么：用合成数据回放真实处理流程并比对检查点，防止状态判断回退；数据全部是合成的。
+- `de0cea5` [WP12] People lane brief: delivery behaviour, personality, real meetings
+- `3164b12` [WP12] IPC contract: staff directory, staff and department edits, dispatch preview, safe delivery open
+- `6b9887f` [WP9] Coverage: onboarding step and Settings → About say which conversations the office can see
+- `31c86c8` [WP12] UI lane brief: delivery card, profile, wardrobe, team view, department settings
+- `3dd6e05` [WP9] Widget, office and tray: guesses counted apart, "unconfirmed" in words, one legend, source in the detail
+- `d8dc503` [WP12] Engine contract: setStaff, desk/plate/staff click events, wardrobe override in figures and avatars
+- `0e45646` [WP10] Design: deliverables found through scripts and replies, verified on disk; v0.2.0 lane rules and data brief
+- `71e8e3c` [WP12] Contract: delivery kind/items/text, agent staffId/departmentId, wardrobe limits, demo directory
+- `3440825` [WP9] Engine: "unconfirmed" sits still with a grey "?"; maybe-waits counted apart; shared legend colours
+- `0b056fe` [WP9] Idle reminder after a finished turn is not a wait
+- `f486819` [WP12] Shared pure contract: delivery kinds and safe-open list; staff traits, desk items, themes, titles
+- `8c2a722` [WP10] Office v2 design: deliverables on the desk, persistent staff and departments, space and light
+  - 为什么：身份原来按会话计，“陪你工作 36 天”这类统计不可能为真；改为按项目（部门）绑定固定员工，交付物与人解绑，并定下“只画真实发生的事”的原则。
+- `ba1992a` [WP9] Evidence freshness: a working agent without new evidence becomes "unconfirmed"
+- `0dc7673` [WP9] Ended means ended: late lines of an ended session never revive it; stop kills the CLI before settling approvals
+- `c07ba3c` [WP9] Tense honesty: edits, commands and "edited X" only after a tool succeeded; recognise refused tools
+- `2426bb5` [WP9] Contract: attention level "unconfirmed", AgentSnapshot.unconfirmedSince, ToolCall.denied, shared/sources.ts
+- `d5c5c7d` [WP9] Trust spec: evidence-backed states, "unconfirmed", tense honesty, ended means ended; WP9 brief
+  - 为什么：状态只来自可核实的证据：没有新证据就是“暂时无法确认”，推测单独标注和计数，结束的会话不能被迟到的记录唤醒。
+- `308989f` [WP8] E2E helper: pick the main window by URL instead of the first window
+- `f260073` [WP8c] Demo E2E: wait for a working demo agent instead of expecting one at once
+- `a96dbbe` [WP8c] Widget E2E: first enable picks the roster, form switch keeps the anchored corner, menu, acknowledge on click, away digest
+- `df01874` [WP8c] Widget review fixes: short card labels, focus tag on the pill, no baseline gap under the pill
+- `9327c24` [WP8b] Finish engine package: legible figure markers, transparent playground shots, widget tests
+- `5326658` [WP8c] WIP: widget forms, figure component, overlays, mock presets (paused mid-package, not reviewed)
+  - 为什么：额度中断时保存的半成品，随后由后续提交完成并评审。
+- `70bf728` [WP8b] WIP: posed figures, widget seating, HUD and text helpers (paused mid-package, not reviewed)
+  - 为什么：额度中断时保存的半成品，随后由下一个提交完成并评审。
+- `f4655d3` [WP8a] Demo: live thoughts in both languages, every widget state visible when the office opens
+- `27edadb` [WP8a] Live thoughts, deliveries with acknowledgement (acks.json), stay-in-office rule, today's delivery count
+- `22d141b` [WP8c] Widget shell: anchored placement, content-sized window, new context menu, away watcher, attention-ordered tray
+- `d0e45ac` [WP8] Task briefs for the three parallel widget packages (data, engine, shell/UI)
+- `cf97c91` [WP8] Placeholder renderFigure / FIGURE_SIZE export so the widget UI can build against it
+- `97d63b9` [WP8] Contracts: attention model, LiveText, Delivery, widget forms/placement, acknowledge + widget IPC, renderFigure
+- `c9b7daa` [WP8] Widget v2 design: three forms, attention model, deliveries, interactions, roadmap
+- （本提交）版本号 0.2.0 与 CHANGELOG
+
 ## v0.1.5 — 2026-12-16
 
 ### 新功能
