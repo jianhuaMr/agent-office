@@ -69,6 +69,15 @@ body {
 }
 .ao-woverlay-slot {
   flex: none;
+  /* (v0.2.1) the slot keeps room for cards (WidgetApp CARD_ROOM): a card sits next to the body */
+  display: flex;
+  flex-direction: column;
+}
+.is-bottom > .ao-woverlay-slot {
+  justify-content: flex-end;
+}
+.is-top > .ao-woverlay-slot {
+  justify-content: flex-start;
 }
 .is-dragging {
   cursor: grabbing;

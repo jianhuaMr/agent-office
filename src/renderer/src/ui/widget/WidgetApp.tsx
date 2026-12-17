@@ -42,6 +42,13 @@ import './widget.css';
 
 const HOVER_DELAY_MS = 300;
 const SHRINK_DELAY_MS = 350;
+/**
+ * (v0.2.1) Room kept for the cards (hover, quick, away, pill list) next to the body at all times,
+ * CSS px. Resizing a transparent window flashes on Windows, and the window used to grow and
+ * shrink with every card: with the room always there, a card only appears in it. The room is
+ * transparent and click-through; it is dropped while dragging, so the body can reach any edge.
+ */
+const CARD_ROOM = { width: 300, height: 340 } as const;
 const PILL_COLLAPSE_MS = 2000;
 const AWAY_SHOW_MS = 10_000;
 
@@ -139,6 +146,7 @@ export function WidgetApp(): React.JSX.Element {
   const domHit = useRef(false);
   const engineOver = useRef(false);
   const dragging = useRef(false);
+  const [dragActive, setDragActive] = useState(false);
   const syncInteractive = useCallback(() => {
     const v = domHit.current || engineOver.current || dragging.current;
     if (v === interactiveRef.current) return;
@@ -305,12 +313,14 @@ export function WidgetApp(): React.JSX.Element {
       canStart: (e) => !(e.target instanceof Element && e.target.closest('button')),
       onStart: () => {
         dragging.current = true;
+        setDragActive(true);
         scheduleHover(null, 0);
         setPinned((p) => (p?.kind === 'away' ? p : null));
         syncInteractive();
       },
       onEnd: () => {
         dragging.current = false;
+        setDragActive(false);
         syncInteractive();
       },
       move: (dx, dy) => window.office.dragWidget(dx, dy),
@@ -462,12 +472,14 @@ export function WidgetApp(): React.JSX.Element {
       drag: (dx: number, dy: number) => window.office.dragWidget(dx, dy),
       dragStart: () => {
         dragging.current = true;
+        setDragActive(true);
         scheduleHover(null, 0);
         setPinned((p) => (p?.kind === 'away' ? p : null));
         syncInteractive();
       },
       dragEnd: () => {
         dragging.current = false;
+        setDragActive(false);
         window.office.endWidgetDrag();
         syncInteractive();
       }
@@ -541,7 +553,7 @@ export function WidgetApp(): React.JSX.Element {
   const formProps = { entries: shownEntries, counts, t, locale, now, calm, focus: focusOn, zoom };
   return (
     <div className="ao-widget-root" data-testid="widget" data-form={form} data-anchor={anchor}>
-      <div className={frameClass} ref={frameRef} data-testid="widget-frame">
+      <div className={frameClass} ref={frameRef} data-testid="widget-frame" style={dragActive ? undefined : { minWidth: CARD_ROOM.width }}>
         <div className="ao-wbody" ref={bodyRef} style={form === 'office' ? undefined : { zoom }}>
           {form === 'office' ? (
             <OfficeBody
@@ -562,8 +574,14 @@ export function WidgetApp(): React.JSX.Element {
             <PillBody {...formProps} open={pinned?.kind === 'pillList'} />
           )}
         </div>
-        {overlay ? (
-          <div className="ao-woverlay-slot" style={anchorIsRight(anchor) ? { marginRight: overlayMargin } : { marginLeft: overlayMargin }}>
+        {overlay || !dragActive ? (
+          <div
+            className="ao-woverlay-slot"
+            style={{
+              ...(anchorIsRight(anchor) ? { marginRight: overlayMargin } : { marginLeft: overlayMargin }),
+              ...(dragActive ? {} : { minHeight: CARD_ROOM.height })
+            }}
+          >
             {overlay}
           </div>
         ) : null}

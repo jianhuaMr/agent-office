@@ -2,9 +2,9 @@
  * Desktop widget (docs/WIDGET.md, WP8c):
  *  - the top-bar toggle opens the widget window (windowKind 'widget'); the first enable on a
  *    single display picks the roster form; toggling off closes it again
- *  - switching forms (through the right-click menu's form actions) resizes the window to the
- *    form's content while the anchored corner stays where it was
- *  - the right-click menu has the form switch, focus and the agent items
+ *  - switching forms (in Settings, the only place since v0.2.1) resizes the window to the form
+ *    plus the room kept for cards, while the anchored corner stays where it was
+ *  - the right-click menu has focus and the agent items, and no form switch
  *  - clicking an employee with a delivery acknowledges it (demo agents)
  *  - coming back after being away shows the away digest
  */
@@ -96,7 +96,7 @@ test('widget window toggles from the top bar; first enable on one display is the
   expect(widgetErrors).toEqual([]);
 });
 
-test('form switch: content-sized window, anchored corner unchanged; the menu has the form switch', async () => {
+test('form switch in Settings: form + card room, anchored corner unchanged; the menu has no form switch', async () => {
   app = await launchApp({
     settings: {
       demoMode: 'on',
@@ -125,9 +125,10 @@ test('form switch: content-sized window, anchored corner unchanged; the menu has
   await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.showWidgetMenu());
   await expect
     .poll(() => electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []))
-    .toContain('形态 >');
+    .toContain('专注 >');
   const outline = await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []);
-  expect(outline).toEqual(expect.arrayContaining(['  [ ] 迷你办公室', '  [x] 员工横排', '  [ ] 极简状态条', '专注 >', '全部已阅', '打开办公室']));
+  expect(outline).toEqual(expect.arrayContaining(['专注 >', '全部已阅', '打开办公室']));
+  expect(outline).not.toContain('形态 >');
 
   // an agent's menu starts with its own items
   const agentId = await widget.getByTestId('widget-card').first().getAttribute('data-agent-id');
@@ -137,38 +138,36 @@ test('form switch: content-sized window, anchored corner unchanged; the menu has
     .poll(async () => (await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? [])).includes('打开详情'))
     .toBe(true);
 
-  // the roster window hugs its content: wait until it settles, then remember the anchored corner
+  // the roster window is its content + the card room (WidgetApp CARD_ROOM 300 × 340, 6 px gap):
+  // wait until it settles, then remember the anchored corner
+  const ROOM = 340 + 6;
   let roster: Bounds | null = null;
   await expect
     .poll(async () => {
       roster = await widgetBounds(electronApp);
-      return roster ? roster.height < 200 && roster.width > 200 : false;
+      return roster ? roster.height - ROOM < 200 && roster.height > ROOM && roster.width >= 300 : false;
     })
     .toBe(true);
+  const setForm = (form: string): Promise<unknown> =>
+    main.evaluate((f) => (globalThis as unknown as OfficeWindow).office.updateSettings({ widget: { form: f } } as never), form);
   const corner = (b: Bounds): [number, number] => [b.x + b.width, b.y + b.height];
   const anchorCorner = corner(roster!);
 
-  // → office: 210×124 × scale 2, same bottom-right corner
-  await menuAction(electronApp, { type: 'form', form: 'office' });
+  // → office: 210×124 × scale 2 (+ card room above), same bottom-right corner
+  await setForm('office');
   await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'office');
   await expect.poll(async () => (await widgetBounds(electronApp))?.width).toBe(420);
-  expect((await widgetBounds(electronApp))?.height).toBe(248);
+  expect((await widgetBounds(electronApp))?.height).toBe(248 + ROOM);
   expect(corner((await widgetBounds(electronApp))!)).toEqual(anchorCorner);
 
-  // → pill: 36 px tall capsule, same corner
-  await menuAction(electronApp, { type: 'form', form: 'pill' });
+  // → pill: 36 px tall capsule (+ card room), same corner
+  await setForm('pill');
   await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'pill');
-  await expect.poll(async () => (await widgetBounds(electronApp))?.height).toBe(36);
+  await expect.poll(async () => (await widgetBounds(electronApp))?.height).toBe(36 + ROOM);
   expect(corner((await widgetBounds(electronApp))!)).toEqual(anchorCorner);
   const settings = await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.getSettings());
   expect(settings.widget.form).toBe('pill');
   expect(settings.widget.placement?.anchor).toBe('bottom-right');
-
-  // the menu reflects the new form
-  await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.showWidgetMenu());
-  await expect
-    .poll(() => electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []))
-    .toContain('  [x] 极简状态条');
 
   expect(widgetErrors).toEqual([]);
 });
