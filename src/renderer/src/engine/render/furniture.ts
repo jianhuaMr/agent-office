@@ -526,6 +526,72 @@ function sofa(fd: FurnitureDef): Drawable {
   return { y: fd.ty * TILE + 10, draw: (g) => g.drawImage(img, x, y) };
 }
 
+/**
+ * (v0.2.1) A three-seat sofa along the side of the lounge's seating group, seen from above:
+ * its back against the outside, the seats facing the middle. `data` 'e': the back is on the
+ * west and it faces east; 'w': mirrored. 2 × 3 tiles.
+ */
+function sofaSide(fd: FurnitureDef): Drawable {
+  const flip = fd.data === 'w';
+  const W = 28;
+  const img = bake(W, 58, (q) => {
+    // mirror helper: every rectangle is given for the east-facing sofa
+    const X = (x: number, w: number): number => (flip ? W - x - w : x);
+    const body = SOFA.c;
+    // far arm
+    q.rbox(X(2, 24), 0, 24, 9, body, O).hl(X(3, 22), 1, 22, SOFA.l);
+    // back (a tall strip on the outside)
+    q.rbox(X(0, 10), 3, 10, 48, body, O).vl(X(1, 1), 4, 46, SOFA.l).vl(X(8, 1), 5, 44, SOFA.d);
+    // three seat cushions
+    for (let i = 0; i < 3; i++) {
+      const y = 8 + i * 14;
+      q.rbox(X(9, 17), y, 17, 15, body, O);
+      q.hl(X(10, 15), y + 1, 15, SOFA.l);
+      q.vl(X(24, 1), y + 2, 11, SOFA.d);
+    }
+    // near arm with its front face, then the base
+    q.rbox(X(2, 24), 48, 24, 7, body, O).hl(X(3, 22), 49, 22, SOFA.l);
+    q.r(X(2, 24), 54, 24, 3, O).r(X(3, 22), 54, 22, 2, SOFA.d);
+    q.r(X(3, 3), 57, 3, 1, O).r(X(22, 3), 57, 3, 1, O);
+    // a pillow at the far end
+    q.rbox(X(11, 9), 10, 9, 8, flip ? '#a9b8d8' : '#c99aa6', O).hl(X(12, 6), 11, 6, flip ? '#ccd6ea' : '#e2c0c8');
+  });
+  const x = fd.tx * TILE + (flip ? 2 : 2);
+  const y = fd.ty * TILE - 6;
+  return { y: fd.ty * TILE + 4, draw: (g) => g.drawImage(img, x, y) };
+}
+
+/**
+ * (v0.2.1) A three-seat sofa seen from behind (it faces away from the viewer, into the seating
+ * group): the seats show above its back, and the back covers whoever sits there up to the
+ * shoulders. 4 × 1 tiles.
+ */
+function sofaBack(fd: FurnitureDef): Drawable {
+  const img = bake(60, 27, (q) => {
+    const body = SOFA.c;
+    // seat cushions, seen over the back
+    for (let i = 0; i < 3; i++) {
+      q.rbox(6 + i * 16, 0, 16, 9, body, O);
+      q.hl(7 + i * 16, 1, 14, SOFA.l);
+    }
+    // arms
+    q.rbox(0, 1, 7, 22, body, O).hl(1, 2, 5, SOFA.l).vl(5, 3, 18, SOFA.d);
+    q.rbox(53, 1, 7, 22, body, O).hl(54, 2, 5, SOFA.l).vl(58, 3, 18, SOFA.d);
+    // the back: its top edge, then its outer face
+    q.rbox(3, 6, 54, 17, SOFA.d, O);
+    q.r(4, 7, 52, 3, body).hl(4, 7, 52, SOFA.l);
+    q.vl(21, 11, 10, SOFA.dd).vl(39, 11, 10, SOFA.dd);
+    q.hl(4, 21, 52, SOFA.dd);
+    // base
+    q.r(2, 23, 56, 3, O).r(3, 23, 54, 2, SOFA.dd);
+    q.r(4, 26, 3, 1, O).r(53, 26, 3, 1, O);
+  });
+  const x = fd.tx * TILE + 2;
+  const y = fd.ty * TILE - 6;
+  // drawn after the people sitting on it: its back is in front of them
+  return { y: fd.ty * TILE + 15, draw: (g) => g.drawImage(img, x, y) };
+}
+
 function coffeeTable(fd: FurnitureDef): Drawable {
   const img = bake(30, 14, (p) => {
     p.rbox(0, 0, 30, 9, PAL.wood3, O);
@@ -1694,6 +1760,12 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
         break;
       case 'sofa':
         drawables.push(sofa(fd));
+        break;
+      case 'sofaSide':
+        drawables.push(sofaSide(fd));
+        break;
+      case 'sofaBack':
+        drawables.push(sofaBack(fd));
         break;
       case 'coffeeTable':
         drawables.push(coffeeTable(fd));
