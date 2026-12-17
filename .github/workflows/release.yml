@@ -12,7 +12,12 @@
 #    finds it through GitHub's "latest release"). Fails if tag v<version> exists on the remote.
 #  - push of a tag `v*`: the tag must equal v<version>; creates a DRAFT release for it. Fails if
 #    a release for that tag already exists.
-#  - manual ("Run workflow"): builds the packages only (same version / CHANGELOG checks), no release.
+#  - manual ("Run workflow"): builds the packages only, no release, no tag. With `preview` on (the
+#    default) the packages are a trial build `<next patch>-preview.<run number>`, e.g.
+#    0.2.1-preview.7 while package.json says 0.2.0: newer than the published version (the updater
+#    never takes it back) and older than the coming release (the updater moves it up to that
+#    release once it is out). A preview needs no CHANGELOG section; package.json is not changed
+#    in the repository. With `preview` off: the same version / CHANGELOG checks as a release.
 #
 # After creating the release, the notes of every OTHER existing release are synced from
 # CHANGELOG.md (`gh release edit --notes-file`: text only, assets are never touched).
@@ -26,6 +31,11 @@ on:
     tags: ['v*']
     branches: [release]
   workflow_dispatch:
+    inputs:
+      preview:
+        description: 'Trial build (<next patch>-preview.<run number>), not a release'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -37,6 +47,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
+      # the version the packages carry: the release version, or the trial build's
+      build: ${{ steps.v.outputs.build }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,6 +56,7 @@ jobs:
         name: Read the version (package.json) and check it is new and documented
         env:
           GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.preview }}
         run: |
           set -euo pipefail
           VERSION="$(node scripts/release-notes.mjs version)"
@@ -51,6 +64,15 @@ jobs:
           echo "App version: $VERSION"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::package.json version '$VERSION' is not semver"; exit 1
+          fi
+          if [ "$PREVIEW" = true ]; then
+            # trial build: next patch + -preview.<run number>; no CHANGELOG section, no release
+            BUILD="$(node scripts/release-notes.mjs preview "$VERSION" "$GITHUB_RUN_NUMBER")"
+            echo "Trial build: $BUILD"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # (c) the CHANGELOG must describe this version
           node scripts/release-notes.mjs check "$VERSION"
@@ -70,6 +92,7 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "build=$VERSION" >> "$GITHUB_OUTPUT"
 
   package:
     name: Package (${{ matrix.os }})
@@ -108,6 +131,11 @@ jobs:
       - name: Point the homepage at this repository
         run: npm pkg set homepage="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
 
+      # a trial build carries its own version (in this checkout only, never committed)
+      - name: Set the trial build's version
+        if: needs.version.outputs.build != needs.version.outputs.version
+        run: npm pkg set version="${{ needs.version.outputs.build }}"
+
       - name: Build
         run: npm run build
 
@@ -120,7 +148,7 @@ jobs:
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: packages-${{ runner.os }}
+          name: packages-${{ runner.os }}-${{ needs.version.outputs.build }}
           # electron-builder leaves the NSIS uninstaller (__uninstaller-nsis-*.exe) next to the
           # installers on Windows: it is not a download. latest*.yml + *.blockmap: auto-update.
           path: |

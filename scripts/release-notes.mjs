@@ -5,6 +5,8 @@
  *   node scripts/release-notes.mjs version                 print package.json's version
  *   node scripts/release-notes.mjs check <version>         exit 1 unless CHANGELOG.md has `## v<version>`
  *   node scripts/release-notes.mjs notes <version> [out]   write that section's body (to `out` or stdout)
+ *   node scripts/release-notes.mjs preview <version> <n>   print the trial build's version: the next
+ *                                                          patch + `-preview.<n>` (0.2.0, 7 → 0.2.1-preview.7)
  *
  * A section starts at a `## v<version>` heading (anything after the version, e.g. ` — 2026-12-16`)
  * and ends before the next `## ` heading. The heading itself is not part of the notes.
@@ -62,6 +64,21 @@ export function hasSection(changelog, version) {
   return extractSection(changelog, version) !== null;
 }
 
+/**
+ * The version of a trial build made from `version` (docs/RELEASING.md): the next patch with a
+ * `-preview.<n>` pre-release tag. It sorts after `version` and before the next patch release, so
+ * the updater neither takes the trial build back nor keeps it once that release is out.
+ * @param {string} version  x.y.z (a pre-release or build suffix is dropped first)
+ * @param {string | number} n  a positive whole number (the workflow run number)
+ * @returns {string | null}  null when either argument is malformed
+ */
+export function previewVersion(version, n) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/.exec(String(version).trim());
+  const run = String(n).trim();
+  if (!m || !/^[1-9]\d*$/.test(run)) return null;
+  return `${m[1]}.${m[2]}.${Number(m[3]) + 1}-preview.${run}`;
+}
+
 /** @param {string[]} argv @returns {number} */
 function main(argv) {
   const [cmd, version, out] = argv;
@@ -69,8 +86,17 @@ function main(argv) {
     process.stdout.write(`${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version}\n`);
     return 0;
   }
+  if (cmd === 'preview') {
+    const v = previewVersion(version ?? '', out ?? '');
+    if (!v) {
+      process.stderr.write('usage: release-notes.mjs preview <x.y.z> <run number>\n');
+      return 2;
+    }
+    process.stdout.write(`${v}\n`);
+    return 0;
+  }
   if ((cmd !== 'check' && cmd !== 'notes') || !version) {
-    process.stderr.write('usage: release-notes.mjs version | check <version> | notes <version> [out]\n');
+    process.stderr.write('usage: release-notes.mjs version | check <version> | notes <version> [out] | preview <version> <n>\n');
     return 2;
   }
   const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');

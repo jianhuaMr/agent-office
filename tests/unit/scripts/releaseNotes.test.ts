@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { extractSection, hasSection, listVersions } from '../../../scripts/release-notes.mjs';
+import { extractSection, hasSection, listVersions, previewVersion } from '../../../scripts/release-notes.mjs';
 
 const ROOT = join(__dirname, '..', '..', '..');
 
@@ -70,5 +70,18 @@ describe('release-notes.mjs', () => {
     expect(() => execFileSync(process.execPath, [script, 'check', '99.99.99'], { stdio: 'pipe' })).toThrow();
     const version = execFileSync(process.execPath, [script, 'version'], { encoding: 'utf8' }).trim();
     expect(execFileSync(process.execPath, [script, 'notes', version], { encoding: 'utf8' })).toContain('### 开发记录');
+  });
+});
+
+describe('previewVersion (trial builds)', () => {
+  it('is the next patch with -preview.<n>', () => {
+    expect(previewVersion('0.2.0', 7)).toBe('0.2.1-preview.7');
+    expect(previewVersion('v1.9.9', '12')).toBe('1.9.10-preview.12');
+    expect(previewVersion('0.2.0-beta.1', 3)).toBe('0.2.1-preview.3');
+  });
+  it('refuses malformed input', () => {
+    expect(previewVersion('0.2', 1)).toBeNull();
+    expect(previewVersion('0.2.0', 0)).toBeNull();
+    expect(previewVersion('0.2.0', 'x')).toBeNull();
   });
 });

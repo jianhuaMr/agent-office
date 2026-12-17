@@ -30,6 +30,17 @@
 
 本地检查：`node scripts/release-notes.mjs check <版本>`；预览说明：`node scripts/release-notes.mjs notes <版本>`。
 
+### 发版前试用（试用包）
+
+在 GitHub 的 Actions → Release → Run workflow 里选要试用的分支，保持 `preview` 勾选，就会打出试用包：
+
+- 版本号是“下一个补丁版本 + `-preview.<运行编号>`”，例如 `package.json` 写着 `0.2.0` 时是 `0.2.1-preview.7`；仓库里的 `package.json` 不改。
+- 安装包只放在那次运行页面的 Artifacts 里（`packages-<系统>-<版本>`），**不建标签、不建 Release**，不占用任何正式版本号，也不需要 CHANGELOG 小节。
+- 试用包比已发布的版本新，自动更新不会把它退回去；它又比即将发布的正式版旧，正式版发布后会自动升级上去。
+- 试用包和正式版共用本机数据目录。
+
+取消 `preview` 勾选时，手动运行和以前一样：按 `package.json` 的版本号做同样的检查并打包，不创建 Release。
+
 ## 二、不可变规则
 
 - **一个版本号 = 一个构建。** Release 一旦发布，安装包永不替换、永不重新上传、Release 不删除重建。
