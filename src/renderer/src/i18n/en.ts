@@ -62,6 +62,7 @@ export const en: Record<MessageKey, string> = {
   'list.search': 'Search agents, projects or actions',
   'list.clearSearch': 'Clear search',
   'list.offline': 'Clocked out today',
+  'list.hiddenSelection': '{name}, shown on the right, is not in the results',
   'list.noMatch': 'No agents match “{query}”',
   'list.empty': 'No agents yet',
   'list.toggleGroup': 'Expand/collapse {name}',
@@ -198,6 +199,8 @@ export const en: Record<MessageKey, string> = {
   'approval.confirmDeny': 'Deny',
   'approval.sent': 'Answered',
 
+  'composer.to': 'To: {name}',
+  'composer.toDept': 'To: {name} · {dept}',
   'composer.placeholder': 'Send {name} a follow-up…',
   'composer.send': 'Send',
   'composer.sending': 'Sending…',

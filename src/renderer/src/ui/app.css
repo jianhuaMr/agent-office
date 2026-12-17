@@ -1760,6 +1760,46 @@ span.ao-group-icon {
   justify-content: space-between;
   margin-top: 8px;
 }
+/* (v0.2.1) who the message goes to, written out */
+.ao-composer-to {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.ao-composer-to span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-height: 760px) {
+  .ao-composer {
+    flex-wrap: wrap;
+  }
+  .ao-composer-to {
+    flex-basis: 100%;
+    margin-bottom: 0;
+  }
+}
+
+/* (v0.2.1) the selected person is hidden by the search */
+.ao-list-hidden-sel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 var(--sp-3) var(--sp-2);
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+.ao-list-hidden-sel span {
+  flex: 1;
+  min-width: 0;
+}
 
 /* ================================================================== feed ticker */
 .ao-feed {

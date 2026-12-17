@@ -64,6 +64,7 @@ export const zhCN = {
   'list.search': '搜索员工、项目或动作',
   'list.clearSearch': '清除搜索',
   'list.offline': '今日下班',
+  'list.hiddenSelection': '正在查看的 {name} 不在搜索结果里',
   'list.noMatch': '没有匹配“{query}”的员工',
   'list.empty': '还没有员工',
   'list.toggleGroup': '展开/折叠 {name}',
@@ -200,6 +201,8 @@ export const zhCN = {
   'approval.confirmDeny': '确认拒绝',
   'approval.sent': '已回复',
 
+  'composer.to': '发给：{name}',
+  'composer.toDept': '发给：{name} · {dept}',
   'composer.placeholder': '给 {name} 追加指示…',
   'composer.send': '发送',
   'composer.sending': '发送中…',

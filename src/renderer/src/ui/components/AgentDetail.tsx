@@ -11,6 +11,7 @@ import { formatClock, formatCount, formatDateTime, formatDuration, formatTokens 
 import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
 import { toneOf } from '../../store/selectors';
+import { departmentById } from '../../store/staff';
 import { useNow, useStaffOf, useT } from '../hooks';
 import { openAgentDelivery, openRecordDelivery } from '../lib/deliveries';
 import { KindIcon } from './KindIcon';
@@ -1043,6 +1044,9 @@ function Composer({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const shortcut = modEnter(window.office.platform);
+  // (v0.2.1) who receives the message is written out above the box, with the department
+  const staff = useStaffOf(agent);
+  const dept = useOffice((s) => departmentById(s.staff, agent.departmentId ?? staff?.departmentId));
 
   useEffect(() => setText(''), [agent.id]);
 
@@ -1069,6 +1073,10 @@ function Composer({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): 
         void send();
       }}
     >
+      <div className="ao-composer-to" data-testid="composer-to">
+        <AgentAvatar agent={agent} size={18} />
+        <span>{dept ? t('composer.toDept', { name: agent.displayName, dept: dept.name }) : t('composer.to', { name: agent.displayName })}</span>
+      </div>
       <textarea
         className="ao-input"
         rows={2}

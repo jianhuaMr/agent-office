@@ -4,7 +4,7 @@ import type { AgentSnapshot, Locale } from '@shared/types';
 import { agentPhrase } from '../../i18n/agentText';
 import { formatRelativeTime } from '../../i18n/format';
 import { buildGroups, toneLabel, toneOf, type ListGroup } from '../../store/selectors';
-import { officeActions, useOffice } from '../../store/store';
+import { officeActions, officeStore, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { AgentAvatar, OriginBadge, StatusDot } from './common';
 import { Icon } from './Icon';
@@ -24,6 +24,14 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
   const staff = useOffice((s) => s.staff);
   const groups = useMemo(() => buildGroups(agents, order, search, locale, staff), [agents, order, search, locale, staff]);
   const total = order.length;
+  // (v0.2.1) a search never leaves the person receiving instructions in doubt: a single match is
+  // selected, and a selection the search hides is named above the results
+  const shownIds = useMemo(() => groups.flatMap((g) => g.rows.map((r) => r.agent.id)), [groups]);
+  const onlyMatch = search.trim() && shownIds.length === 1 ? shownIds[0] : undefined;
+  useEffect(() => {
+    if (onlyMatch && onlyMatch !== officeStore.getState().selectedId) officeActions().select(onlyMatch);
+  }, [onlyMatch]);
+  const hiddenSelected = search.trim() && selectedId && !shownIds.includes(selectedId) ? agents[selectedId] : undefined;
 
   // keep the selected row visible (selection may come from the office, a toast or the tray)
   useEffect(() => {
@@ -72,6 +80,15 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
         </div>
       </div>
 
+      {hiddenSelected ? (
+        <div className="ao-list-hidden-sel" data-testid="list-hidden-selection" role="status">
+          <Icon name="info" size={14} />
+          <span>{t('list.hiddenSelection', { name: hiddenSelected.displayName })}</span>
+          <button type="button" className="ao-link-btn" onClick={() => officeActions().setSearch('')}>
+            {t('list.clearSearch')}
+          </button>
+        </div>
+      ) : null}
       <div className="ao-list-scroll" ref={scrollRef}>
         {groups.length === 0 ? (
           <div className="ao-list-empty">{search ? t('list.noMatch', { query: search }) : t('list.empty')}</div>
