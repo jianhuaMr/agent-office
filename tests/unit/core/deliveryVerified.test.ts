@@ -4,7 +4,7 @@
  * dirs and events only.
  */
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
@@ -63,7 +63,7 @@ function setup(opts: { verifier?: DeliveryVerifier; loaded?: boolean; start?: nu
   return { clock, reg, send, tool, get, settled };
 }
 
-const items = (...xs: [string, DeliveryItem['kind']][]) => xs.map(([path, kind]) => ({ path, name: path.split('/').pop()!, kind }));
+const items = (...xs: [string, DeliveryItem['kind']][]) => xs.map(([path, kind]) => ({ path, name: basename(path), kind }));
 
 describe('(WP10) the delivery just acknowledged stays openable', () => {
   const R1 = '/work/demo-finance/report-1.xlsx';
@@ -94,7 +94,7 @@ describe('(WP10) the delivery just acknowledged stays openable', () => {
 
   it('after acknowledging, its files open by {agentId} and {agentId, staffId}, until a newer delivery', async () => {
     let next = [R1];
-    const s = setup({ verifier: async () => next.map((path) => ({ path, name: path.split('/').pop()!, kind: 'sheet' as const })) });
+    const s = setup({ verifier: async () => next.map((path) => ({ path, name: basename(path), kind: 'sheet' as const })) });
     const o = opener(s);
     const d1 = await deliver(s, 'one', R1);
     expect(d1.items?.map((i) => i.path)).toEqual([R1]);

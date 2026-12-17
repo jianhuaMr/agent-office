@@ -2,7 +2,7 @@
  * startCore wiring: config dir resolution, initial load, IPC handlers (validation and the
  * trusted-sender check), settings reactions, sink injection and dispose.
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -302,7 +302,8 @@ describe('startCore', () => {
     shellCalls.length = 0;
     await invoke('delivery:open', { agentId: SID }, report, 'open');
     await invoke('delivery:open', { agentId: SID }, report, 'reveal');
-    expect(shellCalls).toEqual([`open ${report}`, `reveal ${report}`]);
+    // the real path is what gets opened (on Windows the temp dir is an 8.3 short name, RUNNER~1)
+    expect(shellCalls).toEqual([`open ${realpathSync.native(report)}`, `reveal ${report}`]);
     await expect(invoke('delivery:open', { agentId: SID }, join(work, 'other.md'), 'open')).rejects.toThrow(/^delivery:not-allowed/);
     await expect(invoke('delivery:open', { agentId: SID }, report, 'delete')).rejects.toThrow(/action/);
     await waitFor(() => ((core.staff?.directory().staff[0]?.recent.length ?? 0) > 0));
