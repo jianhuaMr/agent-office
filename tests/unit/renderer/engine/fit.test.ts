@@ -45,15 +45,16 @@ describe('office auto-fit (FOLLOWUPS 23)', () => {
     // [label, css canvas w, h, dpr, expected K (device px per native px)]
     ['1440x900 window, DPR 1 → fractional fill', 1108, 812, 1, 1108 / 704],
     ['1440x900 window, DPR 2 → 3 device px (1.5x), pixel perfect', 1108, 812, 2, 3],
-    ['1920x1080 window, DPR 1 → 2x, pixel perfect', 1588, 992, 1, 2],
+    ['1920x1080 window, DPR 1 → 2x would fill 89%: fractional', 1588, 992, 1, 1588 / 704],
     ['exact 2x fit, DPR 1', 1408, 832, 1, 2],
-    ['just under 1.18x, DPR 1 → 1x still fills >= 85%', 704 * 1.17, 416 * 1.17, 1, 1],
+    ['just under 1.18x, DPR 1 → 1x fills 85%: fractional (v0.2.1)', 704 * 1.17, 416 * 1.17, 1, 1.17],
+    ['1.05x, DPR 1 → 1x still fills >= 95%', 704 * 1.05, 416 * 1.05, 1, 1],
     ['DPR 1.25, fit 1.5 → 1.875 device px: fractional', 1056, 624, 1.25, 1.875],
     ['DPR 1.25, fit 2.4 → exactly 3 device px', 1689.6, 998.4, 1.25, 3],
-    ['DPR 1.25, fit 1.7 → 2.125 device px: 2 fills 94%', 1196.8, 707.2, 1.25, 2],
+    ['DPR 1.25, fit 1.7 → 2.125 device px: 2 fills 94%, fractional', 1196.8, 707.2, 1.25, 2.125],
     ['tiny window never goes below 1 device px', 300, 200, 1, 1],
     ['tiny window on DPR 2', 300, 200, 2, 1],
-    ['height-limited (wide, short window), 1x fills 87%', 2400, 480, 1, 1],
+    ['height-limited (wide, short window), 1x fills 87%: fractional', 2400, 480, 1, 480 / 416],
     ['height-limited (wide, short window), 1x fills 83% → fractional', 2400, 500, 1, 500 / 416]
   ])('%s', (_label, cssW, cssH, dpr, expected) => {
     const k = autoFitK(cssW, cssH, W, H, dpr);
@@ -81,12 +82,13 @@ describe('fine zoom (WP7): step, snap, clamp', () => {
     expect(snapK(0.7)).toBe(0.7); // no whole pixel below 1
   });
 
-  it('minimum = fit or 1 device px, whichever is smaller, never below 0.5 CSS', () => {
-    expect(minZoomK(1108, 812, W, H, 1)).toBe(1); // fit 1.57 → 1 device px
+  it('minimum = the auto fit (or the exact fit below 1 device px), never below 0.5 CSS (v0.2.1)', () => {
+    expect(minZoomK(1108, 812, W, H, 1)).toBeCloseTo(autoFitK(1108, 812, W, H, 1), 9); // zooming out ends at the fit
+    expect(minZoomK(1108, 812, W, H, 1)).toBeGreaterThan(1); // not at 1 CSS px in a large window
     expect(minZoomK(528, 312, W, H, 1)).toBeCloseTo(0.75, 9); // fit 0.75
     expect(minZoomK(200, 120, W, H, 1)).toBe(0.5); // fit 0.28 → floor 0.5 CSS
-    expect(minZoomK(1108, 812, W, H, 2)).toBe(1); // 0.5 CSS = 1 device px on DPR 2
-    expect(minZoomK(1108, 812, W, H, 3)).toBe(1.5); // DPR 3: 0.5 CSS = 1.5 device px
+    expect(minZoomK(1108, 812, W, H, 2)).toBe(autoFitK(1108, 812, W, H, 2));
+    expect(minZoomK(1108, 812, W, H, 3)).toBe(autoFitK(1108, 812, W, H, 3));
     expect(maxZoomK(8, 2)).toBe(16);
   });
 

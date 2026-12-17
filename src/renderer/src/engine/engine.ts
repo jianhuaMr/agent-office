@@ -399,7 +399,9 @@ export class Engine implements OfficeEngine {
     if (opts.sound !== undefined) this.sound.enabled = opts.sound;
     if (opts.maxFps !== undefined) this.maxFps = opts.maxFps;
     if (opts.scale !== undefined) {
-      this.scaleOpt = opts.scale;
+      // (v0.2.1) an office zoom at or below the smallest one is the auto fit (see onWheel)
+      this.scaleOpt =
+        this.scene === 'office' && typeof opts.scale === 'number' && opts.scale * this.dpr <= this.minK() * (1 + 1e-6) ? 'auto' : opts.scale;
       this.applyScale(null);
     }
   }
@@ -828,7 +830,10 @@ export class Engine implements OfficeEngine {
     // ~10% per notch, proportional to the delta (smooth trackpad zoom); the unsnapped scale is
     // kept as the intent so small steps accumulate past a snapped whole device pixel
     const base = this.scaleOpt === 'auto' ? this.K / this.dpr : this.scaleOpt;
-    const next = zoomScale(base, wheelZoomFactor(e.deltaY, e.deltaMode), this.dpr, this.minK(), maxZoomK(MAX_ZOOM, this.dpr));
+    const minK = this.minK();
+    const zoomed = zoomScale(base, wheelZoomFactor(e.deltaY, e.deltaMode), this.dpr, minK, maxZoomK(MAX_ZOOM, this.dpr));
+    // (v0.2.1) zoomed all the way out is the auto fit again: it follows the window from then on
+    const next = zoomed * this.dpr <= minK * (1 + 1e-6) ? 'auto' : zoomed;
     if (next === this.scaleOpt) return;
     this.scaleOpt = next;
     this.camAnim = null;

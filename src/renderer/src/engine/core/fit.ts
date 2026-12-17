@@ -3,8 +3,9 @@
  * (world) pixel. Pure, no DOM.
  *
  * 'auto' (office default): fit = min(cssW / W, cssH / H); K = floor(fit × dpr) (>= 1). When K
- * whole device pixels fill >= 85% of the fit they are used (pixel perfect); otherwise the scene
- * is filled with the fractional fit × dpr.
+ * whole device pixels fill >= 95% of the fit they are used (pixel perfect); otherwise the scene
+ * is filled with the fractional fit × dpr. (v0.2.1: was 85%, which could leave a 15% margin
+ * around the office in a window that could have shown it larger.)
  *
  * Manual scales (any float, CSS px per native px) are clamped to [minZoomK, max] and snapped to
  * a whole number of device pixels when within ZOOM_SNAP (3%) of it. A fractional K is rendered
@@ -12,7 +13,7 @@
  */
 
 /** whole device pixels must cover at least this share of the fit, else fill fractionally */
-export const AUTO_FIT_MIN_FILL = 0.85;
+export const AUTO_FIT_MIN_FILL = 0.95;
 /** a K within this share of a whole number of device pixels snaps to it (pixel perfect) */
 export const ZOOM_SNAP = 0.03;
 /** zoom factor of one mouse-wheel notch (multiplicative) */
@@ -39,13 +40,16 @@ export function snapK(k: number): number {
 }
 
 /**
- * The smallest manual K: the K at which the whole scene fits, or 1 device px per native px,
- * whichever is smaller, but never below MIN_ZOOM_CSS CSS px.
+ * The smallest manual K: the auto fit (zooming out ends at the view that shows the whole office
+ * as large as it fits), or the exact fit when the window is too small for 1 device px per native
+ * px, but never below MIN_ZOOM_CSS CSS px. (v0.2.1: zooming out used to go on to 1 CSS px per
+ * native px, leaving a small office in a large window.)
  */
 export function minZoomK(cssW: number, cssH: number, W: number, H: number, dpr: number): number {
   const fit = Math.min(cssW / W, cssH / H) * dpr;
   const lo = MIN_ZOOM_CSS * dpr;
-  return Math.max(lo, Number.isFinite(fit) && fit > 0 ? Math.min(fit, 1) : 1);
+  if (!Number.isFinite(fit) || !(fit > 0)) return Math.max(lo, 1);
+  return Math.max(lo, fit < 1 ? fit : autoFitK(cssW, cssH, W, H, dpr));
 }
 
 /** the largest manual K for a maximum zoom in CSS px per native px */
