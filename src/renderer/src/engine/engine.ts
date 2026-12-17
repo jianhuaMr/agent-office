@@ -1529,6 +1529,11 @@ export class Engine implements OfficeEngine {
    * then left out, the bubble carries the marker) and whom the caption strip shows.
    */
   private chooseHud(): void {
+    if (this.captionRoster !== this.sim.roster) {
+      this.captionRoster = this.sim.roster;
+      this.captionCands = this.sim.roster.map((e) => ({ id: e.agent.id, level: e.level }));
+    }
+    this.captionId = this.caption.pick(this.captionCands, this.sim.time);
     const list = this.sim.list;
     const cands = this.bubbleCands;
     cands.length = 0;
@@ -1536,6 +1541,9 @@ export class Engine implements OfficeEngine {
       const a = list[i]!;
       a.textBubble = false;
       if (a.hidden || a.alpha < 0.5 || a.leaving || a.folding || !a.atSpot) continue;
+      // (v0.2.1) the caption strip already says it in full: no second, clipped copy above the head
+      // (the person keeps the pixel marker), and the bubble goes to the next one instead
+      if (a.id === this.captionId) continue;
       cands.push({ id: a.id, level: a.level, since: a.levelSince, liveAt: a.snap.liveText?.at, order: a.order });
     }
     const ids = pickBubbles(cands);
@@ -1546,11 +1554,6 @@ export class Engine implements OfficeEngine {
       a.textBubble = true;
       this.hudBubbles.push(a);
     }
-    if (this.captionRoster !== this.sim.roster) {
-      this.captionRoster = this.sim.roster;
-      this.captionCands = this.sim.roster.map((e) => ({ id: e.agent.id, level: e.level }));
-    }
-    this.captionId = this.caption.pick(this.captionCands, this.sim.time);
   }
 
   /**
