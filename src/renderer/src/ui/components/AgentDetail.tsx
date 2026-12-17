@@ -383,7 +383,8 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
       <button
         key="stop"
         type="button"
-        className={`ao-btn sm danger${confirmStop ? ' is-armed' : ''}`}
+        className={`ao-btn sm danger ao-stop-btn${confirmStop ? ' is-armed' : ''}`}
+        data-testid="detail-stop"
         disabled={busy === 'stop'}
         onClick={() => {
           if (!confirmStop) {
@@ -398,7 +399,12 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
         }}
       >
         <Icon name="stop" size={14} />
-        {confirmStop ? t('detail.stopConfirm') : t('detail.stop')}
+        {/* (v0.2.1) both labels share one cell, so arming the button never changes its width:
+            the second click lands where the first one did */}
+        <span className="ao-stop-label">
+          <span aria-hidden={confirmStop}>{t('detail.stop')}</span>
+          <span aria-hidden={!confirmStop}>{t('detail.stopConfirm')}</span>
+        </span>
       </button>
     );
   }
