@@ -36,12 +36,8 @@ function sub(items: WidgetMenuItem[], label: string): WidgetMenuItem[] {
 }
 
 describe('widget context menu', () => {
-  it('general menu: form ▸, mark all seen, open office, focus ▸, size ▸, on top, click-through, hide, quit', () => {
+  it('general menu: mark all seen, open office, focus ▸, size ▸, on top, click-through, hide, quit (no form: Settings only)', () => {
     expect(outlineWidgetMenu(buildWidgetMenuModel(base))).toEqual([
-      '形态 >',
-      '  [ ] 迷你办公室',
-      '  [x] 员工横排',
-      '  [ ] 极简状态条',
       '(全部已阅)',
       '打开办公室',
       '---',
@@ -139,13 +135,7 @@ describe('widget context menu', () => {
     expect(outlineWidgetMenu(buildWidgetMenuModel({ ...base, focusUntil: NOW - 1 }))).toContain('专注 >');
   });
 
-  it('form and size radios carry their actions', () => {
-    const forms = sub(buildWidgetMenuModel({ ...base, form: 'pill' }), '形态');
-    expect(forms.map((i) => (i.kind === 'radio' ? [i.action, i.checked] : null))).toEqual([
-      [{ type: 'form', form: 'office' }, false],
-      [{ type: 'form', form: 'roster' }, false],
-      [{ type: 'form', form: 'pill' }, true]
-    ]);
+  it('size radios carry their actions', () => {
     const sizes = sub(buildWidgetMenuModel({ ...base, scale: 3 }), '大小');
     expect(sizes.map((i) => (i.kind === 'radio' ? i.action : null))).toEqual([
       { type: 'scale', scale: 1 },

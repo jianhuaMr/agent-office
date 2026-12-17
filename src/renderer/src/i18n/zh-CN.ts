@@ -484,7 +484,7 @@ export const zhCN = {
   'wdg.hrs': '{h} 小时 {m} 分钟',
   'wdg.focus': '专注中',
   'widget.form': '形态',
-  'widget.form.desc': '也可以在挂件上右键 → 形态，或者双击挂件的空白处切换',
+  'widget.form.desc': '挂件的形态只在这里切换，挂件上的点击不会改变它',
   'widget.form.office': '迷你办公室',
   'widget.form.roster': '员工横排',
   'widget.form.pill': '极简状态条',

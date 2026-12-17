@@ -22,7 +22,6 @@ export interface OfficeBodyHandlers {
   /** (WP10) the deliverable on a desk was clicked: show that person's delivery */
   delivery(id: AgentId, center: number): void;
   activate(id: AgentId): void;
-  blankDouble(): void;
   context(id: AgentId | null): void;
   over(over: boolean): void;
   drag(dx: number, dy: number): void;
@@ -108,10 +107,6 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
       }),
       engine.on('contextMenu', (id) => h.current.context(id))
     ];
-    const onDbl = (): void => {
-      if (hovered === null && overContent && !drag.justDragged()) h.current.blankDouble();
-    };
-    canvas.addEventListener('dblclick', onDbl);
     const ro = new ResizeObserver(() => engine.resize());
     ro.observe(canvas);
     const offDpr = watchDevicePixelRatio(() => engine.resize());
@@ -120,7 +115,6 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
     return () => {
       for (const off of offs) off();
       drag.detach();
-      canvas.removeEventListener('dblclick', onDbl);
       ro.disconnect();
       offDpr();
       offE2E();

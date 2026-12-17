@@ -32,7 +32,6 @@ import {
   domZoom,
   isFocusOn,
   needsMeEntries,
-  nextForm,
   overlayOffset,
   OVERLAY_WIDTH,
   refAgent
@@ -232,11 +231,6 @@ export function WidgetApp(): React.JSX.Element {
     },
     [openMain]
   );
-  const cycleForm = useCallback(() => {
-    setPinned(null);
-    setHover(null);
-    void window.office.updateSettings({ widget: { form: nextForm(officeStore.getState().settings.widget.form), placed: true } });
-  }, []);
   const menu = useCallback((id?: AgentId | null) => {
     setHover(null);
     window.office.showWidgetMenu(id ?? undefined);
@@ -340,11 +334,11 @@ export function WidgetApp(): React.JSX.Element {
       if (formRef.current === 'pill') setPinned((p) => (p?.kind === 'pillList' ? null : { kind: 'pillList' }));
       else setPinned((p) => (p?.kind === 'quick' ? null : p));
     };
+    // (v0.2.1) a double click on blank space does nothing: the form is chosen in Settings only
     const onDbl = (e: MouseEvent): void => {
       if (drag.justDragged()) return;
       const id = agentEl(e)?.dataset.agentId;
       if (id) openPerson(id);
-      else cycleForm();
     };
     const onCtx = (e: MouseEvent): void => {
       e.preventDefault();
@@ -363,7 +357,7 @@ export function WidgetApp(): React.JSX.Element {
       body.removeEventListener('dblclick', onDbl);
       body.removeEventListener('contextmenu', onCtx);
     };
-  }, [form, ready, scheduleHover, centerOf, openQuick, openMain, cycleForm, menu, syncInteractive]);
+  }, [form, ready, scheduleHover, centerOf, openQuick, openMain, menu, syncInteractive]);
 
   /* ------------------------------------------------------------ dismissal */
 
@@ -460,7 +454,6 @@ export function WidgetApp(): React.JSX.Element {
         } else setPinned((p) => (p?.kind === 'quick' ? null : p));
       },
       activate: (id: AgentId) => openPerson(id),
-      blankDouble: () => cycleForm(),
       context: (id: AgentId | null) => menu(id),
       over: (over: boolean) => {
         engineOver.current = over;
@@ -479,7 +472,7 @@ export function WidgetApp(): React.JSX.Element {
         syncInteractive();
       }
     }),
-    [scheduleHover, openQuick, openMain, cycleForm, menu, syncInteractive]
+    [scheduleHover, openQuick, openMain, menu, syncInteractive]
   );
 
   /* ------------------------------------------------------------ render */
