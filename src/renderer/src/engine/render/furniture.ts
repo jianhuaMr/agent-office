@@ -258,16 +258,38 @@ function podBlockSprite(): HTMLCanvasElement {
 /** desks: a calm light oak, a touch less orange than the floor planks */
 const DESK = { top: '#e6c79c', hi: '#f2dcb8', grain: '#dcbb8e', seam: '#c4a074', face: '#a57b55', faceHi: '#bb9068', faceLo: '#7d5a40' } as const;
 
+/** a bench (PodDef.bench): one 12 × 1 tile top, four 48 px places side by side */
+function benchSprite(): HTMLCanvasElement {
+  return bake(192, 24, (p) => {
+    p.r(0, 0, 192, 24, O);
+    p.r(1, 1, 190, 15, DESK.top);
+    p.hl(1, 1, 190, DESK.hi);
+    for (const yy of [6, 11]) p.hl(2, yy, 188, DESK.grain);
+    for (const xx of [48, 96, 144]) p.vl(xx, 1, 15, DESK.grain);
+    p.r(1, 16, 190, 7, DESK.face);
+    p.hl(1, 16, 190, DESK.faceHi);
+    p.hl(1, 22, 190, DESK.faceLo);
+    p.vl(95, 17, 5, DESK.faceLo).vl(96, 17, 5, DESK.faceHi);
+    p.r(3, 18, 8, 3, DESK.faceLo).r(181, 18, 8, 3, DESK.faceLo);
+  });
+}
+
+/** where desk `i` of a pod is: left x, surface top y, whether its sitter is behind it */
+function podDeskGeom(pod: PodDef, i: number): { x: number; y: number; top: boolean; outerLeft: boolean } {
+  const X0 = pod.tx * TILE;
+  const Y0 = pod.ty * TILE;
+  if (pod.bench) return { x: X0 + 8 + i * 48, y: Y0 - 8, top: false, outerLeft: i % 2 === 0 };
+  const top = i < 2;
+  return { x: X0 + (i % 2) * 32, y: top ? Y0 - 8 : Y0 + 8, top, outerLeft: i % 2 === 0 };
+}
+
 function podDrawables(world: WorldDef, pod: PodDef, out: Drawable[]): void {
   const X0 = pod.tx * TILE;
   const Y0 = pod.ty * TILE;
-  const block = podBlockSprite();
+  const block = pod.bench ? benchSprite() : podBlockSprite();
   const desks: DeskGeom[] = pod.desks.map((id, i) => {
     const spot = world.spots.find((s) => s.id === id)!;
-    const top = i < 2;
-    const x = X0 + (i % 2) * 32;
-    const y = top ? Y0 - 8 : Y0 + 8;
-    const outerLeft = i % 2 === 0;
+    const { x, y, top, outerLeft } = podDeskGeom(pod, i);
     return { spot, x, y, top, outerLeft, seed: Math.floor(hash01(pod.index, i) * 1000), slots: deskSlots(x, y, top, outerLeft) };
   });
   out.push({
@@ -293,7 +315,7 @@ function podDrawables(world: WorldDef, pod: PodDef, out: Drawable[]): void {
   const area = world.areas.find((a) => a.pod === pod.index);
   if (!area) return;
   out.push({
-    y: Y0 - 40,
+    y: pod.bench ? Y0 - 12 : Y0 - 40,
     draw(g, f) {
       const v = f.areas[area.index];
       if (!v) return;
@@ -1003,6 +1025,87 @@ function hotDesk(fd: FurnitureDef, world: WorldDef): Drawable[] {
       }
     }
   ];
+}
+
+/** the café table a hot seat sits at (the seats are the tiles left and right of it), if any */
+function cafeTableOf(world: WorldDef, sp: SpotDef): FurnitureDef | undefined {
+  if (sp.kind !== 'laptop') return undefined;
+  return world.furniture.find((fd) => fd.kind === 'cafeTable' && fd.ty === sp.ty && Math.abs(fd.tx - sp.tx) === 1);
+}
+
+/**
+ * (v0.2.1) A small round café table with a chair on each side (1 tile; the chairs' tiles stay
+ * walkable). Its two hot seats face the viewer, laptop on the lap; what they hand in lies on it.
+ */
+function cafeTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
+  const X0 = fd.tx * TILE;
+  const Y0 = fd.ty * TILE;
+  const table = bake(20, 20, (p) => {
+    p.ellipse(10, 6, 10, 6, O);
+    p.ellipse(10, 6, 9, 5, DESK.top);
+    p.hl(5, 2, 10, DESK.hi);
+    p.hl(4, 9, 12, DESK.grain);
+    p.r(9, 12, 2, 6, O);
+    p.r(5, 18, 10, 2, O).hl(6, 18, 8, DESK.faceLo);
+    // a mug
+    p.r(12, 4, 3, 3, PAL.white).hl(12, 6, 3, PAL.cream0);
+  });
+  const chair = (flip: boolean): HTMLCanvasElement =>
+    bake(12, 20, (p) => {
+      const X = (x: number, w: number): number => (flip ? 12 - x - w : x);
+      // back (outer side), seat, legs
+      p.rbox(X(0, 4), 0, 4, 13, DESK.face, O).vl(X(1, 1), 1, 11, DESK.faceHi);
+      p.rbox(X(2, 10), 10, 10, 5, DESK.top, O).hl(X(3, 8), 11, 8, DESK.hi);
+      p.r(X(1, 2), 15, 2, 5, O).r(X(9, 2), 15, 2, 5, O);
+    });
+  const left = chair(false);
+  const right = chair(true);
+  const seats = world.spots.filter((s) => cafeTableOf(world, s) === fd);
+  return [
+    { y: Y0 + 4, draw: (g) => (g.drawImage(left, X0 - 15, Y0 - 3), g.drawImage(right, X0 + 19, Y0 - 3)) },
+    {
+      y: Y0 + 13,
+      draw(g, f) {
+        g.drawImage(table, X0 - 2, Y0 - 4);
+        for (const sp of seats) {
+          const dv = f.desks.get(sp.id)?.delivery;
+          if (dv) drawDelivery(g, dv.kind, dv.count, [X0 + 8 + (sp.tx < fd.tx ? -4 : 4), Y0 + 8], { big: !f.occ.has(sp.id) });
+        }
+      }
+    }
+  ];
+}
+
+/**
+ * (v0.2.1) The pantry's own piece of wall, seen from the front like the back wall (cap, paper,
+ * rail, wainscot), with two shelves of mugs. The counter stands against it.
+ */
+function pantryWall(fd: FurnitureDef): Drawable {
+  const W = fd.w * TILE;
+  const H = fd.h * TILE;
+  const img = bake(W, H + 2, (p) => {
+    p.r(0, 0, W, H, O);
+    p.r(0, 0, W, 6, '#3b2a3f').hl(1, 5, W - 2, '#5b425f');
+    p.r(1, 6, W - 2, H - 20, '#f4e4c8');
+    for (let x = 3; x < W - 3; x += 8) p.r(x, 6, 3, H - 20, '#eddabb');
+    p.hl(1, 6, W - 2, 'rgba(59,42,63,0.16)');
+    p.hl(1, H - 15, W - 2, PAL.cream2);
+    p.r(1, H - 14, W - 2, 2, PAL.wood2);
+    p.r(1, H - 12, W - 2, 11, PAL.plum2);
+    p.hl(1, H - 1, W - 2, PAL.wood1);
+    // the wall's own thickness at its free (east) end
+    p.r(W - 4, 6, 3, H - 7, '#5b425f');
+    // two shelves of mugs
+    for (const sy of [14, 24]) {
+      p.r(8, sy, 44, 2, O).hl(9, sy, 42, PAL.wood3);
+      for (let i = 0; i < 4; i++) {
+        const mx = 11 + i * 10;
+        p.r(mx, sy - 5, 6, 5, O).r(mx + 1, sy - 4, 4, 3, i % 2 ? PAL.cream2 : PAL.white).px(mx + 6, sy - 3, O);
+      }
+    }
+    p.r(0, H, W, 2, 'rgba(43,29,43,0.2)');
+  });
+  return staticDrawable(img, fd.tx * TILE, fd.ty * TILE, (fd.ty + fd.h) * TILE - 1);
 }
 
 function glassWallH(world: WorldDef): Drawable[] {
@@ -1761,6 +1864,12 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
       case 'sofa':
         drawables.push(sofa(fd));
         break;
+      case 'cafeTable':
+        drawables.push(...cafeTable(fd, world));
+        break;
+      case 'pantryWall':
+        drawables.push(pantryWall(fd));
+        break;
       case 'sofaSide':
         drawables.push(sofaSide(fd));
         break;
@@ -1864,7 +1973,7 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
   // (WP11) a ceiling light over each department area: full while someone works there, a dim
   // glow over an empty one; the lobby, the lounge and the hot desk; the meeting room only while
   // its lights are on (meetings)
-  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 });
+  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + (pod.bench ? 96 : 32), y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 });
   if (world.name === 'office') {
     const hot = world.spots.filter((sp) => sp.kind === 'laptop' && sp.ty === 20).map((sp) => sp.id);
     ceiling.push(
@@ -2020,11 +2129,11 @@ export function deskRect(world: WorldDef, spotId: string): [number, number, numb
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
     if (i < 0) continue;
-    const x = pod.tx * TILE + (i % 2) * 32;
-    const top = i < 2;
-    return top ? [x, pod.ty * TILE - 14, 32, 22] : [x, pod.ty * TILE + 2, 32, 22];
+    const d = podDeskGeom(pod, i);
+    return [d.x, d.y - 6, 32, 22];
   }
   const sp = world.spots.find((s) => s.id === spotId);
+  if (sp && cafeTableOf(world, sp)) return [sp.x - 8, sp.ty * TILE - 8, 16, 22];
   if (sp && sp.kind === 'laptop') return [sp.x - 8, (sp.ty - 1) * TILE, 16, 16];
   return null;
 }
@@ -2037,14 +2146,15 @@ export function deliveryAnchor(world: WorldDef, spotId: string, seated = false, 
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
     if (i < 0) continue;
-    const top = i < 2;
-    const x = pod.tx * TILE + (i % 2) * 32;
-    const sl = deskSlots(x, top ? pod.ty * TILE - 8 : pod.ty * TILE + 8, top, i % 2 === 0);
+    const d = podDeskGeom(pod, i);
+    const sl = deskSlots(d.x, d.y, d.top, d.outerLeft);
     // a bottom-row owner sitting in front of it covers it: they are the click target then
-    return !top && seated ? null : sl.delivery;
+    return !d.top && seated ? null : sl.delivery;
   }
   const sp = world.spots.find((s) => s.id === spotId);
   if (!sp) return null;
+  const cafe = cafeTableOf(world, sp);
+  if (cafe) return [cafe.tx * TILE + 8 + (sp.tx < cafe.tx ? -4 : 4), cafe.ty * TILE + 8];
   if (sp.kind === 'laptop') return [sp.x + 3, (sp.ty - 1) * TILE + 13];
   const mini = world.furniture.find((fd) => fd.kind === 'miniDesk' && fd.tx === sp.tx && fd.ty === sp.ty + 1);
   if (mini) return MINI_DELIVERY(mini.tx * TILE, mini.ty * TILE);

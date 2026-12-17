@@ -298,7 +298,7 @@ function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (Area
         g.fillRect(x, y, TILE, TILE);
         g.fillStyle = '#a1abbd';
         for (let j = 0; j < TILE; j += 4) for (let i = (j / 4) % 2 ? 2 : 0; i < TILE; i += 4) g.fillRect(x + i, y + j, 2, 2);
-      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h)) {
+      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h && tileAt(world, tx, ty + 1) === 'l')) {
         for (let j = 0; j < 2; j++) {
           for (let i = 0; i < 2; i++) {
             g.fillStyle = (i + j + tx + ty) % 2 ? '#eee2cc' : '#e6d7bd';
@@ -353,6 +353,7 @@ function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (Area
     const v = areas[area.index];
     if (!v) continue;
     const r = area.rug;
+    if (r.w <= 0) continue;
     drawRug(g, r.tx * TILE + 3, r.ty * TILE + 3, r.w * TILE - 6, r.h * TILE - 6, 0, THEME_RUGS[v.temp ? 'temp' : v.theme]);
   }
   // vertical glass partition (meeting room, west side) + the posts of its door
