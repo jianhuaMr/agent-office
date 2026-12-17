@@ -63,7 +63,7 @@ function setup(opts: { verifier?: DeliveryVerifier; loaded?: boolean; start?: nu
   return { clock, reg, send, tool, get, settled };
 }
 
-const items = (...xs: [string, DeliveryItem['kind']][]) => xs.map(([path, kind]) => ({ path, name: path.split('/').pop()!, kind }));
+const items = (...xs: [string, DeliveryItem['kind']][]) => xs.map(([path, kind]) => ({ path, name: path.split(/[\\/]/).pop()!, kind }));
 
 describe('(WP10) the delivery just acknowledged stays openable', () => {
   const R1 = '/work/demo-finance/report-1.xlsx';
@@ -94,7 +94,7 @@ describe('(WP10) the delivery just acknowledged stays openable', () => {
 
   it('after acknowledging, its files open by {agentId} and {agentId, staffId}, until a newer delivery', async () => {
     let next = [R1];
-    const s = setup({ verifier: async () => next.map((path) => ({ path, name: path.split('/').pop()!, kind: 'sheet' as const })) });
+    const s = setup({ verifier: async () => next.map((path) => ({ path, name: path.split(/[\\/]/).pop()!, kind: 'sheet' as const })) });
     const o = opener(s);
     const d1 = await deliver(s, 'one', R1);
     expect(d1.items?.map((i) => i.path)).toEqual([R1]);

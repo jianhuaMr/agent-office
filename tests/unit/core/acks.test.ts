@@ -1,7 +1,7 @@
 /** (WP8) acks.json: first run, restore after restart, 48 h pruning, corrupt files. */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACK_RETENTION_MS, ACKS_FILE, AckStore, parseAcksFile } from '../../../src/main/core/acks';
 import { FakeClock, tempDir } from './helpers';
 
@@ -62,8 +62,8 @@ describe('AckStore', () => {
     a.record('s1', T0 + 1);
     a.record('s2', T0 + 2);
     expect((read(p) as { acks: object }).acks).toEqual({});
-    await new Promise((r) => setTimeout(r, 80));
-    expect((read(p) as { acks: object }).acks).toEqual({ s1: T0 + 1, s2: T0 + 2 });
+    // one write after the delay (polled: a slow runner may take longer than 30 ms to get there)
+    await vi.waitFor(() => expect((read(p) as { acks: object }).acks).toEqual({ s1: T0 + 1, s2: T0 + 2 }), { timeout: 2000, interval: 20 });
   });
 
   it('drops acks older than 48 h on open and on prune()', async () => {

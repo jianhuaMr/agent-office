@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,9 @@ export function ofType<T extends NormalizedEvent['type']>(es: NormalizedEvent[],
 }
 
 export function tempDir(prefix = 'ao-core-'): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  // the real path: Windows runners hand out 8.3 short names (C:\Users\RUNNER~1\…) and macOS a
+  // /var → /private/var link, while the code under test resolves paths with realpath
+  return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
 }
 
 /** Manually advanced clock. */
