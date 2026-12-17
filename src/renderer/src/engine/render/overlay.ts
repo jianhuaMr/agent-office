@@ -159,19 +159,48 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, cx: number, bottom: n
   return y;
 }
 
-/** speech bubble with the tail tip at (cx, bottom). Returns the top y. */
-export function drawSpeech(ctx: CanvasRenderingContext2D, cx: number, bottom: number, text: string, d: number, alpha = 1): number {
+/** (v0.2.1) the widest an office speech bubble gets (CSS px): narrow enough to cover few heads */
+export const SPEECH_MAX_W = 200;
+
+/** size of an office speech bubble for `text` (device px), the tail not included */
+export function measureSpeech(ctx: CanvasRenderingContext2D, text: string, d: number): { w: number; h: number; text: string } {
+  const f = font(12 * d, false);
+  const s = fitText(ctx, f, text, SPEECH_MAX_W * d);
+  return { w: Math.ceil(textWidth(ctx, f, s) + 14 * d), h: Math.round(22 * d), text: s };
+}
+
+/**
+ * Speech bubble with the tail tip at (cx, bottom). Returns the top y. (v0.2.1) `bounds` keeps
+ * the box inside the canvas: it slides sideways (the tail stays over the speaker, inside the
+ * box) and never rises above the top edge.
+ */
+export function drawSpeech(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottom: number,
+  text: string,
+  d: number,
+  alpha = 1,
+  bounds?: { w: number; h: number }
+): number {
   const u = Math.max(1, Math.round(d * 1.5));
   const f = font(12 * d, false);
-  const s = fitText(ctx, f, text, 230 * d);
+  const m = measureSpeech(ctx, text, d);
+  const s = m.text;
   const padX = 7 * d;
-  const w = Math.ceil(textWidth(ctx, f, s) + padX * 2);
-  const h = Math.round(22 * d);
-  const x = Math.round(cx - w / 2);
-  const y = Math.round(bottom - 3 * u - h);
+  const w = m.w;
+  const h = m.h;
+  let x = Math.round(cx - w / 2);
+  let y = Math.round(bottom - 3 * u - h);
+  if (bounds) {
+    const margin = Math.round(4 * d);
+    x = Math.max(margin, Math.min(bounds.w - margin - w, x));
+    y = Math.max(margin, y);
+  }
+  const tailX = Math.max(x + 4 * u, Math.min(x + w - 4 * u, cx));
   ctx.globalAlpha = alpha;
   pixelBox(ctx, x, y, w, h, u, PAL.ink, '#fffaf0');
-  tail(ctx, cx, y + h, u, PAL.ink, '#fffaf0');
+  tail(ctx, tailX, y + h, u, PAL.ink, '#fffaf0');
   ctx.font = f;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';

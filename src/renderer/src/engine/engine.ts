@@ -25,6 +25,7 @@ import {
   drawMeetingBoard,
   drawNameTag,
   drawSpeech,
+  measureSpeech,
   drawStrip,
   fitText,
   font,
@@ -1341,8 +1342,12 @@ export class Engine implements OfficeEngine {
       }
     }
     // speech bubbles + name tags
-    const list = this.sim.list;
+    // (v0.2.1) the ones who need the user are placed first (they keep the spot over their head);
+    // the others step up out of their way, and every box stays inside the canvas
+    const list = this.scene === 'office' ? this.overlayOrder() : this.sim.list;
     const v = this.vis;
+    const placed = this.bubbleBoxes;
+    placed.length = 0;
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
       if (a.hidden || a.alpha < 0.5) continue;
@@ -1357,10 +1362,23 @@ export class Engine implements OfficeEngine {
         const left = a.bubbleUntil - this.sim.time;
         const alpha = this.reduced ? 1 : Math.max(0, Math.min(1, left / 400));
         // (WP11) a bubble never covers a name plate: it rises above the plate instead
-        ctx.font = font(12 * d, false);
-        const bw = textWidth(ctx, ctx.font, fitText(ctx, ctx.font, bubble, 230 * d)) + 14 * d;
-        top = this.clearOfPlates(cx - bw / 2, cx + bw / 2, top, 26 * d);
-        top = drawSpeech(ctx, cx, top, bubble, d, alpha);
+        const m = measureSpeech(ctx, bubble, d);
+        const bx0 = Math.max(4 * d, Math.min(this.cw - 4 * d - m.w, cx - m.w / 2));
+        const bh = m.h + 4 * d;
+        top = this.clearOfPlates(bx0, bx0 + m.w, top, bh);
+        // (v0.2.1) nor another bubble: it rises above that one
+        for (let k = 0; k < 4; k++) {
+          let moved = false;
+          for (let j = 0; j < placed.length; j += 4) {
+            if (bx0 < placed[j + 2]! && bx0 + m.w > placed[j]! && top - bh < placed[j + 3]! && top > placed[j + 1]!) {
+              top = placed[j + 1]! - 2 * d;
+              moved = true;
+            }
+          }
+          if (!moved) break;
+        }
+        top = drawSpeech(ctx, cx, top, bubble, d, alpha, { w: this.cw, h: this.ch });
+        placed.push(bx0, top, bx0 + m.w, top + bh);
       }
       if (showTag) drawNameTag(ctx, cx, this.clearOfPlates(cx - 90 * d, cx + 90 * d, top, 40 * d), this.tagFor(a), d);
     }
@@ -1369,6 +1387,26 @@ export class Engine implements OfficeEngine {
       // keep hover / pointerOverContent fresh while things move under a still pointer
       this.updateHover(this.lastPointer);
     }
+  }
+
+  /** (v0.2.1) screen rects (x0, y0, x1, y1) of the speech bubbles placed in this overlay pass */
+  private readonly bubbleBoxes: number[] = [];
+  private readonly overlayList: Actor[] = [];
+
+  /**
+   * (v0.2.1) actors in overlay order: whoever needs the user first (waiting, then errors), then
+   * the rest in their usual order, so their bubbles get the spot over their head
+   */
+  private overlayOrder(): readonly Actor[] {
+    const out = this.overlayList;
+    out.length = 0;
+    const list = this.sim.list;
+    const rank = (a: Actor): number => {
+      const s = a.snap?.status;
+      return s === 'waiting' ? 0 : s === 'error' ? 1 : 2;
+    };
+    for (let r = 0; r <= 2; r++) for (let i = 0; i < list.length; i++) if (rank(list[i]!) === r) out.push(list[i]!);
+    return out;
   }
 
   /** screen rects (x0, y0, x1, y1) of the plates shown in the last overlay pass */
