@@ -286,6 +286,7 @@ export function DispatchDialog(): React.JSX.Element {
         {roles.length > 0 ? (
           <div className="ao-field">
             <span className="ao-label">{t('dispatch.role')}</span>
+            <span className="ao-dispatch-role-note">{t('dispatch.roleNote')}</span>
             <div className="ao-role-grid" role="radiogroup" aria-label={t('dispatch.role')}>
               {roles.map((r) => (
                 <RoleCard key={r.id} role={r} locale={locale} selected={r.id === roleId} onSelect={() => setRoleId(r.id)} />
