@@ -57,8 +57,9 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
       ) : null}
       <div className="ao-detail-scroll">
         <DetailHeader agent={agent} locale={locale} />
-        <ActionsBar agent={agent} locale={locale} />
+        {/* (v0.2.1) the result comes before the actions: "查看成果" is what one comes for */}
         <LatestDeliveryCard agent={agent} />
+        <ActionsBar agent={agent} locale={locale} />
         {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
         {agent.status === 'waiting' && !pinApproval ? <WaitingCard agent={agent} locale={locale} /> : null}
         {agent.status === 'working' && agent.unconfirmedSince !== undefined ? <UnconfirmedCard agent={agent} locale={locale} /> : null}
@@ -110,7 +111,7 @@ function LatestDeliveryCard({ agent: a }: { agent: AgentSnapshot }): React.JSX.E
           {current?.durationSec ? ` · ${t('dlv.took', { duration: formatDuration(current.durationSec * 1000, locale) })}` : ''}
         </span>
       </span>
-      <button type="button" className="ao-btn sm" onClick={open} data-testid="detail-delivery-open">
+      <button type="button" className="ao-btn sm primary" onClick={open} data-testid="detail-delivery-open">
         {t('dlv.view')}
       </button>
     </div>

@@ -1018,6 +1018,10 @@ span.ao-group-icon {
   gap: 6px;
   margin: var(--sp-4) 0 var(--sp-3);
 }
+/* (v0.2.1) ending the session sits apart, at the far end of the actions */
+.ao-detail-actions .ao-stop-btn {
+  margin-left: auto;
+}
 /* (v0.2.1) the stop button keeps one width whether armed or not (see AgentDetail) */
 .ao-stop-label {
   display: inline-grid;
