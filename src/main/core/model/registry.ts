@@ -1609,6 +1609,10 @@ export class AgentRegistry {
     if (live && revived) this.feedArrived(a, e.at, true);
     const reason: WaitingReason =
       e.reason === 'permission' || e.reason === 'question' || e.reason === 'input' ? e.reason : 'unknown';
+    // (v0.2.1) an office approval in the UI is the request itself: a second report of the same
+    // wait without one (the Notification hook in precise mode, the transcript) neither replaces
+    // it (the approve / deny buttons would turn into "go back to the terminal") nor announces it again
+    if (a.status === 'waiting' && a.waiting?.approval && !e.approval) return;
     const info: WaitingInfo = { reason, certain: !!e.certain };
     if (str(e.message)) info.message = clip(e.message as string, 300);
     if (e.approval) info.approval = e.approval;
@@ -1798,6 +1802,9 @@ export class AgentRegistry {
       (!prev.certain && info.certain) ||
       prev.approval?.requestId !== info.approval?.requestId;
     if (!changed) return;
+    // (v0.2.1) the office's own approval for a wait already announced with certainty (the
+    // Notification hook can come first): the buttons arrive, the user is not told a second time
+    const sameWait = wasWaiting && !!prev?.certain && !prev.approval && !!info.approval && prev.reason === info.reason;
     if (info.approval) {
       this.addTimeline(a, 'approval', `${info.approval.toolName}: ${clipLine(info.approval.summary, 200)}`, at);
     } else {
@@ -1812,7 +1819,7 @@ export class AgentRegistry {
         !info.certain
       );
     }
-    if (live) {
+    if (live && !sameWait) {
       const params: Record<string, string | number> = { reason: info.reason, certain: info.certain ? 1 : 0 };
       if (info.message) params.message = clipLine(info.message, 200);
       if (tool) params.tool = tool;

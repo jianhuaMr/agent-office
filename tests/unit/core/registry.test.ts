@@ -325,6 +325,34 @@ describe('AgentRegistry: waiting', () => {
     s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
     expect(s.get()).toMatchObject({ status: 'working', activity: 'writing' });
   });
+
+  it('an office approval is not replaced or announced again by a second report of the same wait', () => {
+    const s = setup();
+    s.reg.finishInitialLoad();
+    s.send({ type: 'user.prompt', text: 'x' }, { source: 'sdk' });
+    const waits = (): number => s.feed.filter((f) => f.kind === 'waiting').length;
+    const approval = { requestId: 'r1', toolName: 'Bash', summary: 'npm test', input: {}, createdAt: s.clock.t };
+    // the office asks first, the Notification hook reports the same wait right after
+    s.send({ type: 'waiting', reason: 'permission', certain: true, approval }, { source: 'sdk' });
+    s.clock.advance(1 * SEC);
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Claude needs your permission to use Bash' }, { source: 'hook' });
+    expect(s.get().waiting?.approval?.requestId).toBe('r1');
+    expect(waits()).toBe(1);
+    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
+    expect(s.get().status).toBe('working');
+
+    // the hook comes first this time: the office's buttons arrive without a second announcement
+    s.clock.advance(5 * SEC);
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Claude needs your permission to use Bash' }, { source: 'hook' });
+    expect(waits()).toBe(2);
+    s.send({ type: 'waiting', reason: 'permission', certain: true, approval: { ...approval, requestId: 'r2' } }, { source: 'sdk' });
+    expect(s.get().waiting?.approval?.requestId).toBe('r2');
+    expect(waits()).toBe(2);
+    // a different request is a new wait
+    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, approval: { ...approval, requestId: 'r3' } }, { source: 'sdk' });
+    expect(waits()).toBe(3);
+  });
 });
 
 describe('AgentRegistry: idempotency across sources', () => {
