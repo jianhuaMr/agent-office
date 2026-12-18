@@ -5,6 +5,7 @@
  */
 import { app, globalShortcut } from 'electron';
 import type { Disposer } from '../contracts';
+import { LOGIN_ITEM_ARG } from './windowPolicy';
 
 export const TOGGLE_SHORTCUT = 'CommandOrControl+Alt+Shift+O';
 
@@ -38,6 +39,14 @@ export function loginItemPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv)
   return portable || undefined;
 }
 
+/**
+ * (v0.3.0) Extra arguments of the login item: Windows passes LOGIN_ITEM_ARG so the app knows it
+ * was started at login (macOS reports that itself: wasOpenedAtLogin). Undefined elsewhere.
+ */
+export function loginItemArgs(platform: NodeJS.Platform): string[] | undefined {
+  return platform === 'win32' ? [LOGIN_ITEM_ARG] : undefined;
+}
+
 /** Applies settings.launchAtLogin (no-op on Linux and in unpackaged dev/E2E builds). */
 export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void): void {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return;
@@ -47,9 +56,14 @@ export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void
   }
   try {
     const path = loginItemPath(process.platform, process.env);
-    const target = path ? { path } : {};
+    const args = loginItemArgs(process.platform);
+    // getLoginItemSettings compares path and args: an entry registered without the argument is re-registered with it
+    const target = { ...(path ? { path } : {}), ...(args ? { args } : {}) };
     if (app.getLoginItemSettings(target).openAtLogin === enabled) return;
     app.setLoginItemSettings({ openAtLogin: enabled, ...target });
+    const now = app.getLoginItemSettings(target);
+    // macOS 13+: 'requires-approval' / 'not-found' explain a login item that does not start
+    log(`launch at login ${enabled ? 'on' : 'off'}: ${process.platform === 'darwin' ? `status ${now.status}` : `registered ${now.openAtLogin}`}`);
   } catch (err) {
     log(`launch at login failed: ${err instanceof Error ? err.message : String(err)}`);
   }

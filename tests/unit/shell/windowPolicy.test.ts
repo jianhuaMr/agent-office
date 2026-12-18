@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, dragArea, mainCloseAction, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, dragArea, LOGIN_ITEM_ARG, mainCloseAction, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -108,5 +108,29 @@ describe('mainCloseAction (closing the main window)', () => {
     expect(mainCloseAction({ ...base, platform: 'darwin' })).toBe('hide');
     expect(mainCloseAction({ ...base, platform: 'darwin', hasTray: false })).toBe('hide');
     expect(mainCloseAction({ ...base, platform: 'darwin', fullScreen: true })).toBe('close');
+  });
+});
+
+describe('startMainHidden (quiet start at login)', () => {
+  const base = { isPackaged: true, wasOpenedAtLogin: false, argv: ['/Applications/App'], hasTray: true };
+
+  it('macOS: hidden when the system opened the app at login', () => {
+    expect(startMainHidden({ ...base, platform: 'darwin', wasOpenedAtLogin: true })).toBe(true);
+    expect(startMainHidden({ ...base, platform: 'darwin', wasOpenedAtLogin: true, hasTray: false })).toBe(true); // the Dock icon shows it
+    expect(startMainHidden({ ...base, platform: 'darwin' })).toBe(false);
+    expect(startMainHidden({ ...base, platform: 'darwin', argv: ['x', LOGIN_ITEM_ARG] })).toBe(false);
+  });
+
+  it('Windows: hidden when the login item argument is present and there is a tray to reopen it', () => {
+    expect(startMainHidden({ ...base, platform: 'win32', argv: ['C:\\app.exe', LOGIN_ITEM_ARG] })).toBe(true);
+    expect(startMainHidden({ ...base, platform: 'win32', argv: ['C:\\app.exe', LOGIN_ITEM_ARG], hasTray: false })).toBe(false);
+    expect(startMainHidden({ ...base, platform: 'win32', argv: ['C:\\app.exe'] })).toBe(false);
+    expect(startMainHidden({ ...base, platform: 'win32', wasOpenedAtLogin: true })).toBe(false);
+  });
+
+  it('never in unpackaged (dev / E2E) builds, never on Linux', () => {
+    expect(startMainHidden({ ...base, platform: 'darwin', wasOpenedAtLogin: true, isPackaged: false })).toBe(false);
+    expect(startMainHidden({ ...base, platform: 'win32', argv: ['x', LOGIN_ITEM_ARG], isPackaged: false })).toBe(false);
+    expect(startMainHidden({ ...base, platform: 'linux', argv: ['x', LOGIN_ITEM_ARG], wasOpenedAtLogin: true })).toBe(false);
   });
 });

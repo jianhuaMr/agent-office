@@ -105,6 +105,8 @@ export class WindowManager {
   private placement: WidgetPlacement | undefined;
   private contentSize: Size = { width: 240, height: 92 };
   private drag: { startedAt: number } | null = null;
+  /** (v0.3.0) created hidden (start at login): apply the saved maximized state on the first show */
+  private maximizeOnShow = false;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
 
   constructor(private readonly deps: WindowManagerDeps) {
@@ -133,7 +135,8 @@ export class WindowManager {
     this.quitting = true;
   }
 
-  createMain(): BrowserWindow {
+  /** `show: false`: stay hidden once loaded (start at login); showMain() shows it. */
+  createMain(opts: { show?: boolean } = {}): BrowserWindow {
     const existing = this.mainWindow;
     if (existing) return existing;
     const areas = screen.getAllDisplays().map((d) => d.workArea);
@@ -162,6 +165,10 @@ export class WindowManager {
     hardenWindow(win);
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
+      if (opts.show === false && !win.isVisible()) {
+        this.maximizeOnShow = !!this.state.maximized; // maximize() would show it
+        return;
+      }
       if (this.state.maximized) win.maximize();
       win.show();
     });
@@ -207,6 +214,8 @@ export class WindowManager {
     const win = this.createMain();
     if (bringAppForwardOnShow(process.platform)) app.show(); // after app.hide() / Cmd+H
     if (win.isMinimized()) win.restore();
+    if (this.maximizeOnShow && !win.isVisible()) win.maximize();
+    this.maximizeOnShow = false;
     if (!win.isVisible()) win.show();
     if (bringAppForwardOnShow(process.platform)) app.focus({ steal: true });
     win.focus();

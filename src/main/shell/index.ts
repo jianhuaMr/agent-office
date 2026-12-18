@@ -27,6 +27,7 @@ import { AwayWatcher, type AwayReturn } from './away';
 import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
+import { startMainHidden } from './windowPolicy';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
 
@@ -483,7 +484,16 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
 
   /* ---------------------------------- start ---------------------------------- */
 
-  windows.createMain();
+  // (v0.3.0) started at login: quietly, tray / menu bar icon and widget only
+  const quietStart = startMainHidden({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    wasOpenedAtLogin: process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin,
+    argv: process.argv,
+    hasTray: tray.available
+  });
+  if (quietStart) log('started at login: the main window stays hidden');
+  windows.createMain({ show: !quietStart });
   if (settings.get().widget.enabled) windows.openWidget();
   tray.refresh();
 

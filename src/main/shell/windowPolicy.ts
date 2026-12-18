@@ -106,3 +106,28 @@ export function mainCloseAction(input: MainCloseInput): 'close' | 'hideToTray' |
   if (input.platform === 'darwin') return input.fullScreen ? 'close' : 'hide';
   return input.hasTray ? 'hideToTray' : 'close';
 }
+
+export interface StartHiddenInput {
+  platform: NodeJS.Platform;
+  isPackaged: boolean;
+  /** macOS: app.getLoginItemSettings().wasOpenedAtLogin */
+  wasOpenedAtLogin: boolean;
+  /** process.argv (Windows: the login item passes LOGIN_ITEM_ARG) */
+  argv: readonly string[];
+  hasTray: boolean;
+}
+
+/** Passed by the Windows login item (setLoginItemSettings({ args })) so a start at login can be told apart. */
+export const LOGIN_ITEM_ARG = '--hidden';
+
+/**
+ * Started at login: create the main window hidden, so the app starts quietly (tray / menu bar
+ * icon and widget only); the tray, the shortcut, the widget or the Dock show it. Windows needs
+ * the tray for that (else nothing would show the office); macOS always has the Dock icon.
+ */
+export function startMainHidden(input: StartHiddenInput): boolean {
+  if (!input.isPackaged) return false;
+  if (input.platform === 'darwin') return input.wasOpenedAtLogin;
+  if (input.platform === 'win32') return input.hasTray && input.argv.includes(LOGIN_ITEM_ARG);
+  return false;
+}
