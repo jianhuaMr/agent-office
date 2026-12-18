@@ -232,7 +232,9 @@ export class WindowManager {
       visible: !!win && win.isVisible(),
       focused: !!win && win.isFocused(),
       fullScreen: !!win && win.isFullScreen(),
-      otherWindowVisible: this.allWindows().some((w) => w !== win && w.isVisible())
+      // every window of the app, not only main + widget: app.hide() would also hide the board
+      // window (docs/BOARD.md), which this manager does not own
+      otherWindowVisible: BrowserWindow.getAllWindows().some((w) => w !== win && !w.isDestroyed() && w.isVisible())
     });
     if (plan.kind === 'show' || !win) {
       this.showMain();
