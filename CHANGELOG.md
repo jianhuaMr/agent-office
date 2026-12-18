@@ -94,6 +94,41 @@
   - 为什么：某个入口的会话没出现时，以前只能手工翻日志和配置；现在一次只读请求汇总这台电脑上办公室看得见什么。
 - `caf3f8b` [v0.3.0] Show a "what the office can see on this computer" self-check in Settings
   - 为什么：自检结果要让人读得懂、能复制给别人；复制的文本只含数量和入口名，不含路径、会话内容和机器信息。
+- `54b6f64` [v0.3.0] CHANGELOG: record the self-check, hook counters and demo-mode default
+- `3c068a0` [v0.3.0] Write "continue in terminal" scripts under userData and cd again after the rc files
+  - 为什么：文件写入只能发生在应用自己的数据目录里（实现者守则第 7 条）；脚本以前写在系统临时目录，应用很快退出时会留下。另外用户的 shell 启动文件如果切换了目录，会话会在错误的文件夹里恢复。
+- `2f8be6d` [v0.3.0] Run dispatched sessions with the config dir hooks and watching use
+  - 为什么：从访达启动时应用后来才得知登录 shell 里的 CLAUDE_CONFIG_DIR：钩子和监视用了它，办公室启动的会话却没用，两边对不上。
+- `51159e3` [v0.3.0] Stamp schemaVersion in settings written by flushSync
+  - 为什么：关机路径写出的设置文件没有版本号，下次启动会把迁移再跑一遍，把用户后来的选择改回去。
+- `3a5bbbc` [v0.3.0] Make the self-check scan drop old files at its bound and share it between dirs
+  - 为什么：会话文件很多时，扫描上限按目录顺序截断，可能恰好漏掉今天的会话，灯却显示“还没有数据”；第二个目录也会被饿死。
+- `9343cf6` [v0.3.0] Keep the self-check live-signal light off green without hooks or server
+  - 为什么：精准模式已卸载、本机服务已停时，灯不能因为一天内收到过事件就显示绿色。
+- `55ce610` [v0.3.0] Find and remove hooks left in ~/.claude after the primary config dir moved
+  - 为什么：主配置目录换了之后，早先装在 ~/.claude 里的钩子应用就看不见、也卸不掉了：改过用户的设置必须能原样撤销。
+- `711c7e5` [v0.3.0] Drop the obsolete Apple Events purpose string and the Terminal prompt from the docs
+  - 为什么：“在终端继续”不再发送 Apple 事件，这条权限说明已无对应行为，文档里说会弹出的授权提示也不会出现。
+- `0b03eb0` [v0.3.0] Refresh the tray menu on every display change, also while board mode is off
+  - 为什么：应用启动后才接上第二块显示器时，托盘里的副屏开关一直是灰的，这是最常见的用法。
+- `bf649f1` [v0.3.0] Put the widget back when it is dropped on the board's display
+  - 为什么：挂件拖到副屏所在的显示器后先盖在画面上，下一次显示器变化时又被藏起来，找不回来。
+- `9e85125` [v0.3.0] Do not show a hidden main window when the board moves it off its display
+  - 为什么：对隐藏的窗口调用最大化会把它显示出来：副屏模式不应打断正在做的事。
+- `ec2c7a6` [v0.3.0] Show the board window where it is wanted now, not where it was opened
+  - 为什么：页面加载完成前如果目标位置变了，窗口会跳回打开时的位置，而状态显示的是新位置。
+- `91147a7` [v0.3.0] Leave board mode on Cmd+W when the board window has the focus
+  - 为什么：文档写了 ⌘W 可以退出副屏模式，但 macOS 应用菜单接管了这个快捷键，只对主窗口生效。
+- `cd7ab65` [v0.3.0] Make "automatic" in the board's display picker ignore the saved display
+  - 为什么：明确选“自动”时仍然沿用上次保存的显示器（可能是主屏），和选项的字面意思不符。
+- `934275b` [v0.3.0] Only show the widget again when the board is what hid it
+  - 为什么：应用被系统隐藏后，任何一次显示器变化都会把挂件自己叫出来。
+- `6c9ab8c` [v0.3.0] Wait for the displays to settle before shrinking the main window
+  - 为什么：唤醒或接入显示器的瞬间，工作区会短暂变小；立刻收缩窗口并保存，会让窗口永久变小。
+- `a55aba4` [v0.3.0] Keep board mode on when the system log off or an update restart closes its window
+  - 为什么：系统注销或更新重启时窗口先被关闭，会被误当成用户主动退出副屏模式。
+- `b1a99b4` [v0.3.0] Mark demo people as demo on the board
+  - 为什么：副屏是唯一一处把演示人物当成真实“等你处理”显示而不加标注的地方。
 
 ## v0.2.1 — 2026-12-18
 
