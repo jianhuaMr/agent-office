@@ -1019,6 +1019,9 @@ span.ao-group-icon {
   margin: var(--sp-4) 0 var(--sp-3);
 }
 /* (v0.2.1) ending the session sits apart, at the far end of the actions */
+.ao-resume-note {
+  margin: calc(-1 * var(--sp-2)) 0 var(--sp-3);
+}
 .ao-detail-actions .ao-stop-btn {
   margin-left: auto;
 }

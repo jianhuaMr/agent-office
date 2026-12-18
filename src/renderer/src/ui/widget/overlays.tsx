@@ -268,6 +268,7 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
           <button
             type="button"
             className="ao-wbtn"
+            title={t('wdg.q.resumeTip')}
             disabled={busy}
             onClick={() =>
               void run(async () => {

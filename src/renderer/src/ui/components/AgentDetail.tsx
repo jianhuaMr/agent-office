@@ -355,7 +355,7 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
   }
   if (real && isMain && a.origin === 'cli') {
     buttons.push(
-      <button key="term" type="button" className="ao-btn sm" onClick={() => void resumeTerminal()} disabled={busy === 'resume'}>
+      <button key="term" type="button" className="ao-btn sm" title={t('detail.resumeNote')} onClick={() => void resumeTerminal()} disabled={busy === 'resume'}>
         <Icon name="terminal" size={14} />
         {t('detail.resumeTerminal')}
       </button>
@@ -411,7 +411,18 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
     );
   }
   if (buttons.length === 0) return null;
-  return <div className="ao-detail-actions">{buttons}</div>;
+  const resumable = real && isMain && a.origin === 'cli';
+  return (
+    <>
+      <div className="ao-detail-actions">{buttons}</div>
+      {/* (v0.2.1) resuming starts a second process when the session is still open somewhere */}
+      {resumable ? (
+        <p className="ao-hint ao-resume-note" data-testid="detail-resume-note">
+          {t('detail.resumeNote')}
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 /* ------------------------------------------------------------------ cards */
