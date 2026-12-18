@@ -16,7 +16,7 @@
  *
  * No Electron imports: every process/file-system access is injectable for tests.
  */
-import { spawn as nodeSpawn, execFile } from 'node:child_process';
+import { spawn as nodeSpawn } from 'node:child_process';
 import type { SpawnOptions as SdkSpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
@@ -58,6 +58,8 @@ export interface LocatorFs {
   realpath(p: string): Promise<string>;
   /** first `bytes` bytes as latin1/utf8 text ('' on error) */
   readHead(p: string, bytes: number): Promise<string>;
+  /** entry names of a directory ([] on error); optional (version-manager folders) */
+  readdir?(p: string): Promise<string[]>;
 }
 
 export interface LocatorDeps {
@@ -72,7 +74,7 @@ export interface LocatorDeps {
   sdkBundledCli?: () => string | undefined;
   /** Electron binary that can execute JS with ELECTRON_RUN_AS_NODE=1 (fallback runtime) */
   electronExecPath?: string;
-  /** login-shell PATH probe timeout (ms), default 3000 */
+  /** login-shell probe timeout (ms), default 8000 (it never blocks the UI: it runs once, in the background) */
   shellTimeoutMs?: number;
   /** `claude --version` timeout (ms), default 5000 */
   versionTimeoutMs?: number;
@@ -81,6 +83,46 @@ export interface LocatorDeps {
 const JS_EXT = /\.(?:c|m)?js$/i;
 const PATH_MARK_START = '__AO_PATH_START__';
 const PATH_MARK_END = '__AO_PATH_END__';
+const CCD_MARK_START = '__AO_CCD_START__';
+const CCD_MARK_END = '__AO_CCD_END__';
+
+/** shells whose `-i -l -c` and `printf '%s' "$PATH"` / `${VAR-}` we know (POSIX family) */
+const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'oksh', 'yash']);
+
+/**
+ * How to ask the user's login shell for its PATH and CLAUDE_CONFIG_DIR, or undefined for a shell
+ * we do not know (then only the static locations are used: a wrong syntax would lose both).
+ * POSIX shells: one builtin printf, `${CLAUDE_CONFIG_DIR-}` (no error under `set -u`).
+ * fish: PATH is a list (`"$PATH"` would join it with spaces), and `${…}` is a syntax error.
+ */
+export function loginShellProbe(shell: string): { args: string[] } | undefined {
+  const name = posix.basename(shell.trim()).replace(/^-/, '');
+  if (POSIX_SHELLS.has(name)) {
+    return {
+      args: [
+        '-ilc',
+        `printf '${PATH_MARK_START}%s${PATH_MARK_END}${CCD_MARK_START}%s${CCD_MARK_END}' "$PATH" "\${CLAUDE_CONFIG_DIR-}"`
+      ]
+    };
+  }
+  if (name === 'fish') {
+    return {
+      args: [
+        '-i',
+        '-l',
+        '-c',
+        `printf '${PATH_MARK_START}%s${PATH_MARK_END}' (string join : $PATH); printf '${CCD_MARK_START}%s${CCD_MARK_END}' "$CLAUDE_CONFIG_DIR"`
+      ]
+    };
+  }
+  return undefined;
+}
+
+/** What the login shell reported (each value only when it printed one). */
+export interface ShellEnv {
+  PATH?: string;
+  CLAUDE_CONFIG_DIR?: string;
+}
 
 export const defaultLocatorFs: LocatorFs = {
   async isFile(p) {
@@ -91,6 +133,13 @@ export const defaultLocatorFs: LocatorFs = {
     }
   },
   realpath: (p) => fsp.realpath(p),
+  async readdir(p) {
+    try {
+      return await fsp.readdir(p);
+    } catch {
+      return [];
+    }
+  },
   async readHead(p, bytes) {
     let fh: fsp.FileHandle | undefined;
     try {
@@ -106,35 +155,62 @@ export const defaultLocatorFs: LocatorFs = {
   }
 };
 
-/** execFile wrapper that never rejects and never uses a shell. */
+/**
+ * Runs a program (never through a shell) and collects its output. Never rejects.
+ * - stdin is closed (`/dev/null`): an rc file that asks something (`read`, an update prompt)
+ *   gets EOF at once instead of waiting forever;
+ * - on timeout the whole process group is killed (macOS/Linux: the child is a group leader) and
+ *   the promise resolves right away — a background job of an rc file that keeps the output pipe
+ *   open cannot hold it;
+ * - output is capped at 1 MiB per stream.
+ */
 export const defaultRun: RunCommand = (command, args, opts) =>
   new Promise((resolve) => {
+    const MAX = 1024 * 1024;
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    const finish = (r: RunResult): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    let child: ReturnType<typeof nodeSpawn>;
     try {
-      execFile(
-        command,
-        args,
-        {
-          timeout: opts.timeoutMs,
-          killSignal: 'SIGKILL',
-          maxBuffer: 1024 * 1024,
-          windowsHide: true,
-          encoding: 'utf8',
-          ...(opts.env ? { env: opts.env } : {})
-        },
-        (err, stdout, stderr) => {
-          const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: unknown }) | null;
-          resolve({
-            code: e ? (typeof e.code === 'number' ? e.code : null) : 0,
-            stdout: String(stdout ?? ''),
-            stderr: String(stderr ?? ''),
-            ...(e ? { error: e.message } : {}),
-            ...(e?.killed ? { timedOut: true } : {})
-          });
-        }
-      );
+      child = nodeSpawn(command, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        ...(opts.env ? { env: opts.env } : {})
+      });
     } catch (err) {
       resolve({ code: null, stdout: '', stderr: '', error: err instanceof Error ? err.message : String(err) });
+      return;
     }
+    const timer = setTimeout(() => {
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish({ code: null, stdout, stderr, error: `timed out after ${opts.timeoutMs} ms`, timedOut: true });
+    }, opts.timeoutMs);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (c: string) => {
+      if (stdout.length < MAX) stdout += c;
+    });
+    child.stderr?.on('data', (c: string) => {
+      if (stderr.length < MAX) stderr += c;
+    });
+    child.once('error', (err) => finish({ code: null, stdout, stderr, error: err.message }));
+    child.once('close', (code, signal) =>
+      finish({ code, stdout, stderr, ...(code === 0 ? {} : { error: signal ? `killed by ${signal}` : `exited with code ${code}` }) })
+    );
   });
 
 /** First semver-looking token of `claude --version` output ("2.1.347 (Claude Code)", "v1.2.3"). */
@@ -142,15 +218,85 @@ export function parseVersion(output: string): string | undefined {
   return /(?:^|[^\d.])(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]*[0-9A-Za-z])?)/.exec(output)?.[1];
 }
 
-/** Extracts the PATH printed between our markers by `$SHELL -ilc`. */
-export function parseShellPath(output: string): string | undefined {
-  const start = output.lastIndexOf(PATH_MARK_START);
+function between(output: string, startMark: string, endMark: string): string | undefined {
+  const start = output.lastIndexOf(startMark);
   if (start < 0) return undefined;
-  const from = start + PATH_MARK_START.length;
-  const end = output.indexOf(PATH_MARK_END, from);
+  const from = start + startMark.length;
+  const end = output.indexOf(endMark, from);
   if (end < 0) return undefined;
   const value = output.slice(from, end).trim();
   return value || undefined;
+}
+
+/** Extracts the PATH printed between our markers by `$SHELL -ilc` (banners before it are ignored). */
+export function parseShellPath(output: string): string | undefined {
+  return between(output, PATH_MARK_START, PATH_MARK_END);
+}
+
+/** PATH and CLAUDE_CONFIG_DIR printed by the login-shell probe. */
+export function parseShellEnv(output: string): ShellEnv {
+  const PATH = parseShellPath(output);
+  const ccd = between(output, CCD_MARK_START, CCD_MARK_END);
+  return { ...(PATH ? { PATH } : {}), ...(ccd ? { CLAUDE_CONFIG_DIR: ccd } : {}) };
+}
+
+/** Highest `vX.Y.Z` of a list of folder names (nvm's `versions/node`), or undefined. */
+export function newestNodeVersionDir(names: readonly string[]): string | undefined {
+  let best: { name: string; v: number[] } | undefined;
+  for (const name of names) {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(name);
+    if (!m) continue;
+    const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (!best || v[0]! > best.v[0]! || (v[0] === best.v[0] && (v[1]! > best.v[1]! || (v[1] === best.v[1] && v[2]! > best.v[2]!)))) {
+      best = { name, v };
+    }
+  }
+  return best?.name;
+}
+
+/**
+ * Where Claude Code is usually installed, when it is not on the PATH (a macOS app started from
+ * Finder / the Dock gets launchd's minimal PATH, and the login-shell probe can fail). In order:
+ * the native installer (`~/.local/bin/claude`) first — an older local install must not shadow
+ * it — then the old local install, Homebrew (Apple silicon and Intel), system, npm / bun
+ * globals; on macOS also version managers (volta, asdf, mise, pnpm, yarn, fnm). nvm's folder
+ * holds one directory per Node version: `nvmDir` adds the newest one's `bin/claude` (darwin).
+ */
+export function commonClaudeLocations(platform: NodeJS.Platform, home: string, env: NodeJS.ProcessEnv, nvmVersion?: string): string[] {
+  if (platform === 'win32') {
+    const j = win32.join;
+    const appData = envGet(env, 'APPDATA', platform) ?? j(home, 'AppData', 'Roaming');
+    const profile = envGet(env, 'USERPROFILE', platform) ?? home;
+    return [
+      j(profile, '.local', 'bin', 'claude.exe'),
+      j(appData, 'npm', 'claude.cmd'),
+      j(profile, '.claude', 'local', 'claude.exe'),
+      j(profile, '.claude', 'local', 'claude.cmd')
+    ];
+  }
+  const j = posix.join;
+  const out = [
+    j(home, '.local', 'bin', 'claude'),
+    j(home, '.claude', 'local', 'claude'),
+    '/opt/homebrew/bin/claude',
+    '/usr/local/bin/claude',
+    '/usr/bin/claude',
+    j(home, '.npm-global', 'bin', 'claude'),
+    j(home, '.bun', 'bin', 'claude')
+  ];
+  if (platform === 'darwin') {
+    if (nvmVersion) out.push(j(home, '.nvm', 'versions', 'node', nvmVersion, 'bin', 'claude'));
+    out.push(
+      j(home, '.volta', 'bin', 'claude'),
+      j(home, 'Library', 'Application Support', 'fnm', 'aliases', 'default', 'bin', 'claude'),
+      j(home, '.local', 'share', 'fnm', 'aliases', 'default', 'bin', 'claude'),
+      j(home, '.asdf', 'shims', 'claude'),
+      j(home, '.local', 'share', 'mise', 'shims', 'claude'),
+      j(home, 'Library', 'pnpm', 'claude'),
+      j(home, '.yarn', 'bin', 'claude')
+    );
+  }
+  return out;
 }
 
 /** `a` entries first, then entries of `b` not already present (empty entries dropped). */
@@ -195,7 +341,10 @@ export class ClaudeLocator {
   private readonly p: typeof posix;
   private readonly delimiter: string;
   private cached: Promise<ClaudeCliInfo> | null = null;
+  private shellPromise: Promise<ShellEnv> | null = null;
   private pathPromise: Promise<string> | null = null;
+  /** folder of a CLI found outside the PATH (nvm / volta …: `node` sits next to it) */
+  private extraBinDir: string | undefined;
 
   constructor(private readonly deps: LocatorDeps = {}) {
     this.platform = deps.platform ?? process.platform;
@@ -207,8 +356,19 @@ export class ClaudeLocator {
     this.delimiter = this.platform === 'win32' ? ';' : ':';
   }
 
-  /** Cached probe result. */
-  locate(): Promise<ClaudeCliInfo> {
+  /**
+   * Cached probe result. A found CLI whose file is gone, or whose link now points elsewhere (the
+   * native installer updates itself by switching `~/.local/bin/claude` to a new version file and
+   * deleting old ones), is probed again once.
+   */
+  async locate(): Promise<ClaudeCliInfo> {
+    const info = await this.cachedProbe();
+    if (!info.found || !(await this.isStale(info))) return info;
+    this.cached = null;
+    return this.cachedProbe();
+  }
+
+  private cachedProbe(): Promise<ClaudeCliInfo> {
     this.cached ??= this.probe().catch((err: unknown) => ({
       found: false,
       error: err instanceof Error ? err.message : String(err)
@@ -216,15 +376,43 @@ export class ClaudeLocator {
     return this.cached;
   }
 
-  /** Forget the cache (the login-shell PATH is re-read too) and probe again. */
+  private async isStale(info: ClaudeCliInfo): Promise<boolean> {
+    const launch = info.launch;
+    if (!launch) return false;
+    try {
+      const target = launch.kind === 'native' ? launch.path : launch.script;
+      if (!(await this.fs.isFile(target))) return true;
+      if (launch.kind === 'native' && info.path && this.platform !== 'win32') {
+        return (await this.fs.realpath(info.path)) !== launch.path;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Forget the cached CLI and probe again. The login shell is not run again: it runs the user's
+   * rc files (which may start agents or touch protected folders), so at most once per launch.
+   */
   refresh(): Promise<ClaudeCliInfo> {
-    this.invalidate(true);
+    this.invalidate();
     return this.locate();
   }
 
-  invalidate(includeShellPath = false): void {
+  /** Forget the cached CLI (`_includeShellPath` is kept for callers; the shell probe stays cached). */
+  invalidate(_includeShellPath = false): void {
     this.cached = null;
-    if (includeShellPath) this.pathPromise = null;
+  }
+
+  /**
+   * What the user's login shell reports (macOS/Linux): PATH and CLAUDE_CONFIG_DIR. Run at most
+   * once per launch, in the background; {} when it fails, times out, or the shell is unknown.
+   * Never rejects.
+   */
+  shellEnv(): Promise<ShellEnv> {
+    this.shellPromise ??= this.probeShell();
+    return this.shellPromise;
   }
 
   /**
@@ -239,23 +427,30 @@ export class ClaudeLocator {
   /** Environment for processes we spawn (augmented PATH on macOS/Linux). */
   async childEnv(base: NodeJS.ProcessEnv = this.env): Promise<NodeJS.ProcessEnv> {
     if (this.platform === 'win32') return { ...base };
-    return { ...base, PATH: await this.searchPath() };
+    const path = await this.searchPath();
+    return { ...base, PATH: this.extraBinDir ? mergePathLists(this.extraBinDir, path, ':') : path };
+  }
+
+  private async probeShell(): Promise<ShellEnv> {
+    if (this.platform === 'win32') return {};
+    const shell = this.env.SHELL || (this.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+    const probe = loginShellProbe(shell);
+    if (!probe) return {};
+    try {
+      const res = await this.run(shell, probe.args, {
+        timeoutMs: this.deps.shellTimeoutMs ?? 8000,
+        env: { ...this.env, TERM: 'dumb' }
+      });
+      return parseShellEnv(res.stdout);
+    } catch {
+      return {};
+    }
   }
 
   private async computeSearchPath(): Promise<string> {
     const own = envGet(this.env, 'PATH', this.platform);
     if (this.platform === 'win32') return own ?? '';
-    const shell = this.env.SHELL || (this.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-    let login: string | undefined;
-    try {
-      const res = await this.run(shell, ['-ilc', `printf '${PATH_MARK_START}%s${PATH_MARK_END}' "$PATH"`], {
-        timeoutMs: this.deps.shellTimeoutMs ?? 3000,
-        env: { ...this.env, TERM: 'dumb' }
-      });
-      login = parseShellPath(res.stdout);
-    } catch {
-      login = undefined;
-    }
+    const login = (await this.shellEnv()).PATH;
     return mergePathLists(login, own, ':');
   }
 
@@ -311,7 +506,8 @@ export class ClaudeLocator {
   }
 
   private async findOnPath(names: string[]): Promise<string | undefined> {
-    const dirs = (await this.searchPath()).split(this.delimiter).filter(Boolean);
+    const list = await this.searchPath();
+    const dirs = (this.extraBinDir ? mergePathLists(this.extraBinDir, list, this.delimiter) : list).split(this.delimiter).filter(Boolean);
     for (const dir of dirs) {
       for (const name of names) {
         const candidate = this.p.join(dir, name);
@@ -321,27 +517,12 @@ export class ClaudeLocator {
     return undefined;
   }
 
-  private commonLocations(): string[] {
-    const j = this.p.join;
-    if (this.platform === 'win32') {
-      const appData = envGet(this.env, 'APPDATA', this.platform) ?? j(this.home, 'AppData', 'Roaming');
-      const profile = envGet(this.env, 'USERPROFILE', this.platform) ?? this.home;
-      return [
-        j(profile, '.local', 'bin', 'claude.exe'),
-        j(appData, 'npm', 'claude.cmd'),
-        j(profile, '.claude', 'local', 'claude.exe'),
-        j(profile, '.claude', 'local', 'claude.cmd')
-      ];
+  private async commonLocations(): Promise<string[]> {
+    let nvm: string | undefined;
+    if (this.platform === 'darwin' && this.fs.readdir) {
+      nvm = newestNodeVersionDir(await this.fs.readdir(this.p.join(this.home, '.nvm', 'versions', 'node')).catch(() => []));
     }
-    return [
-      j(this.home, '.claude', 'local', 'claude'),
-      j(this.home, '.local', 'bin', 'claude'),
-      '/opt/homebrew/bin/claude',
-      '/usr/local/bin/claude',
-      '/usr/bin/claude',
-      j(this.home, '.npm-global', 'bin', 'claude'),
-      j(this.home, '.bun', 'bin', 'claude')
-    ];
+    return commonClaudeLocations(this.platform, this.home, this.env, nvm);
   }
 
   private async npmPrefixCandidates(): Promise<string[]> {
@@ -360,6 +541,7 @@ export class ClaudeLocator {
   }
 
   private async probe(): Promise<ClaudeCliInfo> {
+    this.extraBinDir = undefined;
     const override = this.deps.overridePath?.()?.trim();
     if (override) {
       const path = this.expandHome(override);
@@ -377,7 +559,7 @@ export class ClaudeLocator {
     const onPath = await this.findOnPath(this.executableNames());
     if (onPath) return this.describe(onPath, 'path');
 
-    for (const candidate of this.commonLocations()) {
+    for (const candidate of await this.commonLocations()) {
       if (await this.fs.isFile(candidate)) return this.describe(candidate, 'common');
     }
 
@@ -392,6 +574,9 @@ export class ClaudeLocator {
   }
 
   private async describe(path: string, source: CliSource): Promise<ClaudeCliInfo> {
+    // found outside the PATH: its folder goes first on the children's PATH (nvm / volta / fnm keep
+    // `node` there, and shell-script launchers call `node`)
+    this.extraBinDir = this.platform !== 'win32' && (source === 'common' || source === 'npm-prefix') ? this.p.dirname(path) : undefined;
     let launch: CliLaunch;
     try {
       launch = await this.resolveLaunch(path);
