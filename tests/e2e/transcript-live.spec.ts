@@ -14,6 +14,7 @@ import {
   recordAgents,
   replay,
   shot,
+  showRoster,
   statusHistory,
   waitForUi,
   type LaunchedApp
@@ -54,7 +55,7 @@ test('replayed transcripts become live agents: work → done, todos, subagent co
   await expect
     .poll(async () => (await agentsOf(page)).map((a) => a.id), { timeout: 15_000 })
     .toEqual(expect.arrayContaining([BASIC, LEAD]));
-  const list = page.getByTestId('agent-list');
+  const list = await showRoster(page); // a drawer on a narrow window (small display)
   await expect(list.locator(`[data-agent-id="${BASIC}"]`)).toBeVisible();
   await expect(list.locator(`[data-agent-id="${LEAD}"]`)).toBeVisible();
 

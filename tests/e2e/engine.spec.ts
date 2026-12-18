@@ -104,7 +104,8 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await setWindowSize(app, page, 1440, 900);
+  // a small display can give less (macOS keeps a window inside the screen): the size it got counts
+  const size = await setWindowSize(app, page, 1440, 900);
 
   await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   // let the demo agents settle at their desks / sofa
@@ -123,15 +124,18 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const fill = Math.max((st.nativeW * st.scale) / canvas.width, (st.nativeH * st.scale) / canvas.height);
   expect(fill).toBeGreaterThan(0.85);
   expect(fill).toBeLessThanOrEqual(1.002);
-  expect(st.scale).toBeGreaterThan(1.3);
-  await shot(page, 'engine-1440x900.png');
+  // at 1440x900 well above 1:1; a smaller window (small display) still never draws it at 1:1 or less
+  expect(st.scale).toBeGreaterThan(size.width === 1440 && size.height === 900 ? 1.3 : 1);
+  await shot(page, `engine-${size.width}x${size.height}.png`);
 
-  // list → engine
-  const row = (id: string) => page.getByTestId('agent-list').locator(`[data-agent-id="${id}"]`);
+  // list → engine (below 1100px the list is a drawer over the canvas: closed again before the canvas part)
+  const list = await showRoster(page);
+  const row = (id: string) => list.locator(`[data-agent-id="${id}"]`);
   await row('demo-coder').click();
   await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-coder');
+  await closeRosterDrawer(page);
 
-  // canvas → list (the resting agent does not walk around)
+  // canvas → list (the resting agent does not walk around; a narrow window opens the drawer on the row)
   const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
   expect(sleepy).not.toBeNull();
   await page.mouse.move(sleepy.x, sleepy.y);
@@ -144,6 +148,7 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await expect(row('demo-sleepy')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
   await expect(page.getByTestId('delivery-card')).toHaveCount(0);
+  await closeRosterDrawer(page);
 
   // double-click → activate → the camera follows the agent; the delivery is still unseen
   await page.mouse.dblclick(sleepy.x, sleepy.y);
@@ -212,6 +217,7 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const onScreen = (id: string) => page.evaluate((x) => (globalThis as unknown as E2EWindow).__aoEngine?.agentScreenRect(x) !== null, id);
   await expect.poll(() => onScreen(LEAD), { timeout: 20_000 }).toBe(true);
   await expect.poll(() => onScreen(SUB), { timeout: 20_000 }).toBe(true);
+  await showRoster(page);
   await row(LEAD).click();
   await expect.poll(async () => (await engineState(page))?.selected).toBe(LEAD);
   await replayed;

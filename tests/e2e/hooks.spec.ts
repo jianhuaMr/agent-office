@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, launchApp, postJson, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -126,7 +126,7 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
       return a ? { status: a.status, certain: a.waiting?.certain, reason: a.waiting?.reason } : undefined;
     })
     .toEqual({ status: 'waiting', certain: true, reason: 'permission' });
-  const row = page.getByTestId('agent-list').locator(`[data-agent-id="${sessionId}"]`);
+  const row = (await showRoster(page)).locator(`[data-agent-id="${sessionId}"]`);
   await expect(row).toHaveClass(/st-waiting/);
   await expect(row.locator('.ao-pill')).toContainText('!');
   await expect(page.getByTestId('count-waiting')).toHaveText('1');

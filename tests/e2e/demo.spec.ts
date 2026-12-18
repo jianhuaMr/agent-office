@@ -2,7 +2,7 @@
  * Demo mode: switching it on fills the office with scripted demo agents (≥ 5 within 10 s).
  */
 import { expect, test } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, shot, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, launchApp, shot, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -22,7 +22,8 @@ test('demo mode on → at least 5 demo agents within 10 s', async () => {
   await expect
     .poll(async () => (await agentsOf(page)).filter((a) => a.origin === 'demo').length, { timeout: 10_000 })
     .toBeGreaterThanOrEqual(5);
-  await expect.poll(() => page.getByTestId('agent-list').locator('li.ao-row').count()).toBeGreaterThanOrEqual(5);
+  const list = await showRoster(page); // a drawer on a narrow window (small display)
+  await expect.poll(() => list.locator('li.ao-row').count()).toBeGreaterThanOrEqual(5);
   await expect(page.getByTestId('empty-office')).toHaveCount(0);
   const agents = await agentsOf(page);
   expect(agents.every((a) => a.origin === 'demo')).toBe(true);

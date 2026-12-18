@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { OfficeAPI } from '../../src/shared/ipc';
 import type { AgentSnapshot, Settings } from '../../src/shared/types';
 
@@ -92,7 +92,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     });
   }
 
-  return {
+  const launched: LaunchedApp = {
     electronApp,
     tmpDir,
     userDataDir,
@@ -112,12 +112,23 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     },
     async close() {
       try {
+        // closed from afterEach after a failure: the main window's facts go to the log first
+        let info: ReturnType<typeof test.info> | undefined;
+        try {
+          info = test.info();
+        } catch {
+          info = undefined;
+        }
+        if (info && info.status !== info.expectedStatus) {
+          console.log(`[e2e] main window after "${info.title}" ${info.status}: ${JSON.stringify(await mainWindowFacts(launched))}`);
+        }
         await electronApp.close();
       } finally {
         if (!opts.keepTmp) rmSync(tmpDir, { recursive: true, force: true });
       }
     }
   };
+  return launched;
 }
 
 /**
@@ -266,22 +277,89 @@ export async function shot(page: Page, name: string): Promise<string> {
   return path;
 }
 
-/** Resize the main window's content area (BrowserWindow.setContentSize) and wait for the page to follow. */
-export async function setWindowSize(app: LaunchedApp, page: Page, width: number, height: number): Promise<void> {
-  await app.electronApp.evaluate(
-    ({ BrowserWindow }, size) => {
+export interface WindowSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Ask for a content size of the main window (BrowserWindow.setContentSize) and return the size
+ * it actually got, once the page has followed. The window can get less than asked: macOS keeps
+ * windows inside the screen (Electron's `enableLargerThanScreen` defaults to false), so on a
+ * small display a large request is cut down. Tests assert against the returned size. When the
+ * window does not settle, the error (and the log) carries the main window's facts.
+ */
+export async function setWindowSize(app: LaunchedApp, page: Page, width: number, height: number): Promise<WindowSize> {
+  await app.electronApp.evaluate(({ BrowserWindow }, size) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'));
+    win?.setContentSize(size.width, size.height);
+  }, { width, height });
+  const read = async (): Promise<{ content: number[]; inner: number[] }> => ({
+    content: await app.electronApp.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'));
-      win?.setContentSize(size.width, size.height);
-    },
-    { width, height }
-  );
-  await page.waitForFunction(
-    (size) => {
+      return win?.getContentSize() ?? [];
+    }),
+    inner: await page.evaluate(() => {
       const w = globalThis as unknown as { innerWidth: number; innerHeight: number };
-      return w.innerWidth === size.width && w.innerHeight === size.height;
-    },
-    { width, height }
-  );
+      return [w.innerWidth, w.innerHeight];
+    })
+  });
+  // settled: the page has the window's content size, and that is the request or has not changed for 1 s
+  const deadline = Date.now() + 15_000;
+  let last = '';
+  let since = Date.now();
+  while (Date.now() < deadline) {
+    const { content, inner } = await read();
+    const key = JSON.stringify(content);
+    if (key !== last) {
+      last = key;
+      since = Date.now();
+    }
+    const [w, h] = content;
+    if (w !== undefined && h !== undefined && inner[0] === w && inner[1] === h) {
+      if (w === width && h === height) return { width: w, height: h };
+      if (Date.now() - since >= 1000) {
+        console.log(`[e2e] asked for a ${width}x${height} main window, got ${w}x${h}: ${JSON.stringify(await mainWindowFacts(app))}`);
+        return { width: w, height: h };
+      }
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const facts = JSON.stringify(await mainWindowFacts(app));
+  console.log(`[e2e] the main window did not settle after asking for ${width}x${height}: ${facts}`);
+  throw new Error(`setWindowSize(${width}, ${height}): the main window did not settle. Main window: ${facts}`);
+}
+
+/**
+ * The main window as the main process and its page see it (bounds, content size, the display
+ * it is on, visibility / focus, the page's viewport and layout), for failure diagnostics:
+ * CI logs are sometimes the only thing that comes back from a run.
+ */
+export async function mainWindowFacts(app: LaunchedApp): Promise<unknown> {
+  const facts = app.electronApp.evaluate(async ({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'));
+    if (!win) return { mainWindow: null };
+    const bounds = win.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const page: unknown = await win.webContents
+      .executeJavaScript(
+        `({ innerWidth, innerHeight, devicePixelRatio, visibilityState: document.visibilityState, hasFocus: document.hasFocus(), narrow: matchMedia('(max-width: 1099px)').matches, sidePanel: !!document.querySelector('[data-testid="side-panel"]') })`
+      )
+      .catch((err: unknown) => String(err));
+    return {
+      bounds,
+      contentSize: win.getContentSize(),
+      minimumSize: win.getMinimumSize(),
+      visible: win.isVisible(),
+      focused: win.isFocused(),
+      minimized: win.isMinimized(),
+      maximized: win.isMaximized(),
+      display: { id: display.id, bounds: display.bounds, workArea: display.workArea, scaleFactor: display.scaleFactor },
+      page
+    };
+  });
+  const timeout = new Promise<string>((r) => setTimeout(() => r('(no answer from the main process within 5 s)'), 5_000));
+  return Promise.race([facts, timeout]).catch((err: unknown) => `(unavailable: ${String(err)})`);
 }
 
 /**
