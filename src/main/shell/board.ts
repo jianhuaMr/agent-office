@@ -255,6 +255,16 @@ export function canEnterBoard(displays: readonly DisplayInfo[], saved: BoardDisp
   return chooseBoardDisplay(displays, saved) !== null;
 }
 
+/**
+ * Whether the tray item can be used: always while on (shown or waiting: it turns the board off),
+ * else only when turning it on would find a display. This changes with the displays also while
+ * the board is off, when `boardStep` has no effects: the controller tells the shell about every
+ * display change (`onDisplays`) so the tray menu is rebuilt in every phase.
+ */
+export function boardAvailable(s: Pick<BoardState, 'phase' | 'target'>, displays: readonly DisplayInfo[]): boolean {
+  return s.phase !== 'off' || canEnterBoard(displays, s.target);
+}
+
 /** One log line per display (docs/BOARD.md §6: what to look at when a display is not found again). */
 export function describeDisplays(displays: readonly DisplayInfo[]): string {
   return displays

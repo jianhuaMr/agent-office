@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BoardDisplayRef } from '../../../src/shared/types';
 import {
   bestCandidate,
+  boardAvailable,
   boardStatusOf,
   boardStep,
   boardWindowBounds,
@@ -305,5 +306,29 @@ describe('boardStep', () => {
     expect(boardStatusOf(shownOnSmall())).toEqual({ phase: 'shown', display: ref(SMALL) });
     expect(boardStatusOf({ phase: 'off', target: ref(SMALL) })).toEqual({ phase: 'off' });
     expect(boardStatusOf(INITIAL_BOARD_STATE, 'no-display')).toEqual({ phase: 'off', reason: 'no-display' });
+  });
+});
+
+describe('boardAvailable (the tray item)', () => {
+  it('while off it follows the displays, although the state machine has nothing to do', () => {
+    const off = INITIAL_BOARD_STATE;
+    expect(boardAvailable(off, [PRIMARY])).toBe(false);
+    // a second display connects while off: no effects from the state machine ...
+    expect(boardStep(off, { type: 'displays', displays: [PRIMARY, SMALL] }).effects).toEqual([]);
+    // ... but the item becomes usable (the controller reports every display change to the shell)
+    expect(boardAvailable(off, [PRIMARY, SMALL])).toBe(true);
+    // and unusable again when it goes away
+    expect(boardAvailable(off, [PRIMARY])).toBe(false);
+  });
+
+  it('while off with a saved display: usable when it (or a second display) is there', () => {
+    const off: BoardState = { phase: 'off', target: ref(PRIMARY) };
+    expect(boardAvailable(off, [PRIMARY])).toBe(true);
+    expect(boardAvailable({ phase: 'off', target: ref(SMALL) }, [PRIMARY])).toBe(false);
+  });
+
+  it('always usable while shown or waiting (it turns the board off)', () => {
+    expect(boardAvailable({ phase: 'waiting', target: ref(SMALL) }, [PRIMARY])).toBe(true);
+    expect(boardAvailable({ phase: 'shown', target: ref(SMALL) }, [PRIMARY, SMALL])).toBe(true);
   });
 });

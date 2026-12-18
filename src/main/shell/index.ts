@@ -283,6 +283,13 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       windows.setBoardDisplay(board.shownOn);
       tray?.refresh();
     },
+    // (v0.3.0) also while board mode is off: a second display connected / removed enables /
+    // disables the tray item, and an open Settings page re-reads its display list
+    onDisplays: () => {
+      if (disposed) return;
+      tray?.refresh();
+      broadcast('board:status', board.status());
+    },
     log
   });
 

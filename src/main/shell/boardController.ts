@@ -21,9 +21,9 @@ import type { BoardDisplayOption, BoardStatus } from '@shared/types';
 import type { SettingsStore } from '../contracts';
 import { loadRendererPage, preloadPath } from '../paths';
 import {
+  boardAvailable,
   boardStatusOf,
   boardStep,
-  canEnterBoard,
   describeDisplays,
   INITIAL_BOARD_STATE,
   relocateMainForBoard,
@@ -48,6 +48,11 @@ export interface BoardControllerDeps {
   mainWindow: () => BrowserWindow | null;
   /** the board's state changed (broadcast, tray, widget) */
   onStatus: (status: BoardStatus) => void;
+  /**
+   * the displays changed (any phase, also while off): whether the board can be turned on may have
+   * changed, which the tray item and the Settings display list show
+   */
+  onDisplays?: () => void;
   log: (line: string) => void;
 }
 
@@ -71,7 +76,7 @@ export class BoardController {
   private disposed = false;
   /** E2E: a display list that replaces the real one */
   private fake: DisplayInfo[] | null = null;
-  private readonly settle = debounce(() => this.step({ type: 'displays', displays: this.displays() }), BOARD_DISPLAY_DEBOUNCE_MS);
+  private readonly settle = debounce(() => this.displaysChanged(), BOARD_DISPLAY_DEBOUNCE_MS);
   private readonly listeners: [ScreenEvent, (...args: unknown[]) => void][] = [];
 
   constructor(private readonly deps: BoardControllerDeps) {
@@ -113,7 +118,7 @@ export class BoardController {
 
   /** Whether turning it on now would find a display (else the tray item is disabled). */
   canEnter(): boolean {
-    return this.state.phase !== 'off' || canEnterBoard(this.displays(), this.state.target);
+    return boardAvailable(this.state, this.displays());
   }
 
   options(): BoardDisplayOption[] {
@@ -176,9 +181,16 @@ export class BoardController {
     if (this.disposed) return;
     const what = d ? ` #${d.id} "${d.label ?? ''}" ${d.bounds.width}x${d.bounds.height}@${d.scaleFactor}` : '';
     this.deps.log(`board: ${kind}${what} (${this.state.phase}); displays: ${describeDisplays(this.displays())}`);
-    if (kind === 'display-removed') this.step({ type: 'displays', displays: this.displays() });
+    if (kind === 'display-removed') this.displaysChanged();
     // a display that connects settles late: look again once it is quiet (also after a removal)
     this.settle();
+  }
+
+  /** Follow the displays, then tell the shell in every phase (the tray item's availability). */
+  private displaysChanged(): void {
+    if (this.disposed) return;
+    this.step({ type: 'displays', displays: this.displays() });
+    this.deps.onDisplays?.();
   }
 
   private step(e: BoardEvent): void {
