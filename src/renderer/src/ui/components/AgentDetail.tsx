@@ -136,7 +136,6 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
   }, [editing]);
 
   const staff = useStaffOf(a);
-  const roleName = useOffice((s) => (a.kind === 'main' && a.origin === 'office' && a.role ? s.roles.find((r) => r.id === a.role)?.name[s.locale] : undefined));
   // (WP12) the staff record cannot be read: nothing would be saved, so renaming is closed like
   // in the team, profile, wardrobe and department panels
   const readOnly = useStaffReadOnly();
@@ -236,13 +235,6 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
         {staff && openProfile ? (
           <div className="ao-detail-who">
             <span>{staff.title}</span>
-            {/* (v0.2.1) the dispatch's way of working is this task's, the title stays the person's */}
-            {roleName ? (
-              <>
-                <span className="ao-pf-sep">·</span>
-                <span data-testid="detail-task-role">{t('detail.taskRole', { role: roleName })}</span>
-              </>
-            ) : null}
             <span className="ao-pf-sep">·</span>
             <button type="button" className="ao-link-btn" onClick={openProfile} data-testid="detail-profile-link">
               {t('detail.openProfile')}
