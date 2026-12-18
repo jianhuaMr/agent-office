@@ -20,6 +20,27 @@
   - 为什么：macOS 不允许窗口大于屏幕；小屏上窗口不到 1100 px 宽，同事列表收进抽屉，原来的测试假定屏幕总是够大。
 - `5aa847b` [v0.3.0] macOS CI: print display facts and failed tests' page snapshots to the log
   - 为什么：失败时的截图和追踪文件不一定取得到，日志需要自带足够的诊断信息。
+- `6b1cc90` [v0.3.0] CHANGELOG: record the small-display fixes and the macOS CI diagnostics
+- `ec9dbfa` [v0.3.0] Set an explicit macOS application menu (Cmd+W closes only the main window)
+  - 为什么：没有自己的菜单时用的是 Electron 默认菜单：打包版里能刷新页面、打开开发者工具，⌘W 会关掉当前键盘焦点所在的任何窗口（包括桌面挂件）。
+- `a922e44` [v0.3.0] Widget: first click counts on macOS, drag follows the cursor across displays, no zoom
+  - 为什么：macOS 上对非活动窗口的第一次点击默认只激活窗口；拖动时又被限制在当前显示器内，挂件无法拖到另一块屏幕。
+- `e75ebb8` [v0.3.0] Turn the widget setting off when its window is closed outside the app
+  - 为什么：挂件窗口被系统关闭后，设置里仍显示“已开启”，与实际不符。
+- `19b1793` [v0.3.0] macOS: bring the office to the front on show; leave full screen before hiding
+  - 为什么：从其他应用里点托盘或按快捷键时，窗口可能出现在当前应用后面；全屏状态下直接隐藏会留下一块空的桌面空间。
+- `bae7690` [v0.3.0] macOS: closing the main window hides it instead of destroying it
+  - 为什么：关闭即销毁会丢掉视图状态，再次打开要重新加载。
+- `3ecc84e` [v0.3.0] Start quietly at login: main window hidden, tray and widget only
+  - 为什么：开机自启时弹出主窗口，与“放着不用管”的用法相悖。
+- `7236e0a` [v0.3.0] Away digest: a system sleep that starts before 5 min of idle counts as away
+  - 为什么：合盖睡眠时计时器停止，空闲不足 5 分钟就睡眠的离开不会被记为离开。
+- `29984a6` [v0.3.0] macOS log out / shut down: never hold the quit, flush settings synchronously
+  - 为什么：异步的退出流程会拦住系统的注销或关机。
+- `84544ba` [v0.3.0] Log notifications the OS did not show
+  - 为什么：未签名或本机签名的应用在 macOS 上可能发不出通知，失败此前不留任何记录。
+- `1e3993d` [v0.3.0] Widget: close the quick card when the pointer leaves an unfocused widget
+  - 为什么：挂件从未成为键盘焦点窗口时不会收到失焦事件，卡片会一直开着。
 
 ## v0.2.1 — 2026-12-18
 
