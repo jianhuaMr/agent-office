@@ -2,6 +2,16 @@
 
 本文件记录 Agent Office 每个版本改了什么、为什么改，最新的版本在最上面。GitHub Releases 页面的说明文字取自这里。写法与发版规则见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## 开发中（下一个版本）
+
+这一节随开发逐步补充，发版时并入正式的版本小节。
+
+### 开发记录
+- `4303fde` [v0.3.0] Add a packaged-app smoke script (scripts/smoke-packaged.mjs)
+  - 为什么：端到端测试只用开发环境启动应用，没有任何检查能说明打包后的应用（asar、包结构、签名状态、沙盒）真的能启动。
+- `8e171b7` [v0.3.0] Run typecheck, unit, E2E and a packaged-app smoke test on macOS in CI
+  - 为什么：macOS 安装包一直在发布，但应用从未在 macOS 上运行过；CI 只在 Linux 上跑端到端测试。
+
 ## v0.2.1 — 2026-12-18
 
 过渡版本：修复 v0.2.0 里的问题，并提前告知派活将在下一个大版本移除。
