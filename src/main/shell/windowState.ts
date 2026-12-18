@@ -140,6 +140,21 @@ export function fitMainWindow(rect: Rect, areas: readonly Rect[], primary: Rect)
 }
 
 /**
+ * Displays changing (added / removed / metrics): what happens to the main window at once. Only
+ * the rescue: a window on no display goes onto the primary work area. Shrinking a window that is
+ * larger than its display waits until the displays have been quiet for `DISPLAY_SETTLE_MS`
+ * (`fitMainWindow` then): while waking from sleep or while a display connects, a display can report
+ * a smaller mode or work area for a moment, and shrinking (and saving) at once would lose the
+ * window's size for good.
+ */
+export function rescueMainWindow(rect: Rect, areas: readonly Rect[], primary: Rect): Rect {
+  return isVisibleOnSomeArea(rect, areas) ? rect : clampRectToArea(rect, primary);
+}
+
+/** A display that connects sends several events and its work area settles late (ms). */
+export const DISPLAY_SETTLE_MS = 1500;
+
+/**
  * Bounds the main window opens with: the saved bounds while they are still on a display (made
  * to fit it, `fitMainWindow`), else a default size (no position: centred) from the primary work
  * area, between the minimum size and 1440x900.

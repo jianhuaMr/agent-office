@@ -9,6 +9,7 @@ import {
   fitMainWindow,
   initialMainBounds,
   isVisibleOnSomeArea,
+  rescueMainWindow,
   nearestArea,
   readWindowState,
   resolveWidgetBounds,
@@ -104,6 +105,24 @@ describe('main window geometry', () => {
 
   it('brings a window that is on no display back onto the primary work area', () => {
     expect(fitMainWindow({ x: 4000, y: 100, width: 1200, height: 800 }, [primary], primary)).toEqual({ x: 720, y: 100, width: 1200, height: 800 });
+  });
+});
+
+describe('rescueMainWindow (at once on a display event; shrinking waits for the displays to settle)', () => {
+  it('a window on no display goes onto the primary work area at once', () => {
+    expect(rescueMainWindow({ x: 4000, y: 100, width: 1200, height: 800 }, [primary], primary)).toEqual({ x: 720, y: 100, width: 1200, height: 800 });
+  });
+  it('a window larger than a display that reports a smaller work area for a moment is not shrunk at once', () => {
+    const big = { x: 1950, y: 20, width: 1440, height: 1100 };
+    const transient = { x: 1920, y: 0, width: 800, height: 600 };
+    expect(rescueMainWindow(big, [primary, transient], primary)).toEqual(big);
+    // once settled at its real size there is nothing to fit; had it stayed small, fitMainWindow shrinks it then
+    expect(fitMainWindow(big, [primary, right], primary)).toEqual({ x: 1920, y: 0, width: 1280, height: 1000 });
+    expect(fitMainWindow(big, [primary, transient], primary)).toEqual({ x: 1920, y: 0, width: 800, height: 600 });
+  });
+  it('a window that fits is left alone', () => {
+    const saved = { x: 100, y: 80, width: 1200, height: 800 };
+    expect(rescueMainWindow(saved, [primary], primary)).toBe(saved);
   });
 });
 

@@ -35,12 +35,12 @@ import {
   type DisplayInfo
 } from './board';
 import { hardenWindow } from './windows';
-import { debounce } from './windowState';
+import { debounce, DISPLAY_SETTLE_MS } from './windowState';
 
 const BG = '#1b1820';
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 /** a connecting display sends several events and its work area settles late */
-export const BOARD_DISPLAY_DEBOUNCE_MS = 1500;
+export const BOARD_DISPLAY_DEBOUNCE_MS = DISPLAY_SETTLE_MS;
 
 type ScreenEvent = 'display-added' | 'display-removed' | 'display-metrics-changed';
 

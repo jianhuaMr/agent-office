@@ -12,7 +12,9 @@
  * (display + anchored corner + offset, docs/WIDGET.md §8); size = what the renderer reports for
  * its form + content (`shell:widgetResize`), grown from the anchored corner and clamped to the
  * work area. Drag end snaps to edges and re-picks the corner; a missing display moves the widget
- * to the same corner of the primary display until it returns. Click-through via
+ * to the same corner of the primary display until it returns. (v0.3.0) Display events move a main
+ * window that is on no display onto the primary one at once; shrinking one that is larger than its
+ * display waits until the displays have settled (DISPLAY_SETTLE_MS). Click-through via
  * setIgnoreMouseEvents(true, { forward: true }) toggled by the renderer.
  */
 import { app, BrowserWindow, Menu, screen, shell as electronShell, type MenuItemConstructorOptions, type WebContents } from 'electron';
@@ -26,6 +28,7 @@ import { boardHidingStep, widgetDropPlan, widgetHiddenByBoard } from './board';
 import {
   clampRectToArea,
   debounce,
+  DISPLAY_SETTLE_MS,
   displayForPlacement,
   displayForRect,
   fitMainWindow,
@@ -35,6 +38,7 @@ import {
   placementFromRect,
   readWindowState,
   rectFromPlacement,
+  rescueMainWindow,
   resizeAnchored,
   resolvePlacement,
   sanitizeWidgetSize,
@@ -115,6 +119,8 @@ export class WindowManager {
   /** (v0.3.0) the widget is hidden because of the board (only then does the board show it again) */
   private hiddenByBoard = false;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
+  /** (v0.3.0) shrink-to-fit of the main window, once the displays have settled */
+  private readonly fitMainSettled = debounce(() => this.fitMain(), DISPLAY_SETTLE_MS);
 
   constructor(private readonly deps: WindowManagerDeps) {
     this.state = readWindowState(deps.stateFile);
@@ -534,6 +540,7 @@ export class WindowManager {
     screen.off('display-added', this.onDisplaysChanged);
     screen.off('display-removed', this.onDisplaysChanged);
     screen.off('display-metrics-changed', this.onDisplaysChanged);
+    this.fitMainSettled.cancel();
     this.saveState.flush();
     for (const win of this.allWindows()) win.destroy();
     this.main = null;
@@ -569,7 +576,7 @@ export class WindowManager {
 
   private keepOnScreen(): void {
     if (this.disposed) return;
-    const areas = screen.getAllDisplays().map((d) => d.workArea);
+    const areas = this.areas();
     const primary = screen.getPrimaryDisplay().workArea;
     const widget = this.widgetWindow;
     if (widget && !this.drag) {
@@ -589,10 +596,27 @@ export class WindowManager {
     }
     const main = this.mainWindow;
     if (main && !main.isMaximized() && !main.isFullScreen()) {
-      // off every display → onto the primary one; larger than its display → shrunk into it
+      // off every display → onto the primary one, at once
       const b = main.getBounds();
-      const fit = fitMainWindow(b, areas, primary);
+      const fit = rescueMainWindow(b, areas, primary);
       if (fit.x !== b.x || fit.y !== b.y || fit.width !== b.width || fit.height !== b.height) main.setBounds(fit);
+    }
+    // larger than its display → shrunk into it, only once the displays have settled (a display
+    // can report a smaller work area for a moment on wake / while connecting)
+    this.fitMainSettled();
+  }
+
+  /** Shrink-to-fit on the settled displays (see rescueMainWindow / fitMainWindow). */
+  private fitMain(): void {
+    if (this.disposed) return;
+    const main = this.mainWindow;
+    if (!main || main.isMaximized() || main.isFullScreen() || main.isMinimized()) return;
+    const areas = screen.getAllDisplays().map((d) => d.workArea);
+    const b = main.getBounds();
+    const fit = fitMainWindow(b, areas, screen.getPrimaryDisplay().workArea);
+    if (fit.x !== b.x || fit.y !== b.y || fit.width !== b.width || fit.height !== b.height) {
+      main.setBounds(fit);
+      this.log(`main window fitted to its display after the displays settled: ${fit.x},${fit.y} ${fit.width}x${fit.height}`);
     }
   }
 }
