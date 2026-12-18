@@ -4,7 +4,8 @@
  * - load: parse + `sanitizeSettings` (corrupt/missing file -> defaults; a corrupt file is
  *   kept aside as `settings.json.corrupt-<ts>`)
  * - `update`: deep-merge + sanitize, notify listeners `(next, prev)` when something changed,
- *   persist with a debounced (300ms) atomic write (tmp file + rename); `flush()` writes now
+ *   persist with a debounced (300ms) atomic write (tmp file + rename); `flush()` writes now;
+ *   `flushSync()` writes pending changes synchronously (system shutdown, v0.3.0)
  * - `hooks.token`: 24 random url-safe chars generated (and persisted) when empty
  * - `locale()`: 'auto' -> system locale (`zh*` -> zh-CN, else en)
  *
@@ -13,6 +14,7 @@
  * Electron, and to an in-memory store otherwise (unit tests).
  */
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
@@ -167,6 +169,29 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
     return writing;
   }
 
+  function flushSync(): void {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (!pending || !persistent) return;
+    pending = false;
+    const snapshot = JSON.stringify(current, null, 2) + '\n';
+    const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+    try {
+      mkdirSync(dirname(filePath), { recursive: true });
+      writeFileSync(tmp, snapshot, 'utf8');
+      renameSync(tmp, filePath);
+    } catch (err) {
+      log(`cannot write ${filePath}: ${errMsg(err)}`);
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   if (dirtyOnLoad) schedule();
 
   /* ------------------------------------ store ------------------------------------ */
@@ -199,7 +224,8 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
       };
     },
     locale: () => resolveLocale(current.locale, safeLocale(sysLocale)),
-    flush
+    flush,
+    flushSync
   };
   return store;
 }

@@ -124,3 +124,20 @@ describe('settingsStore', () => {
     expect(s.locale()).toBe('en');
   });
 });
+
+describe('settingsStore.flushSync (system shutdown)', () => {
+  it('writes pending changes before returning, atomically, and only when something is pending', async () => {
+    const d = dir();
+    const file = join(d, 'settings.json');
+    const s = await createSettingsStore({ filePath: file, systemLocale: () => 'en', debounceMs: 60_000, log: noLog });
+    await s.flush(); // the generated token
+    const before = readFileSync(file, 'utf8');
+    s.flushSync?.();
+    expect(readFileSync(file, 'utf8')).toBe(before); // nothing pending: untouched
+    s.update({ doneHoldSeconds: 77 });
+    expect(JSON.parse(readFileSync(file, 'utf8')).doneHoldSeconds).not.toBe(77); // still debounced
+    s.flushSync?.();
+    expect(JSON.parse(readFileSync(file, 'utf8')).doneHoldSeconds).toBe(77);
+    expect(readdirSync(d)).toEqual(['settings.json']);
+  });
+});

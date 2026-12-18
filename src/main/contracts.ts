@@ -39,6 +39,8 @@ export interface SettingsStore {
   /** absolute path of settings.json (userData) */
   readonly filePath: string;
   flush(): Promise<void>;
+  /** (v0.3.0) writes pending changes synchronously (system shutdown / log out: no time to wait) */
+  flushSync?(): void;
 }
 
 export interface EventSink {

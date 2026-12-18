@@ -13,7 +13,7 @@
  *   ELECTRON_DISABLE_SANDBOX=1     (Electron's own) same as --no-sandbox; needed as root on Linux
  */
 import { resolve, join } from 'node:path';
-import { app, dialog } from 'electron';
+import { app, dialog, powerMonitor } from 'electron';
 import type { CoreHandle, LinkageHandle, SettingsStore, ShellHandle } from './contracts';
 import { createSettingsStore } from './core/settingsStore';
 import { startCore } from './core';
@@ -22,6 +22,7 @@ import { startLinkage } from './linkage';
 import { errorMessage } from './ipc';
 import { probeAgentSdk } from './sdk';
 import { e2eClock, installE2EHooks } from './e2e';
+import { beforeQuitPlan, handlesSystemShutdown, type QuitState } from './quitPolicy';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const DEV = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
@@ -114,13 +115,26 @@ async function disposeAll(): Promise<void> {
   }
 }
 
-type QuitState = 'running' | 'disposing' | 'done';
 let quitState: QuitState = 'running';
+/** (v0.3.0) set by powerMonitor 'shutdown' (macOS log out / shut down / restart) */
+let systemShutdown = false;
 
 function onBeforeQuit(event: Electron.Event): void {
-  if (quitState === 'done') return;
+  const plan = beforeQuitPlan(quitState, systemShutdown);
+  if (plan === 'proceed') return;
+  if (plan === 'fast') {
+    // never hold the quit: write the settings now, start the rest best-effort
+    quitState = 'done';
+    try {
+      handles.settings?.flushSync?.();
+    } catch (err) {
+      console.error(`[agent-office] settings flush failed: ${errorMessage(err)}`);
+    }
+    void disposeAll();
+    return;
+  }
   event.preventDefault();
-  if (quitState === 'disposing') return;
+  if (plan === 'hold') return;
   quitState = 'disposing';
   const timeout = new Promise<void>((r) => setTimeout(r, 5000).unref());
   void Promise.race([disposeAll(), timeout]).finally(() => {
@@ -147,5 +161,16 @@ if (!gotLock) {
     if (process.platform !== 'darwin') app.quit();
   });
   app.on('before-quit', onBeforeQuit);
-  app.whenReady().then(boot).catch(fatal);
+  app
+    .whenReady()
+    .then(() => {
+      if (handlesSystemShutdown(process.platform)) {
+        powerMonitor.on('shutdown', () => {
+          systemShutdown = true;
+          app.quit();
+        });
+      }
+      return boot();
+    })
+    .catch(fatal);
 }
