@@ -504,12 +504,13 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     handle('update:install', () => updater.install()),
     handle('board:displays', () => board.options()),
     handle('board:status', () => board.status()),
-    handle('board:set', (_e, on, displayId) => {
+    handle('board:set', (_e, on, displayId, opts) => {
       if (typeof on !== 'boolean') throw new Error('INVALID_ARGS: on must be a boolean');
       if (displayId !== undefined && displayId !== null && (typeof displayId !== 'number' || !Number.isInteger(displayId))) {
         throw new Error('INVALID_ARGS: invalid display id');
       }
-      return board.set(on, typeof displayId === 'number' ? displayId : undefined);
+      const auto = typeof opts === 'object' && opts !== null && (opts as { auto?: unknown }).auto === true;
+      return board.set(on, typeof displayId === 'number' ? displayId : undefined, auto ? { auto } : undefined);
     }),
     onSend('shell:widgetInteractive', (event, interactive) => {
       if (typeof interactive === 'boolean') windows.setWidgetInteractive(event.sender, interactive);

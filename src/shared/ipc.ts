@@ -134,8 +134,11 @@ export interface IpcInvoke {
   'update:install': { args: []; ret: void };
   /** (v0.3.0) displays the board can be put on (docs/BOARD.md) */
   'board:displays': { args: []; ret: BoardDisplayOption[] };
-  /** (v0.3.0) turn board mode on (optionally on that display) or off; resolves with the status after */
-  'board:set': { args: [on: boolean, displayId?: number]; ret: BoardStatus };
+  /**
+   * (v0.3.0) turn board mode on (optionally on that display) or off; resolves with the status after.
+   * `opts.auto` (optional): "automatic" picked in Settings, the best second display, not the saved one
+   */
+  'board:set': { args: [on: boolean, displayId?: number, opts?: { auto?: boolean }]; ret: BoardStatus };
   'board:status': { args: []; ret: BoardStatus };
   /** (v0.3.0) read-only self-check: what the office can see on this computer (counts only) */
   'diagnostics:selfCheck': { args: []; ret: import('./selfCheck').SelfCheck };
@@ -330,7 +333,7 @@ export interface OfficeAPI {
   onStaff(cb: (dir: StaffDirectory) => void): Unsubscribe;
   /** (v0.3.0) board mode (docs/BOARD.md); optional: absent from older preloads */
   boardDisplays?(): Promise<BoardDisplayOption[]>;
-  setBoard?(on: boolean, displayId?: number): Promise<BoardStatus>;
+  setBoard?(on: boolean, displayId?: number, opts?: { auto?: boolean }): Promise<BoardStatus>;
   boardStatus?(): Promise<BoardStatus>;
   onBoardStatus?(cb: (s: BoardStatus) => void): Unsubscribe;
 }

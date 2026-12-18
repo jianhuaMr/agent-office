@@ -33,6 +33,8 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
   const [status, setStatus] = useState<BoardStatus | null>(null);
   const [displays, setDisplays] = useState<BoardDisplayOption[]>([]);
   const [choice, setChoice] = useState<Choice>('auto');
+  // "automatic" was picked in the select (not just its initial value): the best second display
+  const [autoPicked, setAutoPicked] = useState(false);
 
   const fail = useCallback((err: unknown) => officeActions().pushToast({ level: 'error', text: localizeError(err, locale) }), [locale]);
   const refresh = useCallback((): void => {
@@ -63,8 +65,11 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
 
   if (!supported) return null;
 
-  const set = (on: boolean, c: Choice): void => {
-    api.setBoard?.(on, c === 'auto' ? undefined : c).then(setStatus, fail);
+  // `picked`: "automatic" chosen in the select: the best second display, not the saved one (the
+  // switch alone, with the select untouched, turns it on where it was last, like the tray)
+  const set = (on: boolean, c: Choice, picked = false): void => {
+    const p = c === 'auto' ? (picked ? api.setBoard?.(on, undefined, { auto: true }) : api.setBoard?.(on)) : api.setBoard?.(on, c);
+    p?.then(setStatus, fail);
   };
   const on = status !== null && status.phase !== 'off';
   const known = choice === 'auto' || displays.some((d) => d.id === choice);
@@ -72,7 +77,7 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
     <section className="ao-settings-group" data-testid="board-settings">
       <h3>{t('board.title')}</h3>
       <div className="ao-settings-rows">
-        <SwitchRow label={t('board.enable')} description={t('board.enable.desc')} checked={on} onChange={(v) => set(v, choice)} />
+        <SwitchRow label={t('board.enable')} description={t('board.enable.desc')} checked={on} onChange={(v) => set(v, choice, autoPicked)} />
         <SettingRow label={t('board.display')} description={t('board.display.desc')} htmlFor="set-board-display">
           <div className="ao-select-wrap">
             <Icon name="widget" size={14} />
@@ -83,7 +88,8 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
               onChange={(e) => {
                 const v: Choice = e.target.value === 'auto' ? 'auto' : Number(e.target.value);
                 setChoice(v);
-                if (on) set(true, v);
+                setAutoPicked(v === 'auto');
+                if (on) set(true, v, v === 'auto');
               }}
             >
               <option value="auto">{t('board.display.auto')}</option>

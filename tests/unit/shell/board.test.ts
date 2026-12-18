@@ -210,6 +210,26 @@ describe('boardStep', () => {
     expect(types(r.effects)).toEqual(['move', 'persist', 'status']);
   });
 
+  it('enter with auto (picked in Settings) ignores the saved display: the best second display', () => {
+    const onPrimary = boardStep(INITIAL_BOARD_STATE, { type: 'enter', displays: [PRIMARY], requestedId: 1 }).state;
+    // a plain enter (tray, a re-enter) keeps the saved primary display: nothing to do
+    expect(boardStep(onPrimary, { type: 'enter', displays: [PRIMARY, SMALL] }).effects).toEqual([]);
+    // "automatic" picked: moved to the second display and saved there
+    const r = boardStep(onPrimary, { type: 'enter', displays: [PRIMARY, SMALL], auto: true });
+    expect(r.state).toMatchObject({ phase: 'shown', shownOn: 7, target: ref(SMALL) });
+    expect(r.effects).toEqual([
+      { type: 'move', display: SMALL, rect: boardWindowBounds(SMALL) },
+      { type: 'persist', patch: { enabled: true, display: ref(SMALL) } },
+      { type: 'status' }
+    ]);
+    // while off with a saved primary display: auto opens on the second display
+    const off: BoardState = { phase: 'off', target: ref(PRIMARY) };
+    expect(boardStep(off, { type: 'enter', displays: [PRIMARY, SMALL], auto: true }).state).toMatchObject({ shownOn: 7 });
+    expect(boardStep(off, { type: 'enter', displays: [PRIMARY, SMALL] }).state).toMatchObject({ shownOn: 1 });
+    // auto with no second display: not on the only display
+    expect(boardStep(off, { type: 'enter', displays: [PRIMARY], auto: true }).effects).toEqual([{ type: 'status', reason: 'no-display' }]);
+  });
+
   it('waiting + enter with a display chosen: shown', () => {
     const waiting: BoardState = { phase: 'waiting', target: ref(SMALL) };
     const r = boardStep(waiting, { type: 'enter', displays: [PRIMARY], requestedId: 1 });

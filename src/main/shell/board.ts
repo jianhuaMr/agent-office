@@ -152,8 +152,12 @@ export interface BoardState {
 export type BoardEvent =
   /** app launch, with the stored settings */
   | { type: 'start'; settings: BoardSettings | undefined; displays: readonly DisplayInfo[] }
-  /** tray / settings / IPC: turn on (optionally on the display with `requestedId`) */
-  | { type: 'enter'; displays: readonly DisplayInfo[]; requestedId?: number }
+  /**
+   * tray / settings / IPC: turn on (optionally on the display with `requestedId`). `auto`: the user
+   * picked "automatic" in Settings: the best second display, not the saved one (a plain enter from
+   * the tray or at start keeps the saved display)
+   */
+  | { type: 'enter'; displays: readonly DisplayInfo[]; requestedId?: number; auto?: boolean }
   /** Esc, tray, settings: turn off */
   | { type: 'leave' }
   /** displays were added / removed / changed (see the controller for the timing) */
@@ -206,6 +210,7 @@ function followDisplays(s: BoardState, displays: readonly DisplayInfo[]): BoardS
  *   off            enter, a display chosen      shown    persist{enabled, display}, open, status
  *   off            enter, no display            off      status{no-display}
  *   shown          enter, another display       shown    move, persist, status
+ *                  (enter with auto: the best second display, the saved one is ignored)
  *   waiting        enter, a display chosen      shown    persist, open, status
  *   shown/waiting  leave                        off      close (if shown), persist{enabled:false}, status
  *   shown          displays, same id and rect   shown    (persist when the ref changed)
@@ -231,7 +236,7 @@ export function boardStep(s: BoardState, e: BoardEvent): BoardStepResult {
       return r.effects.length > 0 ? r : { state: r.state, effects: [{ type: 'status' }] };
     }
     case 'enter': {
-      const d = chooseBoardDisplay(e.displays, s.target, e.requestedId);
+      const d = chooseBoardDisplay(e.displays, e.auto ? undefined : s.target, e.requestedId);
       if (!d) {
         if (s.phase === 'off') return { state: s, effects: [{ type: 'status', reason: 'no-display' }] };
         return { state: s, effects: [{ type: 'status' }] };

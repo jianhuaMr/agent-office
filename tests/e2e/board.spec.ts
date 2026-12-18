@@ -262,3 +262,38 @@ test('display lost: window destroyed, waiting, still on; back with a new id: sho
 
   await fake(null);
 });
+
+test('"automatic" picked in Settings moves the board off a saved primary display; a plain re-enter keeps it', async () => {
+  app = await launchApp();
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const primary = await primaryDisplay(electronApp);
+  const P: FakeDisplay = { ...primary, internal: true, primary: true };
+  const second: FakeDisplay = {
+    id: 601,
+    label: 'Second Display',
+    bounds: { x: primary.bounds.x + primary.bounds.width, y: 0, width: 1180, height: 820 },
+    workArea: { x: primary.bounds.x + primary.bounds.width, y: 24, width: 1180, height: 796 },
+    scaleFactor: 2,
+    internal: false,
+    primary: false
+  };
+  await electronApp.evaluate((_e, l) => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(l, 'display-added'), [P, second]);
+
+  // picked the primary display explicitly; a plain re-enter (as the tray does) keeps it there
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
+  await boardPage(electronApp);
+  expect((await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setBoard!(true))).display?.id).toBe(primary.id);
+
+  // Settings: picking "automatic" goes to the second display and saves it
+  await main.getByTestId('open-settings').click();
+  await main.getByTestId('settings-tab-widget').click();
+  await expect(main.getByTestId('board-status')).toContainText('正在显示');
+  await main.locator('#set-board-display').selectOption('auto');
+  await expect.poll(async () => (await settingsOf(main)).board?.display?.id).toBe(601);
+  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display · 1180×820');
+  await expect.poll(async () => (await boardWindow(electronApp))?.bounds).toEqual(second.workArea);
+
+  await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(null));
+});

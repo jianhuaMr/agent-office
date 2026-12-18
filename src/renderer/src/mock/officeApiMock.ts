@@ -179,7 +179,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     { id: 2, label: 'Second Display', width: 1180, height: 820, scaleFactor: 2, primary: false, internal: false, current: false }
   ];
   let boardStatus: BoardStatus = { phase: 'off' };
-  const setBoard = (on: boolean, displayId?: number): BoardStatus => {
+  const setBoard = (on: boolean, displayId?: number, _opts?: { auto?: boolean }): BoardStatus => {
     const d = MOCK_DISPLAYS.find((x) => x.id === (displayId ?? 2));
     boardStatus = on && d ? { phase: 'shown', display: { id: d.id, label: d.label, width: d.width, height: d.height, scaleFactor: d.scaleFactor } } : { phase: 'off' };
     applySettings(sanitizeSettings({ board: { enabled: boardStatus.phase !== 'off', ...(boardStatus.display ? { display: boardStatus.display } : {}) } }, settings));
@@ -344,7 +344,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onStaff: (cb) => on('staff:update', cb),
 
     boardDisplays: async () => MOCK_DISPLAYS.map((d) => ({ ...d, current: boardStatus.display?.id === d.id })),
-    setBoard: async (on, displayId) => setBoard(on, displayId),
+    setBoard: async (on, displayId, opts) => setBoard(on, displayId, opts),
     boardStatus: async () => boardStatus,
     onBoardStatus: (cb) => on('board:status', cb)
   };

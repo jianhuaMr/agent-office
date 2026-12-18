@@ -139,9 +139,19 @@ export class BoardController {
     }));
   }
 
-  /** Turn on (optionally on the display with `displayId`) or off. */
-  set(on: boolean, displayId?: number): BoardStatus {
-    if (on) this.step({ type: 'enter', displays: this.displays(), ...(displayId !== undefined ? { requestedId: displayId } : {}) });
+  /**
+   * Turn on (optionally on the display with `displayId`; `auto`: the best second display, not the
+   * saved one, as when "automatic" is picked in Settings) or off.
+   */
+  set(on: boolean, displayId?: number, opts?: { auto?: boolean }): BoardStatus {
+    if (on) {
+      this.step({
+        type: 'enter',
+        displays: this.displays(),
+        ...(displayId !== undefined ? { requestedId: displayId } : {}),
+        ...(opts?.auto === true && displayId === undefined ? { auto: true } : {})
+      });
+    }
     else this.step({ type: 'leave' });
     return this.status();
   }
