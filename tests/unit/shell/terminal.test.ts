@@ -1,8 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import {
+  SCRIPT_KEEP_MS,
   appleScriptString,
   buildResumeCommand,
+  buildResumeScript,
+  resumeInvocation,
+  type ScriptIo,
   isSafeSessionId,
   launchInTerminal,
   quotePath,
@@ -55,12 +59,16 @@ describe('resume command quoting', () => {
 });
 
 describe('terminal launch candidates', () => {
-  it('macOS uses Terminal.app via osascript and waits for it', () => {
-    const [c, ...rest] = terminalLaunchCandidates('darwin', '/Users/u/my app', SID);
+  it('macOS opens a private .command script in Terminal (no AppleScript, no Automation prompt) and waits for `open`', () => {
+    const [c, ...rest] = terminalLaunchCandidates('darwin', '/Users/u/my app', SID, {}, { scriptDir: '/private/var/folders/x/T/agent-office-resume', claudePath: '/Users/u/.local/bin/claude' });
     expect(rest).toHaveLength(0);
-    expect(c?.command).toBe('osascript');
-    expect(c?.waitForExit).toBe(true);
-    expect(c?.args).toContain(`do script "cd \\"/Users/u/my app\\" && claude --resume ${SID}"`);
+    const file = `/private/var/folders/x/T/agent-office-resume/resume-${SID}.command`;
+    expect(c).toMatchObject({ command: '/usr/bin/open', args: ['-a', 'Terminal', file], waitForExit: true });
+    expect(c?.script?.path).toBe(file);
+    expect(c?.script?.content).toBe(buildResumeScript('/Users/u/my app', SID, '/Users/u/.local/bin/claude'));
+    expect(c?.args.join(' ')).not.toMatch(/osascript|tell application/);
+    // without a located CLI: a bare `claude`, resolved by the user's own shell
+    expect(terminalLaunchCandidates('darwin', '/w', SID, {}, { scriptDir: '/d', claudePath: undefined })[0]?.script?.content).toContain(`'claude --resume ${SID};`);
   });
 
   it('Windows tries Windows Terminal, then cmd start (verbatim args)', () => {
@@ -128,13 +136,42 @@ describe('launchInTerminal', () => {
     expect(s.procs.at(-1)?.unrefed).toBe(true);
   });
 
-  it('waitForExit launchers must exit 0; a hung launcher counts as success after the timeout', async () => {
-    const failing = scriptedSpawn({ osascript: { exit: 1 }, next: 'spawn' });
-    expect(await launchInTerminal([spec('osascript', { waitForExit: true }), spec('next')], failing.spawn)).toEqual({ ok: true, launcher: 'next' });
-    const ok = scriptedSpawn({ osascript: { exit: 0 } });
-    expect(await launchInTerminal([spec('osascript', { waitForExit: true })], ok.spawn)).toEqual({ ok: true, launcher: 'osascript' });
-    const hung = scriptedSpawn({ osascript: 'hang' });
-    expect(await launchInTerminal([spec('osascript', { waitForExit: true })], hung.spawn, 20)).toEqual({ ok: true, launcher: 'osascript' });
+  it('waitForExit launchers must exit 0; a launcher that never answers is a failure, not a success', async () => {
+    const failing = scriptedSpawn({ open: { exit: 1 }, next: 'spawn' });
+    expect(await launchInTerminal([spec('open', { waitForExit: true }), spec('next')], failing.spawn)).toEqual({ ok: true, launcher: 'next' });
+    const ok = scriptedSpawn({ open: { exit: 0 } });
+    expect(await launchInTerminal([spec('open', { waitForExit: true })], ok.spawn)).toEqual({ ok: true, launcher: 'open' });
+    const hung = scriptedSpawn({ open: 'hang' });
+    const res = await launchInTerminal([spec('open', { waitForExit: true })], hung.spawn, 20);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/open: no answer/);
+  });
+
+  it('writes the script before running the launcher and deletes it afterwards; a write failure skips that launcher', async () => {
+    const log: string[] = [];
+    const io: ScriptIo = {
+      write: async (p, content) => {
+        log.push(`write ${p} ${content.length > 0}`);
+      },
+      removeLater: (p, ms) => log.push(`remove ${p} after ${ms}`)
+    };
+    const s = scriptedSpawn({ '/usr/bin/open': { exit: 0 } });
+    const c = spec('/usr/bin/open', { waitForExit: true, script: { path: '/d/resume.command', content: '#!/bin/zsh\n' } });
+    const spawnLogged: TerminalSpawn = (command, args, options) => {
+      log.push(`spawn ${command}`);
+      return s.spawn(command, args, options);
+    };
+    expect(await launchInTerminal([c], spawnLogged, 1000, io)).toEqual({ ok: true, launcher: '/usr/bin/open' });
+    expect(log).toEqual(['write /d/resume.command true', `remove /d/resume.command after ${SCRIPT_KEEP_MS}`, 'spawn /usr/bin/open']);
+    const broken: ScriptIo = {
+      write: async () => {
+        throw new Error('EACCES');
+      },
+      removeLater: () => {}
+    };
+    const res = await launchInTerminal([c], s.spawn, 1000, broken);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/could not write \/d\/resume\.command: EACCES/);
   });
 
   it('passes windowsVerbatimArguments through and reports every failure', async () => {
@@ -145,5 +182,72 @@ describe('launchInTerminal', () => {
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/wt\.exe: spawn wt\.exe ENOENT; cmd\.exe: spawn cmd\.exe ENOENT/);
     expect(await launchInTerminal([], s.spawn)).toEqual({ ok: false, error: 'No terminal available' });
+  });
+});
+
+/** Reads one POSIX shell word made of '…' runs and \' (what shellSingleQuote produces). */
+function unquoteWord(word: string): string {
+  let out = '';
+  let i = 0;
+  while (i < word.length) {
+    if (word[i] === "'") {
+      const end = word.indexOf("'", i + 1);
+      if (end < 0) throw new Error(`unterminated quote in ${word}`);
+      out += word.slice(i + 1, end);
+      i = end + 1;
+    } else if (word[i] === '\\') {
+      out += word[i + 1];
+      i += 2;
+    } else throw new Error(`unquoted character ${word[i]} in ${word}`);
+  }
+  return out;
+}
+
+describe('macOS resume script', () => {
+  const tricky = [
+    '/Users/u/my project',
+    "/Users/u/it's here",
+    '/Users/u/a "quoted" $HOME `id` \\ !x; rm -rf ~',
+    '/Users/u/文稿/报表 2026',
+    '/Users/u/Café/naïve' // NFD / NFC both pass through as bytes
+  ];
+
+  it('quotes the folder and the located CLI so any path survives (spaces, quotes, $, backticks, non-ASCII)', () => {
+    for (const cwd of tricky) {
+      for (const cli of [undefined, '/Users/u/Library/Application Support/x/claude', "/Users/u/o'neil/bin/claude"]) {
+        const script = buildResumeScript(cwd, SID, cli);
+        const lines = script.split('\n');
+        expect(lines[0]).toBe('#!/bin/zsh');
+        const cd = lines.find((l) => l.startsWith('cd -- '))!;
+        expect(cd.endsWith(' || exit 1')).toBe(true);
+        expect(unquoteWord(cd.slice('cd -- '.length, -' || exit 1'.length))).toBe(cwd);
+        // every exec line hands the same command to the shell, as one quoted word
+        const execs = lines.filter((l) => l.includes(' exec '));
+        expect(execs).toHaveLength(3);
+        for (const l of execs) {
+          const word = l.slice(l.indexOf(" '"), l.lastIndexOf(' ;;')).trim();
+          const inner = unquoteWord(word);
+          expect(inner).toBe(`${resumeInvocation(SID, cli)}; exec "$SHELL" -l`);
+          if (cli) expect(unquoteWord(inner.slice(0, inner.indexOf(' --resume')))).toBe(cli);
+        }
+      }
+    }
+  });
+
+  it('runs the resume through the user’s interactive login shell (reads ~/.zshrc too), fish with separate flags, else zsh', () => {
+    const script = buildResumeScript('/w', SID);
+    expect(script).toContain('export SHELL="${SHELL:-/bin/zsh}"');
+    expect(script).toMatch(/zsh\|bash\|sh\|ksh\|dash\) exec "\$SHELL" -ilc '/);
+    expect(script).toMatch(/fish\) exec "\$SHELL" -i -l -c '/);
+    expect(script).toMatch(/\*\) exec \/bin\/zsh -ilc '/);
+    expect(script).not.toMatch(/^#!\/bin\/zsh -l/); // login-only would skip ~/.zshrc
+    // the inner command uses no syntax fish rejects
+    expect(resumeInvocation(SID)).toBe(`claude --resume ${SID}`);
+    expect(script).not.toMatch(/\$\{SHELL:-[^}]*\}" -l'/);
+  });
+
+  it('rejects unsafe session ids', () => {
+    expect(() => buildResumeScript('/w', 'a; rm -rf ~')).toThrow(/invalid session id/);
+    expect(() => terminalLaunchCandidates('darwin', '/w', '../x', {}, { scriptDir: '/d' })).toThrow(/invalid session id/);
   });
 });

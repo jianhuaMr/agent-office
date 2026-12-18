@@ -21,6 +21,7 @@ import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { shellConfigDirOverride } from '../core/configDirs';
+import { setResumeClaudePath } from '../shell/terminal';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
@@ -114,9 +115,15 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   // --version`) and report the scripted SDK as the CLI, so E2E runs are the same on every machine.
   const scripted = E2E && process.env.AGENT_OFFICE_E2E_REAL_SDK !== '1';
   const SCRIPTED_CLI: ClaudeCliInfo = { found: true, path: 'scripted E2E SDK (no Claude Code process)' };
+  // "continue in terminal" (macOS) runs the CLI found here rather than a bare `claude`, which a
+  // Terminal window opened by the app may resolve differently (never the dev-only SDK copy)
+  const rememberCli = (info: ClaudeCliInfo): ClaudeCliInfo => {
+    setResumeClaudePath(info.found && info.source !== 'sdk-bundled' ? info.path : undefined);
+    return info;
+  };
   const locateCli = (refresh?: boolean): Promise<ClaudeCliInfo> =>
-    scripted ? Promise.resolve(SCRIPTED_CLI) : refresh ? locator.refresh() : locator.locate();
-  if (!scripted) void locator.locate(); // warm the cache (login-shell PATH probe + `claude --version`)
+    scripted ? Promise.resolve(SCRIPTED_CLI) : (refresh ? locator.refresh() : locator.locate()).then(rememberCli);
+  if (!scripted) void locateCli(); // warm the cache (login-shell PATH probe + `claude --version`)
 
   // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives (see below)
   let claudeEnv: NodeJS.ProcessEnv = process.env;

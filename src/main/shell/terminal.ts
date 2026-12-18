@@ -2,11 +2,15 @@
  * "Continue in terminal": builds `cd <cwd> && claude --resume <sessionId>` and opens it in
  * a terminal window. Pure command building + an executor over an injectable `spawn`.
  *
- *   macOS   : Terminal.app via `osascript` (do script)
+ *   macOS   : a short `.command` script in a private temp folder, opened in Terminal with
+ *             `open -a Terminal` — no AppleScript, so no Automation permission prompt
  *   Windows : Windows Terminal (`wt.exe -d <cwd> cmd /k ...`), else `cmd /c start`
  *   Linux   : $TERMINAL, x-terminal-emulator, gnome-terminal, konsole, xterm
  */
 import { spawn as nodeSpawn } from 'node:child_process';
+import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { posix } from 'node:path';
 
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
@@ -25,11 +29,61 @@ export function quotePath(path: string, platform: NodeJS.Platform): string {
   return /["$`\\!\n]/.test(path) ? shellSingleQuote(path) : `"${path}"`;
 }
 
+/**
+ * `claude --resume <id>`; with `claudePath` (the CLI the app located, macOS/Linux) that path,
+ * single-quoted, instead of a bare `claude`.
+ */
+export function resumeInvocation(sessionId: string, claudePath?: string): string {
+  if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
+  const exe = claudePath && claudePath.trim() ? shellSingleQuote(claudePath) : 'claude';
+  return `${exe} --resume ${sessionId}`;
+}
+
 /** The command a user can paste into their shell to resume the session. */
 export function buildResumeCommand(platform: NodeJS.Platform, cwd: string, sessionId: string): string {
   if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
   const cd = platform === 'win32' ? `cd /d ${quotePath(cwd, platform)}` : `cd ${quotePath(cwd, platform)}`;
-  return `${cd} && claude --resume ${sessionId}`;
+  return `${cd} && ${resumeInvocation(sessionId)}`;
+}
+
+/**
+ * The macOS `.command` script: run by zsh, it changes to the project folder, then hands over to
+ * the user's own shell as an interactive login shell — so ~/.zprofile AND ~/.zshrc (where nvm, fnm
+ * and most PATH setups live) are read before `claude` runs — and leaves that shell open
+ * afterwards. A login-only `#!/bin/zsh -l` would skip ~/.zshrc. fish takes its flags separately;
+ * an unknown shell is not trusted with `-ilc`: zsh runs the command, then the user's shell opens.
+ * The inner command only uses syntax every one of these shells accepts (`'…'`, `;`, `"$SHELL"`).
+ * `cwd` and `claudePath` are single-quoted; the session id is validated.
+ */
+export function buildResumeScript(cwd: string, sessionId: string, claudePath?: string): string {
+  const inner = `${resumeInvocation(sessionId, claudePath)}; exec "$SHELL" -l`;
+  const q = shellSingleQuote(inner);
+  return [
+    '#!/bin/zsh',
+    '# Agent Office: continue a Claude Code session in its project folder (this file is deleted shortly).',
+    `cd -- ${shellSingleQuote(cwd)} || exit 1`,
+    'export SHELL="${SHELL:-/bin/zsh}"',
+    'case "${SHELL:t}" in',
+    `  zsh|bash|sh|ksh|dash) exec "$SHELL" -ilc ${q} ;;`,
+    `  fish) exec "$SHELL" -i -l -c ${q} ;;`,
+    `  *) exec /bin/zsh -ilc ${q} ;;`,
+    'esac',
+    ''
+  ].join('\n');
+}
+
+/**
+ * The located Claude Code CLI (set by linkage once it is found), used by the macOS script: a
+ * Terminal window opened by the app may resolve a bare `claude` differently.
+ */
+let resumeClaudePath: string | undefined;
+export function setResumeClaudePath(path: string | undefined): void {
+  resumeClaudePath = path && path.trim() ? path : undefined;
+}
+
+/** where the macOS `.command` scripts are written (a private folder in the user's temp dir) */
+export function resumeScriptDir(): string {
+  return posix.join(tmpdir(), 'agent-office-resume');
 }
 
 /** AppleScript string literal body. */
@@ -46,24 +100,31 @@ export interface LaunchSpec {
   windowsVerbatimArguments?: boolean;
   /** wait for the process to exit and require exit code 0 (short-lived launchers) */
   waitForExit?: boolean;
+  /** a script to write (mode 0700, in a 0700 folder) before running; deleted again afterwards */
+  script?: { path: string; content: string };
 }
 
 export function terminalLaunchCandidates(
   platform: NodeJS.Platform,
   cwd: string,
   sessionId: string,
-  env: NodeJS.ProcessEnv = {}
+  env: NodeJS.ProcessEnv = {},
+  opts: { claudePath?: string; scriptDir?: string } = {}
 ): LaunchSpec[] {
   if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
   const resume = `claude --resume ${sessionId}`;
   if (platform === 'darwin') {
-    const command = buildResumeCommand(platform, cwd, sessionId);
+    // `open -a Terminal` runs a `.command` file in a new Terminal window: LaunchServices, no Apple
+    // Events, so no Automation permission. `open` exits 0 once Terminal accepted the file.
+    const path = posix.join(opts.scriptDir ?? resumeScriptDir(), `resume-${sessionId}.command`);
+    const claudePath = 'claudePath' in opts ? opts.claudePath : resumeClaudePath;
     return [
       {
-        name: 'Terminal.app',
-        command: 'osascript',
-        args: ['-e', 'tell application "Terminal"', '-e', 'activate', '-e', `do script "${appleScriptString(command)}"`, '-e', 'end tell'],
-        waitForExit: true
+        name: 'Terminal',
+        command: '/usr/bin/open',
+        args: ['-a', 'Terminal', path],
+        waitForExit: true,
+        script: { path, content: buildResumeScript(cwd, sessionId, claudePath) }
       }
     ];
   }
@@ -111,14 +172,50 @@ export type TerminalSpawn = (
 
 const defaultSpawn: TerminalSpawn = (command, args, options) => nodeSpawn(command, args, options);
 
-/** Tries each candidate until one starts. Never throws. */
+/** File access for `LaunchSpec.script` (injectable for tests). */
+export interface ScriptIo {
+  write(path: string, content: string): Promise<void>;
+  /** delete the script after `ms` (the terminal has read it long before) */
+  removeLater(path: string, ms: number): void;
+}
+
+/** how long a written script is kept */
+export const SCRIPT_KEEP_MS = 60_000;
+
+export const defaultScriptIo: ScriptIo = {
+  async write(path, content) {
+    await mkdir(posix.dirname(path), { recursive: true, mode: 0o700 });
+    await chmod(posix.dirname(path), 0o700);
+    await writeFile(path, content, { encoding: 'utf8', mode: 0o700 });
+    await chmod(path, 0o700); // an existing file keeps its mode on write
+  },
+  removeLater(path, ms) {
+    const t = setTimeout(() => void unlink(path).catch(() => undefined), ms);
+    t.unref?.();
+  }
+};
+
+/**
+ * Tries each candidate until one starts. Never throws. A `waitForExit` launcher counts only when
+ * it exits 0 within `exitTimeoutMs`: no answer is a failure, never a success nobody saw.
+ */
 export async function launchInTerminal(
   candidates: LaunchSpec[],
   spawn: TerminalSpawn = defaultSpawn,
-  exitTimeoutMs = 5000
+  exitTimeoutMs = 10_000,
+  io: ScriptIo = defaultScriptIo
 ): Promise<{ ok: boolean; launcher?: string; error?: string }> {
   const errors: string[] = [];
   for (const c of candidates) {
+    if (c.script) {
+      try {
+        await io.write(c.script.path, c.script.content);
+      } catch (err) {
+        errors.push(`${c.name}: could not write ${c.script.path}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      io.removeLater(c.script.path, SCRIPT_KEEP_MS);
+    }
     const ok = await new Promise<boolean>((resolve) => {
       let child: SpawnedLike;
       try {
@@ -143,7 +240,7 @@ export async function launchInTerminal(
       };
       child.once('error', (err) => done(false, err.message));
       if (c.waitForExit) {
-        const timer = setTimeout(() => done(true), exitTimeoutMs);
+        const timer = setTimeout(() => done(false, `no answer within ${Math.round(exitTimeoutMs / 1000)} s`), exitTimeoutMs);
         child.once('exit', (code) => {
           clearTimeout(timer);
           done(code === 0, code === 0 ? undefined : `exited with code ${code}`);
