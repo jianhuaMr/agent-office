@@ -337,6 +337,8 @@ describe('macOS resume script', () => {
   // Runs the real POSIX inner command under the shells available here (zsh/fish are not on the CI
   // Linux image): an rc file that changes directory is simulated by a `cd` to another folder first.
   const shells = ['/bin/sh', '/bin/bash', '/bin/dash', '/bin/zsh'].filter((s) => existsSync(s));
+  // the "shell left open afterwards" is a no-op program here; its path differs between systems
+  const noopShell = ['/usr/bin/true', '/bin/true'].find((s) => existsSync(s)) ?? 'true';
   it.each(shells)('%s: resumes in the project folder even after an rc `cd`, and no path is ever executed', (sh) => {
     const root = tmpRoot();
     const out = join(root, 'out.txt');
@@ -354,7 +356,8 @@ describe('macOS resume script', () => {
       const inner = resumeInnerCommand('posix', SID, true);
       execFileSync(sh, ['-c', `cd -- ${shellSingleQuote(rcHome)} && ${inner}`], {
         cwd: root,
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SHELL: '/bin/true', AO_TEST_OUT: out, [RESUME_DIR_VAR]: project, [RESUME_CLI_VAR]: cli }
+        // HOME points into the test folder: a shell that reads a startup file anyway finds none there
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, SHELL: noopShell, AO_TEST_OUT: out, [RESUME_DIR_VAR]: project, [RESUME_CLI_VAR]: cli }
       });
       expect(readFileSync(out, 'utf8').split('\n').slice(0, 3)).toEqual([project, '--resume', SID]);
       for (const d of [root, rcHome, project]) expect(existsSync(join(d, 'pwned'))).toBe(false);
