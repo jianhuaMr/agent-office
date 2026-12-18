@@ -26,6 +26,10 @@
  * - an existing `allowedHttpHookUrls` list gets our URL pattern on an http install (removed on
  *   uninstall and on a command install); the list is never created or deleted by us
  * - the file is only touched by explicit install()/uninstall() calls
+ * - other config dirs (`otherConfigDirs`, e.g. `~/.claude` once the primary dir turned out to be
+ *   a login-shell CLAUDE_CONFIG_DIR) are never installed into, but status() reports our entries
+ *   there and uninstall() removes them, under the same rules (token-marked entries only, backup,
+ *   file style kept, nothing written when nothing changes)
  * No Electron imports.
  */
 import { randomBytes } from 'node:crypto';
@@ -420,6 +424,11 @@ export function inspectHooks(settings: JsonObject, port: number, token: string):
 export interface InstallerDeps {
   /** primary Claude config dir (absolute) */
   configDir: () => string;
+  /**
+   * other config dirs where an earlier install may have left entries of ours (absolute; the
+   * primary dir, if listed, is skipped)
+   */
+  otherConfigDirs?: () => string[];
   /** port the hook server listens on (hooks must deliver to it) */
   port: () => number;
   token: () => string;
@@ -438,6 +447,8 @@ export interface InstallerStatus {
   ports: number[];
   /** transport of our entries when they all use the same one */
   transport?: HookTransport;
+  /** settings.json files other than `settingsPath` that hold entries of ours (otherConfigDirs) */
+  elsewhere: string[];
   error?: string;
 }
 
@@ -464,9 +475,20 @@ export class HooksInstaller {
     return join(this.deps.configDir(), 'settings.json');
   }
 
+  /** settings.json of the other config dirs (never the primary one) */
+  private otherSettingsPaths(): string[] {
+    const primary = this.settingsPath;
+    const out: string[] = [];
+    for (const dir of this.deps.otherConfigDirs?.() ?? []) {
+      const p = join(dir, 'settings.json');
+      if (p !== primary && !out.includes(p)) out.push(p);
+    }
+    return out;
+  }
+
   /** Before/after text of an install (never writes). */
   async preview(): Promise<HooksPreview> {
-    const { text, exists } = await this.read();
+    const { text, exists } = await this.read(this.settingsPath);
     const target = await this.target();
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
     const after = stringifySettings(applyInstall(parseSettingsText(text), target), style);
@@ -476,40 +498,78 @@ export class HooksInstaller {
   install(): Promise<WriteOutcome> {
     return this.serialize(async () => {
       const target = await this.target();
-      return this.rewrite((s) => applyInstall(s, target), true);
+      return this.rewrite(this.settingsPath, (s) => applyInstall(s, target), true);
     });
   }
 
+  /**
+   * Removes our entries from the primary settings.json, then from the other dirs' files. The
+   * outcome is the primary file's; `changed` is true when any file changed. An unreadable or
+   * invalid other file is left alone (logged): it must not block removing ours where we can.
+   */
   uninstall(): Promise<WriteOutcome> {
     return this.serialize(async () => {
       const token = this.requireToken();
-      return this.rewrite((s) => applyUninstall(s, token), false);
+      const main = await this.rewrite(this.settingsPath, (s) => applyUninstall(s, token), false);
+      let changed = main.changed;
+      for (const path of this.otherSettingsPaths()) {
+        try {
+          if ((await this.rewrite(path, (s) => applyUninstall(s, token), false)).changed) changed = true;
+        } catch (err) {
+          this.log(`could not remove our hooks from ${path}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return { ...main, changed };
     });
   }
 
+  /**
+   * Our entries in the primary file decide installed / partial. Entries of ours only in another
+   * dir's file (an earlier install into `~/.claude`) count as partial, so they are shown and can
+   * be removed; their ports are reported when the primary file has none.
+   */
   async status(): Promise<InstallerStatus> {
     const settingsPath = this.settingsPath;
+    const token = this.deps.token();
+    const elsewhere: string[] = [];
+    const otherPorts: number[] = [];
+    if (token) {
+      for (const path of this.otherSettingsPaths()) {
+        try {
+          const { text, exists } = await this.read(path);
+          if (!exists) continue;
+          const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
+          if (info.present.length === 0) continue;
+          elsewhere.push(path);
+          for (const p of info.ports) if (!otherPorts.includes(p)) otherPorts.push(p);
+        } catch {
+          /* unreadable or invalid: not ours to judge */
+        }
+      }
+    }
     try {
-      const { text, exists } = await this.read();
-      if (!exists) return { installed: false, partial: false, settingsPath, ports: [] };
-      const token = this.deps.token();
-      if (!token) return { installed: false, partial: false, settingsPath, ports: [] };
+      const { text, exists } = await this.read(settingsPath);
+      if (!exists || !token) {
+        return { installed: false, partial: elsewhere.length > 0, settingsPath, ports: otherPorts, elsewhere };
+      }
       const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
       const transport = info.transports.length === 1 ? info.transports[0] : undefined;
       const installed = info.exact.length === OFFICE_HOOK_EVENTS.length && transport !== undefined;
       return {
         installed,
-        partial: !installed && info.present.length > 0,
+        partial: !installed && (info.present.length > 0 || elsewhere.length > 0),
         settingsPath,
-        ports: info.ports,
-        ...(transport ? { transport } : {})
+        ports: info.ports.length > 0 ? info.ports : otherPorts,
+        ...(transport ? { transport } : {}),
+        elsewhere
       };
     } catch (err) {
       return {
         installed: false,
-        partial: false,
+        partial: elsewhere.length > 0,
         settingsPath,
-        ports: [],
+        ports: otherPorts,
+        elsewhere,
         error: err instanceof Error ? err.message : String(err)
       };
     }
@@ -534,18 +594,17 @@ export class HooksInstaller {
     return run;
   }
 
-  private async read(): Promise<{ text: string; exists: boolean }> {
+  private async read(path: string): Promise<{ text: string; exists: boolean }> {
     try {
-      return { text: await fsp.readFile(this.settingsPath, 'utf8'), exists: true };
+      return { text: await fsp.readFile(path, 'utf8'), exists: true };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { text: '', exists: false };
       throw err;
     }
   }
 
-  private async rewrite(transform: (s: JsonObject) => JsonObject, createIfMissing: boolean): Promise<WriteOutcome> {
-    const settingsPath = this.settingsPath;
-    const { text, exists } = await this.read();
+  private async rewrite(settingsPath: string, transform: (s: JsonObject) => JsonObject, createIfMissing: boolean): Promise<WriteOutcome> {
+    const { text, exists } = await this.read(settingsPath);
     if (!exists && !createIfMissing) return { changed: false, settingsPath };
     const before = parseSettingsText(text); // throws → no write
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
@@ -565,7 +624,7 @@ export class HooksInstaller {
       mode = stat.mode & 0o777;
       backupPath = `${settingsPath}${BACKUP_PREFIX}${backupStamp(this.deps.now?.() ?? new Date())}`;
       await fsp.copyFile(settingsPath, backupPath);
-      await this.pruneBackups(dir).catch(() => undefined);
+      await this.pruneBackups(dir, settingsPath).catch(() => undefined);
     }
     const tmp = join(dir, `.${basename(settingsPath)}.agent-office-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
     try {
@@ -580,8 +639,8 @@ export class HooksInstaller {
   }
 
   /** Keep only our MAX_BACKUPS most recent backups. */
-  private async pruneBackups(dir: string): Promise<void> {
-    const prefix = `${basename(this.settingsPath)}${BACKUP_PREFIX}`;
+  private async pruneBackups(dir: string, settingsPath: string): Promise<void> {
+    const prefix = `${basename(settingsPath)}${BACKUP_PREFIX}`;
     const names = (await fsp.readdir(dir)).filter((n) => n.startsWith(prefix)).sort();
     for (const name of names.slice(0, Math.max(0, names.length - MAX_BACKUPS))) {
       await fsp.rm(join(dir, name), { force: true });

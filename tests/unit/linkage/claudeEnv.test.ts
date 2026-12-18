@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { claudeEnvFor, dispatchBaseEnv, primaryConfigDir } from '../../../src/main/linkage/claudeEnv';
+import { claudeEnvFor, dispatchBaseEnv, otherHookConfigDirs, primaryConfigDir } from '../../../src/main/linkage/claudeEnv';
 
 const HOME = resolve('/home/u');
 
@@ -36,5 +36,12 @@ describe('dispatch uses the same config dir as hooks and watching', () => {
     const base = dispatchBaseEnv(claudeEnvFor(started, undefined, HOME), 'agent-office/1');
     expect(base.CLAUDE_CONFIG_DIR).toBe('relative-dir');
     expect(dispatchBaseEnv(claudeEnvFor(processEnv, undefined, HOME), 'x').CLAUDE_CONFIG_DIR).toBeUndefined();
+  });
+});
+
+describe('otherHookConfigDirs', () => {
+  it('lists the launch-time dir only when the primary dir moved away from it', () => {
+    expect(otherHookConfigDirs(join(HOME, '.claude'), join(HOME, '.claude'))).toEqual([]);
+    expect(otherHookConfigDirs(join(HOME, '.claude-work'), join(HOME, '.claude'))).toEqual([join(HOME, '.claude')]);
   });
 });

@@ -363,6 +363,12 @@ export interface HooksStatus {
   transport?: HookTransport;
   /** (WP5b) the transport an install would write now: settings.hooks.transport, 'auto' resolved */
   targetTransport?: HookTransport;
+  /**
+   * (v0.3.0) other settings.json files holding office entries: an earlier install into
+   * `~/.claude` before the primary dir followed a login-shell CLAUDE_CONFIG_DIR. They make the
+   * status `partial` and are removed by uninstall; absent when there are none.
+   */
+  otherSettingsPaths?: string[];
 }
 
 /**

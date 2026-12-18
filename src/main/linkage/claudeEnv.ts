@@ -40,3 +40,13 @@ export function dispatchBaseEnv(claudeEnv: NodeJS.ProcessEnv, clientApp: string)
   delete base.ELECTRON_RUN_AS_NODE;
   return base;
 }
+
+/**
+ * Config dirs other than the primary one where precise mode may have been installed before: the
+ * dir the app's own environment points at (`~/.claude` from Finder / the Dock) once the primary
+ * dir follows a login-shell CLAUDE_CONFIG_DIR. Status and uninstall look there for entries of
+ * ours; install never writes there.
+ */
+export function otherHookConfigDirs(primary: string, launchPrimary: string): string[] {
+  return primary === launchPrimary ? [] : [launchPrimary];
+}

@@ -21,7 +21,7 @@ import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { shellConfigDirOverride } from '../core/configDirs';
 import { setResumeClaudePath } from '../shell/terminal';
-import { claudeEnvFor, dispatchBaseEnv, primaryConfigDir } from './claudeEnv';
+import { claudeEnvFor, dispatchBaseEnv, otherHookConfigDirs, primaryConfigDir } from './claudeEnv';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
@@ -178,6 +178,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   const installer = new HooksInstaller({
     configDir: () => primaryConfigDir(claudeEnv),
+    // the dir an earlier install (v0.2.1, or before the login-shell probe answered) wrote into,
+    // when the primary dir has since moved to a login-shell CLAUDE_CONFIG_DIR
+    otherConfigDirs: () => otherHookConfigDirs(primaryConfigDir(claudeEnv), primaryConfigDir(process.env)),
     port: currentPort,
     token: () => settings.get().hooks.token,
     transport: targetTransport
@@ -248,6 +251,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       ...(server.lastEventAt !== undefined ? { lastEventAt: server.lastEventAt } : {}),
       ...(error ? { error } : {}),
       ...(st.transport && (st.installed || st.partial) ? { transport: st.transport } : {}),
+      ...(st.elsewhere.length > 0 ? { otherSettingsPaths: st.elsewhere } : {}),
       targetTransport: target
     };
   }

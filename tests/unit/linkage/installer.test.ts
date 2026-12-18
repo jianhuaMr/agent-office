@@ -543,3 +543,77 @@ describe('chooseHookPort', () => {
     expect(chooseHookPort([70000, -1, 1.5], 47821)).toBe(47821);
   });
 });
+
+describe('entries left in another config dir (primary dir moved to a login-shell CLAUDE_CONFIG_DIR)', () => {
+  let home: string;
+  let work: string;
+  const homeFile = (): string => join(home, 'settings.json');
+  const make = (others: () => string[] = () => [home]): { before: HooksInstaller; after: HooksInstaller } => {
+    const base = { port: () => port, token: () => TOKEN, transport: () => transport, log: () => {} };
+    return {
+      // what an earlier run wrote into: ~/.claude
+      before: new HooksInstaller({ ...base, configDir: () => home }),
+      // primary is now the login-shell dir; ~/.claude is "other"
+      after: new HooksInstaller({ ...base, configDir: () => work, otherConfigDirs: others })
+    };
+  };
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'ao-installer-home-'));
+    work = mkdtempSync(join(tmpdir(), 'ao-installer-work-'));
+  });
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  it('status finds our entries there (partial, their port); uninstall restores that file exactly and keeps the rest', async () => {
+    // the user's own file, in its own style (tabs, CRLF, no final newline)
+    const original = JSON.stringify(USER_SETTINGS, null, '\t').replace(/\n/g, '\r\n');
+    writeFileSync(homeFile(), original);
+    const { before, after } = make();
+    port = 47830;
+    await before.install();
+    port = 47821;
+    expect(readFileSync(homeFile(), 'utf8')).not.toBe(original);
+
+    const st = await after.status();
+    expect(st).toMatchObject({ installed: false, partial: true, settingsPath: join(work, 'settings.json'), ports: [47830] });
+    expect(st.elsewhere).toEqual([homeFile()]);
+
+    const res = await after.uninstall();
+    expect(res.changed).toBe(true);
+    expect(readFileSync(homeFile(), 'utf8')).toBe(original); // byte for byte
+    expect(existsSync(join(work, 'settings.json'))).toBe(false); // nothing created in the primary dir
+    expect(readdirSync(home).filter((n) => n.startsWith('settings.json.agent-office.bak.')).length).toBeGreaterThan(0);
+    expect(await after.status()).toMatchObject({ installed: false, partial: false, ports: [], elsewhere: [] });
+  });
+
+  it('install writes only the primary file; uninstall then removes ours from both', async () => {
+    writeFileSync(homeFile(), JSON.stringify({ theme: 'dark' }, null, 2) + '\n');
+    const { before, after } = make();
+    await before.install();
+    const homeWithOurs = readFileSync(homeFile(), 'utf8');
+    await after.install();
+    expect(readFileSync(homeFile(), 'utf8')).toBe(homeWithOurs); // install never touches the other dir
+    const st = await after.status();
+    expect(st).toMatchObject({ installed: true, partial: false, ports: [47821] });
+    expect(st.elsewhere).toEqual([homeFile()]);
+    await after.uninstall();
+    expect(JSON.parse(readFileSync(homeFile(), 'utf8'))).toEqual({ theme: 'dark' });
+    expect(JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8'))).toEqual({});
+  });
+
+  it('only entries with our token count; other files and the primary dir listed as "other" are ignored', async () => {
+    const foreign = { hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47821/hooks/someone-elses-token' }] }] } };
+    writeFileSync(homeFile(), JSON.stringify(foreign));
+    const { after } = make(() => [home, work]);
+    expect(await after.status()).toMatchObject({ partial: false, elsewhere: [] });
+    expect((await after.uninstall()).changed).toBe(false);
+    expect(readFileSync(homeFile(), 'utf8')).toBe(JSON.stringify(foreign));
+    // an invalid other file does not block anything and is not rewritten
+    writeFileSync(homeFile(), '{ not json');
+    expect(await after.status()).toMatchObject({ partial: false, elsewhere: [] });
+    await expect(after.uninstall()).resolves.toMatchObject({ changed: false });
+    expect(readFileSync(homeFile(), 'utf8')).toBe('{ not json');
+  });
+});
