@@ -70,8 +70,13 @@
 
 安装包没有用开发者证书签名（macOS 版是 ad-hoc 签名、未经 Apple 公证），第一次打开时系统会拦一下：
 
-- **macOS**：在“应用程序”里**右键（或按住 Control 点按）→ 打开 → 打开**。如果提示“已损坏，无法打开”，在终端执行
-  `xattr -cr "/Applications/Agent Office.app"` 后再打开。
+- **macOS**（以下步骤按 macOS 文档整理，尚未在真机上逐步核对）：
+  1. 打开 dmg，把 **Agent Office** 拖进“应用程序”，以后都从“应用程序”里启动（不要直接在 dmg 或“下载”文件夹里运行）。
+  2. 第一次打开时，macOS 提示无法验证它、没有打开，点**完成**。
+  3. 打开**系统设置 → 隐私与安全性**，往下找到提示“Agent Office”已被阻止的那一行，点**仍要打开**，用密码或触控 ID 确认后再点一次**仍要打开**。macOS 15 起，按住 Control 点按 → 打开的办法已经不能绕过这一步；macOS 14 及更早的版本仍然可以用它。
+  - 也可以用一行终端命令代替第 2、3 步（去掉“从互联网下载”的标记）：`xattr -dr com.apple.quarantine "/Applications/Agent Office.app"`
+  - 用到你的文件夹时 macOS 会单独询问：你的 Claude Code 项目在“文稿”“桌面”“下载”或外接磁盘上时，会问是否允许 Agent Office 访问；第一次点“在终端继续”时，会问是否允许它控制“终端”。
+  - macOS 版是 ad-hoc 签名（没有开发者证书）：每装一个新版本（包括新的试用包），macOS 都把它当成一个新的应用，上面的“仍要打开”和文件夹、终端的询问都可能再出现一次。
 - **Windows**：Edge 下载时若提示“不常下载”，在下载列表里点 **… → 保留 → 显示更多 → 仍然保留**；运行时 SmartScreen 提示“Windows 已保护你的电脑”，点**更多信息 → 仍要运行**。免安装版的开机启动会登记你启动的那个 exe（移动它后需重新开关一次）。
 - **Linux**：
   - AppImage：`chmod +x agent-office-*.AppImage && ./agent-office-*.AppImage`。若提示缺少 `libfuse.so.2`，安装 `libfuse2`（Ubuntu 24.04 上是 `libfuse2t64`）。
