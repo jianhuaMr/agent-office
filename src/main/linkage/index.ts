@@ -20,6 +20,7 @@ import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
+import { shellConfigDirOverride } from '../core/configDirs';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
@@ -117,6 +118,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     scripted ? Promise.resolve(SCRIPTED_CLI) : refresh ? locator.refresh() : locator.locate();
   if (!scripted) void locator.locate(); // warm the cache (login-shell PATH probe + `claude --version`)
 
+  // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives (see below)
+  let claudeEnv: NodeJS.ProcessEnv = process.env;
+
   /* ------------------------------ hook server ------------------------------ */
 
   let serverError: string | undefined;
@@ -156,7 +160,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   };
 
   const installer = new HooksInstaller({
-    configDir: () => primaryConfigDir(),
+    configDir: () => primaryConfigDir(claudeEnv),
     port: currentPort,
     token: () => settings.get().hooks.token,
     transport: targetTransport
@@ -385,6 +389,25 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   ]);
 
   await syncServer();
+
+  // macOS, started from Finder / the Dock: CLAUDE_CONFIG_DIR exported by the user's shell is not
+  // in our environment. The login-shell probe (already running for the PATH, once per launch, in
+  // the background — startup never waits for it) reports it; when it applies, the watched dirs
+  // and the settings.json precise mode uses follow it, without a restart.
+  if (!scripted) {
+    void locator.shellEnv().then(async (sh) => {
+      const dir = shellConfigDirOverride({ platform: process.platform, processEnv: process.env, shellValue: sh.CLAUDE_CONFIG_DIR });
+      if (!dir || disposed) return;
+      claudeEnv = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+      log('CLAUDE_CONFIG_DIR from the login shell applies (the app was not started with it)');
+      try {
+        await core.setClaudeConfigDir?.(dir);
+      } catch (err) {
+        log(`config dir change failed: ${errorMessage(err)}`);
+      }
+      if (!disposed) await syncServer();
+    });
+  }
 
   return {
     env,

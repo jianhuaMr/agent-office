@@ -169,6 +169,28 @@ describe('startCore', () => {
     expect(core.registry.get(SID)).toBeDefined();
   });
 
+  it('CLAUDE_CONFIG_DIR reported later (login shell) is watched without a restart, first, extras kept', async () => {
+    const { core, home, claude, settings } = await boot();
+    const extra = join(home, 'extra-claude');
+    mkdirSync(extra, { recursive: true });
+    settings.update({ extraConfigDirs: [extra] });
+    await waitFor(() => core.configDirs().includes(extra));
+    const shellDir = join(home, 'work-claude');
+    const p = join(shellDir, 'projects', '-w');
+    mkdirSync(p, { recursive: true });
+    const sid2 = 'aaaaaaaa-1111-4111-8111-000000000003';
+    writeFileSync(join(p, `${sid2}.jsonl`), sessionLine(sid2, 'from the shell config dir', '/home/dev/w'));
+    await core.setClaudeConfigDir!('~/work-claude');
+    expect(core.configDirs()).toEqual([shellDir, claude, extra]);
+    await waitFor(() => core.registry.get(sid2) !== undefined);
+    expect(core.registry.get(SID)).toBeDefined();
+    // the same value again changes nothing; a later settings change keeps it
+    await core.setClaudeConfigDir!('~/work-claude');
+    settings.update({ extraConfigDirs: [] });
+    await waitFor(() => !core.configDirs().includes(extra));
+    expect(core.configDirs()).toEqual([shellDir, claude]);
+  });
+
   it('agents:acknowledge validates its argument and clears deliveries (one / all)', async () => {
     const { core } = await boot({ withSession: false });
     // (in-memory settings -> in-memory acks, first run: only turns ending after the start deliver)

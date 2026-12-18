@@ -106,7 +106,8 @@ function validateSettingsPatch(patch: unknown): DeepPartial<Settings> {
 
 export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const { settings } = deps;
-  const env = deps.env ?? process.env;
+  // replaced (never mutated) when the login shell reports another CLAUDE_CONFIG_DIR
+  let env = deps.env ?? process.env;
   const now = deps.now ?? (() => Date.now());
   const s0 = settings.get();
 
@@ -232,17 +233,21 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       staff.setLocale();
     }
     if (next.demoMode !== prev.demoMode) demo.setMode(next.demoMode);
-    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
-      dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: next.extraConfigDirs, includeHome });
-      const paths = dirs.map((d) => d.path);
-      dirsChain = dirsChain
-        .then(() => source.setConfigDirs(paths))
-        .then(({ removed }) => {
-          if (removed.length) registry.removeWhere((a) => !!a.configDir && removed.includes(a.configDir));
-        })
-        .catch((err: unknown) => console.warn('[core] config dir change failed', err));
-    }
+    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) void applyConfigDirs();
   });
+
+  /** resolve the config dirs again (env / settings changed) and watch the new list */
+  function applyConfigDirs(): Promise<void> {
+    dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: settings.get().extraConfigDirs, includeHome });
+    const paths = dirs.map((d) => d.path);
+    dirsChain = dirsChain
+      .then(() => source.setConfigDirs(paths))
+      .then(({ removed }) => {
+        if (removed.length) registry.removeWhere((a) => !!a.configDir && removed.includes(a.configDir));
+      })
+      .catch((err: unknown) => console.warn('[core] config dir change failed', err));
+    return dirsChain.then(() => undefined);
+  }
 
   /* ------------------------------------- IPC ------------------------------------- */
 
@@ -315,6 +320,12 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       onChange: (cb) => staff.onChange(cb)
     },
     configDirs: () => source.configDirs(),
+    setClaudeConfigDir: (dir: string) => {
+      if (disposed || env.CLAUDE_CONFIG_DIR === dir) return Promise.resolve();
+      console.log('[core] CLAUDE_CONFIG_DIR from the login shell: watching it too');
+      env = { ...env, CLAUDE_CONFIG_DIR: dir };
+      return applyConfigDirs();
+    },
     configDirStats: () => {
       const stats = source.stats();
       return dirs.map((d) => {

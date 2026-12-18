@@ -79,6 +79,13 @@ export interface CoreHandle {
   configDirs(): string[];
   /** number of session files seen per config dir (for env info) */
   configDirStats(): { path: string; exists: boolean; sessionCount: number }[];
+  /**
+   * (v0.3.0) Use `dir` as CLAUDE_CONFIG_DIR from now on (the value the user's login shell
+   * exports, which an app started from Finder / the Dock does not inherit): the watched dirs
+   * are resolved again, without a restart. Resolves once the change is applied. Optional for
+   * older test doubles.
+   */
+  setClaudeConfigDir?(dir: string): Promise<void>;
   dispose(): Promise<void>;
 }
 
