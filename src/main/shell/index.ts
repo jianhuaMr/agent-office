@@ -278,6 +278,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   const board = new BoardController({
     settings,
     mainWindow: () => windows.mainWindow,
+    moveMainOnShow: (rect) => windows.moveMainOnShow(rect),
     onStatus: (status) => {
       broadcast('board:status', status);
       windows.setBoardDisplay(board.shownOn);

@@ -108,6 +108,8 @@ export class WindowManager {
   private drag: { startedAt: number } | null = null;
   /** (v0.3.0) created hidden (start at login): apply the saved maximized state on the first show */
   private maximizeOnShow = false;
+  /** (v0.3.0) hidden + maximized main window moved off the board's display: its normal bounds on the next show */
+  private boundsOnShow: Rect | null = null;
   /** (v0.3.0) the display the board is shown on (docs/BOARD.md): the widget hides there */
   private boardDisplayId: number | null = null;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
@@ -217,12 +219,35 @@ export class WindowManager {
     const win = this.createMain();
     if (bringAppForwardOnShow(process.platform)) app.show(); // after app.hide() / Cmd+H
     if (win.isMinimized()) win.restore();
-    if (this.maximizeOnShow && !win.isVisible()) win.maximize();
+    const hidden = !win.isVisible();
+    const moveTo = this.boundsOnShow;
+    this.boundsOnShow = null;
+    if (moveTo && hidden) {
+      // (v0.3.0) moved off the board's display while hidden (BoardController.relocateMain)
+      if (win.isMaximized()) win.unmaximize();
+      win.setBounds(moveTo);
+    }
+    if (this.maximizeOnShow && hidden) win.maximize();
     this.maximizeOnShow = false;
     if (!win.isVisible()) win.show();
     if (bringAppForwardOnShow(process.platform)) app.focus({ steal: true });
     win.focus();
     return win;
+  }
+
+  /**
+   * (v0.3.0) The board opened over a hidden, maximized main window: maximize() would show it, so
+   * it is not touched now. The next showMain() moves it to `rect` and maximizes it again; the saved
+   * state already says where it goes (a quit before then reopens it there, maximized).
+   */
+  moveMainOnShow(rect: Rect): void {
+    const win = this.mainWindow;
+    if (!win || win.isVisible()) return;
+    this.boundsOnShow = { ...rect };
+    this.maximizeOnShow = true;
+    this.state.bounds = { ...rect };
+    this.state.maximized = true;
+    this.saveState();
   }
 
   toggleMain(): void {

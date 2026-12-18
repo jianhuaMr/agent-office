@@ -110,6 +110,19 @@ export function relocateMainForBoard(
   return clampRectToArea({ x: a.x + Math.round((a.width - w) / 2), y: a.y + Math.round((a.height - h) / 2), width: w, height: h }, a);
 }
 
+/**
+ * How the main window is moved off the board's display (`relocateMainForBoard` gave a rect):
+ * - visible, maximized: unmaximize, move, maximize again (it stays maximized);
+ * - not maximized (visible or hidden): just move it (setBounds never shows a window);
+ * - hidden and maximized: leave it alone until it is shown. maximize() shows a hidden window,
+ *   so the board must not call it: the shell remembers the rect and showMain() moves it there
+ *   and maximizes it then (docs/BOARD.md §0: the board never interrupts).
+ */
+export function relocateMainPlan(w: { visible: boolean; maximized: boolean }): 'move' | 'moveMaximized' | 'onShow' {
+  if (!w.maximized) return 'move';
+  return w.visible ? 'moveMaximized' : 'onShow';
+}
+
 /** The widget is hidden while the board is shown on the display the widget is on. */
 export function widgetHiddenByBoard(widgetDisplayId: number | undefined, boardDisplayId: number | undefined | null): boolean {
   return widgetDisplayId !== undefined && boardDisplayId !== undefined && boardDisplayId !== null && widgetDisplayId === boardDisplayId;

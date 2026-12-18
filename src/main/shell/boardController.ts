@@ -27,6 +27,7 @@ import {
   describeDisplays,
   INITIAL_BOARD_STATE,
   relocateMainForBoard,
+  relocateMainPlan,
   type BoardEffect,
   type BoardEvent,
   type BoardState,
@@ -46,6 +47,8 @@ export interface BoardControllerDeps {
   settings: SettingsStore;
   /** the main window, if open (moved off the board's display when the board opens over it) */
   mainWindow: () => BrowserWindow | null;
+  /** the main window is hidden and maximized: move it to `rect` (normal bounds) when it is next shown */
+  moveMainOnShow?: (rect: { x: number; y: number; width: number; height: number }) => void;
   /** the board's state changed (broadcast, tray, widget) */
   onStatus: (status: BoardStatus) => void;
   /**
@@ -299,9 +302,16 @@ export class BoardController {
     const maximized = main.isMaximized();
     const rect = relocateMainForBoard(main.getBounds(), display, this.displays(), maximized ? main.getNormalBounds() : undefined);
     if (!rect) return;
-    if (maximized) main.unmaximize();
+    const plan = relocateMainPlan({ visible: main.isVisible(), maximized });
+    if (plan === 'onShow') {
+      // maximize() would show the hidden window: it is moved when it is shown again
+      this.deps.moveMainOnShow?.(rect);
+      this.deps.log(`board: hidden main window will be moved off the board's display to ${rect.x},${rect.y} ${rect.width}x${rect.height} when shown`);
+      return;
+    }
+    if (plan === 'moveMaximized') main.unmaximize();
     main.setBounds(rect);
-    if (maximized) main.maximize();
+    if (plan === 'moveMaximized') main.maximize();
     this.deps.log(`board: main window moved off the board's display to ${rect.x},${rect.y} ${rect.width}x${rect.height}`);
   }
 }

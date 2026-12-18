@@ -13,6 +13,7 @@ import {
   INITIAL_BOARD_STATE,
   matchDisplay,
   relocateMainForBoard,
+  relocateMainPlan,
   widgetDropPlan,
   widgetHiddenByBoard,
   type BoardEffect,
@@ -341,5 +342,18 @@ describe('widgetDropPlan', () => {
   it('a drop anywhere else is placed; with no board everything is placed', () => {
     expect(widgetDropPlan(1, 7)).toBe('place');
     expect(widgetDropPlan(7, null)).toBe('place');
+  });
+});
+
+describe('relocateMainPlan', () => {
+  it('a hidden maximized main window is left alone until shown (maximize() would show it)', () => {
+    expect(relocateMainPlan({ visible: false, maximized: true })).toBe('onShow');
+  });
+  it('a visible maximized one is unmaximized, moved and maximized again', () => {
+    expect(relocateMainPlan({ visible: true, maximized: true })).toBe('moveMaximized');
+  });
+  it('a normal one is just moved, hidden or not (setBounds does not show it)', () => {
+    expect(relocateMainPlan({ visible: true, maximized: false })).toBe('move');
+    expect(relocateMainPlan({ visible: false, maximized: false })).toBe('move');
   });
 });
