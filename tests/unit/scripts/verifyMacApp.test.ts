@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { appIdFromConfig, hasNativeSlice, parseArgs, signatureProblems } from '../../../scripts/verify-mac-app.mjs';
+import {
+  INFO_PLIST_KEYS,
+  appIdFromConfig,
+  hasNativeSlice,
+  infoPlistProblems,
+  parseArgs,
+  signatureProblems
+} from '../../../scripts/verify-mac-app.mjs';
 
 const ROOT = join(__dirname, '..', '..', '..');
 const ID = 'com.example.app';
@@ -99,5 +106,33 @@ describe('electron-builder.yml macOS signing', () => {
     expect(mac).toMatch(/^ {2}identity: '-'$/m);
     expect(mac).toMatch(/^ {2}hardenedRuntime: false$/m);
     expect(mac).toMatch(/^ {2}notarize: false$/m);
+  });
+});
+
+describe('infoPlistProblems', () => {
+  const good: Record<string, unknown> = { CFBundleIdentifier: ID, CFBundleShortVersionString: '1.0.0' };
+  for (const k of INFO_PLIST_KEYS) good[k] = 'text';
+
+  it('accepts the identifier, the minimum system version and every purpose string', () => {
+    expect(infoPlistProblems(good, ID)).toEqual([]);
+  });
+
+  it('names what is missing or wrong', () => {
+    const { NSAppleEventsUsageDescription: _gone, ...rest } = good;
+    expect(infoPlistProblems({ ...rest, NSDesktopFolderUsageDescription: ' ' }, ID)).toEqual([
+      'Info.plist has no NSDesktopFolderUsageDescription',
+      'Info.plist has no NSAppleEventsUsageDescription'
+    ]);
+    expect(infoPlistProblems({ ...good, CFBundleIdentifier: 'com.github.Electron' }, ID)).toHaveLength(1);
+    expect(infoPlistProblems({ ...good, LSUIElement: true }, ID)).toHaveLength(1);
+    expect(infoPlistProblems(null, ID)).toEqual(['Info.plist could not be read']);
+  });
+
+  it('electron-builder.yml sets every checked key under mac and no LSUIElement', () => {
+    const yaml = readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8');
+    const mac = /^mac:\n((?:[ \t].*\n|\n)*)/m.exec(yaml)?.[1] ?? '';
+    expect(mac).toMatch(/^ {2}minimumSystemVersion: '\d+\.\d+'$/m);
+    for (const k of INFO_PLIST_KEYS.filter((k) => k !== 'LSMinimumSystemVersion')) expect(mac).toMatch(new RegExp(`^ {4}${k}: \\S`, 'm'));
+    expect(yaml).not.toMatch(/^\s*LSUIElement:/m);
   });
 });

@@ -10,7 +10,10 @@
  *    `Signature=adhoc`, not only the linker's signature (`linker-signed`), Info.plist bound,
  *    sealed resources, and the app's own identifier (electron-builder.yml `appId`, not
  *    `Electron`) — see electron-builder.yml `mac.identity: '-'`;
- *  - `codesign --verify --deep --strict` passes.
+ *  - `codesign --verify --deep --strict` passes;
+ *  - Info.plist (read with `plutil`) carries the identifier, LSMinimumSystemVersion and the
+ *    purpose strings of electron-builder.yml `mac.extendInfo` (`INFO_PLIST_KEYS`), and no
+ *    LSUIElement (the app keeps its Dock icon).
  * Printed for information only: the full `codesign -dv --verbose=4` output, the slices of the
  * main executable (`lipo -archs`), and `spctl --assess --type execute` (Gatekeeper's verdict).
  * An ad-hoc signed app that is not notarized is EXPECTED to be rejected by spctl; that is why
@@ -94,6 +97,37 @@ export function signatureProblems(display, identifier) {
   return problems;
 }
 
+/** Info.plist keys electron-builder.yml `mac` must put into the app (non-empty strings). */
+export const INFO_PLIST_KEYS = Object.freeze([
+  'LSMinimumSystemVersion',
+  'NSDocumentsFolderUsageDescription',
+  'NSDesktopFolderUsageDescription',
+  'NSDownloadsFolderUsageDescription',
+  'NSRemovableVolumesUsageDescription',
+  'NSNetworkVolumesUsageDescription',
+  'NSAppleEventsUsageDescription'
+]);
+
+/**
+ * What is wrong with the app's Info.plist (as JSON, from `plutil -convert json`). Empty when fine.
+ * @param {unknown} plist
+ * @param {string} identifier  the expected CFBundleIdentifier
+ * @returns {string[]}
+ */
+export function infoPlistProblems(plist, identifier) {
+  if (!plist || typeof plist !== 'object') return ['Info.plist could not be read'];
+  const p = /** @type {Record<string, unknown>} */ (plist);
+  /** @type {string[]} */
+  const problems = [];
+  if (p.CFBundleIdentifier !== identifier) problems.push(`CFBundleIdentifier is ${String(p.CFBundleIdentifier)}, expected ${identifier}`);
+  for (const key of INFO_PLIST_KEYS) {
+    const v = p[key];
+    if (typeof v !== 'string' || !v.trim()) problems.push(`Info.plist has no ${key}`);
+  }
+  if ('LSUIElement' in p) problems.push('Info.plist sets LSUIElement (the app would lose its Dock icon)');
+  return problems;
+}
+
 /**
  * Whether an executable with these `lipo -archs` slices runs natively on a machine whose Node
  * reports `nodeArch` (process.arch).
@@ -149,6 +183,20 @@ function main(opts) {
   const verify = run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   console.log(verify.output.trimEnd());
   if (verify.status !== 0) problems.push(`codesign --verify --deep --strict exited with ${verify.status}`);
+
+  const plistJson = run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents', 'Info.plist')]);
+  /** @type {unknown} */
+  let plist = null;
+  try {
+    plist = plistJson.status === 0 ? JSON.parse(plistJson.output) : null;
+  } catch {
+    plist = null;
+  }
+  if (plist && typeof plist === 'object') {
+    const p = /** @type {Record<string, unknown>} */ (plist);
+    for (const key of ['CFBundleIdentifier', 'CFBundleShortVersionString', ...INFO_PLIST_KEYS]) log(`Info.plist ${key} = ${String(p[key])}`);
+  }
+  problems.push(...infoPlistProblems(plist, identifier));
 
   // Information only: an ad-hoc signed, not notarized app is expected to be "rejected" here.
   const spctl = run('spctl', ['--assess', '--type', 'execute', '-vv', app]);
