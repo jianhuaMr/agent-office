@@ -7,8 +7,14 @@
  * For each dir: whether it exists and can be read, how many transcript files were modified in
  * the last 24 h / 7 days. For the files of the last 7 days (newest first, at most `maxHeads`)
  * the first `headBytes` are read for the `entrypoint` field only; nothing else of a file is kept.
- * Bounded by `maxFiles` (files stat'ed per call); hitting a bound sets `truncated` (the counts
- * are then a lower bound). Dirs are reported by kind and position, never by path.
+ *
+ * Bounded by `maxFiles` file-system operations per call (every stat AND every directory listing
+ * counts). The bound is shared fairly: each readable dir gets an equal share of what is left, so
+ * a second or third config dir is never starved by the first; a dir that needs less hands the
+ * rest on. Inside a dir, project folders are walked newest-modified first (a new session file
+ * touches its project folder), and each file's mtime is checked as it is found, so when the bound
+ * cuts the walk short it is the OLD projects that go uncounted. Hitting a bound sets `truncated`
+ * (the counts are then a lower bound). Dirs are reported by kind and position, never by path.
  *
  * No Electron imports.
  */
@@ -25,7 +31,7 @@ export interface ScanDirInput {
 
 export interface ScanOptions {
   now: number;
-  /** files stat'ed per call (default 5000) */
+  /** file-system operations (stats and directory listings) per call (default 5000) */
   maxFiles?: number;
   /** files whose head is read for the entrypoint (default 800) */
   maxHeads?: number;
@@ -110,6 +116,72 @@ function sortEntrances(list: SelfCheckEntrance[]): SelfCheckEntrance[] {
   return list.sort((a, b) => b.main + b.subagent - (a.main + a.subagent) || String(a.entrypoint).localeCompare(String(b.entrypoint)));
 }
 
+/** A per-dir allowance of file-system operations. */
+class Allowance {
+  used = 0;
+  cut = false;
+  constructor(readonly max: number) {}
+  /** take one operation; false (and `cut`) once the allowance is spent */
+  take(): boolean {
+    if (this.used >= this.max) {
+      this.cut = true;
+      return false;
+    }
+    this.used += 1;
+    return true;
+  }
+}
+
+async function mtimeOf(p: string): Promise<number | undefined> {
+  try {
+    return (await stat(p)).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Walks one config dir's projects within `allow`, newest project folders first. */
+async function scanDir(
+  root: string,
+  allow: Allowance,
+  week: number,
+  found: (c: Candidate) => void
+): Promise<void> {
+  const projects = join(root, 'projects');
+  if (!allow.take()) return;
+  // stat project folders for their age with at most half the allowance; folders beyond that
+  // (very many projects) keep an unknown age and are walked after the dated ones
+  const dirs: { path: string; mtimeMs: number }[] = [];
+  for (const p of await names(projects)) {
+    if (!p.dir) continue;
+    const path = join(projects, p.name);
+    const dated = allow.used < allow.max / 2 && allow.take();
+    dirs.push({ path, mtimeMs: dated ? ((await mtimeOf(path)) ?? 0) : -1 });
+  }
+  dirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const consider = async (path: string, kind: 'main' | 'subagent'): Promise<boolean> => {
+    if (!allow.take()) return false;
+    const mtimeMs = await mtimeOf(path);
+    if (mtimeMs !== undefined && mtimeMs >= week) found({ path, kind, mtimeMs });
+    return true;
+  };
+  for (const d of dirs) {
+    if (!allow.take()) return;
+    for (const f of await names(d.path)) {
+      if (f.file && f.name.endsWith('.jsonl')) {
+        if (!(await consider(join(d.path, f.name), 'main'))) return;
+      } else if (f.dir) {
+        if (!allow.take()) return;
+        const sub = join(d.path, f.name, 'subagents');
+        for (const s of await names(sub)) {
+          if (!s.file || !s.name.startsWith('agent-') || !s.name.endsWith('.jsonl')) continue;
+          if (!(await consider(join(sub, s.name), 'subagent'))) return;
+        }
+      }
+    }
+  }
+}
+
 export async function scanTranscripts(dirs: readonly ScanDirInput[], opts: ScanOptions): Promise<ScanResult> {
   const { now } = opts;
   const maxFiles = opts.maxFiles ?? 5000;
@@ -117,58 +189,34 @@ export async function scanTranscripts(dirs: readonly ScanDirInput[], opts: ScanO
   const headBytes = opts.headBytes ?? 64 * 1024;
   const day = now - DAY_MS;
   const week = now - 7 * DAY_MS;
-  let budget = maxFiles;
   let truncated = false;
 
   const outDirs: SelfCheckDir[] = [];
   const recent: Candidate[] = [];
   const indexOf: Record<SelfCheckDirKind, number> = { home: 0, env: 0, extra: 0 };
 
+  const readable: { path: string; entry: SelfCheckDir }[] = [];
   for (const d of dirs) {
     const index = (indexOf[d.origin] += 1);
     const exists = await isDir(d.path);
-    const readable = exists && (await canRead(d.path));
-    const entry: SelfCheckDir = { kind: d.origin, index, exists, readable, files24h: 0, files7d: 0 };
+    const ok = exists && (await canRead(d.path));
+    const entry: SelfCheckDir = { kind: d.origin, index, exists, readable: ok, files24h: 0, files7d: 0 };
     outDirs.push(entry);
-    if (!readable) continue;
-    const projects = join(d.path, 'projects');
-    const candidates: { path: string; kind: 'main' | 'subagent' }[] = [];
-    walk: for (const p of await names(projects)) {
-      if (!p.dir) continue;
-      const pdir = join(projects, p.name);
-      for (const f of await names(pdir)) {
-        if (candidates.length >= budget) {
-          truncated = true;
-          break walk;
-        }
-        if (f.file && f.name.endsWith('.jsonl')) candidates.push({ path: join(pdir, f.name), kind: 'main' });
-        else if (f.dir) {
-          for (const s of await names(join(pdir, f.name, 'subagents'))) {
-            if (s.file && s.name.startsWith('agent-') && s.name.endsWith('.jsonl')) {
-              candidates.push({ path: join(pdir, f.name, 'subagents', s.name), kind: 'subagent' });
-            }
-          }
-        }
-      }
-    }
-    for (const c of candidates) {
-      if (budget <= 0) {
-        truncated = true;
-        break;
-      }
-      budget -= 1;
-      let mtimeMs: number;
-      try {
-        mtimeMs = (await stat(c.path)).mtimeMs;
-      } catch {
-        continue;
-      }
-      if (mtimeMs >= week) {
-        entry.files7d += 1;
-        if (mtimeMs >= day) entry.files24h += 1;
-        recent.push({ ...c, mtimeMs });
-      }
-    }
+    if (ok) readable.push({ path: d.path, entry });
+  }
+
+  let left = maxFiles;
+  for (let i = 0; i < readable.length; i++) {
+    const { path, entry } = readable[i]!;
+    // an equal share of what is left; what a dir does not use goes to the dirs after it
+    const allow = new Allowance(Math.floor(left / (readable.length - i)));
+    await scanDir(path, allow, week, (c) => {
+      entry.files7d += 1;
+      if (c.mtimeMs >= day) entry.files24h += 1;
+      recent.push(c);
+    });
+    left -= allow.used;
+    if (allow.cut) truncated = true;
   }
 
   recent.sort((a, b) => b.mtimeMs - a.mtimeMs);

@@ -116,13 +116,24 @@ function sum(rec: Record<string, number>): number {
   return n;
 }
 
+/**
+ * The transcript scan stopped at its bound before it found a session of the last 24 h: "none"
+ * is then not known, only "none in the part that was scanned". The session and entrance lights
+ * show amber (look at this) with that reason, never grey ("no data yet") as if it were certain.
+ */
+export function sessionsScanCutShort(sc: Pick<SelfCheck, 'dirs' | 'sessions'>): boolean {
+  const usable = sc.dirs.some((d) => d.exists && d.readable);
+  return usable && sc.sessions.truncated && sc.sessions.last24h.every((e) => e.main === 0);
+}
+
 /** The four lights from the facts (pure). */
 export function selfCheckLights(sc: Omit<SelfCheck, 'lights'>, now: number = sc.generatedAt): SelfCheckLights {
   const usable = sc.dirs.some((d) => d.exists && d.readable);
   const main24 = sc.sessions.last24h.reduce((n, e) => n + e.main, 0);
   const unlabeled24 = sc.sessions.last24h.filter((e) => e.entrypoint === null).reduce((n, e) => n + e.main, 0);
-  const sessions: SelfCheckLightState = main24 > 0 ? 'green' : usable ? 'grey' : 'amber';
-  const entrypoints: SelfCheckLightState = main24 === 0 ? 'grey' : unlabeled24 === 0 ? 'green' : 'amber';
+  const cutShort = sessionsScanCutShort(sc);
+  const sessions: SelfCheckLightState = main24 > 0 ? 'green' : cutShort ? 'amber' : usable ? 'grey' : 'amber';
+  const entrypoints: SelfCheckLightState = main24 === 0 ? (cutShort ? 'amber' : 'grey') : unlabeled24 === 0 ? 'green' : 'amber';
   const p = sc.precise;
   const recent = p.lastEventAt !== undefined && now - p.lastEventAt < DAY_MS;
   const present = p.installed || p.partial;

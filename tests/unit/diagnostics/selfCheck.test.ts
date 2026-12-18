@@ -21,10 +21,13 @@ type TFunction = (key: string, params?: Record<string, string | number>) => stri
 const RENDERER = ['../../../src/renderer/src/i18n', '../../../src/renderer/src/ui/lib/selfCheckText'];
 const [i18n, textLib] = (await Promise.all(RENDERER.map((p) => import(/* @vite-ignore */ p)))) as [
   { translate(locale: 'zh-CN' | 'en', key: string, params?: Record<string, string | number>): string },
-  { selfCheckText(sc: SelfCheck, t: TFunction, locale: 'zh-CN' | 'en', now: number): string }
+  {
+    selfCheckText(sc: SelfCheck, t: TFunction, locale: 'zh-CN' | 'en', now: number): string;
+    lightLine(key: keyof SelfCheck['lights'], sc: SelfCheck, t: TFunction, locale: 'zh-CN' | 'en', now: number): string;
+  }
 ];
 const { translate } = i18n;
-const { selfCheckText } = textLib;
+const { selfCheckText, lightLine } = textLib;
 
 const NOW = new Date(2026, 4, 20, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -159,6 +162,78 @@ describe('transcript scan', () => {
     expect(heads.sessions.last7d.reduce((n, e) => n + e.main + e.subagent, 0)).toBe(1);
   });
 
+  /** a config dir with `old` stale projects (3 sessions each, 20 days old) and the given fresh ones */
+  function bigDir(name: string, old: number, fresh: { project: string; ageMs: number }[]): string {
+    const root = tempDir(`ao-scan-${name}-`);
+    roots.push(root);
+    const dir = join(root, '.claude');
+    const stamp = (p: string, ageMs: number): void => {
+      const t = (NOW - ageMs) / 1000;
+      utimesSync(p, t, t);
+    };
+    for (let i = 0; i < old; i++) {
+      const proj = join(dir, 'projects', `-old-${String(i).padStart(3, '0')}`);
+      for (let j = 0; j < 3; j++) write(join(proj, `old-${i}-${j}.jsonl`), transcript(`old-${i}-${j}`, 'cli'), 20 * DAY);
+      stamp(proj, 20 * DAY);
+    }
+    for (const f of fresh) {
+      const proj = join(dir, 'projects', f.project);
+      write(join(proj, `${f.project}-new.jsonl`), transcript(`${f.project}-new`, 'cli'), f.ageMs);
+      stamp(proj, f.ageMs);
+    }
+    stamp(join(dir, 'projects'), HOUR);
+    return dir;
+  }
+
+  it('the bound drops OLD projects: today’s session is found however the folder listing is ordered', async () => {
+    // fresh projects named to sort first, last and in the middle of the listing
+    const dir = bigDir('order', 40, [
+      { project: '-aaa-first', ageMs: HOUR },
+      { project: '-old-020x', ageMs: 2 * HOUR },
+      { project: '-zzz-last', ageMs: 3 * HOUR }
+    ]);
+    // 1 projects listing + 43 project stats (under half the bound) + per fresh project 1 listing + 1 stat,
+    // then old projects (4 operations each) until the bound: about a dozen of the 40 are reached
+    const res = await scanTranscripts([{ path: dir, origin: 'home' }], { now: NOW, maxFiles: 100 });
+    expect(res.sessions.truncated).toBe(true);
+    expect(res.dirs[0]).toMatchObject({ files24h: 3, files7d: 3 });
+    expect(res.sessions.last24h).toEqual([{ entrypoint: 'cli', main: 3, subagent: 0 }]);
+  });
+
+  it('every readable dir gets its share of the bound: a second dir is not starved by a big first one', async () => {
+    const home = bigDir('home', 60, []);
+    const env = bigDir('env', 0, [{ project: '-work', ageMs: HOUR }]);
+    const extra = bigDir('extra', 0, [{ project: '-more', ageMs: 2 * HOUR }]);
+    const res = await scanTranscripts(
+      [
+        { path: home, origin: 'home' },
+        { path: env, origin: 'env' },
+        { path: extra, origin: 'extra' }
+      ],
+      { now: NOW, maxFiles: 90 }
+    );
+    expect(res.sessions.truncated).toBe(true); // the home dir alone needs 1 + 60 + 60 * 4 operations
+    expect(res.dirs.map((d) => [d.kind, d.files24h])).toEqual([
+      ['home', 0],
+      ['env', 1],
+      ['extra', 1]
+    ]);
+    // what the small dirs do not use goes to the next ones: nothing is cut when it all fits
+    const roomy = await scanTranscripts([{ path: env, origin: 'env' }, { path: home, origin: 'home' }], { now: NOW, maxFiles: 1000 });
+    expect(roomy.sessions.truncated).toBe(false);
+  });
+
+  it('directory listings count against the bound too (session folders without files)', async () => {
+    const root = tempDir('ao-scan-subdirs-');
+    roots.push(root);
+    const proj = join(root, '.claude', 'projects', '-p');
+    for (let i = 0; i < 50; i++) mkdirSync(join(proj, `session-${i}`, 'subagents'), { recursive: true });
+    const res = await scanTranscripts([{ path: join(root, '.claude'), origin: 'home' }], { now: NOW, maxFiles: 20 });
+    expect(res.sessions.truncated).toBe(true);
+    const all = await scanTranscripts([{ path: join(root, '.claude'), origin: 'home' }], { now: NOW, maxFiles: 100 });
+    expect(all.sessions.truncated).toBe(false);
+  });
+
   it('reads the entrypoint from complete lines of the head only', async () => {
     const root = tempDir('ao-head-');
     roots.push(root);
@@ -217,6 +292,39 @@ describe('self-check facts', () => {
     // an event two days ago, nothing installed now: not "live", no guess either
     expect(selfCheckLights({ ...base, precise: { ...base.precise, lastEventAt: NOW - 2 * DAY } }).live).toBe('grey');
     expect(selfCheckLights({ ...base, precise: { ...base.precise, lastWaitingAt: NOW - 9 * DAY } }).waiting).toBe('green');
+  });
+
+  it('lights: a scan cut short that found no session today is uncertain (amber, says so), never "no data yet"', () => {
+    const cut = {
+      generatedAt: NOW,
+      app: appFacts({ version: '0.3.0', platform: 'linux', arch: 'x64', packaged: false }),
+      cli: { found: false },
+      dirs: [{ kind: 'home' as const, index: 1, exists: true, readable: true, files24h: 0, files7d: 0 }],
+      sessions: { last24h: [], last7d: [{ entrypoint: 'cli', main: 4, subagent: 0 }], truncated: true },
+      precise: {
+        installed: false,
+        partial: false,
+        hookPorts: [],
+        serverRunning: false,
+        sinceStart: { events: {}, rejected: {}, promptSources: {}, waiting: {} },
+        last7d: { events: {}, rejected: {}, promptSources: {}, waiting: {} },
+        waitingEntrances: []
+      }
+    };
+    const lights = selfCheckLights(cut);
+    expect(lights).toMatchObject({ sessions: 'amber', entrypoints: 'amber' });
+    const sc: SelfCheck = { ...cut, lights };
+    expect(lightLine('sessions', sc, tz('zh-CN'), 'zh-CN', NOW)).toBe(translate('zh-CN', 'sc.sessions.amberCut'));
+    expect(lightLine('entrypoints', sc, tz('en'), 'en', NOW)).toBe(translate('en', 'sc.entrypoints.amberCut'));
+    expect(lightLine('sessions', sc, tz('en'), 'en', NOW)).toMatch(/stopped early/);
+    // found some today despite the cut: certain, green
+    expect(selfCheckLights({ ...cut, sessions: { ...cut.sessions, last24h: [{ entrypoint: 'cli', main: 1, subagent: 0 }] } }).sessions).toBe('green');
+    // not cut: grey as before; no readable dir: amber for that reason, not "cut short"
+    expect(selfCheckLights({ ...cut, sessions: { ...cut.sessions, truncated: false } })).toMatchObject({ sessions: 'grey', entrypoints: 'grey' });
+    const noDir = { ...cut, dirs: [{ ...cut.dirs[0]!, exists: false, readable: false }] };
+    const noDirSc: SelfCheck = { ...noDir, lights: selfCheckLights(noDir) };
+    expect(noDirSc.lights.sessions).toBe('amber');
+    expect(lightLine('sessions', noDirSc, tz('zh-CN'), 'zh-CN', NOW)).toBe(translate('zh-CN', 'sc.sessions.amber'));
   });
 
   it('app facts keep versions and names short and generic', () => {

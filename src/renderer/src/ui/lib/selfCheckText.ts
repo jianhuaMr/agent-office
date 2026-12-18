@@ -5,7 +5,7 @@
  * checks both against sentinel paths, prompts, ids and names). Pure, no DOM.
  */
 import { sourceI18nKey, sourceOf } from '@shared/sources';
-import { hookEventTotal, hookRejectedTotal, type SelfCheck, type SelfCheckDir, type SelfCheckEntrance, type SelfCheckHookCounts, type SelfCheckLights } from '@shared/selfCheck';
+import { hookEventTotal, hookRejectedTotal, sessionsScanCutShort, type SelfCheck, type SelfCheckDir, type SelfCheckEntrance, type SelfCheckHookCounts, type SelfCheckLights } from '@shared/selfCheck';
 import type { Locale } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
 import type { MessageKey, TFunction } from '../../i18n';
@@ -38,10 +38,12 @@ export function lightLine(key: keyof SelfCheckLights, sc: SelfCheck, t: TFunctio
   switch (key) {
     case 'sessions': {
       const n = sc.sessions.last24h.reduce((s, e) => s + e.main, 0);
+      if (state === 'amber' && sessionsScanCutShort(sc)) return t('sc.sessions.amberCut');
       return state === 'green' ? t('sc.sessions.green', { n }) : state === 'amber' ? t('sc.sessions.amber') : t('sc.sessions.grey');
     }
     case 'entrypoints': {
       const n = sc.sessions.last24h.filter((e) => e.entrypoint === null).reduce((s, e) => s + e.main, 0);
+      if (state === 'amber' && sessionsScanCutShort(sc)) return t('sc.entrypoints.amberCut');
       return state === 'green' ? t('sc.entrypoints.green') : state === 'amber' ? t('sc.entrypoints.amber', { n }) : t('sc.entrypoints.grey');
     }
     case 'live': {
