@@ -1,6 +1,8 @@
 # Release: package for macOS, Windows and Linux (targets in electron-builder.yml) and attach
-# everything to a GitHub Release. Builds are not code-signed / notarized (see README:
-# first-run steps for macOS Gatekeeper and Windows SmartScreen). Rules: docs/RELEASING.md.
+# everything to a GitHub Release. No build is signed with a developer certificate: the macOS
+# app is ad-hoc signed (electron-builder.yml `mac.identity: '-'`) and not notarized, Windows and
+# Linux are unsigned (see README: first-run steps for macOS Gatekeeper and Windows SmartScreen).
+# Rules: docs/RELEASING.md.
 #
 # The version is package.json's `version`; the notes are its `## v<version>` section in
 # CHANGELOG.md (scripts/release-notes.mjs). A version number means exactly one build: a version
@@ -139,10 +141,11 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Package (unsigned)
+      - name: Package (no developer certificate; macOS ad-hoc signed)
         run: npx electron-builder ${{ matrix.target }} --publish never
         env:
-          # no signing identity lookup on macOS (unsigned build)
+          # never pick up a certificate from the keychain; the explicit ad-hoc identity `-` in
+          # electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Upload packages

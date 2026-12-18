@@ -1,5 +1,5 @@
 # CI: typecheck, unit tests, build and the Electron E2E suite (Linux under Xvfb; macOS on the
-# runner's own window server, plus a smoke test of an unsigned packaged .app).
+# runner's own window server, plus a smoke test of an ad-hoc signed packaged .app).
 # E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR, scripted fake SDK —
 # no Claude Code, no network, nothing outside the runner's temp dirs.
 name: CI
@@ -172,14 +172,16 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
-      # Runs even when E2E failed (only the build is needed): an unsigned arm64 .app (no dmg/zip),
-      # packaged as the release workflow does it, then started in isolation (smoke-packaged.mjs).
-      - name: Package an unsigned .app (arm64, dir target)
+      # Runs even when E2E failed (only the build is needed): an ad-hoc signed arm64 .app (no
+      # dmg/zip), packaged as the release workflow does it, then started in isolation
+      # (smoke-packaged.mjs).
+      - name: Package an ad-hoc signed .app (arm64, dir target)
         id: package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx electron-builder --mac dir --arm64 --publish never
         env:
-          # no signing identity lookup (unsigned build, same as release.yml)
+          # never pick up a certificate from the keychain (same as release.yml); the explicit
+          # ad-hoc identity `-` in electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Smoke-test the packaged app
@@ -188,9 +190,7 @@ jobs:
           set -euo pipefail
           APP="$(ls -d release/mac*/*.app | head -n 1)"
           echo "App bundle: $APP"
-          # Information only: shows what the signature of an unsigned build looks like (an ad-hoc
-          # linker signature, or none). `|| true` because a missing/invalid signature is expected
-          # here and must not fail the job; the smoke test below is the assertion.
+          # Information only: the signature and its verification.
           codesign -dv --verbose=4 "$APP" || true
           codesign --verify --deep --strict --verbose=2 "$APP" || true
           node scripts/smoke-packaged.mjs "$APP" --seconds 15

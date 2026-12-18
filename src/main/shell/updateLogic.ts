@@ -17,7 +17,8 @@ export interface UpdateSupportInput {
 /**
  * Self-update works only for packaged builds installed by the Windows NSIS installer or run
  * as a Linux AppImage. Not: dev runs, E2E runs (no network), the Windows portable exe
- * (electron-builder sets PORTABLE_EXECUTABLE_FILE), deb installs, macOS (unsigned builds).
+ * (electron-builder sets PORTABLE_EXECUTABLE_FILE), deb installs, macOS (ad-hoc signed, not
+ * notarized: the macOS updater only accepts an update signed with the same certificate).
  */
 export function detectUpdateSupport(input: UpdateSupportInput): { supported: boolean; reason: string } {
   const { platform, isPackaged, env } = input;
@@ -29,7 +30,7 @@ export function detectUpdateSupport(input: UpdateSupportInput): { supported: boo
   if (platform === 'linux') {
     return env.APPIMAGE ? { supported: true, reason: 'AppImage' } : { supported: false, reason: 'not an AppImage (deb?)' };
   }
-  if (platform === 'darwin') return { supported: false, reason: 'macOS builds are unsigned' };
+  if (platform === 'darwin') return { supported: false, reason: 'macOS builds are ad-hoc signed, not notarized' };
   return { supported: false, reason: `unsupported platform ${platform}` };
 }
 

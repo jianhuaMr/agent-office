@@ -68,7 +68,7 @@
 | Windows | `agent-office-<版本>-setup-x64.exe`（安装版）或 `agent-office-<版本>-portable-x64.exe`（免安装） |
 | Linux | `agent-office-<版本>-x86_64.AppImage` 或 `agent-office-<版本>-amd64.deb` |
 
-安装包**没有代码签名**，第一次打开时系统会拦一下：
+安装包没有用开发者证书签名（macOS 版是 ad-hoc 签名、未经 Apple 公证），第一次打开时系统会拦一下：
 
 - **macOS**：在“应用程序”里**右键（或按住 Control 点按）→ 打开 → 打开**。如果提示“已损坏，无法打开”，在终端执行
   `xattr -cr "/Applications/Agent Office.app"` 后再打开。
@@ -81,7 +81,7 @@
 ### 更新
 
 - **Windows 安装版**和 **Linux AppImage** 会自动更新：启动时和每 6 小时检查一次 GitHub Releases，在后台下载新版本（Windows 安装版只下载有变化的部分），下载好后在设置 → 关于或托盘菜单里点“重启并更新”即可；不点的话，下次退出应用时自动安装。也可以在设置 → 关于里手动“检查更新”，或关闭“自动检查更新”。
-- **Windows 免安装版**、**macOS**（未签名，无法自动更新）和 **deb** 包：设置 → 关于里点“前往下载页”，从 Releases 下载新版本覆盖即可。
+- **Windows 免安装版**、**macOS**（ad-hoc 签名、未公证，无法自动更新）和 **deb** 包：设置 → 关于里点“前往下载页”，从 Releases 下载新版本覆盖即可。
 
 **首次运行**：会先出现一段引导，检测 Claude Code 并介绍三种模式。如果本机暂时没有活跃会话，“演示模式”默认为“自动”——会请几位演示员工来撑场面，有真实会话后自动退场（可在设置 → 办公室里关闭）。
 
@@ -253,7 +253,7 @@ fixtures/            会话记录样本（含子代理）
 
 ### 打包与发布
 
-- `npm run package:linux|win|mac` 在 `release/` 下生成安装包（目标见 `electron-builder.yml`：mac dmg+zip arm64/x64、win nsis+portable x64、linux AppImage+deb x64）。安装包不签名、不公证。
+- `npm run package:linux|win|mac` 在 `release/` 下生成安装包（目标见 `electron-builder.yml`：mac dmg+zip arm64/x64、win nsis+portable x64、linux AppImage+deb x64）。安装包不用开发者证书签名、不公证；macOS 版做 ad-hoc 签名（`mac.identity: '-'`）。
 - `package.json` 里的 `homepage` 是占位地址：deb 包元数据和“关于”页的项目主页链接都读取它。发布工作流会自动把它设置为构建所在的 GitHub 仓库地址；本地打包前请改成真实地址。
 - 不打包 Claude Agent SDK 自带的平台原生 CLI（约 300 MB），派活使用用户本机的 `claude`。
 

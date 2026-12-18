@@ -29,6 +29,21 @@ icon: resources/icon.png
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.png
+  # Ad-hoc signature over the whole bundle, no Apple certificate and no notarization. Without
+  # it the bundle keeps only the linker's signature on the main binary (no sealed resources,
+  # Info.plist not bound), and a browser-downloaded copy is reported as "damaged" with no way
+  # to open it from System Settings. With it, macOS offers "Open Anyway" once per build.
+  # `-` is an explicit identity, so CSC_IDENTITY_AUTO_DISCOVERY=false does not turn it off
+  # (app-builder-lib macCodeSign.findIdentity / MacTargetHelper.findSigningIdentity). It is
+  # matched by substring against the keychain's signing identities first: on a machine that
+  # has some, check that the build log says `identityName=-` (CI asserts Signature=adhoc).
+  identity: '-'
+  # The hardened runtime only matters for notarization; ad-hoc + hardened runtime would also
+  # need disable-library-validation (Electron Framework has no Team ID).
+  hardenedRuntime: false
+  # no Apple timestamp server for an ad-hoc signature (codesign --timestamp=none)
+  timestamp: none
+  notarize: false
   target:
     - target: dmg
       arch: [arm64, x64]
