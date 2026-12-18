@@ -10,6 +10,9 @@
  *   `delivery:not-found` ("no longer there"); replaced by a symbolic link → `delivery:not-allowed`.
  *   The type rule is applied again to the real path (`realpath`), which is what gets opened.
  * - The system could not open an existing file (no application for it…) → `delivery:open-failed`.
+ * - The check itself is refused (EPERM / EACCES: on macOS a privacy-protected folder the user did
+ *   not allow) → a plain `NO_PERMISSION: …` error, never `delivery:not-found`: the file may well
+ *   be there, we are only not allowed to look.
  * - Network / device paths are never touched (`isRemotePath`) → `delivery:not-allowed`.
  * - Demo data (`demo://` paths, demo agents, demo staff) → `delivery:demo`.
  *
@@ -62,6 +65,16 @@ function idOf(v: unknown): string | undefined {
   return v;
 }
 
+/** EPERM / EACCES: "not allowed to look" — say so instead of "no longer there". */
+function refuseIfDenied(err: unknown): void {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === 'EPERM' || code === 'EACCES') {
+    throw new Error(
+      'NO_PERMISSION: Agent Office is not allowed to read this folder (macOS: System Settings → Privacy & Security → Files and Folders)'
+    );
+  }
+}
+
 /** Validate the arguments and find the verified item the renderer asked for. */
 export function checkDeliveryOpen(
   ref: unknown,
@@ -109,7 +122,8 @@ export async function openDelivery(ref: unknown, path: unknown, action: unknown,
   let st: { isFile(): boolean; isSymbolicLink(): boolean } | undefined;
   try {
     st = await deps.lstat(item.path);
-  } catch {
+  } catch (err) {
+    refuseIfDenied(err);
     st = undefined;
   }
   if (st?.isSymbolicLink()) throw new DeliveryOpenFailure('delivery:not-allowed', 'the file was replaced by a link');
@@ -122,7 +136,8 @@ export async function openDelivery(ref: unknown, path: unknown, action: unknown,
   let real: string;
   try {
     real = await deps.realpath(item.path);
-  } catch {
+  } catch (err) {
+    refuseIfDenied(err);
     throw new DeliveryOpenFailure('delivery:not-found', 'the file is no longer there');
   }
   if (isRemotePath(real) || !canOpenWithDefaultApp(real)) {
@@ -131,7 +146,8 @@ export async function openDelivery(ref: unknown, path: unknown, action: unknown,
   let realSt: { isFile(): boolean; isSymbolicLink(): boolean } | undefined;
   try {
     realSt = await deps.lstat(real);
-  } catch {
+  } catch (err) {
+    refuseIfDenied(err);
     realSt = undefined;
   }
   if (!realSt?.isFile() || realSt.isSymbolicLink()) throw new DeliveryOpenFailure('delivery:not-found', 'the file is no longer there');

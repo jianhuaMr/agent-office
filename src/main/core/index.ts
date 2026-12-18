@@ -21,7 +21,7 @@ import { DemoSource } from './demoSource';
 import { AgentRegistry } from './model/registry';
 import { TranscriptSource } from './transcript/source';
 import { openDelivery } from './delivery/open';
-import { verifyCandidates } from './delivery/verify';
+import { verifyCandidatesDetailed } from './delivery/verify';
 import { STAFF_FILE } from './staff/file';
 import { StaffService } from './staff/service';
 import { StaffStore } from './staff/store';
@@ -140,7 +140,12 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     acks,
     staff,
     // (WP10) deliverables are verified on disk before a delivery is shown
-    verifyDelivery: (req) => verifyCandidates(req, { homeDir: home })
+    // (a refused or unanswered check is "could not be checked": not shown, never called missing)
+    verifyDelivery: async (req) => {
+      const res = await verifyCandidatesDetailed(req, { homeDir: home });
+      if (res.unchecked.length) console.log(`[core] ${res.unchecked.length} deliverable(s) could not be checked (no permission or no answer in time)`);
+      return res.items;
+    }
   });
   staff.attach(registry);
   const offStaffReconcile = registry.onUpdate(() => staff.reconcile());
