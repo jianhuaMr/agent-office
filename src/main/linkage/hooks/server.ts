@@ -92,15 +92,22 @@ export class HookServer {
   /**
    * Listens on `preferredPort`, or the next free one among the following `extraTries`
    * ports. `preferredPort = 0` picks an ephemeral port. Resolves with the bound port.
+   * `busyRetries`: when the preferred port is taken, try it again that many times (every
+   * `busyRetryDelayMs`) before moving on — an earlier instance that is still shutting down
+   * frees it within moments, and installed hooks only reach the port they were written for.
    */
-  async start(preferredPort: number, extraTries = 10): Promise<number> {
+  async start(preferredPort: number, extraTries = 10, opts: { busyRetries?: number; busyRetryDelayMs?: number } = {}): Promise<number> {
     if (this.server && this.boundPort !== undefined) return this.boundPort;
     let lastError: unknown;
-    const candidates =
+    const range =
       preferredPort === 0
         ? [0]
         : Array.from({ length: extraTries + 1 }, (_, i) => preferredPort + i).filter((p) => p > 0 && p <= 65535);
+    const retries = preferredPort === 0 ? 0 : Math.max(0, opts.busyRetries ?? 0);
+    const candidates = range.length ? [...Array.from({ length: retries }, () => range[0]!), ...range] : range;
+    let attempt = 0;
     for (const port of candidates) {
+      if (attempt++ > 0 && attempt <= retries + 1) await new Promise((r) => setTimeout(r, opts.busyRetryDelayMs ?? 500));
       const server = createServer((req, res) => this.handle(req, res));
       server.keepAliveTimeout = 5_000;
       server.headersTimeout = 10_000;
@@ -133,7 +140,7 @@ export class HookServer {
       return this.boundPort;
     }
     const detail = lastError instanceof Error ? lastError.message : String(lastError);
-    throw new Error(`No free port for the hook server in ${candidates[0]}-${candidates.at(-1)} (${detail})`);
+    throw new Error(`No free port for the hook server in ${range[0]}-${range.at(-1)} (${detail})`);
   }
 
   async stop(): Promise<void> {

@@ -123,6 +123,15 @@ export function buildHookHandler(target: HookTarget): JsonObject {
 }
 
 /**
+ * The port the hook server should listen on: the one our installed hooks point to (the first
+ * valid one), so they keep reaching it; without installed hooks the settings port.
+ */
+export function chooseHookPort(installedPorts: readonly number[], settingsPort: number): number {
+  const p = installedPorts.find((x) => Number.isInteger(x) && x > 0 && x <= 65535);
+  return p ?? settingsPort;
+}
+
+/**
  * 'auto' → 'command' when Claude Code can run the command here, otherwise 'http'.
  * `commandRunnable`: macOS/Linux — curl is on the PATH Claude Code sees; Windows — Git Bash was
  * found the way Claude Code finds it (it runs command hooks through Git Bash, and Git for Windows

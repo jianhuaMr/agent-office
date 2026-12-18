@@ -185,6 +185,31 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     }
   });
 
+  it('retries a busy preferred port for a moment before moving on (an old instance shutting down)', async () => {
+    const blocker: Server = createServer();
+    await new Promise<void>((r) => blocker.listen({ host: '127.0.0.1', port: 0 }, () => r()));
+    const busy = (blocker.address() as { port: number }).port;
+    setTimeout(() => blocker.close(), 150); // freed while we retry
+    const t = Date.now();
+    const port = await server.start(busy, 10, { busyRetries: 5, busyRetryDelayMs: 100 });
+    expect(port).toBe(busy);
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+
+  it('moves on after the retries when the preferred port stays busy', async () => {
+    const blocker: Server = createServer();
+    await new Promise<void>((r) => blocker.listen({ host: '127.0.0.1', port: 0 }, () => r()));
+    const busy = (blocker.address() as { port: number }).port;
+    try {
+      const t = Date.now();
+      const port = await server.start(busy, 10, { busyRetries: 2, busyRetryDelayMs: 50 });
+      expect(port).toBeGreaterThan(busy);
+      expect(Date.now() - t).toBeGreaterThanOrEqual(90);
+    } finally {
+      await new Promise((r) => blocker.close(r));
+    }
+  });
+
   it('fails when no port in the range is free', async () => {
     const blocker: Server = createServer();
     await new Promise<void>((r) => blocker.listen({ host: '127.0.0.1', port: 0 }, () => r()));

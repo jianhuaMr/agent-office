@@ -22,7 +22,7 @@ import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { shellConfigDirOverride } from '../core/configDirs';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
-import { HooksInstaller, hooksVersionError, resolveHookTransport } from './hooks/installer';
+import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
 import { OFFICE_SESSIONS_FILE, openOfficeSessionLog } from './officeSessions';
 import { listRoles } from './roles';
@@ -180,16 +180,20 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     return run;
   };
 
-  async function startServer(): Promise<void> {
+  /**
+   * Start the hook server on the port the installed hooks use (else the settings port). When that
+   * port is taken it is tried again for a moment (an old instance shutting down), then the next
+   * free one is used for this run only: the moved port is never saved, so the next start goes
+   * back to the installed one. Meanwhile hooksStatus reports PORT_MISMATCH.
+   */
+  async function startServer(preferred?: number): Promise<void> {
     if (server.running) return;
     try {
-      const wanted = settings.get().hooks.port;
-      const port = await server.start(wanted);
+      const installed = preferred === undefined ? await installer.status().then((st) => st.ports, () => [] as number[]) : [];
+      const wanted = preferred ?? chooseHookPort(installed, settings.get().hooks.port);
+      const port = await server.start(wanted, 10, installed.includes(wanted) ? { busyRetries: 5, busyRetryDelayMs: 500 } : {});
       serverError = undefined;
-      if (port !== wanted) {
-        log(`hook port ${wanted} is busy, using ${port}`);
-        settings.update({ hooks: { port } });
-      }
+      if (port !== wanted) log(`hook port ${wanted} is busy, using ${port} for this run`);
     } catch (err) {
       serverError = errorMessage(err);
       log(`hook server failed to start: ${serverError}`);
@@ -329,7 +333,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     } else if (next.hooks.port !== prev.hooks.port && server.running && server.port !== next.hooks.port) {
       void serverOp(async () => {
         await stopServer();
-        await startServer();
+        await startServer(next.hooks.port);
       }).then(() => notifyEnvChanged());
     }
     if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {

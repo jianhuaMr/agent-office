@@ -12,6 +12,7 @@ import {
   applyUninstall,
   buildHookCommand,
   buildHookUrl,
+  chooseHookPort,
   detectJsonStyle,
   hooksVersionError,
   inspectHooks,
@@ -531,5 +532,14 @@ describe('renameReplacing (Windows: a scanner may hold the file for a moment)', 
     expect(calls).toBe(1);
     await expect(renameReplacing('/x', '/y', 'win32')).rejects.toThrow(/ENOENT/);
     expect(calls).toBe(2);
+  });
+});
+
+describe('chooseHookPort', () => {
+  it('the port the installed hooks use wins over the settings port (a moved port is never saved)', () => {
+    expect(chooseHookPort([47822], 47821)).toBe(47822);
+    expect(chooseHookPort([0, 47823, 47821], 47821)).toBe(47823);
+    expect(chooseHookPort([], 47821)).toBe(47821);
+    expect(chooseHookPort([70000, -1, 1.5], 47821)).toBe(47821);
   });
 });
