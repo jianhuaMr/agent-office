@@ -41,6 +41,37 @@
   - 为什么：未签名或本机签名的应用在 macOS 上可能发不出通知，失败此前不留任何记录。
 - `1e3993d` [v0.3.0] Widget: close the quick card when the pointer leaves an unfocused widget
   - 为什么：挂件从未成为键盘焦点窗口时不会收到失焦事件，卡片会一直开着。
+- `859dc4a` [v0.3.0] CHANGELOG: record the macOS shell fixes
+- `27bac9e` [v0.3.0] Count the macOS real temp paths (/private/var/folders/…, /private/var/tmp) as temporary folders
+  - 为什么：macOS 的临时目录是符号链接，会话报告的是 /private/var/folders/… 形式，原来的判断认不出来。
+- `9ba0ae0` [v0.3.0] Recognise a temporary folder before walking up for .git
+  - 为什么：先往上找 .git 会无谓地访问受系统保护的文件夹（桌面、下载等）。
+- `9e13c6c` [v0.3.0] Treat a .git probe that is denied or times out as "unknown", never as "no repo"
+  - 为什么：系统弹出文件夹访问授权时调用会一直等待；把超时当成“没有仓库”会让项目被归错部门，而且错的结果会被保存。
+- `20e4327` [v0.3.0] Delivery checks: a refused or unanswered stat is "could not be checked", never "not there"
+  - 为什么：没有权限检查不等于文件不存在；两个卡住的检查还会占满名额，拖住之后所有的核实。
+- `ffd8b0b` [v0.3.0] Make the Claude Code lookup reliable for an app started from Finder / the Dock
+  - 为什么：从访达或程序坞启动的应用只有最小的 PATH；探测登录 shell 时不关闭输入可能挂住，也不支持 fish。
+- `f83f6f3` [v0.3.0] Follow the CLAUDE_CONFIG_DIR of the user's login shell on macOS without blocking startup
+  - 为什么：图形界面启动的应用读不到 shell 配置里导出的 CLAUDE_CONFIG_DIR，会盯着错误的目录。
+- `3ffe542` [v0.3.0] Keep the hook server on the port the installed hooks use; never save a moved port
+  - 为什么：端口被占用时服务换了端口并把新端口存进设置，已安装的 hooks 仍指向旧端口，重启也恢复不了。
+- `f3b4458` [v0.3.0] macOS "continue in terminal": open a private .command script in Terminal instead of AppleScript
+  - 为什么：AppleScript 需要“自动化”授权，授权框还开着时就报告成功；恢复命令用的是裸的 claude，可能解析到别的安装。
+- `d49d6ab` [v0.3.0] Ad-hoc sign the whole macOS app bundle (identity "-"), no notarization
+  - 为什么：此前整个应用包没有签名（只有 Electron 主程序自带的链接器签名），从浏览器下载后会被 macOS 判为“已损坏”。
+- `4c55a36` [v0.3.0] Fail CI and the release workflow when a macOS app is not ad-hoc signed or does not start
+  - 为什么：签名状态和能否启动此前只打印、不断言。
+- `6424095` [v0.3.0] macOS Info.plist: purpose strings for folder and Terminal access, minimum macOS 13
+  - 为什么：访问文稿、桌面、下载等文件夹时系统会弹授权框，没有用途说明时用户看不到应用为什么需要访问。
+- `45aef13` [v0.3.0] macOS app icon from a 1024 px source, so the .icns has a 512@2x image
+  - 为什么：512 px 的图标生成的 .icns 没有 512@2x 这一档，Retina 屏上会被放大发糊。
+- `3bc2726` [v0.3.0] Trial builds can carry the coming version (preview_base), e.g. 0.3.0-preview.N
+  - 为什么：这个分支是下一个次版本，试用包按“下一个补丁版本”编号会与实际不符。
+- `6ae9bde` [v0.3.0] macOS trial builds: one universal dmg in its own artifact, nothing to choose
+  - 为什么：试用时不必先弄清芯片类型再选安装包。
+- `1d93b3b` [v0.3.0] README: macOS first-run steps for current macOS (Open Anyway, xattr)
+  - 为什么：macOS 15 起，未公证的应用不能再用“右键 → 打开”放行。
 
 ## v0.2.1 — 2026-12-18
 
