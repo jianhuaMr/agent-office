@@ -22,6 +22,7 @@ import type { SettingsStore } from '../contracts';
 import { loadRendererPage, preloadPath } from '../paths';
 import {
   boardAvailable,
+  boardClosedByUser,
   boardRectOnShow,
   boardStatusOf,
   boardStep,
@@ -285,11 +286,14 @@ export class BoardController {
     win.webContents.on('before-input-event', (_e, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && this.win === win) this.set(false);
     });
+    // Windows log off / shut down: windows close without before-quit; that is not the user
+    // closing the board (it must come back at the next start)
+    win.on('session-end', () => this.markQuitting());
     win.on('closed', () => {
-      if (this.win !== win) return;
-      this.win = null;
+      const closedByApp = this.win !== win;
+      if (!closedByApp) this.win = null;
       // closed by the user (Cmd+W / Alt+F4) or the window manager: board mode is off
-      if (!this.quitting && !this.disposed) this.step({ type: 'windowClosed' });
+      if (boardClosedByUser({ closedByApp, quitting: this.quitting, disposed: this.disposed })) this.step({ type: 'windowClosed' });
     });
     void loadRendererPage(win, 'board', E2E ? { e2e: '1' } : undefined).catch((err: unknown) => {
       console.error('[shell] failed to load board window', err);

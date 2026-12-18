@@ -298,6 +298,16 @@ export function boardRectOnShow(s: BoardState, openedRect: Rect): Rect {
   return s.phase === 'shown' && s.shownRect ? s.shownRect : openedRect;
 }
 
+/**
+ * The board window closed. `closedByApp`: the controller let go of it before destroying it (turned
+ * off, display gone, dispose). Anything else is the user (Cmd+W, Alt+F4, the window manager) and
+ * turns board mode off, saved, unless the app is quitting: before-quit, a Windows log off / shut
+ * down (the window's 'session-end'), an update restart. Quitting is not closing (docs/BOARD.md §2).
+ */
+export function boardClosedByUser(input: { closedByApp: boolean; quitting: boolean; disposed: boolean }): boolean {
+  return !input.closedByApp && !input.quitting && !input.disposed;
+}
+
 /** What the UI is told about the board. */
 export function boardStatusOf(s: BoardState, reason?: 'no-display'): BoardStatus {
   return { phase: s.phase, ...(s.target && s.phase !== 'off' ? { display: s.target } : {}), ...(reason ? { reason } : {}) };

@@ -342,7 +342,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       broadcast('update:status', status);
       tray?.refresh();
     },
-    beforeInstall: () => windows.markQuitting(),
+    beforeInstall: () => {
+      windows.markQuitting();
+      // (v0.3.0) an update restart is not the user closing the board
+      board.markQuitting();
+    },
     log
   });
 

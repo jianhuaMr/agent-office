@@ -3,6 +3,7 @@ import type { BoardDisplayRef } from '../../../src/shared/types';
 import {
   bestCandidate,
   boardAvailable,
+  boardClosedByUser,
   boardHidingStep,
   boardRectOnShow,
   boardStatusOf,
@@ -419,5 +420,18 @@ describe('boardHidingStep (the widget and the board)', () => {
   it('a visible widget off the board stays as it is; a stale flag is cleared', () => {
     expect(boardHidingStep({ underBoard: false, visible: true, hiddenByBoard: false })).toEqual({ action: 'none', hiddenByBoard: false });
     expect(boardHidingStep({ underBoard: false, visible: true, hiddenByBoard: true })).toEqual({ action: 'none', hiddenByBoard: false });
+  });
+});
+
+describe('boardClosedByUser (only a user close turns board mode off)', () => {
+  it('closed by someone else while running: the user closed it', () => {
+    expect(boardClosedByUser({ closedByApp: false, quitting: false, disposed: false })).toBe(true);
+  });
+  it('quitting (before-quit, Windows log off / shut down, update restart) or disposed: not a user close', () => {
+    expect(boardClosedByUser({ closedByApp: false, quitting: true, disposed: false })).toBe(false);
+    expect(boardClosedByUser({ closedByApp: false, quitting: false, disposed: true })).toBe(false);
+  });
+  it('closed by the controller itself (turned off, display gone): never counted', () => {
+    expect(boardClosedByUser({ closedByApp: true, quitting: false, disposed: false })).toBe(false);
   });
 });
