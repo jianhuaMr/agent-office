@@ -265,6 +265,7 @@ export const en: Record<MessageKey, string> = {
 
   'dispatch.title': 'Dispatch a task',
   'dispatch.subtitle': 'A new agent walks in from the elevator and works on your machine with Claude Code.',
+  'dispatch.retiring': 'Dispatch will be removed in the next major version. Please wrap up office tasks that are still running; sessions you started in a terminal are not affected.',
   'dispatch.prompt': 'Task',
   'dispatch.promptPlaceholder': 'e.g. Add a dark-mode toggle to the settings page and cover it with unit tests',
   'dispatch.cwd': 'Working directory',

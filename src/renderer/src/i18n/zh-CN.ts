@@ -267,6 +267,7 @@ export const zhCN = {
 
   'dispatch.title': '派活',
   'dispatch.subtitle': '新员工会从电梯走进来，在你的电脑上用 Claude Code 干活。',
+  'dispatch.retiring': '下一个大版本将移除派活。请把正在进行的办公室任务收尾；在终端里开的会话不受影响。',
   'dispatch.prompt': '任务描述',
   'dispatch.promptPlaceholder': '例如：给设置页加一个深色模式开关，并补上单元测试',
   'dispatch.cwd': '工作目录',

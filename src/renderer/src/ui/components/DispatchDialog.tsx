@@ -199,6 +199,11 @@ export function DispatchDialog(): React.JSX.Element {
       className="ao-dispatch"
       testId="dispatch-dialog"
     >
+      {/* (v0.2.1) dispatch is being retired: the work belongs in the user's own AI tools */}
+      <div className="ao-callout tone-warning" data-testid="dispatch-retiring">
+        <Icon name="warning" size={14} />
+        <span>{t('dispatch.retiring')}</span>
+      </div>
       {!env && envLoading ? (
         <div className="ao-callout tone-info">
           <Icon name="refresh" size={14} />
