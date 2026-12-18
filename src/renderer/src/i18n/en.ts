@@ -539,7 +539,7 @@ export const en: Record<MessageKey, string> = {
   'update.openReleases': 'Open Download Page',
   'update.unsupported': 'This build (portable / macOS / deb / dev) cannot update itself. Get new versions from the download page.',
   'update.auto': 'Check for updates automatically',
-  'update.auto.desc': 'Checks GitHub Releases at startup and every 6 hours, and downloads in the background',
+  'update.auto.desc': 'Checks GitHub Releases at startup and every 6 hours, and downloads in the background. Agent Office only asks GitHub for version information and installers; no session content is ever sent',
   'shortcut.dispatch': 'Dispatch a task',
   'shortcut.search': 'Search agents',
   'shortcut.follow': 'Follow the selected agent',

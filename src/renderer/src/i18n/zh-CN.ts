@@ -541,7 +541,7 @@ export const zhCN = {
   'update.openReleases': '前往下载页',
   'update.unsupported': '此版本（便携版 / macOS / deb / 开发版）不能自动更新，请从下载页获取新版本。',
   'update.auto': '自动检查更新',
-  'update.auto.desc': '启动时和每 6 小时检查一次 GitHub Releases，并在后台下载',
+  'update.auto.desc': '启动时和每 6 小时检查一次 GitHub Releases，并在后台下载。Agent Office 只向 GitHub 查询版本信息、下载安装包，不发送任何会话内容',
   'shortcut.dispatch': '派活',
   'shortcut.search': '搜索员工',
   'shortcut.follow': '镜头跟随选中的员工',
