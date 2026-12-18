@@ -50,7 +50,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
-import { bringAppForwardOnShow, dragArea, mainCloseAction, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
+import { bringAppForwardOnShow, dragArea, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -191,6 +191,14 @@ export class WindowManager {
       if (!win.isMaximized()) this.state.bounds = win.getNormalBounds();
       this.saveState();
     };
+    // (v0.3.0) shown or restored by another path than showMain() (a Dock thumbnail, app unhide):
+    // the move saved for the next showMain() is stale now and must not snap the window back later
+    const dropPendingMove = (): void => {
+      this.boundsOnShow = null;
+      this.maximizeOnShow = false;
+    };
+    win.on('show', dropPendingMove);
+    win.on('restore', dropPendingMove);
     win.on('resize', remember);
     win.on('move', remember);
     win.on('maximize', remember);
@@ -225,18 +233,22 @@ export class WindowManager {
   showMain(): BrowserWindow | null {
     if (this.disposed) return null;
     const win = this.createMain();
+    // (v0.3.0) take the pending move and the window's state before app.show() / restore(): both
+    // make it visible again (and fire 'show' / 'restore', which clear the pending move)
+    const move = pendingMainMovePlan({
+      bounds: this.boundsOnShow,
+      maximize: this.maximizeOnShow,
+      wasVisible: win.isVisible(),
+      wasMinimized: win.isMinimized()
+    });
+    this.boundsOnShow = null;
+    this.maximizeOnShow = false;
     if (bringAppForwardOnShow(process.platform)) app.show(); // after app.hide() / Cmd+H
     if (win.isMinimized()) win.restore();
-    const hidden = !win.isVisible();
-    const moveTo = this.boundsOnShow;
-    this.boundsOnShow = null;
-    if (moveTo && hidden) {
-      // (v0.3.0) moved off the board's display while hidden (BoardController.relocateMain)
-      if (win.isMaximized()) win.unmaximize();
-      win.setBounds(moveTo);
-    }
-    if (this.maximizeOnShow && hidden) win.maximize();
-    this.maximizeOnShow = false;
+    // moved off the board's display while out of sight (BoardController.relocateMain)
+    if (move.unmaximize && win.isMaximized()) win.unmaximize();
+    if (move.setBounds) win.setBounds(move.setBounds);
+    if (move.maximize) win.maximize();
     if (!win.isVisible()) win.show();
     if (bringAppForwardOnShow(process.platform)) app.focus({ steal: true });
     win.focus();

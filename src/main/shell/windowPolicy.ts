@@ -59,6 +59,40 @@ export function bringAppForwardOnShow(platform: NodeJS.Platform): boolean {
   return platform === 'darwin';
 }
 
+export interface PendingMainMoveInput {
+  /** where the window was to go when next shown (BoardController.relocateMain), if anywhere */
+  bounds: { x: number; y: number; width: number; height: number } | null;
+  /** maximize it when next shown */
+  maximize: boolean;
+  /** read BEFORE app.show() / restore(): those make the window visible again */
+  wasVisible: boolean;
+  wasMinimized: boolean;
+}
+
+export interface PendingMainMovePlan {
+  unmaximize: boolean;
+  setBounds: { x: number; y: number; width: number; height: number } | null;
+  maximize: boolean;
+}
+
+/**
+ * (v0.3.0) What showMain() does with a move saved while the main window could not be moved
+ * (hidden, so maximize() would have shown it). It is applied whenever one is pending and the
+ * window was out of sight before this show: closed (hidden), hidden with the whole app
+ * (app.hide(), Cmd+H) or minimized. The state has to be read before app.show() / restore(): both
+ * make the window visible, and reading it afterwards dropped the move. A window that was in sight
+ * keeps its place: the move is stale then (the 'show' / 'restore' events clear it as well).
+ */
+export function pendingMainMovePlan(input: PendingMainMoveInput): PendingMainMovePlan {
+  const outOfSight = !input.wasVisible || input.wasMinimized;
+  if (!outOfSight) return { unmaximize: false, setBounds: null, maximize: false };
+  return {
+    unmaximize: input.bounds !== null,
+    setBounds: input.bounds ? { ...input.bounds } : null,
+    maximize: input.maximize
+  };
+}
+
 export interface ToggleMainInput {
   platform: NodeJS.Platform;
   /** main window exists, is visible and focused */

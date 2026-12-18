@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, closeWindowAction, dragArea, LOGIN_ITEM_ARG, mainCloseAction, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, closeWindowAction, dragArea, LOGIN_ITEM_ARG, mainCloseAction, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -143,5 +143,38 @@ describe('startMainHidden (quiet start at login)', () => {
     expect(startMainHidden({ ...base, platform: 'darwin', wasOpenedAtLogin: true, isPackaged: false })).toBe(false);
     expect(startMainHidden({ ...base, platform: 'win32', argv: ['x', LOGIN_ITEM_ARG], isPackaged: false })).toBe(false);
     expect(startMainHidden({ ...base, platform: 'linux', argv: ['x', LOGIN_ITEM_ARG], wasOpenedAtLogin: true })).toBe(false);
+  });
+});
+
+describe('pendingMainMovePlan (a move saved while the main window was out of sight)', () => {
+  const rect = { x: 0, y: 0, width: 1440, height: 875 };
+  const none = { unmaximize: false, setBounds: null, maximize: false };
+  const move = { unmaximize: true, setBounds: rect, maximize: true };
+
+  it('applies the move to a window that was closed (hidden)', () => {
+    expect(pendingMainMovePlan({ bounds: rect, maximize: true, wasVisible: false, wasMinimized: false })).toEqual(move);
+  });
+
+  it('applies the move to a window hidden with the whole app or minimized (state read before app.show / restore)', () => {
+    // app.hide() / Cmd+H: not visible, not minimized
+    expect(pendingMainMovePlan({ bounds: rect, maximize: true, wasVisible: false, wasMinimized: false })).toEqual(move);
+    // minimized, whatever the platform reports for its visibility
+    expect(pendingMainMovePlan({ bounds: rect, maximize: true, wasVisible: false, wasMinimized: true })).toEqual(move);
+    expect(pendingMainMovePlan({ bounds: rect, maximize: true, wasVisible: true, wasMinimized: true })).toEqual(move);
+  });
+
+  it('drops a stale move when the window was already in sight', () => {
+    expect(pendingMainMovePlan({ bounds: rect, maximize: true, wasVisible: true, wasMinimized: false })).toEqual(none);
+  });
+
+  it('only maximizes when no rect is pending (a window created hidden from a maximized state)', () => {
+    expect(pendingMainMovePlan({ bounds: null, maximize: true, wasVisible: false, wasMinimized: false })).toEqual({ unmaximize: false, setBounds: null, maximize: true });
+    expect(pendingMainMovePlan({ bounds: null, maximize: false, wasVisible: false, wasMinimized: false })).toEqual(none);
+  });
+
+  it('returns a copy of the rect', () => {
+    const plan = pendingMainMovePlan({ bounds: rect, maximize: false, wasVisible: false, wasMinimized: false });
+    expect(plan.setBounds).not.toBe(rect);
+    expect(plan.setBounds).toEqual(rect);
   });
 });
