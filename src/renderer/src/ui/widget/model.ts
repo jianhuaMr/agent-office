@@ -395,3 +395,23 @@ export function awayDigest(agents: readonly AgentSnapshot[], since: number, away
   const longestWaitMs = waiting.reduce((m, e) => Math.max(m, now - e.since), 0);
   return { awayMs, delivered, waiting, maybe, errors, working, longestWaitMs };
 }
+
+/* ------------------------------------------------------------------ pinned card dismissal */
+
+export const PILL_COLLAPSE_MS = 2000;
+export const AWAY_LEAVE_MS = 800;
+/** (v0.3.0) quick card, widget window without keyboard focus: see pinnedLeaveDelay */
+export const QUICK_LEAVE_MS = 2500;
+
+/**
+ * How long after the pointer leaves the widget a pinned card folds (null = it stays).
+ * The pill list folds after 2 s, the away card after 0.8 s. The quick card closes on a click
+ * elsewhere, which the widget only learns from its window losing focus (blur). When its window
+ * never had focus (shown inactive; on macOS a click need not make it key) no blur ever comes,
+ * so it then folds after the pointer has been gone for a moment, like the pill list.
+ */
+export function pinnedLeaveDelay(kind: 'quick' | 'away' | 'pillList', windowFocused: boolean): number | null {
+  if (kind === 'pillList') return PILL_COLLAPSE_MS;
+  if (kind === 'away') return AWAY_LEAVE_MS;
+  return windowFocused ? null : QUICK_LEAVE_MS;
+}

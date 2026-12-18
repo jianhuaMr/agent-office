@@ -34,6 +34,7 @@ import {
   needsMeEntries,
   overlayOffset,
   OVERLAY_WIDTH,
+  pinnedLeaveDelay,
   refAgent
 } from './model';
 import { OfficeBody } from './OfficeBody';
@@ -49,7 +50,6 @@ const SHRINK_DELAY_MS = 350;
  * transparent and click-through; it is dropped while dragging, so the body can reach any edge.
  */
 const CARD_ROOM = { width: 300, height: 340 } as const;
-const PILL_COLLAPSE_MS = 2000;
 const AWAY_SHOW_MS = 10_000;
 
 type Pinned =
@@ -371,7 +371,8 @@ export function WidgetApp(): React.JSX.Element {
 
   /* ------------------------------------------------------------ dismissal */
 
-  // the pill list folds 2 s after the pointer leaves; the away card shows 10 s or until the pointer leaves it
+  // the pill list folds 2 s after the pointer leaves; the away card shows 10 s or until the pointer leaves it;
+  // the quick card too when the window has no focus, so no blur will close it (pinnedLeaveDelay)
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerInside = useRef(false);
   useEffect(() => {
@@ -389,8 +390,8 @@ export function WidgetApp(): React.JSX.Element {
       pointerInside.current = false;
       clear();
       const p = pinnedRef.current;
-      if (p?.kind === 'pillList') leaveTimer.current = setTimeout(() => setPinned((q) => (q?.kind === 'pillList' ? null : q)), PILL_COLLAPSE_MS);
-      else if (p?.kind === 'away') leaveTimer.current = setTimeout(() => setPinned((q) => (q?.kind === 'away' ? null : q)), 800);
+      const delay = p ? pinnedLeaveDelay(p.kind, document.hasFocus()) : null;
+      if (p && delay !== null) leaveTimer.current = setTimeout(() => setPinned((q) => (q?.kind === p.kind ? null : q)), delay);
     };
     frame.addEventListener('mouseenter', onEnter);
     frame.addEventListener('mouseleave', onLeave);
