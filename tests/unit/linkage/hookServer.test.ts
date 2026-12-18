@@ -171,6 +171,54 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     expect(server.lastEventAt).toBeUndefined();
   });
 
+  it('reports accepted requests (with the body) and refused ones (with the reason) to stats', async () => {
+    const accepted: { name: unknown; at: number }[] = [];
+    const rejected: string[] = [];
+    server = new HookServer({
+      sink: { emit: (e) => events.push(e), emitMany: (es) => events.push(...es) },
+      token: () => TOKEN,
+      now: () => 1_700_000_000_000,
+      log: () => {},
+      stats: {
+        accepted: (body, at) => accepted.push({ name: (body as { hook_event_name?: unknown }).hook_event_name, at }),
+        rejected: (reason) => rejected.push(reason)
+      }
+    });
+    const port = await server.start(0);
+    const ok = JSON.stringify({ ...BASE, hook_event_name: 'Stop', stop_hook_active: false });
+    expect((await send(port, { body: ok })).status).toBe(200);
+    expect((await send(port, { path: '/hooks/wrong-token', body: ok })).status).toBe(404);
+    expect((await send(port, { path: '/elsewhere', body: ok })).status).toBe(404);
+    expect((await send(port, { method: 'GET' })).status).toBe(405);
+    expect((await send(port, { body: ok, headers: { origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await send(port, { body: ok, headers: { 'content-type': 'text/plain' } })).status).toBe(415);
+    expect((await send(port, { body: '{"session_id": ' })).status).toBe(400);
+    expect((await send(port, { body: '{"hello": "world"}' })).status).toBe(200);
+    await waitFor(() => accepted.length === 1 && rejected.length === 7);
+    expect(accepted).toEqual([{ name: 'Stop', at: 1_700_000_000_000 }]);
+    expect(rejected).toEqual(['bad-token', 'not-found', 'method', 'origin', 'content-type', 'bad-json', 'unrecognized']);
+  });
+
+  it('keeps answering when the stats sink throws', async () => {
+    server = new HookServer({
+      sink: { emit: (e) => events.push(e), emitMany: (es) => events.push(...es) },
+      token: () => TOKEN,
+      log: () => {},
+      stats: {
+        accepted: () => {
+          throw new Error('boom');
+        },
+        rejected: () => {
+          throw new Error('boom');
+        }
+      }
+    });
+    const port = await server.start(0);
+    expect((await send(port, { body: JSON.stringify({ ...BASE, hook_event_name: 'Stop' }) })).status).toBe(200);
+    expect((await send(port, { path: '/hooks/nope', body: '{}' })).status).toBe(404);
+    await waitFor(() => events.length > 0);
+  });
+
   it('falls back to the next port when the preferred one is busy', async () => {
     const blocker: Server = createServer();
     await new Promise<void>((r) => blocker.listen({ host: '127.0.0.1', port: 0 }, () => r()));
