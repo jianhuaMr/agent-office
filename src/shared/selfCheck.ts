@@ -139,11 +139,13 @@ export function selfCheckLights(sc: Omit<SelfCheck, 'lights'>, now: number = sc.
   const present = p.installed || p.partial;
   const portMismatch = present && p.serverRunning && p.serverPort !== undefined && p.hookPorts.length > 0 && !p.hookPorts.includes(p.serverPort);
   let live: SelfCheckLightState;
-  if (recent && !portMismatch && p.serverRunning) live = 'green';
+  // green only while signals can actually arrive: hooks in settings.json AND the server running
+  // (a recent event from before an uninstall says nothing about now)
+  if (present && p.serverRunning && recent && !portMismatch) live = 'green';
   else if (present && (!p.serverRunning || portMismatch || p.partial)) live = 'amber';
   // installed, sessions written today, yet not one hook event: the hooks are not reaching us
   else if (present && main24 > 0) live = 'amber';
-  else live = recent ? 'green' : 'grey';
+  else live = 'grey';
   const waiting: SelfCheckLightState = p.lastWaitingAt !== undefined ? 'green' : 'grey';
   return { sessions, entrypoints, live, waiting };
 }

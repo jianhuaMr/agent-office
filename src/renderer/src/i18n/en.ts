@@ -583,6 +583,7 @@ export const en: Record<MessageKey, string> = {
   'sc.live.amberPartial': 'Precise mode is only partly installed',
   'sc.live.amberSilent': 'Precise mode is installed and sessions ran today, yet no live event arrived',
   'sc.live.grey': 'No live event yet (precise mode off, or not used yet)',
+  'sc.live.greyOff': 'Precise mode is not installed, so no live events can arrive now (the last one before: {ago})',
   'sc.waiting.green': 'Received; last one: {ago}',
   'sc.waiting.grey': 'None yet (precise mode off, or nothing has asked for you yet)',
   'sc.section.dirs': 'Where it looks',

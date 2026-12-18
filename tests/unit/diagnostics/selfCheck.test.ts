@@ -291,6 +291,14 @@ describe('self-check facts', () => {
     expect(selfCheckLights({ ...installed, precise: { ...installed.precise, lastEventAt: NOW - HOUR, serverRunning: false } }).live).toBe('amber');
     // an event two days ago, nothing installed now: not "live", no guess either
     expect(selfCheckLights({ ...base, precise: { ...base.precise, lastEventAt: NOW - 2 * DAY } }).live).toBe('grey');
+    // a recent event, but precise mode uninstalled since (server stopped, or still running): never green
+    const uninstalled = { ...base, precise: { ...base.precise, lastEventAt: NOW - HOUR } };
+    expect(selfCheckLights(uninstalled).live).toBe('grey');
+    expect(selfCheckLights({ ...withSessions, precise: uninstalled.precise }).live).toBe('grey');
+    expect(selfCheckLights({ ...uninstalled, precise: { ...uninstalled.precise, serverRunning: true, serverPort: 47821 } }).live).toBe('grey');
+    const unSc: SelfCheck = { ...uninstalled, lights: selfCheckLights(uninstalled) };
+    expect(lightLine('live', unSc, tz('zh-CN'), 'zh-CN', NOW)).toContain('精准模式没安装');
+    expect(lightLine('live', unSc, tz('en'), 'en', NOW)).toMatch(/^Precise mode is not installed/);
     expect(selfCheckLights({ ...base, precise: { ...base.precise, lastWaitingAt: NOW - 9 * DAY } }).waiting).toBe('green');
   });
 

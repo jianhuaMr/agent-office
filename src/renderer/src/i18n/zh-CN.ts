@@ -585,6 +585,7 @@ export const zhCN = {
   'sc.live.amberPartial': '精准模式只装了一部分',
   'sc.live.amberSilent': '精准模式装了，今天也有会话，却没收到一个实时事件',
   'sc.live.grey': '还没收到过实时事件（没开精准模式，或开了还没用过）',
+  'sc.live.greyOff': '精准模式没安装，现在收不到实时事件（以前收到的最近一次：{ago}）',
   'sc.waiting.green': '收到过，最近一次：{ago}',
   'sc.waiting.grey': '还没收到过（没开精准模式，或还没出现过要你确认的情况）',
   'sc.section.dirs': '在哪里找',

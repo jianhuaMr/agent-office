@@ -56,6 +56,10 @@ export function lightLine(key: keyof SelfCheckLights, sc: SelfCheck, t: TFunctio
         if (p.partial) return t('sc.live.amberPartial');
         return t('sc.live.amberSilent');
       }
+      // not installed now, but events came in before (e.g. until an uninstall)
+      if (!p.installed && !p.partial && p.lastEventAt !== undefined) {
+        return t('sc.live.greyOff', { ago: formatRelativeTime(p.lastEventAt, now, locale) });
+      }
       return t('sc.live.grey');
     }
     case 'waiting':
