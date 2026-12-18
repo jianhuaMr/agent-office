@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultSettings } from '@shared/settings';
 import { createSettingsStore, generateHookToken, resolveLocale } from '../../../src/main/core/settingsStore';
+import { SETTINGS_SCHEMA_KEY, SETTINGS_SCHEMA_VERSION } from '../../../src/main/core/settingsMigrations';
 import { tempDir, waitFor } from './helpers';
 
 const dirs: string[] = [];
@@ -139,5 +140,30 @@ describe('settingsStore.flushSync (system shutdown)', () => {
     s.flushSync?.();
     expect(JSON.parse(readFileSync(file, 'utf8')).doneHoldSeconds).toBe(77);
     expect(readdirSync(d)).toEqual(['settings.json']);
+  });
+
+  it('writes the same snapshot as the normal write (schemaVersion included), so migrations never run twice', async () => {
+    const d = dir();
+    const file = join(d, 'settings.json');
+    const s = await createSettingsStore({ filePath: file, systemLocale: () => 'en', debounceMs: 60_000, log: noLog });
+    s.update({ demoMode: 'auto' }); // chosen after the migration that turned the old default 'auto' into 'off'
+    s.flushSync?.();
+    const viaSync = readFileSync(file, 'utf8');
+    expect(JSON.parse(viaSync)[SETTINGS_SCHEMA_KEY]).toBe(SETTINGS_SCHEMA_VERSION);
+    expect(JSON.parse(viaSync).demoMode).toBe('auto');
+    // byte-identical to what the debounced async write produces for the same state
+    s.update({ demoMode: 'off' });
+    await s.flush();
+    s.update({ demoMode: 'auto' });
+    await s.flush();
+    expect(readFileSync(file, 'utf8')).toBe(viaSync);
+    // the next launch reads it as current: the user's 'auto' survives
+    s.update({ doneHoldSeconds: 42 });
+    s.flushSync?.();
+    const migrations: string[] = [];
+    const again = await createSettingsStore({ filePath: file, systemLocale: () => 'en', log: (l) => migrations.push(l) });
+    expect(again.get().demoMode).toBe('auto');
+    expect(again.get().doneHoldSeconds).toBe(42);
+    expect(migrations.filter((l) => /migrated/.test(l))).toEqual([]);
   });
 });

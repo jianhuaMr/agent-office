@@ -140,9 +140,14 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
   let writing: Promise<void> = Promise.resolve();
   let pending = false;
 
+  /** what both writes put on disk: the settings stamped with their schema version */
+  function snapshotText(): string {
+    return JSON.stringify({ ...current, [SETTINGS_SCHEMA_KEY]: schemaVersion }, null, 2) + '\n';
+  }
+
   async function writeNow(): Promise<void> {
     if (!persistent) return;
-    const snapshot = JSON.stringify({ ...current, [SETTINGS_SCHEMA_KEY]: schemaVersion }, null, 2) + '\n';
+    const snapshot = snapshotText();
     const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await mkdir(dirname(filePath), { recursive: true });
@@ -187,7 +192,7 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
     }
     if (!pending || !persistent) return;
     pending = false;
-    const snapshot = JSON.stringify(current, null, 2) + '\n';
+    const snapshot = snapshotText(); // same as writeNow: without the version, migrations would run again
     const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       mkdirSync(dirname(filePath), { recursive: true });
