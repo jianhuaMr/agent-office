@@ -125,6 +125,9 @@ export async function findDepartmentKey(
 ): Promise<DepartmentKey> {
   const path = pathFor(env.platform);
   const start = trimDir(cwd);
+  // temporary whatever the walk finds: no file system access at all (on macOS the first access
+  // to Desktop / Downloads raises a permission prompt)
+  if (isTemporaryDir(start, env)) return temporaryKey(env, start);
   const home = env.homeDir ? normalizeDir(env.homeDir, env.platform) : '';
   let root = start;
   if (path.isAbsolute(start)) {
@@ -147,15 +150,17 @@ export async function findDepartmentKey(
       dir = parent;
     }
   }
-  if (isTemporaryDir(root, env) || isTemporaryDir(start, env)) {
-    return { projectKey: TEMP_PROJECT_KEY, root: env.homeDir || root, folderName: TEMP_PROJECT_KEY, temporary: true };
-  }
+  if (isTemporaryDir(root, env)) return temporaryKey(env, root);
   return {
     projectKey: normalizeDir(root, env.platform),
     root,
     folderName: folderOf(root, env.platform),
     temporary: false
   };
+}
+
+function temporaryKey(env: DepartmentKeyEnv, root: string): DepartmentKey {
+  return { projectKey: TEMP_PROJECT_KEY, root: env.homeDir || root, folderName: TEMP_PROJECT_KEY, temporary: true };
 }
 
 function trimDir(p: string): string {

@@ -91,6 +91,22 @@ describe('department keys', () => {
     expect(isTemporaryDir('c:\\users\\U\\Downloads\\x', env)).toBe(true);
   });
 
+  it('a temporary folder is recognised before any .git probe (no file system access there)', async () => {
+    const probed: string[] = [];
+    const probe = async (d: string): Promise<boolean> => {
+      probed.push(d);
+      return false;
+    };
+    const mac: DepartmentKeyEnv = { homeDir: '/Users/u', tmpDirs: ['/private/tmp'], platform: 'darwin' };
+    for (const cwd of ['/Users/u', '/Users/u/Desktop/q4/sub', '/Users/u/Downloads/report', '/private/tmp/x']) {
+      expect((await findDepartmentKey(cwd, mac, probe)).projectKey).toBe('temporary');
+    }
+    expect(probed).toEqual([]);
+    // an ordinary folder is still walked
+    await findDepartmentKey('/Users/u/work/ledger', mac, probe);
+    expect(probed).toEqual(['/Users/u/work/ledger', '/Users/u/work']);
+  });
+
   it('macOS temp dirs include the real path of $TMPDIR and /private/var/tmp', async () => {
     const tmp = '/var/folders/ab/xyz/T';
     const real = '/private/var/folders/ab/xyz/T';
