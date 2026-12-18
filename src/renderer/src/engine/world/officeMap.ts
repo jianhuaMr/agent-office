@@ -43,7 +43,7 @@ function buildTiles(): string[] {
     let row = 'W';
     for (let x = 1; x < COLS - 1; x++) {
       let t = '.';
-      if (ACTIVE.servers && x >= SERVER.x0 && x <= SERVER.x1 && y >= SERVER.y0 && y <= SERVER.y1) t = 't';
+      if (x >= SERVER.x0 && x <= SERVER.x1 && y >= SERVER.y0 && y <= SERVER.y1) t = 't';
       else if (y <= 4 && x >= 2 && x <= 4) t = 'd';
       else if (x === 26 && y >= 3 && y <= 8) t = 'G';
       else if (x >= 26 && y === 11) t = 'G';
@@ -67,7 +67,7 @@ interface AreaSpec {
 }
 
 /** area index → layout. Top areas put their tall prop against the back wall, bottom areas against the front. */
-const CLASSIC_AREAS: readonly AreaSpec[] = [
+const AREAS: readonly AreaSpec[] = [
   {
     L: 11,
     T: 6,
@@ -116,72 +116,10 @@ const CLASSIC_AREAS: readonly AreaSpec[] = [
   { L: 2, T: 15, rect: [1, 12, 7, 7], outer: 'left', props: [] }
 ];
 
-
-/** everything that differs between office layouts (the rest of the map is shared) */
-interface Layout {
-  areas: readonly AreaSpec[];
-  /** hot desks (4 seats each): top-left tile of each */
-  hot: readonly (readonly [number, number])[];
-  /** the temporary group's rolling whiteboard (null: none) */
-  board: readonly [number, number] | null;
-  /** the server racks of the old server room */
-  servers: boolean;
-  /** 'u': three sofas around a table, open to the north */
-  lounge: 'classic' | 'u';
-  /** idle spots at the back-wall windows (tile x) */
-  windows: readonly number[];
-  extras: readonly FurnitureDef[];
-}
-
-const CLASSIC: Layout = {
-  areas: CLASSIC_AREAS,
-  hot: [
-    [4, 19],
-    [2, 6],
-    [2, 9]
-  ],
-  board: [6, 12],
-  servers: true,
-  lounge: 'classic',
-  windows: [7, 10, 23],
-  extras: [
-    { kind: 'plantSmall', tx: 16, ty: 20, w: 1, h: 1 },
-    { kind: 'trash', tx: 17, ty: 20, w: 1, h: 1 }
-  ]
-};
-
-// ---- TEMP (mock-ups, not committed): ?layout=1..4
-const grid = (props: (L: number, T: number, outer: 'left' | 'right', p: number) => PropSlot[], tempL = 3): AreaSpec[] => {
-  const at = (L: number, T: number, outer: 'left' | 'right', p: number): AreaSpec => ({ L, T, rect: [L - 3, T - 3, 9, 7], outer, props: props(L, T, outer, p) });
-  return [at(12, 8, 'left', 0), at(19, 8, 'right', 1), at(12, 14, 'left', 2), at(19, 14, 'right', 3), { L: tempL, T: 14, rect: [tempL - 2, 11, 7, 7], outer: 'left', props: [] }];
-};
-const sideProp = (role: PropSlot['role']) => (L: number, T: number, outer: 'left' | 'right'): PropSlot[] => [
-  { role, tx: outer === 'left' ? L - 3 : L + 5, ty: T + 1, w: 2, h: 1 }
-];
-const CORNER: FurnitureDef[] = [
-  { kind: 'plantTall', tx: 1, ty: 20, w: 1, h: 1 },
-  { kind: 'trash', tx: 2, ty: 20, w: 1, h: 1 }
-];
-const MOCKS: Record<string, Layout> = {
-  '1': { areas: grid(() => []), hot: [[1, 6], [1, 9]], board: null, servers: false, lounge: 'u', windows: [7, 10, 23], extras: CORNER },
-  '2': { areas: grid(sideProp('tall')), hot: [[1, 6], [1, 9], [3, 18]], board: null, servers: false, lounge: 'u', windows: [7, 10, 23], extras: [{ kind: 'plantTall', tx: 1, ty: 20, w: 1, h: 1 }, { kind: 'trash', tx: 8, ty: 20, w: 1, h: 1 }] },
-  '3': { areas: grid(sideProp('table')), hot: [[6, 3], [10, 3], [20, 3]], board: null, servers: false, lounge: 'u', windows: [], extras: [...CORNER, { kind: 'plantBush', tx: 1, ty: 7, w: 1, h: 1 }] },
-  '4': { areas: grid(() => []), hot: [[3, 18], [12, 18], [19, 18]], board: null, servers: false, lounge: 'u', windows: [7, 10, 23], extras: [{ kind: 'plantTall', tx: 1, ty: 20, w: 1, h: 1 }, { kind: 'trash', tx: 8, ty: 20, w: 1, h: 1 }, { kind: 'plantBush', tx: 1, ty: 7, w: 1, h: 1 }] }
-};
-export const LAYOUT_MOCK: string = (() => {
-  try {
-    return new URLSearchParams((globalThis as { location?: { search: string } }).location?.search ?? '').get('layout') ?? '';
-  } catch {
-    return '';
-  }
-})();
-const ACTIVE: Layout = MOCKS[LAYOUT_MOCK] ?? CLASSIC;
-// ---- /TEMP
-
 function buildAreas(spots: SpotDef[], furniture: FurnitureDef[]): { pods: PodDef[]; areas: AreaDef[] } {
   const pods: PodDef[] = [];
   const areas: AreaDef[] = [];
-  ACTIVE.areas.forEach((spec, p) => {
+  AREAS.forEach((spec, p) => {
     const { L, T } = spec;
     const desks: string[] = [];
     const stools: string[] = [];
@@ -268,10 +206,14 @@ function buildOffice(): WorldDef {
   const { pods, areas } = buildAreas(spots, furniture);
 
   // temporary group: rolling whiteboard (lists the departments working here), hot desk, server closet
-  if (ACTIVE.board) furniture.push({ kind: 'rollingBoard', tx: ACTIVE.board[0], ty: ACTIVE.board[1], w: 2, h: 1 });
+  furniture.push({ kind: 'rollingBoard', tx: 6, ty: 12, w: 2, h: 1 });
   // hot desks for people without a desk of their own: one by the temporary group, two more in the
   // lobby (laptop:4..11), so ~16 people work at a table before anyone needs a standing desk
-  const HOT = ACTIVE.hot;
+  const HOT: readonly [number, number][] = [
+    [4, 19],
+    [2, 6],
+    [2, 9]
+  ];
   let laptop = 0;
   for (const [hx, hy] of HOT) {
     furniture.push({ kind: 'hotDesk', tx: hx, ty: hy, w: 4, h: 1 });
@@ -283,10 +225,10 @@ function buildOffice(): WorldDef {
       furniture.push({ kind: 'barStool', tx, ty: hy + 1, w: 1, h: 1, block: false, data: `${x},${y}` });
     }
   }
-  if (ACTIVE.servers) for (let i = 0; i < 3; i++) furniture.push({ kind: 'serverRack', tx: SERVER.x0 + i, ty: SERVER.y0, w: 1, h: 1, variant: i });
+  for (let i = 0; i < 3; i++) furniture.push({ kind: 'serverRack', tx: SERVER.x0 + i, ty: SERVER.y0, w: 1, h: 1, variant: i });
 
   // shared bits in the aisles' corners (never in the way)
-  furniture.push(...ACTIVE.extras);
+  furniture.push({ kind: 'plantSmall', tx: 16, ty: 20, w: 1, h: 1 }, { kind: 'trash', tx: 17, ty: 20, w: 1, h: 1 });
 
   // ---- meeting room (WP11b meetings only: its chairs are never overflow seats)
   furniture.push(
@@ -307,49 +249,27 @@ function buildOffice(): WorldDef {
   });
 
   // ---- lounge
-  furniture.push({ kind: 'bookshelf', tx: 27, ty: 12, w: 2, h: 1 }, { kind: 'waterCooler', tx: 30, ty: 12, w: 1, h: 1 }, { kind: 'counter', tx: 32, ty: 12, w: 5, h: 1 });
-  const sofaSeats: string[] = [];
-  if (ACTIVE.lounge === 'u') {
-    // three sofas around the table, open to the north: one walks in past the counter
-    furniture.push(
-      { kind: 'rug', tx: 28, ty: 15, w: 8, h: 6, block: false, variant: 9 },
-      { kind: 'sofaSide', tx: 28, ty: 16, w: 2, h: 3, data: 'e' },
-      { kind: 'sofaSide', tx: 34, ty: 16, w: 2, h: 3, data: 'w' },
-      { kind: 'sofaBack', tx: 30, ty: 19, w: 4, h: 1 },
-      { kind: 'coffeeTable', tx: 31, ty: 17, w: 2, h: 1 },
-      { kind: 'floorLamp', tx: 27, ty: 19, w: 1, h: 1 },
-      { kind: 'plantBush', tx: 36, ty: 19, w: 1, h: 1 }
-    );
-    for (let ty = 14; ty <= 20; ty++) furniture.push({ kind: 'planter', tx: 26, ty, w: 1, h: 1, variant: ty });
-    const seat = (x: number, y: number, tx: number, ty: number, facing: 'down' | 'up', kind: SpotDef['seat']): void => {
-      const id = `sofa:${sofaSeats.length}`;
-      sofaSeats.push(id);
-      spots.push({ id, kind: 'sofa', tx, ty, x, y, facing, seat: kind });
-    };
-    for (let i = 0; i < 3; i++) seat(28 * TILE + 19, (16 + i) * TILE + 10, 30, 16 + i, 'down', 'sofa');
-    for (let i = 0; i < 3; i++) seat(34 * TILE + 13, (16 + i) * TILE + 10, 33, 16 + i, 'down', 'sofa');
-    for (let i = 0; i < 3; i++) seat(30 * TILE + 2 + 14 + i * 16, 19 * TILE + 5, 30 + i, 18, 'up', 'deskFront');
-  } else {
-    furniture.push(
-      { kind: 'rug', tx: 27, ty: 16, w: 6, h: 5, block: false, variant: 9 },
-      { kind: 'sofa', tx: 28, ty: 17, w: 4, h: 1 },
-      { kind: 'coffeeTable', tx: 29, ty: 19, w: 2, h: 1 },
-      { kind: 'floorLamp', tx: 27, ty: 17, w: 1, h: 1 },
-      { kind: 'beanbag', tx: 33, ty: 19, w: 1, h: 1, block: false, variant: 0 },
-      { kind: 'highTable', tx: 35, ty: 16, w: 1, h: 1 },
-      { kind: 'plantBush', tx: 36, ty: 19, w: 1, h: 1 },
-      { kind: 'plantSmall', tx: 36, ty: 18, w: 1, h: 1 }
-    );
-    for (let ty = 14; ty <= 17; ty++) furniture.push({ kind: 'planter', tx: 26, ty, w: 1, h: 1, variant: ty });
+  furniture.push(
+    { kind: 'bookshelf', tx: 27, ty: 12, w: 2, h: 1 },
+    { kind: 'waterCooler', tx: 30, ty: 12, w: 1, h: 1 },
+    { kind: 'counter', tx: 32, ty: 12, w: 5, h: 1 },
+    { kind: 'rug', tx: 27, ty: 16, w: 6, h: 5, block: false, variant: 9 },
+    { kind: 'sofa', tx: 28, ty: 17, w: 4, h: 1 },
+    { kind: 'coffeeTable', tx: 29, ty: 19, w: 2, h: 1 },
+    { kind: 'floorLamp', tx: 27, ty: 17, w: 1, h: 1 },
+    { kind: 'beanbag', tx: 33, ty: 19, w: 1, h: 1, block: false, variant: 0 },
+    { kind: 'highTable', tx: 35, ty: 16, w: 1, h: 1 },
+    { kind: 'plantBush', tx: 36, ty: 19, w: 1, h: 1 },
+    { kind: 'plantSmall', tx: 36, ty: 18, w: 1, h: 1 }
+  );
+  for (let ty = 14; ty <= 17; ty++) furniture.push({ kind: 'planter', tx: 26, ty, w: 1, h: 1, variant: ty });
 
-    // sofa: 3 seats facing the viewer, + the beanbag
-    const sofaX0 = 28 * TILE + 2;
-    for (let i = 0; i < 3; i++) {
-      spots.push({ id: `sofa:${i}`, kind: 'sofa', tx: 28 + i, ty: 18, x: sofaX0 + 6 + 8 + i * 16, y: 17 * TILE + 12, facing: 'down', seat: 'sofa' });
-    }
-    spots.push({ id: 'sofa:3', kind: 'sofa', tx: 33, ty: 19, x: 33 * TILE + 8, y: 19 * TILE + 12, facing: 'down', seat: 'beanbag' });
-    sofaSeats.push('sofa:0', 'sofa:1', 'sofa:2', 'sofa:3');
+  // sofa: 3 seats facing the viewer, + the beanbag
+  const sofaX0 = 28 * TILE + 2;
+  for (let i = 0; i < 3; i++) {
+    spots.push({ id: `sofa:${i}`, kind: 'sofa', tx: 28 + i, ty: 18, x: sofaX0 + 6 + 8 + i * 16, y: 17 * TILE + 12, facing: 'down', seat: 'sofa' });
   }
+  spots.push({ id: 'sofa:3', kind: 'sofa', tx: 33, ty: 19, x: 33 * TILE + 8, y: 19 * TILE + 12, facing: 'down', seat: 'beanbag' });
 
   // idle hang-out spots
   spots.push(
@@ -359,16 +279,11 @@ function buildOffice(): WorldDef {
     // window corner (east wall) + the back-wall windows
     { id: 'idle:window0', kind: 'idle', tx: 36, ty: 16, x: 36 * TILE + 9, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'window' },
     { id: 'idle:window1', kind: 'idle', tx: 36, ty: 15, x: 36 * TILE + 9, y: 15 * TILE + 6, facing: 'right', seat: 'stand', prop: 'window' },
-    ...ACTIVE.windows.map((tx, i): SpotDef => ({ id: `idle:window${i + 2}`, kind: 'idle', tx, ty: 3, x: tx === 7 ? 7 * TILE : tx === 10 ? 10 * TILE + 8 : tx * TILE + 4, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' })),
-    ...(ACTIVE.lounge === 'u'
-      ? ([
-          { id: 'idle:chat0', kind: 'idle', tx: 31, ty: 14, x: 31 * TILE + 10, y: 14 * TILE + 8, facing: 'right', seat: 'stand', prop: 'chat' },
-          { id: 'idle:chat1', kind: 'idle', tx: 32, ty: 14, x: 32 * TILE + 12, y: 14 * TILE + 8, facing: 'left', seat: 'stand', prop: 'chat' }
-        ] satisfies SpotDef[])
-      : ([
-          { id: 'idle:chat0', kind: 'idle', tx: 34, ty: 16, x: 34 * TILE + 10, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'chat' },
-          { id: 'idle:chat1', kind: 'idle', tx: 35, ty: 17, x: 35 * TILE + 8, y: 17 * TILE + 6, facing: 'up', seat: 'stand', prop: 'chat' }
-        ] satisfies SpotDef[]))
+    { id: 'idle:window2', kind: 'idle', tx: 7, ty: 3, x: 7 * TILE, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
+    { id: 'idle:window3', kind: 'idle', tx: 10, ty: 3, x: 10 * TILE + 8, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
+    { id: 'idle:window4', kind: 'idle', tx: 23, ty: 3, x: 23 * TILE + 4, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' },
+    { id: 'idle:chat0', kind: 'idle', tx: 34, ty: 16, x: 34 * TILE + 10, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'chat' },
+    { id: 'idle:chat1', kind: 'idle', tx: 35, ty: 17, x: 35 * TILE + 8, y: 17 * TILE + 6, facing: 'up', seat: 'stand', prop: 'chat' }
   );
 
   spots.push({ id: 'door', kind: 'door', tx: 3, ty: 3, x: 3 * TILE + 8, y: 3 * TILE + 4, facing: 'down', seat: 'stand' });
@@ -386,8 +301,8 @@ function buildOffice(): WorldDef {
     doorY: 3 * TILE - 3,
     areas,
     breakSpots: {
-      sofa: sofaSeats,
-      window: ['idle:window0', 'idle:window1', ...ACTIVE.windows.map((_, i) => `idle:window${i + 2}`)],
+      sofa: ['sofa:0', 'sofa:1', 'sofa:2', 'sofa:3'],
+      window: ['idle:window0', 'idle:window1', 'idle:window2', 'idle:window3', 'idle:window4'],
       coffee: ['idle:coffee'],
       books: ['idle:books'],
       water: ['idle:water']

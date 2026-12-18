@@ -43,7 +43,7 @@ import { CaptionRotator, foldedChip, pickBubbles, type BubbleCandidate, type Cap
 import { OfficeSim, type Actor } from './sim/sim';
 import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine } from './text';
 import { SoundFx } from './sound';
-import { LAYOUT_MOCK, OFFICE_WORLD } from './world/officeMap';
+import { OFFICE_WORLD } from './world/officeMap';
 import { TILE } from './world/types';
 import { WIDGET_WORLD } from './world/widgetMap';
 
@@ -1077,7 +1077,7 @@ export class Engine implements OfficeEngine {
         let busy = false;
         if (tempArea) for (const id of tempArea.desks) if (f.homes.has(id) || seat.occupantOf(id)) busy = true;
         for (const sp of seat.spots('laptop')) if (seat.occupantOf(sp.id)) busy = true;
-        if (tempArea && (busy || temp.length > 0 || LAYOUT_MOCK)) { // TEMP
+        if (tempArea && (busy || temp.length > 0)) {
           const names = [...new Set([...temp, ...this.tempMembers()])];
           areas[TEMP_AREA] = { departmentId: '', name: '', theme: 'general', temp: true, members: names };
         }
