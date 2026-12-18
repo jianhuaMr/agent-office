@@ -48,3 +48,38 @@ export function dragArea(cursor: Point, areas: readonly Rect[]): Rect | undefine
 export function widgetClosedOutsideApp(input: { closedByApp: boolean; quitting: boolean; disposed: boolean }): boolean {
   return !input.closedByApp && !input.quitting && !input.disposed;
 }
+
+/**
+ * Showing the office on a user action (tray, shortcut, notification click, widget double click,
+ * Dock click). macOS: unhide the app and make it the active app first. With cooperative app
+ * activation (macOS 14+), focusing a window of a background app can leave it behind the active
+ * app. Every caller is a user action, so taking the focus is what was asked for.
+ */
+export function bringAppForwardOnShow(platform: NodeJS.Platform): boolean {
+  return platform === 'darwin';
+}
+
+export interface ToggleMainInput {
+  platform: NodeJS.Platform;
+  /** main window exists, is visible and focused */
+  visible: boolean;
+  focused: boolean;
+  fullScreen: boolean;
+  /** another window of the app (the widget, …) is visible and must stay so */
+  otherWindowVisible: boolean;
+}
+
+export type ToggleMainPlan =
+  | { kind: 'show' }
+  /** leaveFullScreen: first leave native full screen (hiding a full-screen window on macOS
+   *  leaves an empty Space behind); hideApp: app.hide() instead of hiding the window, which
+   *  hands the focus back to the previous app (it hides every window of the app, so only when
+   *  no other window is visible) */
+  | { kind: 'hide'; leaveFullScreen: boolean; hideApp: boolean };
+
+/** The global shortcut / tray click: hide the office when it is in front, else show it. */
+export function toggleMainPlan(input: ToggleMainInput): ToggleMainPlan {
+  if (!input.visible || !input.focused) return { kind: 'show' };
+  const mac = input.platform === 'darwin';
+  return { kind: 'hide', leaveFullScreen: mac && input.fullScreen, hideApp: mac && !input.otherWindowVisible };
+}

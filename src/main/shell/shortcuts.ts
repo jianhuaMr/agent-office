@@ -8,8 +8,9 @@ import type { Disposer } from '../contracts';
 
 export const TOGGLE_SHORTCUT = 'CommandOrControl+Alt+Shift+O';
 
-export function shortcutLabel(): string {
-  return process.platform === 'darwin' ? '⌘⌥⇧O' : 'Ctrl+Alt+Shift+O';
+export function shortcutLabel(platform: NodeJS.Platform = process.platform): string {
+  // Apple's modifier order: ⌃⌥⇧⌘
+  return platform === 'darwin' ? '⌥⇧⌘O' : 'Ctrl+Alt+Shift+O';
 }
 
 export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {

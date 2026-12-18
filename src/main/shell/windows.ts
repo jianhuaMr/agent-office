@@ -14,7 +14,7 @@
  * to the same corner of the primary display until it returns. Click-through via
  * setIgnoreMouseEvents(true, { forward: true }) toggled by the renderer.
  */
-import { BrowserWindow, Menu, screen, shell as electronShell, type MenuItemConstructorOptions, type WebContents } from 'electron';
+import { app, BrowserWindow, Menu, screen, shell as electronShell, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import type { IpcEvents } from '@shared/ipc';
 import type { Settings, WidgetAnchor, WidgetPlacement } from '@shared/types';
@@ -44,7 +44,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
-import { dragArea, widgetClosedOutsideApp } from './windowPolicy';
+import { bringAppForwardOnShow, dragArea, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -198,16 +198,36 @@ export class WindowManager {
   showMain(): BrowserWindow | null {
     if (this.disposed) return null;
     const win = this.createMain();
+    if (bringAppForwardOnShow(process.platform)) app.show(); // after app.hide() / Cmd+H
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
+    if (bringAppForwardOnShow(process.platform)) app.focus({ steal: true });
     win.focus();
     return win;
   }
 
   toggleMain(): void {
     const win = this.mainWindow;
-    if (win && win.isVisible() && win.isFocused()) win.hide();
-    else this.showMain();
+    const plan = toggleMainPlan({
+      platform: process.platform,
+      visible: !!win && win.isVisible(),
+      focused: !!win && win.isFocused(),
+      fullScreen: !!win && win.isFullScreen(),
+      otherWindowVisible: this.allWindows().some((w) => w !== win && w.isVisible())
+    });
+    if (plan.kind === 'show' || !win) {
+      this.showMain();
+      return;
+    }
+    const hide = (): void => {
+      if (win.isDestroyed()) return;
+      if (plan.hideApp) app.hide();
+      else win.hide();
+    };
+    if (plan.leaveFullScreen) {
+      win.once('leave-full-screen', hide);
+      win.setFullScreen(false);
+    } else hide();
   }
 
   isMainFocused(): boolean {

@@ -16,3 +16,12 @@ describe('loginItemPath (launch at login)', () => {
     expect(loginItemPath('darwin', { PORTABLE_EXECUTABLE_FILE: '/x' })).toBeUndefined();
   });
 });
+
+describe('shortcutLabel', () => {
+  it('uses Apple’s modifier order on macOS', async () => {
+    const { shortcutLabel } = await import('../../../src/main/shell/shortcuts');
+    expect(shortcutLabel('darwin')).toBe('⌥⇧⌘O');
+    expect(shortcutLabel('win32')).toBe('Ctrl+Alt+Shift+O');
+    expect(shortcutLabel('linux')).toBe('Ctrl+Alt+Shift+O');
+  });
+});

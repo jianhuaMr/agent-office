@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dragArea, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, dragArea, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -51,5 +51,38 @@ describe('widgetClosedOutsideApp (settings follow a widget window closed by the 
     // quitting (Cmd+Q, tray Quit, update restart, log off): the widget must come back next start
     expect(widgetClosedOutsideApp({ closedByApp: false, quitting: true, disposed: false })).toBe(false);
     expect(widgetClosedOutsideApp({ closedByApp: false, quitting: false, disposed: true })).toBe(false);
+  });
+});
+
+describe('bringing the office to the front / the show-hide toggle', () => {
+  it('makes the app active before focusing the window on macOS only', () => {
+    expect(bringAppForwardOnShow('darwin')).toBe(true);
+    expect(bringAppForwardOnShow('win32')).toBe(false);
+    expect(bringAppForwardOnShow('linux')).toBe(false);
+  });
+
+  const base = { visible: true, focused: true, fullScreen: false, otherWindowVisible: true };
+
+  it('shows the office when it is hidden or not in front', () => {
+    for (const platform of ['darwin', 'win32', 'linux'] as const) {
+      expect(toggleMainPlan({ ...base, platform, visible: false })).toEqual({ kind: 'show' });
+      expect(toggleMainPlan({ ...base, platform, focused: false })).toEqual({ kind: 'show' });
+    }
+  });
+
+  it('Windows/Linux: hides the window, as before', () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      expect(toggleMainPlan({ ...base, platform, fullScreen: true, otherWindowVisible: false })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: false });
+    }
+  });
+
+  it('macOS: leaves native full screen first', () => {
+    expect(toggleMainPlan({ ...base, platform: 'darwin', fullScreen: true })).toEqual({ kind: 'hide', leaveFullScreen: true, hideApp: false });
+  });
+
+  it('macOS: hides the app (focus returns to the previous app) only when no other window must stay visible', () => {
+    expect(toggleMainPlan({ ...base, platform: 'darwin', otherWindowVisible: false })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: true });
+    // app.hide() would hide the widget too
+    expect(toggleMainPlan({ ...base, platform: 'darwin', otherWindowVisible: true })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: false });
   });
 });
