@@ -36,7 +36,8 @@
 
 - 版本号是“下一个补丁版本 + `-preview.<运行编号>`”，例如 `package.json` 写着 `0.2.0` 时是 `0.2.1-preview.7`；仓库里的 `package.json` 不改。
 - 准备次版本 / 主版本的分支，在 `preview_base` 里填即将发布的版本号（例如 `0.3.0`），试用包就是 `0.3.0-preview.<运行编号>`。它必须是纯粹的 `x.y.z`，并且比 `package.json` 的版本新，否则这次运行直接失败；留空就是上面的“下一个补丁版本”。命令行：`gh workflow run release.yml --ref <分支> -f preview=true -f preview_base=0.3.0`。本地查看：`node scripts/release-notes.mjs preview <package.json 版本> <编号> [<preview_base>]`。
-- 安装包只放在那次运行页面的 Artifacts 里（`packages-<系统>-<版本>`），**不建标签、不建 Release**，不占用任何正式版本号，也不需要 CHANGELOG 小节。
+- 安装包只放在那次运行页面的 Artifacts 里（Windows / Linux 是 `packages-<系统>-<版本>`），**不建标签、不建 Release**，不占用任何正式版本号，也不需要 CHANGELOG 小节。
+- macOS 试用包只有一个文件：Artifacts 里的 `Agent-Office-mac-<版本>`，里面是一个通用（universal）dmg，Apple 芯片和 Intel 的 Mac 都能用，不用挑。正式版仍然分 arm64 / x64 两套 dmg + zip。
 - 试用包比已发布的版本新，自动更新不会把它退回去；它又比即将发布的正式版旧，正式版发布后会自动升级上去。
 - 试用包和正式版共用本机数据目录。
 

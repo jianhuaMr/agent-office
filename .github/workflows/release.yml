@@ -22,8 +22,10 @@
 #    package.json's version, otherwise the run fails). Either way the trial build is newer than
 #    the published version (the updater never takes it back) and older than the coming release
 #    (the updater moves it up to that release once it is out). A preview needs no CHANGELOG
-#    section; package.json is not changed in the repository. With `preview` off: the same
-#    version / CHANGELOG checks as a release (preview_base is ignored).
+#    section; package.json is not changed in the repository. On macOS a trial build is one
+#    universal dmg (Apple silicon + Intel) in the artifact `Agent-Office-mac-<build>`; Windows and
+#    Linux trial builds are packaged as for a release (`packages-<OS>-<build>`). With `preview`
+#    off: the same version / CHANGELOG checks as a release (preview_base is ignored).
 #
 # After creating the release, the notes of every OTHER existing release are synced from
 # CHANGELOG.md (`gh release edit --notes-file`: text only, assets are never touched).
@@ -124,6 +126,10 @@ jobs:
             target: --linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # A trial build on macOS is ONE universal dmg (Apple silicon + Intel in one app: nothing to
+      # choose when downloading) in its own artifact. Releases keep the per-arch dmg + zip.
+      MAC_TRIAL: ${{ matrix.os == 'macos-latest' && needs.version.outputs.build != needs.version.outputs.version }}
     # One shell everywhere: Windows runners default to pwsh; Git Bash is preinstalled there.
     defaults:
       run:
@@ -154,9 +160,19 @@ jobs:
       - name: Build
         run: npm run build
 
+      # A CLI target replaces the config's targets and archs: `--mac dmg --universal` builds the
+      # universal dmg only (x64 and arm64 packed unsigned, merged by @electron/universal, then the
+      # merged app is ad-hoc signed; no zip, no per-arch files).
       - name: Package (no developer certificate; macOS ad-hoc signed)
-        run: npx electron-builder ${{ matrix.target }} --publish never
+        run: |
+          set -euo pipefail
+          if [ "$MAC_TRIAL" = true ]; then
+            npx electron-builder --mac dmg --universal --publish never
+          else
+            npx electron-builder $TARGET --publish never
+          fi
         env:
+          TARGET: ${{ matrix.target }}
           # never pick up a certificate from the keychain; the explicit ad-hoc identity `-` in
           # electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -182,6 +198,7 @@ jobs:
           done
 
       - name: Upload packages
+        if: env.MAC_TRIAL != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: packages-${{ runner.os }}-${{ needs.version.outputs.build }}
@@ -196,6 +213,15 @@ jobs:
             release/latest*.yml
             release/*.blockmap
             !release/__uninstaller*
+          if-no-files-found: error
+
+      # macOS trial build: just the universal dmg, under a name that needs no choice
+      - name: Upload the macOS trial build
+        if: env.MAC_TRIAL == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Agent-Office-mac-${{ needs.version.outputs.build }}
+          path: release/*-universal.dmg
           if-no-files-found: error
 
   release:
