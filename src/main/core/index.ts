@@ -53,7 +53,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 }
 
-const SETTINGS_KEYS = new Set<string>([
+export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'locale',
   'extraConfigDirs',
   'claudeExecutablePath',
@@ -71,7 +71,8 @@ const SETTINGS_KEYS = new Set<string>([
   'dispatch',
   'nicknames',
   'onboardingDone',
-  'board'
+  'board',
+  'autoUpdate'
 ]);
 
 /** Shape checks before `sanitizeSettings` (which validates every value). */
