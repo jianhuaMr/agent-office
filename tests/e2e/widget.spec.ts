@@ -31,6 +31,18 @@ type MainGlobals = {
   __aoSimulateReturn?: (awayMs: number) => void;
 };
 
+const ROSTER_WIDGET = {
+  enabled: true,
+  alwaysOnTop: true,
+  clickThrough: true,
+  scale: 2,
+  form: 'roster',
+  placed: true,
+  placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
+  rosterMax: 12,
+  awayDigest: true
+} as const;
+
 function widgetBounds(electronApp: ElectronApplication): Promise<Bounds | null> {
   return electronApp.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'));
@@ -214,4 +226,34 @@ test('clicking an employee with a delivery acknowledges it; the away digest show
   await expect(widget.getByTestId('widget-away')).toContainText('32');
 
   expect(widgetErrors).toEqual([]);
+});
+
+test('the widget cannot be zoomed (its size is computed unzoomed in main), nor by zooming the main window', async () => {
+  app = await launchApp({ settings: { widget: ROSTER_WIDGET } });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const widget = await widgetPage(electronApp);
+  const dpr = (p: Page): Promise<number> => p.evaluate(() => (globalThis as unknown as { devicePixelRatio: number }).devicePixelRatio);
+  const zoom = (which: 'main' | 'widget', level: number): Promise<void> =>
+    electronApp.evaluate(
+      ({ BrowserWindow }, [w, l]) => {
+        const win = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget') === (w === 'widget'));
+        win?.webContents.setZoomLevel(l as number);
+      },
+      [which, level] as const
+    );
+  const mainBefore = await dpr(main);
+  const widgetBefore = await dpr(widget);
+
+  // Zoom In / Ctrl+= reaching the widget (e.g. the default menu while it is the focused window) is ignored
+  await zoom('widget', 2);
+  await main.waitForTimeout(300);
+  expect(await dpr(widget)).toBe(widgetBefore);
+
+  // zooming the main window zooms the main window only
+  await zoom('main', 2);
+  await expect.poll(() => dpr(main)).toBeGreaterThan(mainBefore);
+  await main.waitForTimeout(300);
+  expect(await dpr(widget)).toBe(widgetBefore);
 });

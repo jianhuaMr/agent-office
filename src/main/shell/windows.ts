@@ -30,7 +30,6 @@ import {
   initialMainBounds,
   initialWidgetSize,
   MAIN_MIN_SIZE,
-  nearestArea,
   placementFromRect,
   readWindowState,
   rectFromPlacement,
@@ -45,6 +44,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
+import { dragArea } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -260,9 +260,11 @@ export class WindowManager {
       skipTaskbar: true,
       hasShadow: false,
       focusable: true,
+      // (v0.3.0) macOS: the first click on the inactive widget reaches the page (else it only activates the app)
+      acceptFirstMouse: true,
       alwaysOnTop: s.alwaysOnTop,
       title: 'Agent Office Widget',
-      ...(process.platform === 'darwin' ? { roundedCorners: false } : {}),
+      ...(process.platform === 'darwin' ? { roundedCorners: false, hiddenInMissionControl: true } : {}),
       webPreferences: {
         preload: preloadPath(),
         contextIsolation: true,
@@ -270,6 +272,9 @@ export class WindowManager {
         sandbox: true,
         spellcheck: false,
         backgroundThrottling: false,
+        // (v0.3.0) zoom is shared per origin: zooming the main window (same file:// origin) would
+        // change the widget's devicePixelRatio, while its size is computed here unzoomed
+        zoomMode: 'disabled',
         additionalArguments: ['--office-window=widget']
       }
     });
@@ -281,7 +286,10 @@ export class WindowManager {
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) win.showInactive();
     });
-    win.webContents.on('did-finish-load', () => this.sendAnchor());
+    win.webContents.on('did-finish-load', () => {
+      win.webContents.setZoomMode('disabled'); // also after a reload
+      this.sendAnchor();
+    });
     win.on('closed', () => {
       if (this.widget === win) this.widget = null;
     });
@@ -337,7 +345,7 @@ export class WindowManager {
     const win = this.widgetWindow;
     if (!win || win.webContents !== sender) return;
     const b = win.getBounds();
-    const area = this.drag ? (nearestArea(b, this.areas()) ?? screen.getPrimaryDisplay().workArea) : this.placementArea();
+    const area = this.drag ? this.dragArea() : this.placementArea();
     const size = sanitizeWidgetSize(width, height, area);
     if (!size) return;
     this.sendAnchor();
@@ -354,8 +362,7 @@ export class WindowManager {
     const b = win.getBounds();
     this.drag = this.drag ?? { startedAt: Date.now() };
     const rect = { x: Math.round(b.x + dx), y: Math.round(b.y + dy), width: b.width, height: b.height };
-    const area = nearestArea(rect, this.areas()) ?? screen.getPrimaryDisplay().workArea;
-    win.setBounds(clampRectToArea(rect, area));
+    win.setBounds(clampRectToArea(rect, this.dragArea()));
   }
 
   /** Drag released: snap to edges / corners, re-pick the anchored corner, store the placement. */
@@ -417,6 +424,11 @@ export class WindowManager {
     return screen.getAllDisplays().map((d) => d.workArea);
   }
 
+  /** While dragging: the work area under the cursor (the widget can cross displays). */
+  private dragArea(): Rect {
+    return dragArea(screen.getCursorScreenPoint(), this.areas()) ?? screen.getPrimaryDisplay().workArea;
+  }
+
   /** Work area of the display the stored placement lives on (primary while it is unplugged). */
   private placementArea(): Rect {
     return displayForPlacement(this.placement, this.displays(), screen.getPrimaryDisplay().id).display.workArea;
@@ -443,6 +455,12 @@ export class WindowManager {
       const rect = this.placedRect({ width: b.width, height: b.height });
       if (rect.x !== b.x || rect.y !== b.y || rect.width !== b.width || rect.height !== b.height) widget.setBounds(rect);
       this.sendAnchor();
+    } else if (widget) {
+      // (v0.3.0) a display went away mid-drag: keep dragging inside the display under the cursor
+      // (drag end then stores the placement as usual)
+      const b = widget.getBounds();
+      const rect = clampRectToArea(b, this.dragArea());
+      if (rect.x !== b.x || rect.y !== b.y || rect.width !== b.width || rect.height !== b.height) widget.setBounds(rect);
     }
     const main = this.mainWindow;
     if (main && !main.isMaximized() && !main.isFullScreen()) {
