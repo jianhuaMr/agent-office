@@ -8,6 +8,8 @@
  *  - clicking an employee with a delivery acknowledges it (demo agents)
  *  - coming back after being away shows the away digest
  */
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { agentsOf, collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
@@ -256,4 +258,42 @@ test('the widget cannot be zoomed (its size is computed unzoomed in main), nor b
   await expect.poll(() => dpr(main)).toBeGreaterThan(mainBefore);
   await main.waitForTimeout(300);
   expect(await dpr(widget)).toBe(widgetBefore);
+});
+
+test('a widget window closed outside the app turns the widget setting off (no stale "on")', async () => {
+  app = await launchApp({ settings: { widget: ROSTER_WIDGET } });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  await widgetPage(electronApp);
+  const enabled = (): Promise<boolean> => main.evaluate(async () => (await (globalThis as unknown as OfficeWindow).office.getSettings()).widget.enabled);
+  expect(await enabled()).toBe(true);
+
+  // what Cmd+W / Alt+F4 on the focused widget, or a script, does: a plain close()
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'))?.close();
+  });
+  await expect.poll(enabled).toBe(false);
+  await expect(main.getByTestId('toggle-widget')).toHaveAttribute('aria-pressed', 'false');
+
+  // turning it on again opens a new widget
+  await main.getByTestId('toggle-widget').click();
+  await widgetPage(electronApp);
+  await expect.poll(enabled).toBe(true);
+});
+
+test('quitting with the widget open keeps it on for the next start', async () => {
+  app = await launchApp({ settings: { widget: ROSTER_WIDGET }, keepTmp: true });
+  const { userDataDir, tmpDir } = app;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  await widgetPage(app.electronApp);
+  await app.close();
+  app = undefined;
+  try {
+    const saved = JSON.parse(readFileSync(join(userDataDir, 'settings.json'), 'utf8')) as { widget: { enabled: boolean } };
+    expect(saved.widget.enabled).toBe(true);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

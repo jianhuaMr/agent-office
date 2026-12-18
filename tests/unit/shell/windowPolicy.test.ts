@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dragArea } from '../../../src/main/shell/windowPolicy';
+import { dragArea, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -41,5 +41,15 @@ describe('dragArea (the widget follows the cursor across displays)', () => {
     const rect = clampRectToArea({ x: -40, y: 300, width: 300, height: 120 }, dragArea({ x: -10, y: 320 }, [primary, left])!);
     expect(rect.x + rect.width).toBeLessThanOrEqual(0);
     expect(rect.x).toBeGreaterThanOrEqual(left.x);
+  });
+});
+
+describe('widgetClosedOutsideApp (settings follow a widget window closed by the OS / Cmd+W / a script)', () => {
+  it('turns the setting off only for a close the app did not start, outside quitting', () => {
+    expect(widgetClosedOutsideApp({ closedByApp: false, quitting: false, disposed: false })).toBe(true);
+    expect(widgetClosedOutsideApp({ closedByApp: true, quitting: false, disposed: false })).toBe(false);
+    // quitting (Cmd+Q, tray Quit, update restart, log off): the widget must come back next start
+    expect(widgetClosedOutsideApp({ closedByApp: false, quitting: true, disposed: false })).toBe(false);
+    expect(widgetClosedOutsideApp({ closedByApp: false, quitting: false, disposed: true })).toBe(false);
   });
 });

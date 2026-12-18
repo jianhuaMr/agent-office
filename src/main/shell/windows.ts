@@ -44,7 +44,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
-import { dragArea } from './windowPolicy';
+import { dragArea, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -87,6 +87,8 @@ export interface WindowManagerDeps {
   onFirstHideToTray: () => void;
   /** native context menu of the widget; agentId = agent under the cursor */
   widgetMenu: (agentId?: string) => MenuItemConstructorOptions[];
+  /** (v0.3.0) the widget window was closed by something other than the app (see widgetClosedOutsideApp) */
+  onWidgetClosedOutsideApp?: () => void;
   log?: (line: string) => void;
 }
 
@@ -290,8 +292,16 @@ export class WindowManager {
       win.webContents.setZoomMode('disabled'); // also after a reload
       this.sendAnchor();
     });
+    // Windows log off / shut down: the widget closing then is not the user turning it off
+    win.on('session-end', () => this.markQuitting());
     win.on('closed', () => {
+      const closedByApp = this.widget !== win;
       if (this.widget === win) this.widget = null;
+      if (widgetClosedOutsideApp({ closedByApp, quitting: this.quitting, disposed: this.disposed })) {
+        this.drag = null;
+        this.log('widget window closed outside the app: widget turned off');
+        this.deps.onWidgetClosedOutsideApp?.();
+      }
     });
     void loadRendererPage(win, 'widget', E2E_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load widget window', err);

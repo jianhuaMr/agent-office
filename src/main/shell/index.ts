@@ -111,6 +111,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         silent: true
       }),
     widgetMenu: (agentId) => widgetMenuTemplate(agentId),
+    onWidgetClosedOutsideApp: () => setWidgetEnabled(false),
     log
   });
 

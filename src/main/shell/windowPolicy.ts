@@ -38,3 +38,13 @@ export function dragArea(cursor: Point, areas: readonly Rect[]): Rect | undefine
   }
   return best;
 }
+
+/**
+ * The widget window closed. `closedByApp`: closeWidget()/dispose() (they let go of the window
+ * before destroying it). Anything else (Cmd+W / Alt+F4 while it is focused, a script, the OS)
+ * leaves settings saying the widget is on while none exists, so the setting follows the window:
+ * true = turn `widget.enabled` off. Never while quitting: the widget must come back next start.
+ */
+export function widgetClosedOutsideApp(input: { closedByApp: boolean; quitting: boolean; disposed: boolean }): boolean {
+  return !input.closedByApp && !input.quitting && !input.disposed;
+}
