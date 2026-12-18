@@ -133,3 +133,26 @@ describe('fine zoom (WP7): step, snap, clamp', () => {
     expect(ks[5]).toBeGreaterThan(2);
   });
 });
+
+describe('autoFitK: minimum fill (v0.3.0, the board)', () => {
+  it('defaults to AUTO_FIT_MIN_FILL: an exact fit when the whole number would leave too much empty', () => {
+    // fit 1.9: K=1 would fill 53%, so the default falls back to the exact fit
+    expect(autoFitK(608 * 1.9, 2000, 608, 352, 1)).toBeCloseTo(1.9, 9);
+    expect(autoFitK(608 * 1.9, 2000, 608, 352, 1, AUTO_FIT_MIN_FILL)).toBeCloseTo(1.9, 9);
+  });
+
+  it('minFill 0: always whole device pixels (never resampled), at least 1', () => {
+    expect(autoFitK(608 * 1.9, 2000, 608, 352, 1, 0)).toBe(1);
+    expect(autoFitK(1180, 528, 608, 352, 2, 0)).toBe(3);
+    expect(autoFitK(1919, 1079, 608, 352, 1, 0)).toBe(3);
+    expect(autoFitK(300, 200, 608, 352, 1, 0)).toBe(1);
+    for (const [w, h, dpr] of [
+      [1024, 768, 2],
+      [1366, 1024, 2],
+      [2560, 1440, 1],
+      [1280, 800, 1.5]
+    ] as const) {
+      expect(Number.isInteger(autoFitK(w, h, 608, 352, dpr, 0))).toBe(true);
+    }
+  });
+});

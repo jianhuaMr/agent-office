@@ -123,6 +123,21 @@ export interface TagText {
 }
 
 /**
+ * (v0.3.0) Size of the box `drawNameTag` draws for `t` (device px), without the tail: the board
+ * places every tag clear of the others before drawing it.
+ */
+export function measureNameTag(ctx: CanvasRenderingContext2D, t: TagText, d: number): { w: number; h: number } {
+  const f1 = font(12.5 * d, true);
+  const f2 = font(11.5 * d, false);
+  const maxW = 280 * d;
+  const name = fitText(ctx, f1, t.name, maxW - 14 * d);
+  const detail = t.detail ? fitText(ctx, f2, t.detail, maxW) : '';
+  const w1 = textWidth(ctx, f1, name) + 12 * d;
+  const w2 = detail ? textWidth(ctx, f2, detail) : 0;
+  return { w: Math.ceil(Math.max(w1, w2) + 7 * d * 2), h: Math.round((detail ? 36 : 21) * d) };
+}
+
+/**
  * Name tag centred on cx whose tail tip ends at `bottom`. Returns the top y (for stacking).
  * d = devicePixelRatio (all sizes are CSS px × d).
  */

@@ -37,6 +37,19 @@ export interface EngineOptions {
    * typing at a slow 2-frame rate); only "needs me" agents (docs/WIDGET.md §6) keep moving.
    */
   focusMode?: boolean;
+  /**
+   * (v0.3.0) 'auto' scale: the share of the exact fit that whole device pixels must fill before
+   * they are used (default 0.95, see core/fit.ts). 0 = always the largest whole number of device
+   * pixels that fits (the board on a second display, docs/BOARD.md).
+   */
+  autoMinFill?: number;
+  /** (v0.3.0) office scene: draw everyone's name tag, not only the hovered / selected one (board) */
+  tagsAlways?: boolean;
+  /**
+   * (v0.3.0) false: the canvas gets no pointer, wheel or context-menu listeners at all (the
+   * read-only board); default true
+   */
+  pointerInput?: boolean;
 }
 
 export interface EngineEvents {

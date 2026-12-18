@@ -31,6 +31,7 @@ import {
   font,
   HUD_STYLE,
   measureHudBubble,
+  measureNameTag,
   paintHudBubble,
   textWidth,
   type BubbleBox,
@@ -145,6 +146,10 @@ export class Engine implements OfficeEngine {
   private reduced: boolean;
   private maxFps: number | undefined;
   private scaleOpt: number | 'auto';
+  /** (v0.3.0) EngineOptions.autoMinFill / tagsAlways / pointerInput */
+  private readonly autoMinFill: number | undefined;
+  private readonly tagsAlways: boolean;
+  private readonly pointerInput: boolean;
   private readonly now: () => number;
   private readonly sound: SoundFx;
   private readonly handlers = new Map<keyof EngineEvents, Set<Handler>>();
@@ -231,6 +236,9 @@ export class Engine implements OfficeEngine {
     this.reduced = opts.reducedMotion ?? false;
     this.maxFps = opts.maxFps;
     this.scaleOpt = opts.scale ?? (opts.scene === 'widget' ? 2 : 'auto');
+    this.autoMinFill = opts.autoMinFill;
+    this.tagsAlways = opts.tagsAlways === true && opts.scene === 'office';
+    this.pointerInput = opts.pointerInput !== false;
     this.now = opts.now ?? (() => Date.now());
     this.sound = new SoundFx(opts.sound ?? false);
     const world = opts.scene === 'widget' ? WIDGET_WORLD : OFFICE_WORLD;
@@ -553,7 +561,7 @@ export class Engine implements OfficeEngine {
     const oldK = this.K;
     const K =
       this.scaleOpt === 'auto'
-        ? autoFitK(this.cw / this.dpr, this.ch / this.dpr, W, H, this.dpr)
+        ? autoFitK(this.cw / this.dpr, this.ch / this.dpr, W, H, this.dpr, this.autoMinFill)
         : this.scene === 'widget'
           ? // the widget is not zoomable: whole device pixels only (its look stays pixel perfect)
             Math.max(1, Math.round(this.scaleOpt * this.dpr))
@@ -645,22 +653,25 @@ export class Engine implements OfficeEngine {
       c.addEventListener(type, fn, o);
       this.cleanups.push(() => c.removeEventListener(type, fn, o));
     };
-    add('pointerdown', (e) => this.onDown(e));
-    add('pointermove', (e) => this.onMove(e));
-    add('pointerup', (e) => this.onUp(e));
-    add('pointercancel', () => {
-      this.down = null;
-    });
-    add('pointerleave', () => this.onLeave());
-    add('dblclick', (e) => {
-      const id = this.hitAt(e.clientX, e.clientY);
-      if (id) this.emit('activate', id);
-    });
-    add('contextmenu', (e) => {
-      e.preventDefault();
-      this.emit('contextMenu', this.hitAt(e.clientX, e.clientY), e.clientX, e.clientY);
-    });
-    if (this.scene === 'office') add('wheel', (e) => this.onWheel(e), { passive: false });
+    // (v0.3.0) the read-only board listens to nothing: no hover, select, zoom or pan
+    if (this.pointerInput) {
+      add('pointerdown', (e) => this.onDown(e));
+      add('pointermove', (e) => this.onMove(e));
+      add('pointerup', (e) => this.onUp(e));
+      add('pointercancel', () => {
+        this.down = null;
+      });
+      add('pointerleave', () => this.onLeave());
+      add('dblclick', (e) => {
+        const id = this.hitAt(e.clientX, e.clientY);
+        if (id) this.emit('activate', id);
+      });
+      add('contextmenu', (e) => {
+        e.preventDefault();
+        this.emit('contextMenu', this.hitAt(e.clientX, e.clientY), e.clientX, e.clientY);
+      });
+      if (this.scene === 'office') add('wheel', (e) => this.onWheel(e), { passive: false });
+    }
     if (typeof document !== 'undefined') {
       const onVis = (): void => {
         this.docHidden = document.hidden;
@@ -1351,7 +1362,7 @@ export class Engine implements OfficeEngine {
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
       if (a.hidden || a.alpha < 0.5) continue;
-      const showTag = this.scene === 'office' && (a.id === this.selected || a.id === this.hovered);
+      const showTag = this.scene === 'office' && (this.tagsAlways || a.id === this.selected || a.id === this.hovered);
       const bubble = this.scene === 'office' ? a.bubble : null;
       if (!showTag && !bubble) continue;
       resolveVisual(a, this.reduced, v, this.focusMode, false);
@@ -1380,13 +1391,47 @@ export class Engine implements OfficeEngine {
         top = drawSpeech(ctx, cx, top, bubble, d, alpha, { w: this.cw, h: this.ch });
         placed.push(bx0, top, bx0 + m.w, top + bh);
       }
-      if (showTag) drawNameTag(ctx, cx, this.clearOfPlates(cx - 90 * d, cx + 90 * d, top, 40 * d), this.tagFor(a), d);
+      if (showTag && this.tagsAlways) this.drawBoardTag(ctx, a, cx, top, d, placed);
+      else if (showTag) drawNameTag(ctx, cx, this.clearOfPlates(cx - 90 * d, cx + 90 * d, top, 40 * d), this.tagFor(a), d);
     }
     if (this.scene === 'widget') this.drawHud(ctx);
     if (this.lastPointer && !this.down) {
       // keep hover / pointerOverContent fresh while things move under a still pointer
       this.updateHover(this.lastPointer);
     }
+  }
+
+  /** (v0.3.0) the board's name-only tag (scratch, no per-frame allocation) */
+  private readonly boardTagText: TagText = { name: '', detail: '', status: 'idle' };
+
+  /**
+   * (v0.3.0) The board (`tagsAlways`): everyone's name, name only (the board's strip says the
+   * rest), lifted clear of the name plates and of the bubbles and tags placed before it (the same
+   * rule the bubbles follow), and kept inside the canvas.
+   */
+  private drawBoardTag(ctx: CanvasRenderingContext2D, a: Actor, cx: number, top: number, d: number, placed: number[]): void {
+    const src = this.tagFor(a);
+    const tag = this.boardTagText;
+    tag.name = src.name;
+    tag.status = src.status;
+    tag.dot = src.dot;
+    const m = measureNameTag(ctx, tag, d);
+    const x0 = Math.max(0, Math.min(this.cw - m.w, Math.round(cx - m.w / 2)));
+    const bh = m.h + 4 * d;
+    let bottom = this.clearOfPlates(x0, x0 + m.w, top, bh);
+    for (let k = 0; k < 4; k++) {
+      let moved = false;
+      for (let j = 0; j < placed.length; j += 4) {
+        if (x0 < placed[j + 2]! && x0 + m.w > placed[j]! && bottom - bh < placed[j + 3]! && bottom > placed[j + 1]!) {
+          bottom = placed[j + 1]! - 2 * d;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    bottom = Math.max(bottom, bh + 2 * d);
+    const y = drawNameTag(ctx, x0 + m.w / 2, bottom, tag, d);
+    placed.push(x0, y, x0 + m.w, bottom);
   }
 
   /** (v0.2.1) screen rects (x0, y0, x1, y1) of the speech bubbles placed in this overlay pass */
