@@ -12,7 +12,7 @@ import type { FeedItem, Locale } from '@shared/types';
 import { AgentRegistry } from '../../../../src/main/core/model/registry';
 import { STAFF_FILE, emptyStaffFile, parseStaffFile, type StoredDepartment } from '../../../../src/main/core/staff/file';
 import { bindStaff, recordTurn } from '../../../../src/main/core/staff/logic';
-import { StaffService } from '../../../../src/main/core/staff/service';
+import { StaffService, UNCERTAIN_KEY_RETRY_MS } from '../../../../src/main/core/staff/service';
 import { StaffStore } from '../../../../src/main/core/staff/store';
 import { FakeClock, tempDir, waitFor } from '../helpers';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -42,7 +42,14 @@ interface Boot {
 async function boot(
   userData: string,
   at: number,
-  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void; readFile?: (p: string) => Promise<string>; recoverDelaysMs?: number[] } = {}
+  opts: {
+    nicknames?: Record<string, string>;
+    verify?: (files: string[]) => DeliveryItem[];
+    replay?: (b: Boot) => void;
+    readFile?: (p: string) => Promise<string>;
+    recoverDelaysMs?: number[];
+    hasGitEntry?: (dir: string) => Promise<boolean | 'unknown'>;
+  } = {}
 ): Promise<Boot> {
   const clock = new FakeClock(at);
   const locale = { value: 'zh-CN' as Locale };
@@ -60,7 +67,7 @@ async function boot(
     env: { homeDir: '/home/u', tmpDirs: [], platform: 'linux' },
     now: clock.now,
     emitIntervalMs: 0,
-    hasGitEntry: async (d) => REPOS.includes(d),
+    hasGitEntry: opts.hasGitEntry ?? (async (d) => REPOS.includes(d)),
     log: () => {},
     ...(opts.recoverDelaysMs ? { recoverDelaysMs: opts.recoverDelaysMs } : {})
   });
@@ -753,5 +760,55 @@ describe('StaffService with the registry', () => {
     expect(() => b.staff.editDepartment(demoDept, { area: null })).toThrow('staff:demo-area');
     expect(b.staff.directory()).toEqual(before);
     expect(before.departments.find((d) => d.id === 'd-real-2')?.area).toBe(2);
+  });
+});
+
+describe('department keys that could not be checked (no permission / timed out)', () => {
+  it('are neither bound, kept nor persisted; retried once per interval; bound once the folder can be read', async () => {
+    const ud = userData();
+    let denied = true;
+    const probed: string[] = [];
+    const b = await boot(ud, T0, {
+      hasGitEntry: async (d) => {
+        probed.push(d);
+        if (denied && d.startsWith('/work/locked')) return 'unknown';
+        return d === '/work/locked';
+      }
+    });
+    const live = (text: string): void => b.send({ type: 'user.prompt', text }, { session: 'sess-l' });
+    b.send({ type: 'session.meta', cwd: '/work/locked/sub' }, { session: 'sess-l' });
+    live('one');
+    await waitFor(() => probed.length > 0);
+    await new Promise((r) => setTimeout(r, 50));
+    // a guess is never bound: no person, no department, nothing in staff.json
+    expect(b.reg.get('sess-l')?.staffId).toBeUndefined();
+    await b.staff.flush();
+    expect(b.staff.directory().departments).toEqual([]);
+    const saved = (): ReturnType<typeof parseStaffFile> => {
+      try {
+        return parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'));
+      } catch {
+        return undefined;
+      }
+    };
+    expect(saved()?.cwdKeys['/work/locked/sub']).toBeUndefined();
+    // more activity inside the retry interval: no new probe (no retry storm)
+    const before = probed.length;
+    for (let i = 0; i < 4; i++) {
+      b.clock.advance(MIN);
+      live(`more ${i}`);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(probed.length).toBe(before);
+    // the user allowed access; after the interval the folder is looked at again and bound
+    denied = false;
+    b.clock.advance(UNCERTAIN_KEY_RETRY_MS);
+    live('again');
+    const sid = await bound(b, 'sess-l');
+    const dept = b.staff.directory().departments.find((d) => d.id === b.reg.get('sess-l')!.departmentId);
+    expect(dept?.projectKey).toBe('/work/locked');
+    expect(sid).toBeTruthy();
+    await b.staff.flush();
+    expect(saved()?.cwdKeys['/work/locked/sub']).toBe('/work/locked');
   });
 });

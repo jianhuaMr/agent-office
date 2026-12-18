@@ -138,6 +138,19 @@ describe('department keys', () => {
     expect(systemTempDirs({ platform: 'win32', tmpdir: () => 'C:\\Temp', realpath })).toEqual(['C:\\Temp']);
   });
 
+  it('a probe that cannot answer stops the walk: the cwd, marked uncertain', async () => {
+    const probed: string[] = [];
+    const probe = async (d: string): Promise<boolean | 'unknown'> => {
+      probed.push(d);
+      return d === '/work/ledger/src' ? 'unknown' : d === '/work/ledger';
+    };
+    const k = await findDepartmentKey('/work/ledger/src/app', ENV, probe);
+    expect(k).toEqual({ projectKey: '/work/ledger/src/app', root: '/work/ledger/src/app', folderName: 'app', temporary: false, uncertain: true });
+    expect(probed).toEqual(['/work/ledger/src/app', '/work/ledger/src']); // nothing above the blocked folder
+    // a certain answer carries no flag
+    expect(await findDepartmentKey('/work/ledger/src/app', ENV, async (d) => d === '/work/ledger')).not.toHaveProperty('uncertain');
+  });
+
   it('a failing probe means "no repo here"', async () => {
     const k = await findDepartmentKey('/work/x', ENV, async () => {
       throw new Error('EACCES');

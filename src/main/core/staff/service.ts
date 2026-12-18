@@ -23,7 +23,7 @@ import type { StaffPreview } from '@shared/ipc';
 import { PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import type { AgentIdentity, AgentPresence, StaffHooks, TurnOutcome } from '../model/identity';
-import { findDepartmentKey, normalizeDir, TEMP_PROJECT_KEY, type DepartmentKey, type DepartmentKeyEnv } from './departments';
+import { findDepartmentKey, normalizeDir, TEMP_PROJECT_KEY, type DepartmentKey, type DepartmentKeyEnv, type GitProbe } from './departments';
 import { emptyStaffFile, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 import {
   assignArea,
@@ -71,8 +71,10 @@ export interface StaffServiceOptions {
   now?: () => number;
   /** min interval between `staff:update` pushes (default 500 ms = 2 Hz) */
   emitIntervalMs?: number;
-  /** `.git` probe (default: the store's) */
-  hasGitEntry?: (dir: string) => Promise<boolean>;
+  /** `.git` probe (default: the store's); 'unknown' = could not be checked */
+  hasGitEntry?: (dir: string) => Promise<GitProbe>;
+  /** a folder whose key could not be determined is looked at again after this (default 5 min) */
+  uncertainRetryMs?: number;
   /** pauses between background reads of a staff.json that could not be read (the last repeats) */
   recoverDelaysMs?: readonly number[];
   log?: (msg: string) => void;
@@ -80,6 +82,11 @@ export interface StaffServiceOptions {
 
 /** a subagent whose type is still unknown waits this long before it is taken as general-purpose */
 export const INTERN_TYPE_WAIT_MS = 2_000;
+/**
+ * a folder whose `.git` probe could not answer (no permission, timed out) is probed again at most
+ * this often: never a retry storm against a protected folder or a hung mount
+ */
+export const UNCERTAIN_KEY_RETRY_MS = 5 * 60_000;
 /** pauses between background attempts to read a staff.json that could not be read; the last repeats */
 export const RECOVER_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 60_000];
 /** an edit or a directory request tries to read it again at most this often */
@@ -102,7 +109,7 @@ export class StaffService implements StaffHooks {
   private file: StaffFile;
   private readonly opts: StaffServiceOptions;
   private readonly clock: () => number;
-  private readonly hasGit: (dir: string) => Promise<boolean>;
+  private readonly hasGit: (dir: string) => Promise<GitProbe>;
   private registry?: StaffRegistryPort;
   private ready = false;
   private disposed = false;
@@ -120,6 +127,8 @@ export class StaffService implements StaffHooks {
 
   private readonly keys = new Map<string, DepartmentKey>();
   private readonly inflight = new Map<string, Promise<DepartmentKey>>();
+  /** folders whose key came out uncertain: not before this time again (epoch ms) */
+  private readonly uncertainUntil = new Map<string, number>();
 
   private demo?: DemoState;
   private demoEpoch?: number;
@@ -130,6 +139,7 @@ export class StaffService implements StaffHooks {
   private emitTimer: ReturnType<typeof setTimeout> | undefined;
   private lastEmitAt = Number.NEGATIVE_INFINITY;
   private reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconcileTimerAt = 0;
   private recoverTimer: ReturnType<typeof setTimeout> | undefined;
   private recoverAttempts = 0;
   private recovering?: Promise<boolean>;
@@ -609,35 +619,67 @@ export class StaffService implements StaffHooks {
 
   /* ------------------------------------------------------------ department keys */
 
-  /** the key of a folder if known right now; otherwise resolve it and reconcile later */
+  /**
+   * the key of a folder if known right now; otherwise resolve it and reconcile later. A folder
+   * whose `.git` probe could not answer is not looked at again before its retry time: meanwhile
+   * only a key found earlier (staff.json `cwdKeys`) is used — a guess is never bound.
+   */
   private keyNow(cwd: string): DepartmentKey | undefined {
     const k = this.keys.get(cwd);
     if (k) return k;
-    void this.resolveKey(cwd)
-      .then(() => this.scheduleReconcile(0))
-      .catch(() => undefined);
+    const retryAt = this.uncertainUntil.get(cwd);
+    const wait = retryAt === undefined ? 0 : retryAt - this.clock();
+    if (wait > 0) this.scheduleReconcile(wait);
+    else {
+      void this.resolveKey(cwd)
+        .then(() => this.scheduleReconcile(0))
+        .catch(() => undefined);
+    }
     const pk = this.file.cwdKeys[cwd];
     const d = pk ? departmentByKey(this.file, pk) : undefined;
     return d ? { projectKey: d.projectKey, root: d.cwd, folderName: d.folderName, temporary: d.temporary } : undefined;
   }
 
+  /**
+   * Resolve a folder's key. A certain key is kept for the process (and persisted when a session is
+   * bound with it); an uncertain one (a probe could not answer) is returned to the caller but
+   * neither kept nor persisted, and the folder is retried after `uncertainRetryMs`.
+   */
   private resolveKey(cwd: string): Promise<DepartmentKey> {
     const k = this.keys.get(cwd);
     if (k) return Promise.resolve(k);
     let p = this.inflight.get(cwd);
     if (!p) {
-      p = findDepartmentKey(cwd, this.opts.env, this.hasGit).then((key) => {
-        this.keys.set(cwd, key);
-        this.inflight.delete(cwd);
-        return key;
-      });
+      p = findDepartmentKey(cwd, this.opts.env, this.hasGit).then(
+        (key) => {
+          this.inflight.delete(cwd);
+          if (key.uncertain) {
+            this.uncertainUntil.set(cwd, this.clock() + (this.opts.uncertainRetryMs ?? UNCERTAIN_KEY_RETRY_MS));
+          } else {
+            this.uncertainUntil.delete(cwd);
+            this.keys.set(cwd, key);
+          }
+          return key;
+        },
+        (err: unknown) => {
+          this.inflight.delete(cwd);
+          throw err;
+        }
+      );
       this.inflight.set(cwd, p);
     }
     return p;
   }
 
   private scheduleReconcile(ms: number): void {
-    if (this.reconcileTimer || this.disposed) return;
+    if (this.disposed) return;
+    // one timer: an earlier request replaces a later one (a far retry never delays a near one)
+    const at = Date.now() + ms;
+    if (this.reconcileTimer) {
+      if (this.reconcileTimerAt <= at) return;
+      clearTimeout(this.reconcileTimer);
+    }
+    this.reconcileTimerAt = at;
     this.reconcileTimer = setTimeout(() => {
       this.reconcileTimer = undefined;
       this.reconcile();

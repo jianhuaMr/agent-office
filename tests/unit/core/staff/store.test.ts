@@ -180,11 +180,43 @@ describe('StaffStore', () => {
     expect(readFileSync(filePath, 'utf8')).toBe('{ not json');
   });
 
-  it('(WP12) a .git probe that hangs counts as "no .git" after the timeout', async () => {
-    const s = await StaffStore.open({ filePath: '', statGit: () => new Promise(() => {}), gitProbeTimeoutMs: 20, ...quiet });
+  it('(WP12) a .git probe that hangs gives up after the timeout as "could not be checked", not "no .git"', async () => {
+    let stats = 0;
+    const s = await StaffStore.open({
+      filePath: '',
+      statGit: () => {
+        stats++;
+        return new Promise(() => {});
+      },
+      gitProbeTimeoutMs: 20,
+      ...quiet
+    });
     const t = Date.now();
-    expect(await s.hasGitEntry('/net-mount/slow')).toBe(false);
+    expect(await s.hasGitEntry('/net-mount/slow')).toBe('unknown');
     expect(Date.now() - t).toBeLessThan(1000);
+    // asked again while the first stat still hangs: that stat is reused, no second one is issued
+    expect(await s.hasGitEntry('/net-mount/slow')).toBe('unknown');
+    expect(stats).toBe(1);
+  });
+
+  it('a denied .git probe (EPERM / EACCES) is "could not be checked"; ENOENT / ENOTDIR is "no .git"', async () => {
+    const fail = (code: string) => async (): Promise<never> => {
+      throw Object.assign(new Error(code), { code });
+    };
+    for (const [code, want] of [
+      ['EPERM', 'unknown'],
+      ['EACCES', 'unknown'],
+      ['ENOENT', false],
+      ['ENOTDIR', false]
+    ] as const) {
+      const s = await StaffStore.open({ filePath: '', statGit: fail(code), ...quiet });
+      expect(await s.hasGitEntry('/Users/u/Documents/ledger'), code).toBe(want);
+    }
+    // a stat that settled is not reused: the next call looks again
+    let n = 0;
+    const s = await StaffStore.open({ filePath: '', statGit: async () => (++n === 1 ? Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' })) : {}), ...quiet });
+    expect(await s.hasGitEntry('/Users/u/Documents/ledger')).toBe('unknown');
+    expect(await s.hasGitEntry('/Users/u/Documents/ledger')).toBe(true);
   });
 
   it('in memory when there is no path', async () => {

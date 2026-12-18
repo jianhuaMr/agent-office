@@ -27,7 +27,18 @@ export interface DepartmentKey {
   /** basename of the root: the default department name (never translated, never invented) */
   folderName: string;
   temporary: boolean;
+  /**
+   * a `.git` probe on the way could not answer (no permission, timed out): the key is a guess.
+   * It must not be cached or persisted; the folder is looked at again later.
+   */
+  uncertain?: true;
 }
+
+/**
+ * What a `.git` probe found: true = there, false = not there, 'unknown' = it could not be checked
+ * (permission denied — e.g. a macOS privacy-protected folder — or no answer in time).
+ */
+export type GitProbe = boolean | 'unknown';
 
 /** the project key of the one shared temporary project group */
 export const TEMP_PROJECT_KEY = 'temporary';
@@ -117,11 +128,13 @@ function folderOf(p: string, platform: NodeJS.Platform): string {
 /**
  * The department key of `cwd`: walk up to the nearest directory containing `.git`, stopping
  * before the home directory (and at the file system root); the cwd itself when none is found.
+ * A probe that cannot answer ('unknown') stops the walk (the folders above are usually just as
+ * unreachable, and each blocked probe holds a thread): the result is the cwd, marked `uncertain`.
  */
 export async function findDepartmentKey(
   cwd: string,
   env: DepartmentKeyEnv,
-  hasGitEntry: (dir: string) => Promise<boolean>
+  hasGitEntry: (dir: string) => Promise<GitProbe>
 ): Promise<DepartmentKey> {
   const path = pathFor(env.platform);
   const start = trimDir(cwd);
@@ -130,16 +143,22 @@ export async function findDepartmentKey(
   if (isTemporaryDir(start, env)) return temporaryKey(env, start);
   const home = env.homeDir ? normalizeDir(env.homeDir, env.platform) : '';
   let root = start;
+  let uncertain = false;
   if (path.isAbsolute(start)) {
     let dir = start;
     for (let depth = 0; depth < 64; depth++) {
       const key = normalizeDir(dir, env.platform);
       if (home && key === home) break; // never the home directory itself, never above it
-      let git = false;
+      let git: GitProbe = false;
       try {
         git = await hasGitEntry(dir);
       } catch {
         git = false;
+      }
+      if (git === 'unknown') {
+        uncertain = true;
+        root = start;
+        break;
       }
       if (git) {
         root = dir;
@@ -155,7 +174,8 @@ export async function findDepartmentKey(
     projectKey: normalizeDir(root, env.platform),
     root,
     folderName: folderOf(root, env.platform),
-    temporary: false
+    temporary: false,
+    ...(uncertain ? { uncertain: true as const } : {})
   };
 }
 

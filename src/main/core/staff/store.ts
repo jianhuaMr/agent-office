@@ -16,12 +16,16 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import type { GitProbe } from './departments';
 import { emptyStaffFile, parseStaffFile, type StaffFile } from './file';
 
 export const STAFF_SAVE_DEBOUNCE_MS = 1_000;
 /** pauses between attempts to read a staff.json that exists but cannot be read */
 export const READ_RETRY_DELAYS_MS: readonly number[] = [100, 300, 600];
-/** `.git` probes slower than this count as "no .git" (a hung network mount must not block) */
+/**
+ * `.git` probes slower than this count as "could not be checked" (a hung network mount, or a macOS
+ * permission prompt that is still open, must not block)
+ */
 export const GIT_PROBE_TIMEOUT_MS = 1_500;
 
 export interface StaffStoreOptions {
@@ -72,6 +76,8 @@ export class StaffStore {
   private disposed = false;
   private readonly statGit: (path: string) => Promise<unknown>;
   private readonly gitProbeTimeoutMs: number;
+  /** `.git` stats still running (a hung one is never issued twice) */
+  private readonly gitInflight = new Map<string, Promise<GitProbe>>();
 
   private constructor(opts: StaffStoreOptions, loaded: Loaded) {
     this.opts = opts;
@@ -189,17 +195,31 @@ export class StaffStore {
     this.disposed = true;
   }
 
-  /** `dir/.git` exists (directory, or a file for worktrees / submodules). */
-  async hasGitEntry(dir: string): Promise<boolean> {
+  /**
+   * `dir/.git` exists (directory, or a file for worktrees / submodules): true; it does not: false;
+   * it could not be checked: 'unknown' — permission denied (EPERM / EACCES, e.g. a macOS
+   * privacy-protected folder the user did not allow) or no answer within the timeout (e.g. while
+   * the system permission prompt is open). A stat that is still running is reused, not repeated.
+   */
+  async hasGitEntry(dir: string): Promise<GitProbe> {
+    const path = join(dir, '.git');
+    let probe = this.gitInflight.get(path);
+    if (!probe) {
+      probe = this.statGit(path).then(
+        (): GitProbe => true,
+        (err: unknown): GitProbe => (isDenied(err) ? 'unknown' : false)
+      );
+      const p = probe;
+      this.gitInflight.set(path, p);
+      void p.finally(() => {
+        if (this.gitInflight.get(path) === p) this.gitInflight.delete(path);
+      });
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), this.gitProbeTimeoutMs);
+    const timeout = new Promise<GitProbe>((resolve) => {
+      timer = setTimeout(() => resolve('unknown'), this.gitProbeTimeoutMs);
       (timer as { unref?: () => void }).unref?.();
     });
-    const probe = this.statGit(join(dir, '.git')).then(
-      () => true,
-      () => false
-    );
     try {
       return await Promise.race([probe, timeout]);
     } finally {
@@ -222,4 +242,10 @@ export class StaffStore {
       }
     }
   }
+}
+
+/** a file system error that says "not allowed to look", not "not there" */
+export function isDenied(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 'EPERM' || code === 'EACCES';
 }
