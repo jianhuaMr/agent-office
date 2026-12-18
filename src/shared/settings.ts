@@ -14,7 +14,7 @@ export function defaultSettings(): Settings {
     historyHours: 24,
     doneHoldSeconds: 20,
     restingAfterMinutes: 5,
-    demoMode: 'auto',
+    demoMode: 'off',
     notifications: { waiting: true, finished: true },
     sound: false,
     reducedMotion: false,

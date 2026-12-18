@@ -15,6 +15,8 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   // one way to count (TRUST.md §2.6): the roster the info screen, the widget and the tray count
   const roster = useMemo(() => officeRoster(agents), [agents]);
   const lc = useMemo(() => countAttention(roster), [roster]);
+  // demo people are counted above like everyone else, so the bar says plainly that they are a demo
+  const demoCount = useMemo(() => roster.filter((e) => e.agent.origin === 'demo').length, [roster]);
   const locale = useOffice((s) => s.locale);
   const widgetEnabled = useOffice((s) => s.settings.widget.enabled);
   const panelCollapsed = useOffice((s) => s.ui.panelCollapsed);
@@ -110,6 +112,18 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
           <span className="ao-counter-label">{t('top.idle')}</span>
           <b data-testid="count-idle">{lc.calm}</b>
         </span>
+        {demoCount > 0 ? (
+          <button
+            type="button"
+            className="ao-counter st-demo is-button"
+            onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'office' })}
+            title={t('top.demoHint')}
+            data-testid="demo-indicator"
+          >
+            <span className="ao-counter-label">{t('top.demo', { n: demoCount })}</span>
+            <span className="ao-demo-short">{t('top.demoShort', { n: demoCount })}</span>
+          </button>
+        ) : null}
       </div>
 
       <div

@@ -134,6 +134,8 @@ test('form switch in Settings: form + card room, anchored corner unchanged; the 
   const widgetErrors = collectPageErrors(widget);
   await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'roster');
   await expect(widget.getByTestId('widget-card').first()).toBeVisible({ timeout: 15_000 });
+  // (v0.3.0) the demo people are marked as a demo on the widget too
+  await expect(widget.getByTestId('widget-demo-tag')).toHaveText('演示');
 
   // the right-click menu (outline recorded in E2E mode; the native popup is skipped)
   await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.showWidgetMenu());

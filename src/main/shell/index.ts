@@ -385,7 +385,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     settings: () => settings.get(),
     locale,
     isMainFocused: () => windows.isMainFocused(),
-    show: (n) => notify(n)
+    show: (n) => notify(n),
+    isDemo: (id) => core.registry.get(id)?.origin === 'demo'
   });
 
   const disposeShortcut = registerToggleShortcut(() => windows.toggleMain(), log);
@@ -407,8 +408,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     core.registry.onUpdate((u) => {
       broadcast('agents:update', u);
       tray?.refresh();
-      // (WP9) a bare number cannot say "maybe": the badge counts certain needs only (TRUST.md §2.4)
-      const c = countAttention(buildRoster(core.registry.list()));
+      // (WP9) a bare number cannot say "maybe": the badge counts certain needs only (TRUST.md §2.4);
+      // nor can it say "demo": demo people are not counted
+      const c = countAttention(buildRoster(core.registry.list().filter((a) => a.origin !== 'demo')));
       setDockBadge(c.needsMe - c.maybeWaiting);
     }),
     // (WP12) the staff directory (people, departments, statistics)

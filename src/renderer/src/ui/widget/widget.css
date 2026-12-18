@@ -66,6 +66,25 @@ body {
 }
 .ao-wbody {
   flex: none;
+  position: relative;
+}
+/* demo mode on: a small "演示" tag on the body (never takes the pointer) */
+.ao-wdemo {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 3;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  color: #2a1027;
+  background: #e58bd6;
+  pointer-events: none;
+}
+.ao-wdemo-mark {
+  font-style: normal;
+  color: #e58bd6;
 }
 .ao-woverlay-slot {
   flex: none;

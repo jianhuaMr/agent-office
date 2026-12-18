@@ -82,7 +82,8 @@ describe('widget context menu', () => {
     expect(actionOf('Mark as Seen')).toEqual({ type: 'agentAck', agentId: 'a1', at: NOW });
     expect(actionOf('Mark All as Seen')).toEqual({ type: 'ackAll', seen: { a1: NOW } });
     const demo = buildWidgetMenuModel({ ...base, agent: agent({ origin: 'demo' }) });
-    expect(outlineWidgetMenu(demo).slice(0, 5)).toEqual(['小橙', '打开详情', '(标记已阅)', '(复制恢复命令)', '(在终端继续)']);
+    // (v0.3.0) the header says the person is a demo
+    expect(outlineWidgetMenu(demo).slice(0, 5)).toEqual(['小橙（演示）', '打开详情', '(标记已阅)', '(复制恢复命令)', '(在终端继续)']);
     const first = demo[1];
     expect(first?.kind === 'item' && first.action).toEqual({ type: 'agentDetail', agentId: 'a1' });
   });

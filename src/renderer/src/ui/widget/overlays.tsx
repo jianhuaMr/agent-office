@@ -81,7 +81,10 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
       </div>
       <div className="ao-wcard-id">
         <b>{staff?.name ?? a.displayName}</b>
-        <span>{dept?.name ?? a.project.name}</span>
+        <span>
+          {dept?.name ?? a.project.name}
+          {a.origin === 'demo' ? <em className="ao-wdemo-mark" title={t('wdg.demoHint')}>{` · ${t('wdg.demo')}`}</em> : null}
+        </span>
       </div>
       {shown === entry ? (
         <LevelTag entry={shown} />

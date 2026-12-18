@@ -133,6 +133,23 @@ describe('tray menu model', () => {
     expect(label.endsWith('…')).toBe(true);
   });
 
+  it('(v0.3.0) demo people are named as a demo in the header, labels and tooltip', () => {
+    const demoWait = agent('waiting', { displayName: 'Demo A', origin: 'demo' });
+    const demoWork = agent('working', { displayName: 'Demo B', origin: 'demo' });
+    const real = agent('working', { displayName: 'Real' });
+    const zh = buildTrayMenuModel({ agents: [demoWait, demoWork, real], locale: 'zh-CN', widgetEnabled: false });
+    expect(zh[1]).toEqual({ kind: 'header', label: '演示模式：其中 2 位是演示员工，不是真实会话' });
+    const labels = zh.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label : ''));
+    expect(labels).toEqual([expect.stringMatching(/^! Demo A（演示） — /), expect.stringMatching(/^● Demo B（演示） — /), expect.stringMatching(/^● Real — /)]);
+    expect(trayTooltip([demoWait, real], 'zh-CN')).toBe('Agent Office · 1 人等你 · 0 份交付 · 演示中：1 位是演示员工，不是真实会话');
+    expect(trayTooltip([demoWait], 'en')).toBe('Agent Office · 1 need you · 0 to review · Demo: 1 demo people, not real sessions');
+    expect(agentMenuLabel(demoWork, 'en')).toMatch(/^● Demo B \(demo\) — /);
+    // no demo people: no demo line, unchanged tooltip
+    const plain = buildTrayMenuModel({ agents: [real], locale: 'zh-CN', widgetEnabled: false });
+    expect(plain.some((i) => i.kind === 'header' && i.label.includes('演示'))).toBe(false);
+    expect(trayTooltip([real], 'zh-CN')).not.toContain('演示');
+  });
+
   it('tooltip: who needs me and how many deliveries wait', () => {
     const list = [agent('waiting'), agent('error'), agent('done', { delivery: { at: 1, durationSec: 1, edits: 0, commands: 0 } }), agent('working')];
     expect(trayTooltip(list, 'zh-CN')).toBe('Agent Office · 1 人等你 · 1 人出错 · 1 份交付');

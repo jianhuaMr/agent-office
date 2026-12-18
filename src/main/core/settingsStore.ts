@@ -8,6 +8,8 @@
  *   `flushSync()` writes pending changes synchronously (system shutdown, v0.3.0)
  * - `hooks.token`: 24 random url-safe chars generated (and persisted) when empty
  * - `locale()`: 'auto' -> system locale (`zh*` -> zh-CN, else en)
+ * - the file carries `schemaVersion`; older files are migrated once on load
+ *   (settingsMigrations.ts) and written back with the new version
  *
  * Electron is optional: `filePath`/`dir` and `systemLocale` are injectable; without them the
  * store falls back to `app.getPath('userData')` / `app.getLocale()` when running inside
@@ -21,6 +23,7 @@ import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { DeepPartial } from '@shared/ipc';
 import type { Locale, LocaleSetting, Settings } from '@shared/types';
 import type { SettingsStore } from '../contracts';
+import { migrateSettings, SETTINGS_SCHEMA_KEY, SETTINGS_SCHEMA_VERSION } from './settingsMigrations';
 
 export interface SettingsStoreOptions {
   /** absolute path of settings.json (index.ts passes `<userData>/settings.json`) */
@@ -96,6 +99,8 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
 
   let current: Settings = defaultSettings();
   let dirtyOnLoad = false;
+  /** the version written with the settings (the file's own when it comes from a newer release) */
+  let schemaVersion = SETTINGS_SCHEMA_VERSION;
   if (persistent) {
     let text: string | undefined;
     try {
@@ -105,7 +110,13 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
     }
     if (text !== undefined) {
       try {
-        current = sanitizeSettings(JSON.parse(text));
+        const migrated = migrateSettings(JSON.parse(text));
+        current = sanitizeSettings(migrated.value);
+        schemaVersion = migrated.version;
+        if (migrated.from < migrated.version) {
+          dirtyOnLoad = true;
+          for (const m of migrated.applied) log(`migrated settings to schema ${m.to}: ${m.what}`);
+        }
       } catch (err) {
         log(`corrupt settings file, using defaults: ${errMsg(err)}`);
         current = defaultSettings();
@@ -131,7 +142,7 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
 
   async function writeNow(): Promise<void> {
     if (!persistent) return;
-    const snapshot = JSON.stringify(current, null, 2) + '\n';
+    const snapshot = JSON.stringify({ ...current, [SETTINGS_SCHEMA_KEY]: schemaVersion }, null, 2) + '\n';
     const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await mkdir(dirname(filePath), { recursive: true });

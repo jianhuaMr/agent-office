@@ -96,6 +96,8 @@ export function WidgetApp(): React.JSX.Element {
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   const entries = useMemo(() => buildRoster(agents), [agents]);
   const counts = useMemo(() => countAttention(entries), [entries]);
+  // demo people are drawn like everyone else: the widget says that they are a demo
+  const demoCount = useMemo(() => entries.filter((e) => e.agent.origin === 'demo').length, [entries]);
 
   const [anchor, setAnchor] = useState<WidgetAnchor>(initialAnchor);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -574,6 +576,11 @@ export function WidgetApp(): React.JSX.Element {
           ) : (
             <PillBody {...formProps} open={pinned?.kind === 'pillList'} />
           )}
+          {demoCount > 0 ? (
+            <span className="ao-wdemo" title={t('top.demoHint')} data-testid="widget-demo-tag">
+              {t('wdg.demo')}
+            </span>
+          ) : null}
         </div>
         {overlay || !dragActive ? (
           <div

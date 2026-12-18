@@ -79,6 +79,15 @@
 .ao-counter:disabled {
   cursor: default;
 }
+/* demo mode on: the bar says the people are a demo (the demo badge's colour) */
+.ao-counter.st-demo {
+  --c: #e58bd6;
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  color: color-mix(in srgb, var(--c) 80%, white);
+}
+.ao-demo-short {
+  display: none;
+}
 .ao-tokens {
   display: inline-flex;
   align-items: center;
@@ -3004,6 +3013,9 @@ span.ao-group-icon {
   .ao-counter-label,
   .ao-tokens-label {
     display: none;
+  }
+  .ao-demo-short {
+    display: inline;
   }
 }
 @media (max-width: 1099px) {
