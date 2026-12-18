@@ -198,7 +198,7 @@
 | `npm run test:e2e` | 端到端测试：先构建，再用 Playwright 启动**构建产物**；无显示器时自动套 `xvfb-run`（`-- --no-build` 跳过构建） |
 | `npm run playground` | 只启动渲染进程的 Vite 服务器，在普通浏览器里打开 `/playground.html`、`/index.html`（自动使用浏览器 mock） |
 | `npm run shot -- --url-path /playground.html --out wp2/office` | 无需 Electron 的页面截图（见 `scripts/shot-playground.mjs` 顶部说明） |
-| `npm run icons` | 重新生成图标（`resources/icon.png`、`resources/tray/*`） |
+| `npm run icons` | 重新生成图标（`resources/icon.png`、macOS 用的 `resources/icon-1024.png`、`resources/tray/*`） |
 | `npm run package:linux` / `package:win` / `package:mac` | electron-builder 打包到 `release/` |
 | `node scripts/replay.mjs --src fixtures/transcripts/basic-cli.jsonl --config /tmp/claude-x --speed 4` | 把会话记录按真实节奏“重放”进配置目录（配合 `CLAUDE_CONFIG_DIR=/tmp/claude-x npm run dev`） |
 | `node scripts/perf-check.mjs` | 性能检查：构建产物 + 演示模式 + 回放（8 名以上员工），分别统计窗口可见 / 隐藏时各进程的 CPU 与内存、每秒状态推送次数 |
