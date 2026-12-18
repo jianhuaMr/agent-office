@@ -83,6 +83,17 @@
   - 为什么：用户需要知道怎么开、怎么退出；实现者需要知道规则和排查时看哪几行日志。
 - `887af6d` [v0.3.0] Hiding the office with the shortcut never hides the board window
   - 为什么：macOS 上按快捷键隐藏整个应用时会把副屏上的画面一起藏掉。
+- `5f61ee9` [v0.3.0] CHANGELOG: record board mode
+- `aa4cd6a` [v0.3.0] Persist the "check for updates automatically" switch; guard the settings allow-list
+  - 为什么：这个开关不在主进程的设置键白名单里，关掉它会被当成未知键拒绝，重启后又变回打开；新增的测试让以后漏登记的设置键直接测试失败。
+- `6bf5968` [v0.3.0] Demo mode off by default; migrate the old 'auto' once; label demo people everywhere
+  - 为什么：办公室承诺画面上的都是真的：没有会话时自动演出虚构的同事（包括“等你授权”和通知）是假状态。演示改为明确选择，并且处处标明。
+- `9ddd137` [v0.3.0] Count hook requests by event name and refusal reason, kept for 7 days
+  - 为什么：精准模式没有信号时，无法区分“没装好”和“只是没人干活”；只记事件名、拒绝原因、来源入口和次数，不记正文、路径和会话 id。
+- `a1b80c7` [v0.3.0] Add the read-only diagnostics:selfCheck request
+  - 为什么：某个入口的会话没出现时，以前只能手工翻日志和配置；现在一次只读请求汇总这台电脑上办公室看得见什么。
+- `caf3f8b` [v0.3.0] Show a "what the office can see on this computer" self-check in Settings
+  - 为什么：自检结果要让人读得懂、能复制给别人；复制的文本只含数量和入口名，不含路径、会话内容和机器信息。
 
 ## v0.2.1 — 2026-12-18
 
