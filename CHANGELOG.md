@@ -72,6 +72,17 @@
   - 为什么：试用时不必先弄清芯片类型再选安装包。
 - `1d93b3b` [v0.3.0] README: macOS first-run steps for current macOS (Open Anyway, xattr)
   - 为什么：macOS 15 起，未公证的应用不能再用“右键 → 打开”放行。
+- `8089a2e` [v0.3.0] CHANGELOG: record the macOS linkage and packaging commits
+- `c2679db` [v0.3.0] Add engine options for a read-only, whole-pixel office view
+  - 为什么：没人操作的画面不需要悬停和缩放，也不能选中或确认任何东西；小屏上按整数倍放大才能保持像素清晰。
+- `dd19f66` [v0.3.0] Add board mode's main-process side: display choice, state machine, window, tray item
+  - 为什么：第二块显示器（例如当副屏用的平板）会频繁断开和重连：显示器消失时不该关掉这个模式，而是等它回来；也绝不猜哪一块是之前选的那块。
+- `a6cb7dc` [v0.3.0] Add the board page: whole-pixel layout, read-only strip, settings section
+  - 为什么：副屏通常不接受点击、从远处看：需要一个没有任何控件、只读、不显示累计数字的状态板。
+- `9d2248d` [v0.3.0] Document board mode (README section, docs/BOARD.md)
+  - 为什么：用户需要知道怎么开、怎么退出；实现者需要知道规则和排查时看哪几行日志。
+- `887af6d` [v0.3.0] Hiding the office with the shortcut never hides the board window
+  - 为什么：macOS 上按快捷键隐藏整个应用时会把副屏上的画面一起藏掉。
 
 ## v0.2.1 — 2026-12-18
 
