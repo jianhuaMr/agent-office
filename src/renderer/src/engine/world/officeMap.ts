@@ -48,7 +48,7 @@ function buildTiles(): string[] {
       else if (x === 26 && y >= 3 && y <= 8) t = 'G';
       else if (x >= 26 && y === 11) t = 'G';
       else if (x >= MEET.x0 && y >= MEET.y0 && y <= MEET.y1) t = 'm';
-      else if (x >= 26 && y >= 12) t = ACTIVE.ref ? '.' : 'l';
+      else if (x >= 26 && y >= 12) t = 'l';
       row += t;
     }
     rows.push(row + 'W');
@@ -64,8 +64,6 @@ interface AreaSpec {
   outer: 'left' | 'right';
   /** prop slots, far edge first */
   props: PropSlot[];
-  /** one long bench (12 × 1 tiles at L,T): four places side by side, their sitters in front */
-  bench?: boolean;
 }
 
 /** area index → layout. Top areas put their tall prop against the back wall, bottom areas against the front. */
@@ -133,9 +131,6 @@ interface Layout {
   /** idle spots at the back-wall windows (tile x) */
   windows: readonly number[];
   extras: readonly FurnitureDef[];
-  /** the reference plan: pantry wall, bar and café tables on the west side, the east side below
-   * the meeting room all lounge, the temporary group at one long bench */
-  ref?: boolean;
 }
 
 const CLASSIC: Layout = {
@@ -171,21 +166,6 @@ const MOCKS: Record<string, Layout> = {
   '1': { areas: grid(() => []), hot: [[1, 6], [1, 9]], board: null, servers: false, lounge: 'u', windows: [7, 10, 23], extras: CORNER },
   '2': { areas: grid(sideProp('tall')), hot: [[1, 6], [1, 9], [3, 18]], board: null, servers: false, lounge: 'u', windows: [7, 10, 23], extras: [{ kind: 'plantTall', tx: 1, ty: 20, w: 1, h: 1 }, { kind: 'trash', tx: 8, ty: 20, w: 1, h: 1 }] },
   '3': { areas: grid(sideProp('table')), hot: [[6, 3], [10, 3], [20, 3]], board: null, servers: false, lounge: 'u', windows: [], extras: [...CORNER, { kind: 'plantBush', tx: 1, ty: 7, w: 1, h: 1 }] },
-  '5': {
-    areas: [...grid(() => []).slice(0, 4), { L: 12, T: 19, rect: [11, 17, 14, 4], outer: 'left', props: [], bench: true }],
-    hot: [],
-    board: null,
-    servers: false,
-    lounge: 'u',
-    windows: [7, 10, 23],
-    extras: [
-      { kind: 'plantBush', tx: 1, ty: 7, w: 1, h: 1 },
-      { kind: 'plantTall', tx: 1, ty: 20, w: 1, h: 1 },
-      { kind: 'trash', tx: 8, ty: 20, w: 1, h: 1 },
-      { kind: 'plantTall', tx: 36, ty: 12, w: 1, h: 1 }
-    ],
-    ref: true
-  },
   '4': { areas: grid(() => []), hot: [[3, 18], [12, 18], [19, 18]], board: null, servers: false, lounge: 'u', windows: [7, 10, 23], extras: [{ kind: 'plantTall', tx: 1, ty: 20, w: 1, h: 1 }, { kind: 'trash', tx: 8, ty: 20, w: 1, h: 1 }, { kind: 'plantBush', tx: 1, ty: 7, w: 1, h: 1 }] }
 };
 export const LAYOUT_MOCK: string = (() => {
@@ -205,29 +185,6 @@ function buildAreas(spots: SpotDef[], furniture: FurnitureDef[]): { pods: PodDef
     const { L, T } = spec;
     const desks: string[] = [];
     const stools: string[] = [];
-    if (spec.bench) {
-      // four places side by side (48 px each); the sitters in front, the interns behind the bench
-      furniture.push({ kind: 'podDesk', tx: L, ty: T, w: 12, h: 1, variant: p });
-      const stoolX = [6, 48, 144, 186];
-      for (let d = 0; d < 4; d++) {
-        const seatX = L * TILE + 24 + d * 48;
-        const seatY = (T + 1) * TILE + 6;
-        const id = `desk:${p * 4 + d}`;
-        desks.push(id);
-        spots.push({ id, kind: 'desk', tx: L + 1 + d * 3, ty: T + 1, x: seatX, y: seatY, facing: 'up', seat: 'deskFront', pod: p, desk: d });
-        furniture.push({ kind: 'chair', tx: L + 1 + d * 3, ty: T + 1, w: 1, h: 1, block: false, facing: 'up', data: `${seatX},${seatY}`, variant: p * 4 + d });
-        const sid = `stool:${p * 4 + d}`;
-        stools.push(sid);
-        const sx = L * TILE + stoolX[d]!;
-        spots.push({ id: sid, kind: 'stool', tx: Math.floor(sx / TILE), ty: T - 1, x: sx, y: T * TILE - 2, facing: 'down', seat: 'deskBehind', pod: p, desk: d });
-      }
-      const plateX = (L + 6) * TILE;
-      const plateY = (T - 1) * TILE - 15;
-      pods.push({ index: p, tx: L, ty: T, desks, stools, plateX, plateY, bench: true });
-      const [rx, ry, rw, rh] = spec.rect;
-      areas.push({ index: p, tx: rx, ty: ry, w: rw, h: rh, pod: p, desks, plateX, plateY, props: [], rug: { tx: L, ty: T, w: 0, h: 0 }, outer: spec.outer });
-      return;
-    }
     furniture.push({ kind: 'podDesk', tx: L, ty: T, w: 4, h: 2, variant: p });
     for (let d = 0; d < 4; d++) {
       const top = d < 2;
@@ -294,17 +251,10 @@ function buildOffice(): WorldDef {
     { kind: 'infoScreen', tx: 14, ty: 0, w: 6, h: 3, block: false },
     { kind: 'window', tx: 20, ty: 0, w: 2, h: 3, block: false, variant: 3 },
     { kind: 'window', tx: 22, ty: 0, w: 2, h: 3, block: false, variant: 4 },
-    ...(ACTIVE.ref
-      ? ([
-          { kind: 'whiteboard', tx: 28, ty: 0, w: 4, h: 3, block: false },
-          { kind: 'tv', tx: 33, ty: 0, w: 3, h: 3, block: false }
-        ] satisfies FurnitureDef[])
-      : ([
-          { kind: 'whiteboard', tx: 28, ty: 0, w: 7, h: 3, block: false },
-          { kind: 'picture', tx: 35, ty: 0, w: 2, h: 3, block: false },
-          // the lounge's window corner looks out of the east wall
-          { kind: 'sideWindow', tx: 37, ty: 14, w: 1, h: 4, block: false }
-        ] satisfies FurnitureDef[]))
+    { kind: 'whiteboard', tx: 28, ty: 0, w: 7, h: 3, block: false },
+    { kind: 'picture', tx: 35, ty: 0, w: 2, h: 3, block: false },
+    // the lounge's window corner looks out of the east wall
+    { kind: 'sideWindow', tx: 37, ty: 14, w: 1, h: 4, block: false }
   );
 
   // ---- lobby
@@ -333,33 +283,6 @@ function buildOffice(): WorldDef {
       furniture.push({ kind: 'barStool', tx, ty: hy + 1, w: 1, h: 1, block: false, data: `${x},${y}` });
     }
   }
-  if (ACTIVE.ref) {
-    // west side: the pantry against its own piece of wall, a bar in front of it (3 hot seats),
-    // two café tables below (2 hot seats each)
-    furniture.push(
-      { kind: 'pantryWall', tx: 1, ty: 9, w: 7, h: 3 },
-      { kind: 'counter', tx: 1, ty: 12, w: 5, h: 1 },
-      { kind: 'waterCooler', tx: 6, ty: 12, w: 1, h: 1 },
-      { kind: 'hotDesk', tx: 1, ty: 14, w: 5, h: 1 }
-    );
-    const hotSeat = (tx: number, ty: number, x: number, y: number, seat: SpotDef['seat']): void => {
-      spots.push({ id: `laptop:${laptop++}`, kind: 'laptop', tx, ty, x, y, facing: seat === 'deskFront' ? 'up' : 'down', seat });
-    };
-    for (const tx of [1, 3, 5]) {
-      const x = tx * TILE + 8;
-      const y = 15 * TILE + 6;
-      hotSeat(tx, 15, x, y, 'deskFront');
-      furniture.push({ kind: 'barStool', tx, ty: 15, w: 1, h: 1, block: false, data: `${x},${y}` });
-    }
-    for (const [tx, ty] of [
-      [2, 18],
-      [5, 20]
-    ] as const) {
-      furniture.push({ kind: 'cafeTable', tx, ty, w: 1, h: 1 });
-      hotSeat(tx - 1, ty, (tx - 1) * TILE + 7, ty * TILE + 11, 'stool');
-      hotSeat(tx + 1, ty, (tx + 1) * TILE + 9, ty * TILE + 11, 'stool');
-    }
-  }
   if (ACTIVE.servers) for (let i = 0; i < 3; i++) furniture.push({ kind: 'serverRack', tx: SERVER.x0 + i, ty: SERVER.y0, w: 1, h: 1, variant: i });
 
   // shared bits in the aisles' corners (never in the way)
@@ -367,11 +290,11 @@ function buildOffice(): WorldDef {
 
   // ---- meeting room (WP11b meetings only: its chairs are never overflow seats)
   furniture.push(
-    { kind: 'meetingTable', tx: ACTIVE.ref ? 28 : 29, ty: 6, w: 7, h: 2 },
-    ACTIVE.ref ? { kind: 'bookshelf', tx: 35, ty: 9, w: 2, h: 1 } : { kind: 'plantTall', tx: 36, ty: 3, w: 1, h: 1 },
+    { kind: 'meetingTable', tx: 29, ty: 6, w: 7, h: 2 },
+    { kind: 'plantTall', tx: 36, ty: 3, w: 1, h: 1 },
     { kind: 'plantSmall', tx: 27, ty: 3, w: 1, h: 1 }
   );
-  const meetX = ACTIVE.ref ? [29, 31, 33] : [30, 32, 34];
+  const meetX = [30, 32, 34];
   meetX.forEach((tx, i) => {
     const x = tx * TILE + 8;
     spots.push({ id: `meeting:${i}`, kind: 'meeting', tx, ty: 5, x, y: 6 * TILE - 2, facing: 'down', seat: 'deskBehind' });
@@ -384,7 +307,7 @@ function buildOffice(): WorldDef {
   });
 
   // ---- lounge
-  if (!ACTIVE.ref) furniture.push({ kind: 'bookshelf', tx: 27, ty: 12, w: 2, h: 1 }, { kind: 'waterCooler', tx: 30, ty: 12, w: 1, h: 1 }, { kind: 'counter', tx: 32, ty: 12, w: 5, h: 1 });
+  furniture.push({ kind: 'bookshelf', tx: 27, ty: 12, w: 2, h: 1 }, { kind: 'waterCooler', tx: 30, ty: 12, w: 1, h: 1 }, { kind: 'counter', tx: 32, ty: 12, w: 5, h: 1 });
   const sofaSeats: string[] = [];
   if (ACTIVE.lounge === 'u') {
     // three sofas around the table, open to the north: one walks in past the counter
@@ -397,7 +320,7 @@ function buildOffice(): WorldDef {
       { kind: 'floorLamp', tx: 27, ty: 19, w: 1, h: 1 },
       { kind: 'plantBush', tx: 36, ty: 19, w: 1, h: 1 }
     );
-    if (!ACTIVE.ref) for (let ty = 14; ty <= 20; ty++) furniture.push({ kind: 'planter', tx: 26, ty, w: 1, h: 1, variant: ty });
+    for (let ty = 14; ty <= 20; ty++) furniture.push({ kind: 'planter', tx: 26, ty, w: 1, h: 1, variant: ty });
     const seat = (x: number, y: number, tx: number, ty: number, facing: 'down' | 'up', kind: SpotDef['seat']): void => {
       const id = `sofa:${sofaSeats.length}`;
       sofaSeats.push(id);
@@ -429,23 +352,13 @@ function buildOffice(): WorldDef {
   }
 
   // idle hang-out spots
-  const east = !ACTIVE.ref;
   spots.push(
-    ...(east
-      ? ([
-          { id: 'idle:coffee', kind: 'idle', tx: 36, ty: 13, x: 36 * TILE + 6, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'coffee' },
-          { id: 'idle:water', kind: 'idle', tx: 30, ty: 13, x: 30 * TILE + 8, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'water' },
-          { id: 'idle:books', kind: 'idle', tx: 28, ty: 13, x: 28 * TILE + 2, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'books' },
-          // window corner (east wall) + the back-wall windows
-          { id: 'idle:window0', kind: 'idle', tx: 36, ty: 16, x: 36 * TILE + 9, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'window' },
-          { id: 'idle:window1', kind: 'idle', tx: 36, ty: 15, x: 36 * TILE + 9, y: 15 * TILE + 6, facing: 'right', seat: 'stand', prop: 'window' }
-        ] satisfies SpotDef[])
-      : ([
-          // behind the bar, at the machine; at the cooler; at the meeting room's shelf
-          { id: 'idle:coffee', kind: 'idle', tx: 4, ty: 13, x: 4 * TILE + 12, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'coffee' },
-          { id: 'idle:water', kind: 'idle', tx: 6, ty: 13, x: 6 * TILE + 8, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'water' },
-          { id: 'idle:books', kind: 'idle', tx: 35, ty: 10, x: 35 * TILE + 14, y: 10 * TILE + 8, facing: 'up', seat: 'stand', prop: 'books' }
-        ] satisfies SpotDef[])),
+    { id: 'idle:coffee', kind: 'idle', tx: 36, ty: 13, x: 36 * TILE + 6, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'coffee' },
+    { id: 'idle:water', kind: 'idle', tx: 30, ty: 13, x: 30 * TILE + 8, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'water' },
+    { id: 'idle:books', kind: 'idle', tx: 28, ty: 13, x: 28 * TILE + 2, y: 13 * TILE + 8, facing: 'up', seat: 'stand', prop: 'books' },
+    // window corner (east wall) + the back-wall windows
+    { id: 'idle:window0', kind: 'idle', tx: 36, ty: 16, x: 36 * TILE + 9, y: 16 * TILE + 8, facing: 'right', seat: 'stand', prop: 'window' },
+    { id: 'idle:window1', kind: 'idle', tx: 36, ty: 15, x: 36 * TILE + 9, y: 15 * TILE + 6, facing: 'right', seat: 'stand', prop: 'window' },
     ...ACTIVE.windows.map((tx, i): SpotDef => ({ id: `idle:window${i + 2}`, kind: 'idle', tx, ty: 3, x: tx === 7 ? 7 * TILE : tx === 10 ? 10 * TILE + 8 : tx * TILE + 4, y: 3 * TILE + 8, facing: 'up', seat: 'stand', prop: 'window' })),
     ...(ACTIVE.lounge === 'u'
       ? ([
@@ -474,7 +387,7 @@ function buildOffice(): WorldDef {
     areas,
     breakSpots: {
       sofa: sofaSeats,
-      window: [...(ACTIVE.ref ? [] : ['idle:window0', 'idle:window1']), ...ACTIVE.windows.map((_, i) => `idle:window${i + 2}`)],
+      window: ['idle:window0', 'idle:window1', ...ACTIVE.windows.map((_, i) => `idle:window${i + 2}`)],
       coffee: ['idle:coffee'],
       books: ['idle:books'],
       water: ['idle:water']

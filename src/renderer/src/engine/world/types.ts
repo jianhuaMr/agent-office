@@ -55,8 +55,6 @@ export interface PodDef {
   /** name plate centre (world px) */
   plateX: number;
   plateY: number;
-  /** one bench: the 4 desks side by side (48 px each) in a 12 × 1 block, all sitters in front */
-  bench?: boolean;
 }
 
 export interface FurnitureDef {
