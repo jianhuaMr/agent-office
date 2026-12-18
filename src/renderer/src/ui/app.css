@@ -3136,6 +3136,106 @@ span.ao-group-icon {
   }
 }
 
+/* (v0.3.0) Settings → About: self-check card (SelfCheck.tsx) */
+.ao-sc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.ao-sc-lights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ao-sc-light {
+  --c: var(--text-faint);
+  display: flex;
+  gap: 8px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-3, #2c2535);
+  clip-path: var(--notch-2);
+  font-size: 12px;
+}
+.ao-sc-light.is-green {
+  --c: #6fd08c;
+}
+.ao-sc-light.is-amber {
+  --c: #f2b45a;
+}
+.ao-sc-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
+  background: var(--c);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.ao-sc-light b {
+  display: block;
+  color: var(--text);
+}
+.ao-sc-state {
+  color: var(--c);
+  font-weight: 700;
+  font-size: 11px;
+}
+.ao-sc-light p {
+  margin: 2px 0 0;
+  color: var(--text-2);
+}
+.ao-sc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+.ao-sc h4 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+}
+.ao-sc h5 {
+  margin: 6px 0 2px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.ao-sc-dirs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.ao-sc-table table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ao-sc-table th,
+.ao-sc-table td {
+  padding: 1px 10px 1px 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.ao-sc-table th {
+  color: var(--text-faint);
+  font-weight: 600;
+}
+.ao-sc-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+.ao-sc-privacy {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .ao-sc-lights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ao-sc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* (WP12) read-only staff record: one fieldset disables the department form without changing its look */
 .ao-fieldset {
   border: 0;

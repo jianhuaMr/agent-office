@@ -1,0 +1,252 @@
+/**
+ * Self-check: the transcript scan (counts by entrance and kind, time windows, bounds), the four
+ * lights, the app facts, and the PRIVACY GUARD — the object sent to the renderer and the text the
+ * copy button produces are built from a synthetic setup whose paths, cwd, prompts, session ids,
+ * branch and user names all carry sentinel strings, and none of them may appear in either.
+ */
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { selfCheckLights, type SelfCheck } from '@shared/selfCheck';
+import { classifyHook, HookCounters } from '../../../src/main/diagnostics/hookCounters';
+import { appFacts, buildSelfCheck, cleanVersion } from '../../../src/main/diagnostics/selfCheck';
+import { readEntrypoint, scanTranscripts } from '../../../src/main/diagnostics/transcriptScan';
+import { tempDir } from '../core/helpers';
+
+/*
+ * The copied text comes from renderer modules (DOM-typed project); they are pure and loaded at
+ * run time, typed by the signatures used here.
+ */
+type TFunction = (key: string, params?: Record<string, string | number>) => string;
+const RENDERER = ['../../../src/renderer/src/i18n', '../../../src/renderer/src/ui/lib/selfCheckText'];
+const [i18n, textLib] = (await Promise.all(RENDERER.map((p) => import(/* @vite-ignore */ p)))) as [
+  { translate(locale: 'zh-CN' | 'en', key: string, params?: Record<string, string | number>): string },
+  { selfCheckText(sc: SelfCheck, t: TFunction, locale: 'zh-CN' | 'en', now: number): string }
+];
+const { translate } = i18n;
+const { selfCheckText } = textLib;
+
+const NOW = new Date(2026, 4, 20, 15, 0).getTime();
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+const S = {
+  user: 'SENTINELUSERNAME',
+  host: 'SENTINELHOSTNAME',
+  project: 'SENTINELPROJECT',
+  cwd: 'SENTINELCWDPATH',
+  prompt: 'SENTINELPROMPTTEXT',
+  reply: 'SENTINELREPLYTEXT',
+  session: 'SENTINELSESSIONID',
+  branch: 'SENTINELBRANCH',
+  file: 'SENTINELFILENAME',
+  token: 'SENTINELHOOKTOKEN'
+};
+const SENTINELS = Object.values(S);
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function line(rec: Record<string, unknown>): string {
+  return JSON.stringify(rec) + '\n';
+}
+
+/** A synthetic transcript: a user prompt and a reply, every identifying field a sentinel. */
+function transcript(sessionId: string, entrypoint: string | undefined): string {
+  const base = {
+    sessionId,
+    cwd: `/home/${S.user}/${S.project}/${S.cwd}`,
+    gitBranch: S.branch,
+    version: '2.1.0',
+    userType: 'external',
+    ...(entrypoint ? { entrypoint } : {})
+  };
+  return (
+    line({ type: 'summary', summary: `${S.reply} ${S.file}.xlsx` }) +
+    line({ ...base, type: 'user', uuid: `u-${sessionId}`, timestamp: new Date(NOW).toISOString(), message: { role: 'user', content: `${S.prompt} ${S.host}` } }) +
+    line({ ...base, type: 'assistant', uuid: `a-${sessionId}`, timestamp: new Date(NOW).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: S.reply }] } })
+  );
+}
+
+function write(path: string, content: string, ageMs: number): void {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, content);
+  const t = (NOW - ageMs) / 1000;
+  utimesSync(path, t, t);
+}
+
+/** <root>/home/<user>/.claude with sessions of several entrances and ages, plus an extra dir. */
+function setup(): { home: string; extra: string; missing: string } {
+  const root = tempDir(`ao-selfcheck-${S.user}-`);
+  roots.push(root);
+  const home = join(root, 'home', S.user, '.claude');
+  const proj = join(home, 'projects', `-home-${S.user}-${S.project}`);
+  write(join(proj, `${S.session}-1.jsonl`), transcript(`${S.session}-1`, 'cli'), 1 * HOUR);
+  write(join(proj, `${S.session}-2.jsonl`), transcript(`${S.session}-2`, 'claude-desktop'), 2 * HOUR);
+  write(join(proj, `${S.session}-3.jsonl`), transcript(`${S.session}-3`, undefined), 3 * HOUR);
+  write(join(proj, `${S.session}-4.jsonl`), transcript(`${S.session}-4`, 'cli'), 3 * DAY);
+  write(join(proj, `${S.session}-5.jsonl`), transcript(`${S.session}-5`, 'cli'), 10 * DAY); // outside 7 days
+  write(join(proj, `${S.session}-1`, 'subagents', `agent-${S.file}.jsonl`), transcript(`${S.session}-1`, 'cli'), 1 * HOUR);
+  // a hostile entrypoint value is reduced to "other"
+  write(join(proj, `${S.session}-6.jsonl`), transcript(`${S.session}-6`, `/Users/${S.user}/${S.project}`), 5 * HOUR);
+  // not transcripts
+  write(join(proj, `${S.file}.txt`), S.prompt, 1 * HOUR);
+  const extra = join(root, 'work', S.project, '.claude-extra');
+  mkdirSync(join(extra, 'projects'), { recursive: true });
+  return { home, extra, missing: join(root, `gone-${S.user}`) };
+}
+
+async function fullSelfCheck(): Promise<SelfCheck> {
+  const { home, extra, missing } = setup();
+  const scan = await scanTranscripts(
+    [
+      { path: home, origin: 'home' },
+      { path: extra, origin: 'extra' },
+      { path: missing, origin: 'extra' }
+    ],
+    { now: NOW }
+  );
+  const counters = await HookCounters.open({ filePath: '', now: () => NOW });
+  const hookBase = {
+    session_id: `${S.session}-2`,
+    cwd: `/home/${S.user}/${S.cwd}`,
+    transcript_path: `/home/${S.user}/.claude/projects/${S.project}/${S.session}-2.jsonl`,
+    permission_mode: 'default'
+  };
+  const bodies = [
+    { ...hookBase, hook_event_name: 'UserPromptSubmit', prompt: `${S.prompt} ${S.token}`, source: 'sdk', session_title: S.project },
+    { ...hookBase, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `cat /home/${S.user}/${S.file}` }, tool_use_id: 't1' },
+    { ...hookBase, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: `${S.user} needs to approve ${S.file}` },
+    { ...hookBase, hook_event_name: 'Stop', last_assistant_message: S.reply }
+  ];
+  for (const b of bodies) counters.accepted(classifyHook(b), 'claude-desktop', NOW - 10 * 60_000);
+  counters.accepted(classifyHook({ ...hookBase, session_id: S.session, hook_event_name: 'UserPromptSubmit', prompt: S.prompt }), undefined, NOW - 5 * 60_000);
+  counters.rejected('bad-token', NOW - 60_000);
+  return buildSelfCheck({
+    now: NOW,
+    app: appFacts({ version: '0.3.0', platform: 'darwin', systemVersion: '15.4.1', arch: 'arm64', electron: '39.2.0', packaged: true }),
+    cli: { found: true, version: '2.1.347' },
+    scan,
+    hooks: { installed: true, partial: false, transport: 'command', ports: [47821], serverRunning: true, serverPort: 47821 },
+    counts: counters.snapshot(NOW)
+  });
+}
+
+const tz = (locale: 'zh-CN' | 'en'): TFunction => (k, p) => translate(locale, k, p);
+
+describe('transcript scan', () => {
+  it('counts files and sessions by window, kind and entrance; missing dirs are reported, never named', async () => {
+    const sc = await fullSelfCheck();
+    expect(sc.dirs).toEqual([
+      { kind: 'home', index: 1, exists: true, readable: true, files24h: 5, files7d: 6 },
+      { kind: 'extra', index: 1, exists: true, readable: true, files24h: 0, files7d: 0 },
+      { kind: 'extra', index: 2, exists: false, readable: false, files24h: 0, files7d: 0 }
+    ]);
+    const by = (list: SelfCheck['sessions']['last24h']) => Object.fromEntries(list.map((e) => [String(e.entrypoint), [e.main, e.subagent]]));
+    expect(by(sc.sessions.last24h)).toEqual({ cli: [1, 1], 'claude-desktop': [1, 0], null: [1, 0], other: [1, 0] });
+    expect(by(sc.sessions.last7d)).toEqual({ cli: [2, 1], 'claude-desktop': [1, 0], null: [1, 0], other: [1, 0] });
+    expect(sc.sessions.truncated).toBe(false);
+  });
+
+  it('stops at its bounds and says so', async () => {
+    const { home } = setup();
+    const few = await scanTranscripts([{ path: home, origin: 'home' }], { now: NOW, maxFiles: 2 });
+    expect(few.sessions.truncated).toBe(true);
+    const heads = await scanTranscripts([{ path: home, origin: 'home' }], { now: NOW, maxHeads: 1 });
+    expect(heads.sessions.truncated).toBe(true);
+    expect(heads.sessions.last7d.reduce((n, e) => n + e.main + e.subagent, 0)).toBe(1);
+  });
+
+  it('reads the entrypoint from complete lines of the head only', async () => {
+    const root = tempDir('ao-head-');
+    roots.push(root);
+    const f = join(root, 'a.jsonl');
+    writeFileSync(f, line({ type: 'summary' }) + line({ type: 'user', entrypoint: 'sdk-ts' }));
+    expect(await readEntrypoint(f)).toBe('sdk-ts');
+    writeFileSync(f, line({ type: 'user' }));
+    expect(await readEntrypoint(f)).toBeNull();
+    // the entrypoint record is cut by the head limit: not read
+    writeFileSync(f, line({ type: 'user', pad: 'x'.repeat(100), entrypoint: 'cli' }));
+    expect(await readEntrypoint(f, 60)).toBeNull();
+    expect(await readEntrypoint(join(root, 'nope.jsonl'))).toBeNull();
+  });
+});
+
+describe('self-check facts', () => {
+  it('hook counts by entrance; the four lights; app facts', async () => {
+    const sc = await fullSelfCheck();
+    expect(sc.precise.last7d.events).toEqual({ UserPromptSubmit: 2, PreToolUse: 1, Notification: 1, Stop: 1 });
+    expect(sc.precise.last7d.promptSources).toEqual({ 'claude-desktop': { sdk: 1 }, '-': { '(none)': 1 } });
+    expect(sc.precise.last7d.waiting).toEqual({ 'claude-desktop': 1 });
+    expect(sc.precise.last7d.rejected).toEqual({ 'bad-token': 1 });
+    expect(sc.precise.waitingEntrances).toEqual(['claude-desktop']);
+    expect(sc.lights).toEqual({ sessions: 'green', entrypoints: 'amber', live: 'green', waiting: 'green' });
+    expect(sc.app).toEqual({ version: '0.3.0', os: 'macOS', osMajor: '15', arch: 'arm64', electron: '39.2.0', packaged: true });
+    expect(sc.cli).toEqual({ found: true, version: '2.1.347' });
+  });
+
+  it('lights: grey means no data yet, amber only for something to look at', () => {
+    const base = {
+      generatedAt: NOW,
+      app: appFacts({ version: '0.3.0', platform: 'linux', arch: 'x64', packaged: false }),
+      cli: { found: false },
+      dirs: [{ kind: 'env' as const, index: 1, exists: true, readable: true, files24h: 0, files7d: 0 }],
+      sessions: { last24h: [], last7d: [], truncated: false },
+      precise: {
+        installed: false,
+        partial: false,
+        hookPorts: [],
+        serverRunning: false,
+        sinceStart: { events: {}, rejected: {}, promptSources: {}, waiting: {} },
+        last7d: { events: {}, rejected: {}, promptSources: {}, waiting: {} },
+        waitingEntrances: []
+      }
+    };
+    expect(selfCheckLights(base)).toEqual({ sessions: 'grey', entrypoints: 'grey', live: 'grey', waiting: 'grey' });
+    expect(selfCheckLights({ ...base, dirs: [{ ...base.dirs[0]!, exists: false, readable: false }] }).sessions).toBe('amber');
+    const withSessions = { ...base, sessions: { last24h: [{ entrypoint: 'cli', main: 2, subagent: 0 }], last7d: [], truncated: false } };
+    expect(selfCheckLights(withSessions)).toMatchObject({ sessions: 'green', entrypoints: 'green', live: 'grey' });
+    // installed, sessions today, no event at all: the hooks do not reach the office
+    const installed = { ...withSessions, precise: { ...base.precise, installed: true, serverRunning: true, serverPort: 47821, hookPorts: [47821] } };
+    expect(selfCheckLights(installed).live).toBe('amber');
+    expect(selfCheckLights({ ...installed, precise: { ...installed.precise, lastEventAt: NOW - HOUR } }).live).toBe('green');
+    expect(selfCheckLights({ ...installed, precise: { ...installed.precise, lastEventAt: NOW - HOUR, serverPort: 47822 } }).live).toBe('amber');
+    expect(selfCheckLights({ ...installed, precise: { ...installed.precise, lastEventAt: NOW - HOUR, serverRunning: false } }).live).toBe('amber');
+    // an event two days ago, nothing installed now: not "live", no guess either
+    expect(selfCheckLights({ ...base, precise: { ...base.precise, lastEventAt: NOW - 2 * DAY } }).live).toBe('grey');
+    expect(selfCheckLights({ ...base, precise: { ...base.precise, lastWaitingAt: NOW - 9 * DAY } }).waiting).toBe('green');
+  });
+
+  it('app facts keep versions and names short and generic', () => {
+    expect(appFacts({ version: '0.3.0', platform: 'win32', systemVersion: '10.0.22631', arch: 'x64', electron: '39.2.0', packaged: true })).toMatchObject({ os: 'Windows', osMajor: '10' });
+    expect(appFacts({ version: 'x', platform: 'some platform', systemVersion: 'n/a', arch: 'a b', packaged: false })).toEqual({
+      version: 'unknown',
+      os: 'unknown',
+      arch: 'unknown',
+      electron: 'unknown',
+      packaged: false
+    });
+    expect(cleanVersion('2.1.347 (Claude Code)')).toBeUndefined();
+    expect(cleanVersion('v2.1.347')).toBe('2.1.347');
+  });
+});
+
+describe('privacy guard', () => {
+  it('neither the self-check object nor the copied text contains a path, prompt, id, branch or name', async () => {
+    const sc = await fullSelfCheck();
+    const json = JSON.stringify(sc);
+    const texts = [selfCheckText(sc, tz('zh-CN'), 'zh-CN', NOW), selfCheckText(sc, tz('en'), 'en', NOW)];
+    for (const out of [json, ...texts]) {
+      for (const s of SENTINELS) expect(out, `leaked ${s}`).not.toContain(s);
+      // no absolute paths of any kind
+      expect(out).not.toMatch(/\/home\/|\/Users\/|[A-Za-z]:\\\\|\/tmp\/|\/private\//);
+    }
+    // and it does say something: the counts are there
+    expect(texts[0]).toContain('claude-desktop');
+    expect(texts[0]).toContain('UserPromptSubmit 2');
+    expect(texts[0]).toContain('~/.claude');
+    expect(texts[1]).toContain('macOS 15');
+  });
+});

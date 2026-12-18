@@ -13,6 +13,7 @@ import { localizeError } from '../lib/errors';
 import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, prettyPath } from '../lib/platform';
 import { Badge, Segmented, SettingRow, SwitchRow } from './common';
 import { Coverage } from './Coverage';
+import { SelfCheck } from './SelfCheck';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
 import { BoardSettingsGroup } from '../board/BoardSettings';
@@ -695,6 +696,9 @@ function AboutTab(): React.JSX.Element {
       </div>
       <Group title={t('cov.title')}>
         <Coverage />
+      </Group>
+      <Group title={t('sc.title')}>
+        <SelfCheck />
       </Group>
       <UpdateGroup />
       <div className="ao-about-links">
