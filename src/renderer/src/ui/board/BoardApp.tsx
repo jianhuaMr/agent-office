@@ -18,8 +18,10 @@ import { connectOffice } from '../../store/bridge';
 import { createOfficeStore, type OfficeStore } from '../../store/store';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { exposeForE2E } from '../lib/e2e';
+import { makeT } from '../../i18n';
 import { boardLayout } from './layout';
 import { BoardStrip } from './BoardStrip';
+import { demoCount } from './strip';
 import './board.css';
 
 export const boardStore = createOfficeStore({ persistUi: false });
@@ -53,6 +55,8 @@ export function BoardApp(): React.JSX.Element {
   const locale = useBoard((s) => s.locale);
   const reducedMotion = useBoard((s) => s.settings.reducedMotion);
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
+  // invented people present: say so on the board itself, as the top bar and the widget do
+  const demo = useMemo(() => demoCount(agents), [agents]);
 
   const initial = useRef({ locale, reducedMotion });
   initial.current = { locale, reducedMotion };
@@ -133,6 +137,11 @@ export function BoardApp(): React.JSX.Element {
     <div className="ao-board" data-testid="board" data-ready={ready ? 'true' : 'false'} data-k={layout.k}>
       <canvas ref={canvasRef} className="ao-board-canvas" style={{ left: c.x, top: c.y, width: c.w, height: c.h }} />
       {ready ? <BoardStrip rect={layout.strip} agents={agentsMap} feed={feed} staff={staff} locale={locale} /> : null}
+      {ready && demo > 0 ? (
+        <div className="ao-board-demo-badge" data-testid="board-demo">
+          {makeT(locale)('top.demo', { n: demo })}
+        </div>
+      ) : null}
     </div>
   );
 }

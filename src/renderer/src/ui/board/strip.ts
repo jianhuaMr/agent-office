@@ -5,6 +5,10 @@
  *
  * A status board, not a scoreboard: no totals, no "delivered today" counters, no ranking. Nothing
  * here marks anything as seen — a delivery stays "to review" however long the board shows it.
+ *
+ * Demo people (origin 'demo', invented) are marked on their row (`demo`, the widget's "演示" word)
+ * and the board shows a demo badge while any are present (`demoCount`), as the top bar and the
+ * widget do: an invented "needs you" must never read like a real one.
  */
 import { buildRoster, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import type { StaffDirectory } from '@shared/staff';
@@ -31,6 +35,8 @@ export interface StripRow {
   tag: string;
   line: string;
   time: string;
+  /** an invented demo person (origin 'demo'): the row says so */
+  demo: boolean;
 }
 
 export interface StripGroup {
@@ -96,8 +102,15 @@ function rowOf(e: RosterEntry, input: StripInput, withTag: boolean): StripRow {
     tone: e.level,
     tag: withTag ? levelWord(e, locale) : '',
     line: statusLine(e, now, locale),
-    time: boardTime(e, now, locale)
+    time: boardTime(e, now, locale),
+    demo: e.agent.origin === 'demo'
   };
+}
+
+/** Demo people in the office (the board's demo badge; counted like the widget's and the top bar's). */
+export function demoCount(agents: Record<AgentId, AgentSnapshot> | readonly AgentSnapshot[]): number {
+  const list = Array.isArray(agents) ? (agents as readonly AgentSnapshot[]) : Object.values(agents);
+  return buildRoster(list).filter((e) => e.agent.origin === 'demo').length;
 }
 
 function personKey(a: Pick<AgentSnapshot, 'id' | 'staffId'>): string {
@@ -146,7 +159,8 @@ export function buildStrip(input: StripInput): StripModel {
       tone: 'finished',
       tag: '',
       line: title ? translate(input.locale, 'wdg.doneTitle', { title }) : translate(input.locale, 'board.finished'),
-      time: translate(input.locale, 'wdg.ago', { time: boardDuration(input.now - f.at, input.locale) })
+      time: translate(input.locale, 'wdg.ago', { time: boardDuration(input.now - f.at, input.locale) }),
+      demo: a?.origin === 'demo'
     });
   }
 

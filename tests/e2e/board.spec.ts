@@ -5,6 +5,7 @@
  *    whole K; the read-only strip shows its three groups; nothing on the page is focusable
  *  - Esc leaves and persists `board.enabled: false`; the tray item toggles it
  *  - clicks and wheel turns on the board acknowledge nothing
+ *  - demo people are marked as demo on their rows and by a badge on the board
  *  - its display going away destroys the window and waits (still enabled); the display coming
  *    back (a new id, same name and size) brings it back and saves the new id
  *
@@ -135,6 +136,13 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
   await expect(strip).toBeVisible();
   for (const g of ['needs', 'busy', 'done']) await expect(strip.locator(`[data-group="${g}"]`)).toHaveCount(1);
   await expect(strip.locator('[data-group="busy"] .ao-board-row').first()).toBeVisible({ timeout: 20_000 });
+  // demo on: everyone here is invented, and the board says so on the board and on every row
+  await expect(board.getByTestId('board-demo')).toHaveText(/^演示中 · \d+ 位演示员工$/);
+  await expect(strip.locator('[data-group="needs"] .ao-board-row').first()).toBeVisible({ timeout: 20_000 });
+  for (const row of await strip.locator('.ao-board-row').all()) {
+    await expect(row).toHaveAttribute('data-demo', 'true');
+    await expect(row.getByTestId('board-row-demo')).toHaveText('演示');
+  }
   // read-only: nothing to click or tab to, the canvas takes no pointer input
   expect(await board.locator('button, a, input, select, textarea, [tabindex]').count()).toBe(0);
   expect(await board.locator('canvas').first().evaluate((c) => (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(c).pointerEvents)).toBe('none');

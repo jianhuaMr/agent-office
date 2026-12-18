@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot, FeedItem } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
-import { boardDuration, buildStrip, JUST_FINISHED_MS, rowsThatFit, type StripInput } from '../../../../src/renderer/src/ui/board/strip';
+import { boardDuration, buildStrip, demoCount, JUST_FINISHED_MS, rowsThatFit, type StripInput } from '../../../../src/renderer/src/ui/board/strip';
 
 const NOW = 1_800_000_000_000;
 const M = 60_000;
@@ -117,5 +117,21 @@ describe('board strip', () => {
     expect(rowsThatFit(250, 30, 52)).toBe(4);
     expect(rowsThatFit(50, 26, 25)).toBe(1);
     expect(rowsThatFit(10, 30, 52)).toBe(1);
+  });
+
+  it('demo people are marked on every row they appear in, real people never; the board counts them', () => {
+    const demoWait = waiting('dw', { origin: 'demo' });
+    const demoDone = delivered('dd');
+    demoDone.origin = 'demo';
+    const demoFinished = { ...idle('df'), origin: 'demo' as const };
+    const m = strip([demoWait, waiting('rw'), working('rk'), demoDone, demoFinished], { feed: [finished('df', NOW - 5 * M)] });
+    const rows = m.groups.flatMap((g) => g.rows);
+    const demo = Object.fromEntries(rows.map((r) => [r.id, r.demo]));
+    expect(demo).toEqual({ dw: true, rw: false, rk: false, dd: true, df: true });
+    // the invented wait still says what it is, and is marked as demo next to it
+    const needs = m.groups[0]!.rows;
+    expect(needs.find((r) => r.id === 'dw')).toMatchObject({ tag: '等你处理', demo: true });
+    expect(demoCount([demoWait, waiting('rw'), demoDone])).toBe(2);
+    expect(demoCount([waiting('rw'), working('rk')])).toBe(0);
   });
 });

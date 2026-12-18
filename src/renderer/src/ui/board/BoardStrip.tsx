@@ -40,10 +40,15 @@ function Group({ g, locale }: { g: StripGroup; locale: Locale }): React.JSX.Elem
       </h2>
       {g.rows.length === 0 ? <div className="ao-board-none">{t('board.none')}</div> : null}
       {g.rows.map((r) => (
-        <div key={r.id} className={`ao-board-row tone-${r.tone}`} data-tone={r.tone}>
+        <div key={r.id} className={`ao-board-row tone-${r.tone}`} data-tone={r.tone} data-demo={r.demo ? 'true' : undefined}>
           <div className="ao-board-row-head">
             <span className="ao-board-dot" aria-hidden="true" />
             {r.tag ? <span className="ao-board-tag">{r.tag}</span> : null}
+            {r.demo ? (
+              <span className="ao-board-demo" data-testid="board-row-demo">
+                {t('wdg.demo')}
+              </span>
+            ) : null}
             <span className="ao-board-name">{r.name}</span>
             {r.dept ? <span className="ao-board-dept">{r.dept}</span> : null}
             <span className="ao-board-time">{r.time}</span>
