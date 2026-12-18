@@ -183,14 +183,19 @@ jobs:
           # never pick up a certificate from the keychain (same as release.yml); the explicit
           # ad-hoc identity `-` in electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # electron-builder skips ALL signing on pull_request events (GITHUB_BASE_REF set), which
+          # would make the signature check below fail on PR runs. Safe to force: the signature is
+          # ad-hoc, no certificate or secret is involved.
+          CSC_FOR_PULL_REQUEST: 'true'
 
-      - name: Smoke-test the packaged app
+      # Assertions: an ad-hoc signature over the whole bundle (sealed resources, Info.plist bound,
+      # the app's identifier), `codesign --verify --deep --strict`, then the app starts and its UI
+      # mounts (smoke-packaged.mjs). `spctl` is printed for information only: an ad-hoc signed,
+      # not notarized app is expected to be rejected by Gatekeeper.
+      - name: Verify the signature and smoke-test the packaged app
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: |
           set -euo pipefail
           APP="$(ls -d release/mac*/*.app | head -n 1)"
-          echo "App bundle: $APP"
-          # Information only: the signature and its verification.
-          codesign -dv --verbose=4 "$APP" || true
-          codesign --verify --deep --strict --verbose=2 "$APP" || true
+          node scripts/verify-mac-app.mjs "$APP"
           node scripts/smoke-packaged.mjs "$APP" --seconds 15

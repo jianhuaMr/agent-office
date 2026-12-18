@@ -148,6 +148,26 @@ jobs:
           # electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      # macOS only: every unpacked .app electron-builder leaves in release/ (mac-arm64/, mac/ for
+      # x64, mac-universal/ for a universal build) must carry a valid ad-hoc signature over the
+      # whole bundle, and the ones this runner can run natively (Apple silicon: arm64 and the
+      # arm64 slice of a universal app; an x64-only app is checked but not started) must start
+      # and show their UI (scripts/verify-mac-app.mjs, smoke-packaged.mjs). Nothing is uploaded
+      # when this fails.
+      - name: Verify the signature and smoke-test the macOS apps
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APPS=(release/mac*/*.app)
+          if [ "${#APPS[@]}" -eq 0 ]; then echo "::error::no .app in release/"; exit 1; fi
+          for APP in "${APPS[@]}"; do
+            node scripts/verify-mac-app.mjs "$APP" --smoke 15
+          done
+          for DMG in release/*.dmg; do
+            hdiutil verify "$DMG"
+          done
+
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:

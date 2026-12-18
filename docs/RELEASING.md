@@ -20,7 +20,7 @@
 - 从 `package.json` 读出版本号；
 - 如果远端已经存在标签 `v<版本>`，**立即失败**（绝不覆盖、绝不重新上传）；
 - 如果 `CHANGELOG.md` 里没有 `## v<版本>` 小节，**立即失败**；
-- 在 macOS / Windows / Linux 上打包，然后创建**已发布**的 Release `v<版本>`，说明文字取自该 CHANGELOG 小节（`scripts/release-notes.mjs`）；
+- 在 macOS / Windows / Linux 上打包（macOS 上每个 `.app` 都要通过 ad-hoc 签名检查 `codesign --verify --deep --strict`，本机架构能运行的还要真正启动一次，见 `scripts/verify-mac-app.mjs`；不通过就不上传），然后创建**已发布**的 Release `v<版本>`，说明文字取自该 CHANGELOG 小节（`scripts/release-notes.mjs`）；
 - 最后把**其他所有已有 Release** 的说明文字按 `CHANGELOG.md` 同步一遍（只改文字，从不动安装包）。所以修正旧版本的说明，只需改 CHANGELOG 并随下一次发版生效。
 
 其他触发方式：

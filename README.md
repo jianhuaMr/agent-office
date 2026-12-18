@@ -259,7 +259,7 @@ fixtures/            会话记录样本（含子代理）
 
 ### CI
 
-- `.github/workflows/ci.yml`：每次 push / PR 在 Ubuntu 上执行 `npm ci` → 安装 Electron 二进制 → 类型检查 → 单元测试 → 构建 → 在 `xvfb-run` 下跑 E2E，并上传截图（失败时额外上传 Playwright trace）。
+- `.github/workflows/ci.yml`：每次 push / PR 在 Ubuntu 上执行 `npm ci` → 安装 Electron 二进制 → 类型检查 → 单元测试 → 构建 → 在 `xvfb-run` 下跑 E2E，并上传截图（失败时额外上传 Playwright trace）。另有一个 macOS（Apple 芯片）任务：同样的类型检查、单元测试、构建和 E2E，再打一个 arm64 的 `.app`，检查它是完整的 ad-hoc 签名（`scripts/verify-mac-app.mjs`）并启动一次（`scripts/smoke-packaged.mjs`）。
 - `.github/workflows/release.yml`：版本号取 `package.json` 的 `version`，Release 说明取 `CHANGELOG.md` 中对应的 `## v<版本>` 小节。推送 `release` 分支时，在 macOS / Windows / Linux 上分别打包，然后**直接发布**（非草稿、非预发布）`v<版本>` 的 GitHub Release，附带安装包以及自动更新所需的 `latest*.yml` 和 `*.blockmap`，已安装的应用会据此自动更新。版本号已存在（标签已在远端）或 CHANGELOG 缺少对应小节时直接失败——一个版本号只对应一个构建，绝不覆盖。推送 `v*` 标签（必须等于 `package.json` 的版本）时创建 **草稿** Release；手动运行只打包。发版步骤与 CHANGELOG / 提交信息规则见 [docs/RELEASING.md](docs/RELEASING.md)，各版本改动见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 在容器 / root 环境下运行
