@@ -2,6 +2,74 @@
 
 本文件记录 Agent Office 每个版本改了什么、为什么改，最新的版本在最上面。GitHub Releases 页面的说明文字取自这里。写法与发版规则见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## v0.2.1 — 2026-12-18
+
+过渡版本：修复 v0.2.0 里的问题，并提前告知派活将在下一个大版本移除。
+
+### 改进
+- **办公室默认画面更大、居中**：打开时办公室尽量铺满窗口；缩小到刚好看全整个办公室时就停住，不会越缩越小。
+- **气泡不再超出画面**，互相避让、更窄；等你处理和出错的人优先显示。
+- 详情里，最新的交付排在操作按钮前面，“查看成果”是主按钮。
+- 搜索员工只剩一个结果时自动选中；当前选中的人被搜索条件隐藏时会提示；消息输入框上方写明这条消息发给谁。
+- 设置里的“自动检查更新”写明了联网内容：Agent Office 只向 GitHub 查询版本信息、下载安装包，不发送任何会话内容。
+- “在终端继续”旁边写明：它会新开一个终端运行恢复命令；如果这个会话还在别处运行，会同时出现第二个进程。
+
+### 修复
+- 办公室派出的任务在等你批准时，不再被误报成“需要回终端处理”，批准按钮保持可用；同一个批准请求只提醒一次。
+- 详情里的“结束”按钮点第一下以后不再变宽移位，第二下点在同一个位置。
+- 桌面挂件：点开员工卡片时窗口不再改变大小，用来减少点击时的闪烁。
+- 桌面挂件：双击空白处不再切换形态，避免误触。形态仍可以在设置里或右键菜单 → 形态里切换。
+- 迷你办公室：顶部字幕里已经显示的人，不再同时冒出一个文字气泡。
+
+### 注意事项
+- **派活将在下一个大版本移除。** Agent Office 今后只呈现你在 Claude Code 等工具里的工作，不再在办公室里派活。请把正在进行的办公室任务收尾；你在终端里开的会话不受影响。
+- 从这个版本起，办公室派出的会话会记在本机数据目录的 `office-sessions.json` 里（只有会话编号、工作目录和派活时间，不含任务内容，不上传），下一个版本会据此列出这些会话。
+- **这个版本发布前没有经过人工复测**，只通过了自动测试。以下内容没有人在真机上核实过：
+  - Windows 上点击挂件时的闪烁是否消失；
+  - 精准模式下办公室派出任务的批准流程和单次提醒；
+  - 右键菜单切换挂件形态、双击空白处不再切换；
+  - 办公室默认画面大小、气泡避让、迷你办公室字幕在真实使用中的效果；
+  - 搜索后的自动选中和“发给谁”提示；
+  - “在终端继续”的说明、派活对话框里的移除提示、设置里的联网说明；
+  - `office-sessions.json` 在 Windows、macOS、Linux 上的写入；
+  - macOS 和 Linux 安装包。
+- 已知问题：“主窗口偶尔空白”和“结束会话后的状态核实”还在等复现步骤，这个版本没有改动。
+
+### 开发记录
+- `aca997b` [Release] Manual runs build trial packages (<next patch>-preview.<n>) by default
+  - 为什么：试用包不建标签、不建 Release，也不占用正式版本号。
+- `f00aec2` [v0.2.1] An office approval keeps its buttons and is announced once
+  - 为什么：精准模式下，Notification hook 会把办公室自己的批准请求覆盖成“回终端处理”，而派活会话没有终端。
+- `75c2002` [v0.2.1] Widget form changes in Settings only, not by double click or right-click menu
+- `257202f` [v0.2.1] Detail: the stop button keeps its width when armed
+- `28a33ea` [v0.2.1] Detail: the latest delivery comes before the actions, "查看成果" is the primary button
+- `16655e2` [v0.2.1] Search: a single match is selected, a hidden selection is named, the composer says who receives
+- `ac264fe` [v0.2.1] Dispatch "role" becomes this task's way of working; the detail shows it next to the title
+  - 为什么：之后被 d4751a4 撤回：派活将在下一个大版本移除，不再为它做打磨。
+- `ef33a05` [v0.2.1] Widget keeps room for its cards, so opening one no longer resizes the window
+  - 为什么：透明窗口在 Windows 上改变大小会闪一下，所以窗口始终留出卡片的位置，不再随卡片开合改变大小。
+- `a471ef0` [v0.2.1] Office: zooming out stops at the fitted view, and the fit fills more of the window
+- `d0ba2cf` [v0.2.1] Office bubbles stay inside the view, step around each other, and are narrower
+- `f0f9bdc` [v0.2.1] Mini office: the person in the caption strip gets no text bubble as well
+- `bd9f3b7` [v0.2.1] Unit tests pass on Windows: real temp paths, either path separator, a polled debounce
+  - 为什么：Windows CI 上的 8.3 短路径、反斜杠路径和防抖计时导致单元测试失败，产品代码不受影响。
+- `6ca2892` [Office] Add layout mock-ups behind ?layout= for review
+  - 为什么：只在加了 ?layout= 预览参数时生效的布局效果图，用于讨论；已被 f0c0a7a 撤回，默认地图从未改变。
+- `0a5603a` [Office] Add the reference-plan layout as mock-up 5
+  - 为什么：同上，已被 5b43ae2 撤回。
+- `5b43ae2` [v0.2.1] Remove the reference-plan layout mock-up (revert 0a5603a)
+- `f0c0a7a` [v0.2.1] Remove the layout mock-ups behind ?layout= (revert 6ca2892)
+- `d4751a4` [v0.2.1] Keep the dispatch dialog's role wording as in v0.2.0 (revert ac264fe)
+- `5857088` [v0.2.1] Widget: the right-click menu switches the form again; double click still does not
+  - 为什么：右键菜单是有意的操作，予以恢复；容易误触的双击空白处切换仍然去掉。
+- `f3e8279` [v0.2.1] Settings: the auto-update switch says what goes over the network
+- `93a9886` [v0.2.1] "Continue in terminal" says it opens a new terminal and may start a second process
+- `ac1b997` [v0.2.1] Dispatch dialog: say that dispatch is removed in the next major version
+- `69f0b7e` [v0.2.1] Record the ids of sessions dispatched from the office in office-sessions.json
+  - 为什么：只记会话编号、工作目录和派活时间，不记任务内容；写入失败不影响派活。
+- `4fdc7c1` [v0.2.1] Widget e2e: the test title says the menu offers the form switch again
+- （本提交）版本号与 CHANGELOG
+
 ## v0.2.0 — 2026-12-17
 
 这次是大版本更新：办公室里的员工变成了固定的人，完成的工作会留在桌上等你查看；桌面挂件重新设计；所有状态都以可以核实的证据为准。
