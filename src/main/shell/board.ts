@@ -129,6 +129,20 @@ export function widgetHiddenByBoard(widgetDisplayId: number | undefined, boardDi
 }
 
 /**
+ * Hiding the widget for the board, on every board / display / placement change. The widget is
+ * shown again only when the board is what hid it (`hiddenByBoard`): a widget hidden for any other
+ * reason (the app hidden with Cmd+H or another app's "Hide Others") stays hidden on display events.
+ */
+export function boardHidingStep(w: { underBoard: boolean; visible: boolean; hiddenByBoard: boolean }): {
+  action: 'hide' | 'show' | 'none';
+  hiddenByBoard: boolean;
+} {
+  if (w.underBoard) return w.visible ? { action: 'hide', hiddenByBoard: true } : { action: 'none', hiddenByBoard: w.hiddenByBoard };
+  if (w.hiddenByBoard) return { action: w.visible ? 'none' : 'show', hiddenByBoard: false };
+  return { action: 'none', hiddenByBoard: false };
+}
+
+/**
  * The widget was dragged and released on `dropDisplayId`. On the board's display it would be
  * hidden at once (or, worse, stay over the board until the next display event hides it out of
  * reach): it goes back to where the drag began instead, so it never disappears from under the

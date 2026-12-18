@@ -3,6 +3,7 @@ import type { BoardDisplayRef } from '../../../src/shared/types';
 import {
   bestCandidate,
   boardAvailable,
+  boardHidingStep,
   boardRectOnShow,
   boardStatusOf,
   boardStep,
@@ -396,5 +397,27 @@ describe('boardRectOnShow', () => {
     const settled = { ...SMALL, workArea: { ...SMALL.workArea, y: 0, height: 820 } };
     const r = boardStep(opened.state, { type: 'displays', displays: [PRIMARY, settled] });
     expect(boardRectOnShow(r.state, boardWindowBounds(SMALL))).toEqual(boardWindowBounds(settled));
+  });
+});
+
+describe('boardHidingStep (the widget and the board)', () => {
+  it('hides a visible widget under the board and remembers that the board hid it', () => {
+    expect(boardHidingStep({ underBoard: true, visible: true, hiddenByBoard: false })).toEqual({ action: 'hide', hiddenByBoard: true });
+    // repeated display events while under the board: nothing more
+    expect(boardHidingStep({ underBoard: true, visible: false, hiddenByBoard: true })).toEqual({ action: 'none', hiddenByBoard: true });
+  });
+  it('shows it again when the board leaves, only if the board hid it', () => {
+    expect(boardHidingStep({ underBoard: false, visible: false, hiddenByBoard: true })).toEqual({ action: 'show', hiddenByBoard: false });
+  });
+  it('a widget hidden for another reason (the app hidden) stays hidden on display events', () => {
+    expect(boardHidingStep({ underBoard: false, visible: false, hiddenByBoard: false })).toEqual({ action: 'none', hiddenByBoard: false });
+    // the board coming over it does not adopt it either, so it is not shown when the board leaves
+    const under = boardHidingStep({ underBoard: true, visible: false, hiddenByBoard: false });
+    expect(under).toEqual({ action: 'none', hiddenByBoard: false });
+    expect(boardHidingStep({ underBoard: false, visible: false, hiddenByBoard: under.hiddenByBoard }).action).toBe('none');
+  });
+  it('a visible widget off the board stays as it is; a stale flag is cleared', () => {
+    expect(boardHidingStep({ underBoard: false, visible: true, hiddenByBoard: false })).toEqual({ action: 'none', hiddenByBoard: false });
+    expect(boardHidingStep({ underBoard: false, visible: true, hiddenByBoard: true })).toEqual({ action: 'none', hiddenByBoard: false });
   });
 });

@@ -22,7 +22,7 @@ import type { Settings, WidgetAnchor, WidgetPlacement } from '@shared/types';
 import type { SettingsStore } from '../contracts';
 import { sendTo } from '../ipc';
 import { loadRendererPage, preloadPath, resourcePath } from '../paths';
-import { widgetDropPlan, widgetHiddenByBoard } from './board';
+import { boardHidingStep, widgetDropPlan, widgetHiddenByBoard } from './board';
 import {
   clampRectToArea,
   debounce,
@@ -112,6 +112,8 @@ export class WindowManager {
   private boundsOnShow: Rect | null = null;
   /** (v0.3.0) the display the board is shown on (docs/BOARD.md): the widget hides there */
   private boardDisplayId: number | null = null;
+  /** (v0.3.0) the widget is hidden because of the board (only then does the board show it again) */
+  private hiddenByBoard = false;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
 
   constructor(private readonly deps: WindowManagerDeps) {
@@ -347,12 +349,16 @@ export class WindowManager {
       }
     });
     this.widget = win;
+    this.hiddenByBoard = false;
     hardenWindow(win);
     if (s.alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
     if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true);
     if (s.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
     win.once('ready-to-show', () => {
-      if (!win.isDestroyed() && !this.widgetUnderBoard()) win.showInactive();
+      if (win.isDestroyed()) return;
+      // under the board: not shown, and the board shows it when it leaves
+      if (this.widgetUnderBoard()) this.hiddenByBoard = this.widget === win;
+      else win.showInactive();
     });
     win.webContents.on('did-finish-load', () => {
       win.webContents.setZoomMode('disabled'); // also after a reload
@@ -380,6 +386,7 @@ export class WindowManager {
     const win = this.widgetWindow;
     this.widget = null;
     this.drag = null;
+    this.hiddenByBoard = false;
     if (win) win.destroy();
   }
 
@@ -507,11 +514,12 @@ export class WindowManager {
   private applyBoardHiding(): void {
     const win = this.widgetWindow;
     if (!win || win.webContents.isLoading()) return;
-    const hide = this.widgetUnderBoard();
-    if (hide && win.isVisible()) {
+    const step = boardHidingStep({ underBoard: this.widgetUnderBoard(), visible: win.isVisible(), hiddenByBoard: this.hiddenByBoard });
+    this.hiddenByBoard = step.hiddenByBoard;
+    if (step.action === 'hide') {
       win.hide();
       this.log('widget hidden: the board is on its display');
-    } else if (!hide && !win.isVisible()) {
+    } else if (step.action === 'show') {
       win.showInactive();
       this.log('widget shown again');
     }

@@ -297,3 +297,48 @@ test('"automatic" picked in Settings moves the board off a saved primary display
 
   await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(null));
 });
+
+test('the widget hides under the board and comes back; a widget hidden for another reason stays hidden', async () => {
+  app = await launchApp();
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const primary = await primaryDisplay(electronApp);
+  const widgetVisible = (): Promise<boolean | null> =>
+    electronApp.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'));
+      return w ? w.isVisible() : null;
+    });
+  expect(await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setWidgetEnabled(true))).toBe(true);
+  await expect.poll(widgetVisible, { timeout: 15_000 }).toBe(true);
+
+  // the board on the widget's display hides it; leaving shows it again
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
+  await expect.poll(widgetVisible).toBe(false);
+  await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setBoard!(false));
+  await expect.poll(widgetVisible).toBe(true);
+
+  // hidden by something else (as when the app is hidden): a later board change on another display
+  // does not bring it back by itself
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'))!.hide();
+  });
+  const P: FakeDisplay = { ...primary, internal: true, primary: true };
+  const second: FakeDisplay = {
+    id: 701,
+    label: 'Second Display',
+    bounds: { x: primary.bounds.x + primary.bounds.width, y: 0, width: 1180, height: 820 },
+    workArea: { x: primary.bounds.x + primary.bounds.width, y: 24, width: 1180, height: 796 },
+    scaleFactor: 2,
+    internal: false,
+    primary: false
+  };
+  await electronApp.evaluate((_e, l) => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(l, 'display-added'), [P, second]);
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), 701);
+  await boardPage(electronApp);
+  await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setBoard!(false));
+  await expect.poll(() => boardWindowCount(electronApp)).toBe(0);
+  await new Promise((r) => setTimeout(r, 500));
+  expect(await widgetVisible()).toBe(false);
+  await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(null));
+});
