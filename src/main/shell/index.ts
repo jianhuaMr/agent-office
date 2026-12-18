@@ -20,7 +20,7 @@ import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { FeedNotifier, notificationFailureLine } from './notifications';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
-import { buildResumeCommand, isSafeSessionId, launchInTerminal, terminalLaunchCandidates } from './terminal';
+import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
 import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
@@ -64,6 +64,8 @@ function finiteDelta(v: unknown): number | null {
 export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   const { settings, core } = deps;
   let disposed = false;
+  const resumeDir = resumeScriptDir(app.getPath('userData'));
+  clearResumeScripts(resumeDir); // "continue in terminal" scripts left by an earlier quit
 
   // Spellcheck makes Chromium download Hunspell dictionaries from Google's CDN: no surprise traffic.
   session.defaultSession.setSpellCheckerEnabled(false);
@@ -245,7 +247,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       log(`E2E mode: would open a terminal running: ${command}`);
       return { ok: true, command };
     }
-    const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env));
+    const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env, { scriptDir: resumeDir }));
     if (res.ok) log(`resumed ${agent.sessionId} in ${res.launcher}`);
     return res.ok ? { ok: true, command } : { ok: false, command, error: `NO_TERMINAL: ${res.error ?? 'no terminal could be opened'}` };
   }
@@ -576,6 +578,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       liveNotifications.clear();
       board.dispose();
       windows.dispose();
+      clearResumeScripts(resumeDir);
     }
   };
 }

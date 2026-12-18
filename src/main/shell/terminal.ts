@@ -2,15 +2,16 @@
  * "Continue in terminal": builds `cd <cwd> && claude --resume <sessionId>` and opens it in
  * a terminal window. Pure command building + an executor over an injectable `spawn`.
  *
- *   macOS   : a short `.command` script in a private temp folder, opened in Terminal with
- *             `open -a Terminal` — no AppleScript, so no Automation permission prompt
+ *   macOS   : a short `.command` script in a private folder under the app's userData
+ *             (`<userData>/resume`), opened in Terminal with `open -a Terminal` — no
+ *             AppleScript, so no Automation permission prompt
  *   Windows : Windows Terminal (`wt.exe -d <cwd> cmd /k ...`), else `cmd /c start`
  *   Linux   : $TERMINAL, x-terminal-emulator, gnome-terminal, konsole, xterm
  */
 import { spawn as nodeSpawn } from 'node:child_process';
+import { readdirSync, unlinkSync } from 'node:fs';
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
 
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
@@ -46,27 +47,49 @@ export function buildResumeCommand(platform: NodeJS.Platform, cwd: string, sessi
   return `${cd} && ${resumeInvocation(sessionId)}`;
 }
 
+/** environment variables the macOS script hands the folder and the CLI path over in */
+export const RESUME_DIR_VAR = 'AGENT_OFFICE_RESUME_DIR';
+export const RESUME_CLI_VAR = 'AGENT_OFFICE_RESUME_CLI';
+
+/**
+ * The command the user's own shell runs: change to the project folder AGAIN (an rc file may have
+ * changed directory, and Claude Code looks sessions up per folder), resume, then keep a login
+ * shell open. The folder and the CLI path reach it only as "$VAR" expansions, which no shell
+ * re-parses — so no path can break out of its quotes, whichever shell reads the command (fish
+ * quotes differently from POSIX shells). fish takes `; and` instead of `&&` and no `--` after
+ * `cd` (the folder is always absolute: the script exports `$PWD`).
+ */
+export function resumeInnerCommand(shell: 'posix' | 'fish', sessionId: string, hasClaudePath: boolean): string {
+  if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
+  const exe = hasClaudePath ? `"$${RESUME_CLI_VAR}"` : 'claude';
+  const cd = shell === 'fish' ? `cd "$${RESUME_DIR_VAR}"; and` : `cd -- "$${RESUME_DIR_VAR}" &&`;
+  return `${cd} ${exe} --resume ${sessionId}; exec "$SHELL" -l`;
+}
+
 /**
  * The macOS `.command` script: run by zsh, it changes to the project folder, then hands over to
  * the user's own shell as an interactive login shell — so ~/.zprofile AND ~/.zshrc (where nvm, fnm
  * and most PATH setups live) are read before `claude` runs — and leaves that shell open
  * afterwards. A login-only `#!/bin/zsh -l` would skip ~/.zshrc. fish takes its flags separately;
  * an unknown shell is not trusted with `-ilc`: zsh runs the command, then the user's shell opens.
- * The inner command only uses syntax every one of these shells accepts (`'…'`, `;`, `"$SHELL"`).
- * `cwd` and `claudePath` are single-quoted; the session id is validated.
+ * `cwd` and `claudePath` are single-quoted once, for zsh, into environment variables; the inner
+ * command only expands those variables (see resumeInnerCommand). The session id is validated.
  */
 export function buildResumeScript(cwd: string, sessionId: string, claudePath?: string): string {
-  const inner = `${resumeInvocation(sessionId, claudePath)}; exec "$SHELL" -l`;
-  const q = shellSingleQuote(inner);
+  const cli = claudePath && claudePath.trim() ? claudePath : undefined;
+  const posixInner = shellSingleQuote(resumeInnerCommand('posix', sessionId, !!cli));
+  const fishInner = shellSingleQuote(resumeInnerCommand('fish', sessionId, !!cli));
   return [
     '#!/bin/zsh',
     '# Agent Office: continue a Claude Code session in its project folder (this file is deleted shortly).',
     `cd -- ${shellSingleQuote(cwd)} || exit 1`,
+    `export ${RESUME_DIR_VAR}="$PWD"`,
+    ...(cli ? [`export ${RESUME_CLI_VAR}=${shellSingleQuote(cli)}`] : []),
     'export SHELL="${SHELL:-/bin/zsh}"',
     'case "${SHELL:t}" in',
-    `  zsh|bash|sh|ksh|dash) exec "$SHELL" -ilc ${q} ;;`,
-    `  fish) exec "$SHELL" -i -l -c ${q} ;;`,
-    `  *) exec /bin/zsh -ilc ${q} ;;`,
+    `  zsh|bash|sh|ksh|dash) exec "$SHELL" -ilc ${posixInner} ;;`,
+    `  fish) exec "$SHELL" -i -l -c ${fishInner} ;;`,
+    `  *) exec /bin/zsh -ilc ${posixInner} ;;`,
     'esac',
     ''
   ].join('\n');
@@ -81,9 +104,40 @@ export function setResumeClaudePath(path: string | undefined): void {
   resumeClaudePath = path && path.trim() ? path : undefined;
 }
 
-/** where the macOS `.command` scripts are written (a private folder in the user's temp dir) */
-export function resumeScriptDir(): string {
-  return posix.join(tmpdir(), 'agent-office-resume');
+/**
+ * Where the macOS `.command` scripts are written: `<userData>/resume` (0700). File-system writes
+ * stay inside the app's own data folder (docs/AGENTS.md rule 7).
+ */
+export function resumeScriptDir(userData: string): string {
+  return join(userData, 'resume');
+}
+
+const SCRIPT_NAME_RE = /^resume-[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.command$/;
+
+/**
+ * Deletes the scripts this module wrote into `dir` (only `resume-<id>.command` files; anything
+ * else is left alone). Synchronous, so it also completes on a quit that does not wait for async
+ * clean-up. Run at startup (scripts left by a quit within SCRIPT_KEEP_MS) and on dispose. Never
+ * throws; returns how many files were removed.
+ */
+export function clearResumeScripts(dir: string): number {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return 0; // no folder yet: nothing was ever written
+  }
+  let removed = 0;
+  for (const name of names) {
+    if (!SCRIPT_NAME_RE.test(name)) continue;
+    try {
+      unlinkSync(join(dir, name));
+      removed++;
+    } catch {
+      /* already gone */
+    }
+  }
+  return removed;
 }
 
 /** AppleScript string literal body. */
@@ -116,7 +170,9 @@ export function terminalLaunchCandidates(
   if (platform === 'darwin') {
     // `open -a Terminal` runs a `.command` file in a new Terminal window: LaunchServices, no Apple
     // Events, so no Automation permission. `open` exits 0 once Terminal accepted the file.
-    const path = posix.join(opts.scriptDir ?? resumeScriptDir(), `resume-${sessionId}.command`);
+    // Without a script folder (userData) there is nothing to write into: no candidate.
+    if (!opts.scriptDir) return [];
+    const path = posix.join(opts.scriptDir, `resume-${sessionId}.command`);
     const claudePath = 'claudePath' in opts ? opts.claudePath : resumeClaudePath;
     return [
       {

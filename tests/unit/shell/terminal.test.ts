@@ -1,11 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import {
+  RESUME_CLI_VAR,
+  RESUME_DIR_VAR,
   SCRIPT_KEEP_MS,
   appleScriptString,
   buildResumeCommand,
   buildResumeScript,
+  clearResumeScripts,
+  resumeInnerCommand,
   resumeInvocation,
+  resumeScriptDir,
   type ScriptIo,
   isSafeSessionId,
   launchInTerminal,
@@ -60,15 +69,26 @@ describe('resume command quoting', () => {
 
 describe('terminal launch candidates', () => {
   it('macOS opens a private .command script in Terminal (no AppleScript, no Automation prompt) and waits for `open`', () => {
-    const [c, ...rest] = terminalLaunchCandidates('darwin', '/Users/u/my app', SID, {}, { scriptDir: '/private/var/folders/x/T/agent-office-resume', claudePath: '/Users/u/.local/bin/claude' });
+    const dir = '/Users/u/Library/Application Support/Agent Office/resume';
+    const [c, ...rest] = terminalLaunchCandidates('darwin', '/Users/u/my app', SID, {}, { scriptDir: dir, claudePath: '/Users/u/.local/bin/claude' });
     expect(rest).toHaveLength(0);
-    const file = `/private/var/folders/x/T/agent-office-resume/resume-${SID}.command`;
+    const file = `${dir}/resume-${SID}.command`;
     expect(c).toMatchObject({ command: '/usr/bin/open', args: ['-a', 'Terminal', file], waitForExit: true });
     expect(c?.script?.path).toBe(file);
     expect(c?.script?.content).toBe(buildResumeScript('/Users/u/my app', SID, '/Users/u/.local/bin/claude'));
     expect(c?.args.join(' ')).not.toMatch(/osascript|tell application/);
     // without a located CLI: a bare `claude`, resolved by the user's own shell
-    expect(terminalLaunchCandidates('darwin', '/w', SID, {}, { scriptDir: '/d', claudePath: undefined })[0]?.script?.content).toContain(`'claude --resume ${SID};`);
+    const bare = terminalLaunchCandidates('darwin', '/w', SID, {}, { scriptDir: '/d', claudePath: undefined })[0]?.script?.content;
+    expect(bare).toContain(` claude --resume ${SID};`);
+    expect(bare).not.toContain(RESUME_CLI_VAR);
+    // no script folder (the app's userData) means nothing to write into: no candidate, never a temp dir
+    expect(terminalLaunchCandidates('darwin', '/w', SID, {}, { claudePath: undefined })).toEqual([]);
+  });
+
+  it('macOS scripts live under userData/resume (docs/AGENTS.md rule 7: writes stay in userData)', () => {
+    expect(resumeScriptDir('/Users/u/Library/Application Support/Agent Office')).toBe(
+      join('/Users/u/Library/Application Support/Agent Office', 'resume')
+    );
   });
 
   it('Windows tries Windows Terminal, then cmd start (verbatim args)', () => {
@@ -203,35 +223,99 @@ function unquoteWord(word: string): string {
   return out;
 }
 
+const tmpRoots: string[] = [];
+function tmpRoot(): string {
+  const d = mkdtempSync(join(tmpdir(), 'ao-term-test-'));
+  tmpRoots.push(d);
+  return d;
+}
+afterAll(() => {
+  for (const d of tmpRoots) rmSync(d, { recursive: true, force: true });
+});
+
+describe('resume script clean-up', () => {
+  it('removes only our resume-<id>.command files, tolerates a missing folder', () => {
+    const dir = join(tmpRoot(), 'resume');
+    expect(clearResumeScripts(dir)).toBe(0); // no folder yet
+    mkdirSync(dir);
+    writeFileSync(join(dir, `resume-${SID}.command`), '#!/bin/zsh\n');
+    writeFileSync(join(dir, 'resume-abc_DEF-1.command'), '#!/bin/zsh\n');
+    writeFileSync(join(dir, 'notes.txt'), 'keep');
+    writeFileSync(join(dir, 'resume-a;b.command'), 'keep'); // not a name we write
+    mkdirSync(join(dir, 'resume-sub.command.d'));
+    expect(clearResumeScripts(dir)).toBe(2);
+    expect(readdirSync(dir).sort()).toEqual(['notes.txt', 'resume-a;b.command', 'resume-sub.command.d']);
+    expect(clearResumeScripts(dir)).toBe(0);
+  });
+
+  it('the default script io writes a 0700 file in a 0700 folder under the given dir', async () => {
+    const dir = join(tmpRoot(), 'userData', 'resume');
+    const [c] = terminalLaunchCandidates('darwin', '/w', SID, {}, { scriptDir: dir, claudePath: undefined });
+    const io = (await import('../../../src/main/shell/terminal')).defaultScriptIo;
+    await io.write(c!.script!.path, c!.script!.content);
+    expect(readFileSync(c!.script!.path, 'utf8')).toBe(c!.script!.content);
+    if (process.platform !== 'win32') {
+      const { statSync } = await import('node:fs');
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(c!.script!.path).mode & 0o777).toBe(0o700);
+    }
+    expect(clearResumeScripts(dir)).toBe(1);
+    expect(existsSync(c!.script!.path)).toBe(false);
+  });
+});
+
 describe('macOS resume script', () => {
   const tricky = [
     '/Users/u/my project',
     "/Users/u/it's here",
     '/Users/u/a "quoted" $HOME `id` \\ !x; rm -rf ~',
+    "/Users/u/ends with backslash\\",
+    "/Users/u/fish \\' breaker'; echo pwned; '",
     '/Users/u/文稿/报表 2026',
     '/Users/u/Café/naïve' // NFD / NFC both pass through as bytes
   ];
+  const clis = [undefined, '/Users/u/Library/Application Support/x/claude', "/Users/u/o'neil/bin/claude", '/Users/u/$(id)/`x`/a\\b/claude'];
 
-  it('quotes the folder and the located CLI so any path survives (spaces, quotes, $, backticks, non-ASCII)', () => {
+  it('quotes the folder and the located CLI once, for zsh, into variables the inner command only expands', () => {
     for (const cwd of tricky) {
-      for (const cli of [undefined, '/Users/u/Library/Application Support/x/claude', "/Users/u/o'neil/bin/claude"]) {
+      for (const cli of clis) {
         const script = buildResumeScript(cwd, SID, cli);
         const lines = script.split('\n');
         expect(lines[0]).toBe('#!/bin/zsh');
         const cd = lines.find((l) => l.startsWith('cd -- '))!;
         expect(cd.endsWith(' || exit 1')).toBe(true);
         expect(unquoteWord(cd.slice('cd -- '.length, -' || exit 1'.length))).toBe(cwd);
-        // every exec line hands the same command to the shell, as one quoted word
+        expect(lines).toContain(`export ${RESUME_DIR_VAR}="$PWD"`);
+        const cliLine = lines.find((l) => l.startsWith(`export ${RESUME_CLI_VAR}=`));
+        if (cli) expect(unquoteWord(cliLine!.slice(`export ${RESUME_CLI_VAR}=`.length))).toBe(cli);
+        else expect(cliLine).toBeUndefined();
+        // every exec line hands one quoted word to the shell; neither the folder nor the CLI path is in it
         const execs = lines.filter((l) => l.includes(' exec '));
         expect(execs).toHaveLength(3);
         for (const l of execs) {
           const word = l.slice(l.indexOf(" '"), l.lastIndexOf(' ;;')).trim();
           const inner = unquoteWord(word);
-          expect(inner).toBe(`${resumeInvocation(SID, cli)}; exec "$SHELL" -l`);
-          if (cli) expect(unquoteWord(inner.slice(0, inner.indexOf(' --resume')))).toBe(cli);
+          const kind = l.trimStart().startsWith('fish)') ? 'fish' : 'posix';
+          expect(inner).toBe(resumeInnerCommand(kind, SID, !!cli));
+          expect(inner).not.toContain(cwd);
+          if (cli) expect(inner).not.toContain(cli);
         }
       }
     }
+  });
+
+  it('the inner command changes to the folder again (after the rc files ran), then resumes; fish syntax for fish', () => {
+    expect(resumeInnerCommand('posix', SID, true)).toBe(
+      `cd -- "$${RESUME_DIR_VAR}" && "$${RESUME_CLI_VAR}" --resume ${SID}; exec "$SHELL" -l`
+    );
+    expect(resumeInnerCommand('posix', SID, false)).toBe(`cd -- "$${RESUME_DIR_VAR}" && claude --resume ${SID}; exec "$SHELL" -l`);
+    expect(resumeInnerCommand('fish', SID, true)).toBe(
+      `cd "$${RESUME_DIR_VAR}"; and "$${RESUME_CLI_VAR}" --resume ${SID}; exec "$SHELL" -l`
+    );
+    // fish: no `&&`-only syntax, no `--` after cd, no '…' quoting (fish reads \\ and \' inside '…')
+    const fish = resumeInnerCommand('fish', SID, true);
+    expect(fish).not.toMatch(/&&|cd --|'/);
+    expect(() => resumeInnerCommand('posix', 'a; rm -rf ~', false)).toThrow(/invalid session id/);
   });
 
   it('runs the resume through the user’s interactive login shell (reads ~/.zshrc too), fish with separate flags, else zsh', () => {
@@ -241,7 +325,6 @@ describe('macOS resume script', () => {
     expect(script).toMatch(/fish\) exec "\$SHELL" -i -l -c '/);
     expect(script).toMatch(/\*\) exec \/bin\/zsh -ilc '/);
     expect(script).not.toMatch(/^#!\/bin\/zsh -l/); // login-only would skip ~/.zshrc
-    // the inner command uses no syntax fish rejects
     expect(resumeInvocation(SID)).toBe(`claude --resume ${SID}`);
     expect(script).not.toMatch(/\$\{SHELL:-[^}]*\}" -l'/);
   });
@@ -249,5 +332,32 @@ describe('macOS resume script', () => {
   it('rejects unsafe session ids', () => {
     expect(() => buildResumeScript('/w', 'a; rm -rf ~')).toThrow(/invalid session id/);
     expect(() => terminalLaunchCandidates('darwin', '/w', '../x', {}, { scriptDir: '/d' })).toThrow(/invalid session id/);
+  });
+
+  // Runs the real POSIX inner command under the shells available here (zsh/fish are not on the CI
+  // Linux image): an rc file that changes directory is simulated by a `cd` to another folder first.
+  const shells = ['/bin/sh', '/bin/bash', '/bin/dash', '/bin/zsh'].filter((s) => existsSync(s));
+  it.each(shells)('%s: resumes in the project folder even after an rc `cd`, and no path is ever executed', (sh) => {
+    const root = tmpRoot();
+    const out = join(root, 'out.txt');
+    const rcHome = join(root, 'rc-home');
+    mkdirSync(rcHome);
+    const binDir = join(root, "bin $(touch pwned) `touch pwned` it's");
+    mkdirSync(binDir, { recursive: true });
+    const cli = join(binDir, 'claude');
+    writeFileSync(cli, `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > "$AO_TEST_OUT"\n`);
+    chmodSync(cli, 0o755);
+    for (const name of ["proj \"q\" $HOME `touch pwned` ; touch pwned", "it's \\' x'; touch pwned; '", '文稿 2026', 'trailing\\']) {
+      const project = join(root, name);
+      mkdirSync(project, { recursive: true });
+      rmSync(out, { force: true });
+      const inner = resumeInnerCommand('posix', SID, true);
+      execFileSync(sh, ['-c', `cd -- ${shellSingleQuote(rcHome)} && ${inner}`], {
+        cwd: root,
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SHELL: '/bin/true', AO_TEST_OUT: out, [RESUME_DIR_VAR]: project, [RESUME_CLI_VAR]: cli }
+      });
+      expect(readFileSync(out, 'utf8').split('\n').slice(0, 3)).toEqual([project, '--resume', SID]);
+      for (const d of [root, rcHome, project]) expect(existsSync(join(d, 'pwned'))).toBe(false);
+    }
   });
 });
