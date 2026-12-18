@@ -22,7 +22,7 @@ import type { Settings, WidgetAnchor, WidgetPlacement } from '@shared/types';
 import type { SettingsStore } from '../contracts';
 import { sendTo } from '../ipc';
 import { loadRendererPage, preloadPath, resourcePath } from '../paths';
-import { widgetHiddenByBoard } from './board';
+import { widgetDropPlan, widgetHiddenByBoard } from './board';
 import {
   clampRectToArea,
   debounce,
@@ -374,6 +374,8 @@ export class WindowManager {
       this.placement = next.placement;
       win.setBounds(this.placedRect(this.contentSize));
       this.sendAnchor();
+      // (v0.3.0) the new place may be on the board's display, or off it
+      this.applyBoardHiding();
     }
   }
 
@@ -424,6 +426,15 @@ export class WindowManager {
     const displays = this.displays();
     const b = win.getBounds();
     const display = displayForRect(b, displays) ?? displayForPlacement(undefined, displays, screen.getPrimaryDisplay().id).display;
+    if (widgetDropPlan(display.id, this.boardDisplayId) === 'snapBack') {
+      // (v0.3.0) dropped on the board's display (docs/BOARD.md §7): back to where the drag began
+      // (the stored placement is not changed while dragging), nothing saved
+      win.setBounds(this.placedRect(this.contentSize));
+      this.sendAnchor();
+      this.log(`widget dropped on the board's display ${display.id}: put back`);
+      this.applyBoardHiding();
+      return;
+    }
     const snapped = snapToEdges(b, display.workArea);
     const placement = placementFromRect(snapped, display);
     if (snapped.x !== b.x || snapped.y !== b.y) win.setBounds(snapped);
@@ -431,6 +442,7 @@ export class WindowManager {
     this.deps.settings.update({ widget: { placement, placed: true } });
     this.sendAnchor();
     this.log(`widget placed on display ${display.id} ${placement.anchor} +${placement.offsetX}+${placement.offsetY}`);
+    this.applyBoardHiding();
   }
 
   popupWidgetMenu(sender: WebContents, agentId?: string): void {

@@ -115,6 +115,16 @@ export function widgetHiddenByBoard(widgetDisplayId: number | undefined, boardDi
   return widgetDisplayId !== undefined && boardDisplayId !== undefined && boardDisplayId !== null && widgetDisplayId === boardDisplayId;
 }
 
+/**
+ * The widget was dragged and released on `dropDisplayId`. On the board's display it would be
+ * hidden at once (or, worse, stay over the board until the next display event hides it out of
+ * reach): it goes back to where the drag began instead, so it never disappears from under the
+ * pointer. Anywhere else the drop is stored as usual.
+ */
+export function widgetDropPlan(dropDisplayId: number, boardDisplayId: number | null): 'place' | 'snapBack' {
+  return widgetHiddenByBoard(dropDisplayId, boardDisplayId) ? 'snapBack' : 'place';
+}
+
 /* ------------------------------------------------------------------ state machine */
 
 export interface BoardState {

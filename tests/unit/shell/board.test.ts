@@ -13,6 +13,7 @@ import {
   INITIAL_BOARD_STATE,
   matchDisplay,
   relocateMainForBoard,
+  widgetDropPlan,
   widgetHiddenByBoard,
   type BoardEffect,
   type BoardState,
@@ -330,5 +331,15 @@ describe('boardAvailable (the tray item)', () => {
   it('always usable while shown or waiting (it turns the board off)', () => {
     expect(boardAvailable({ phase: 'waiting', target: ref(SMALL) }, [PRIMARY])).toBe(true);
     expect(boardAvailable({ phase: 'shown', target: ref(SMALL) }, [PRIMARY, SMALL])).toBe(true);
+  });
+});
+
+describe('widgetDropPlan', () => {
+  it("a drop on the board's display goes back to where the drag began", () => {
+    expect(widgetDropPlan(7, 7)).toBe('snapBack');
+  });
+  it('a drop anywhere else is placed; with no board everything is placed', () => {
+    expect(widgetDropPlan(1, 7)).toBe('place');
+    expect(widgetDropPlan(7, null)).toBe('place');
   });
 });
