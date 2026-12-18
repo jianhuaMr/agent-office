@@ -13,6 +13,8 @@ import type {
   AgentId,
   AgentsUpdate,
   ApprovalDecision,
+  BoardDisplayOption,
+  BoardStatus,
   ClaudeEnvInfo,
   DispatchSpec,
   FeedItem,
@@ -25,7 +27,8 @@ import type {
   UpdateStatus
 } from './types';
 
-export type WindowKind = 'main' | 'widget' | 'playground';
+/** (v0.3.0) 'board': the read-only office on a second display (docs/BOARD.md) */
+export type WindowKind = 'main' | 'widget' | 'playground' | 'board';
 
 export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends Array<any> ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K];
@@ -129,6 +132,11 @@ export interface IpcInvoke {
   'update:check': { args: []; ret: UpdateStatus };
   /** quit and install a downloaded update (state 'ready') */
   'update:install': { args: []; ret: void };
+  /** (v0.3.0) displays the board can be put on (docs/BOARD.md) */
+  'board:displays': { args: []; ret: BoardDisplayOption[] };
+  /** (v0.3.0) turn board mode on (optionally on that display) or off; resolves with the status after */
+  'board:set': { args: [on: boolean, displayId?: number]; ret: BoardStatus };
+  'board:status': { args: []; ret: BoardStatus };
 }
 
 /** renderer -> main, fire-and-forget */
@@ -168,6 +176,8 @@ export interface IpcEvents {
   'widget:anchor': import('./types').WidgetAnchor;
   /** (WP12) the staff directory changed (throttled, <= 2 Hz) */
   'staff:update': StaffDirectory;
+  /** (v0.3.0) board mode changed (shown / waiting for its display / off) */
+  'board:status': BoardStatus;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
@@ -213,7 +223,10 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'shell:setWidgetEnabled',
   'update:status',
   'update:check',
-  'update:install'
+  'update:install',
+  'board:displays',
+  'board:set',
+  'board:status'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -233,7 +246,8 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'update:status',
   'ui:returned',
   'widget:anchor',
-  'staff:update'
+  'staff:update',
+  'board:status'
 ];
 
 export type Unsubscribe = () => void;
@@ -309,6 +323,11 @@ export interface OfficeAPI {
   onWidgetAnchor(cb: (a: import('./types').WidgetAnchor) => void): Unsubscribe;
   /** (WP12) */
   onStaff(cb: (dir: StaffDirectory) => void): Unsubscribe;
+  /** (v0.3.0) board mode (docs/BOARD.md); optional: absent from older preloads */
+  boardDisplays?(): Promise<BoardDisplayOption[]>;
+  setBoard?(on: boolean, displayId?: number): Promise<BoardStatus>;
+  boardStatus?(): Promise<BoardStatus>;
+  onBoardStatus?(cb: (s: BoardStatus) => void): Unsubscribe;
 }
 
 declare global {

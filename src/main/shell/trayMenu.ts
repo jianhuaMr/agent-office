@@ -5,18 +5,18 @@
  */
 import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import { activityLabel, statusLabel } from '@shared/tools';
-import type { AgentSnapshot, Locale, OfficeStats } from '@shared/types';
+import type { AgentSnapshot, BoardPhase, Locale, OfficeStats } from '@shared/types';
 import { t } from './i18n';
 
-export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'installUpdate' | 'quit';
+export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit';
 
 export type TrayMenuItem =
   | { kind: 'header'; label: string }
   | { kind: 'agent'; agentId: string; label: string }
   | { kind: 'more'; label: string }
   | { kind: 'separator' }
-  | { kind: 'action'; action: Exclude<TrayAction, 'toggleWidget'>; label: string }
-  | { kind: 'toggle'; action: 'toggleWidget'; label: string; checked: boolean };
+  | { kind: 'action'; action: Exclude<TrayAction, 'toggleWidget' | 'toggleBoard'>; label: string }
+  | { kind: 'toggle'; action: 'toggleWidget' | 'toggleBoard'; label: string; checked: boolean; enabled?: boolean };
 
 export const MAX_TRAY_AGENTS = 10;
 const LABEL_MAX = 60;
@@ -101,6 +101,20 @@ export function trayTooltip(agents: readonly AgentSnapshot[], locale: Locale): s
   return t(locale, c.needsMe === 0 && c.working > 0 ? 'tray.tooltipWorking' : 'tray.tooltip', params);
 }
 
+/**
+ * (v0.3.0) "副屏模式": checked while on; says "display not connected" while it waits for its
+ * display; disabled while off when there is no display to put it on.
+ */
+function boardItem(b: { phase: BoardPhase; available: boolean }, locale: Locale): TrayMenuItem {
+  return {
+    kind: 'toggle',
+    action: 'toggleBoard',
+    label: t(locale, b.phase === 'waiting' ? 'tray.boardWaiting' : 'tray.board'),
+    checked: b.phase !== 'off',
+    enabled: b.phase !== 'off' || b.available
+  };
+}
+
 export function buildTrayMenuModel(input: {
   agents: readonly AgentSnapshot[];
   /** unused since WP8 (counts come from the attention model); kept for callers */
@@ -109,6 +123,11 @@ export function buildTrayMenuModel(input: {
   widgetEnabled: boolean;
   /** version of a downloaded update waiting for a restart */
   updateReadyVersion?: string;
+  /**
+   * (v0.3.0) board mode (docs/BOARD.md): its phase, and whether turning it on would find a display
+   * (no item when absent)
+   */
+  board?: { phase: BoardPhase; available: boolean };
 }): TrayMenuItem[] {
   const { locale } = input;
   const agents = trayAgents(input.agents);
@@ -139,6 +158,7 @@ export function buildTrayMenuModel(input: {
     { kind: 'separator' },
     { kind: 'action', action: 'showMain', label: t(locale, 'tray.showOffice') },
     { kind: 'toggle', action: 'toggleWidget', label: t(locale, 'tray.widget'), checked: input.widgetEnabled },
+    ...(input.board ? [boardItem(input.board, locale)] : []),
     { kind: 'action', action: 'dispatch', label: t(locale, 'tray.dispatch') },
     { kind: 'separator' }
   );

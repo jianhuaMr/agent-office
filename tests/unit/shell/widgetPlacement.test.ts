@@ -170,3 +170,17 @@ describe('first enable and migration', () => {
     });
   });
 });
+
+describe('first placement and board mode (v0.3.0)', () => {
+  it('avoids the display the board is on', () => {
+    expect(firstPlacement([PRIMARY, SECOND], 1, 2)).toEqual({
+      placement: { displayId: 1, anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
+      form: 'roster'
+    });
+    const third: DisplayArea = { id: 3, workArea: { x: -1280, y: 0, width: 1280, height: 1000 } };
+    expect(firstPlacement([PRIMARY, SECOND, third], 1, 2).placement.displayId).toBe(3);
+    // the board on the primary display: the widget still takes a second display
+    expect(firstPlacement([PRIMARY, SECOND], 1, 1).placement.displayId).toBe(2);
+    expect(resolvePlacement({ placed: false, form: 'office' }, [PRIMARY, SECOND], 1, 2).placement.displayId).toBe(1);
+  });
+});

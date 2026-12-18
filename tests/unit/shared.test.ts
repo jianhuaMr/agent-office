@@ -189,3 +189,29 @@ describe('settings store (WP0 in-memory stub)', () => {
     expect(resolveLocale('auto', 'zh-TW')).toBe('zh-CN');
   });
 });
+
+describe('sanitizeSettings: board mode (v0.3.0)', () => {
+  const display = { id: 7, label: 'Second Display', width: 1180, height: 820, scaleFactor: 2 };
+
+  it('defaults to off, no display', () => {
+    expect(defaultSettings().board).toEqual({ enabled: false });
+    expect(sanitizeSettings({}).board).toEqual({ enabled: false });
+  });
+
+  it('keeps a valid display and merges a partial patch over the base', () => {
+    const on = sanitizeSettings({ board: { enabled: true, display } });
+    expect(on.board).toEqual({ enabled: true, display });
+    expect(sanitizeSettings({ board: { enabled: false } }, on).board).toEqual({ enabled: false, display });
+    expect(sanitizeSettings({ sound: true }, on).board).toEqual({ enabled: true, display });
+  });
+
+  it('drops a malformed display; an explicit null clears it', () => {
+    const on = sanitizeSettings({ board: { enabled: true, display } });
+    expect(sanitizeSettings({ board: { display: null } }, on).board).toEqual({ enabled: true });
+    for (const bad of [{ ...display, id: 1.5 }, { ...display, width: 0 }, { ...display, height: 99_999 }, { ...display, scaleFactor: 20 }, { ...display, label: 7 }, 'x']) {
+      expect(sanitizeSettings({ board: { enabled: true, display: bad } }).board).toEqual({ enabled: true });
+    }
+    expect(sanitizeSettings({ board: { enabled: 'yes' } }).board).toEqual({ enabled: false });
+    expect(sanitizeSettings({ board: 'on' }).board).toEqual({ enabled: false });
+  });
+});

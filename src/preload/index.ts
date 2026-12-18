@@ -96,7 +96,12 @@ const api: OfficeAPI = {
   onUpdateStatus: (cb) => subscribe('update:status', cb),
   onReturned: (cb) => subscribe('ui:returned', cb),
   onWidgetAnchor: (cb) => subscribe('widget:anchor', cb),
-  onStaff: (cb) => subscribe('staff:update', cb)
+  onStaff: (cb) => subscribe('staff:update', cb),
+
+  boardDisplays: () => invoke('board:displays'),
+  setBoard: (on, displayId) => (displayId === undefined ? invoke('board:set', on) : invoke('board:set', on, displayId)),
+  boardStatus: () => invoke('board:status'),
+  onBoardStatus: (cb) => subscribe('board:status', cb)
 };
 
 if (process.contextIsolated) {

@@ -291,10 +291,15 @@ export function initialWidgetSize(form: WidgetForm, scale: number): Size {
 /**
  * First enable (`placed === false`, docs/WIDGET.md §8): with several displays the mini office in
  * the bottom-right corner of a secondary display; with one display the roster in the
- * bottom-right corner of the primary display (above the taskbar: work area).
+ * bottom-right corner of the primary display (above the taskbar: work area). (v0.3.0) Never the
+ * display the board is shown on (`avoidId`, docs/BOARD.md): the board would cover it.
  */
-export function firstPlacement(displays: readonly DisplayArea[], primaryId: number): { placement: WidgetPlacement; form: WidgetForm } {
-  const secondary = displays.find((d) => d.id !== primaryId);
+export function firstPlacement(
+  displays: readonly DisplayArea[],
+  primaryId: number,
+  avoidId?: number
+): { placement: WidgetPlacement; form: WidgetForm } {
+  const secondary = displays.find((d) => d.id !== primaryId && d.id !== avoidId);
   const target = secondary ?? displayForPlacement(undefined, displays, primaryId).display;
   return {
     placement: { displayId: target.id, anchor: 'bottom-right', offsetX: WIDGET_MARGIN, offsetY: WIDGET_MARGIN },
@@ -322,7 +327,9 @@ export interface WidgetPlacementInput {
 export function resolvePlacement(
   w: WidgetPlacementInput,
   displays: readonly DisplayArea[],
-  primaryId: number
+  primaryId: number,
+  /** (v0.3.0) the board's display: a first placement does not pick it */
+  avoidId?: number
 ): { placement: WidgetPlacement; form: WidgetForm; patch?: { placed: true; placement: WidgetPlacement; form?: WidgetForm } } {
   if (w.placement) {
     if (w.placed) return { placement: w.placement, form: w.form };
@@ -334,10 +341,10 @@ export function resolvePlacement(
     return { placement, form: w.form, patch: { placed: true, placement } };
   }
   if (w.placed) {
-    const placement = { ...firstPlacement(displays, primaryId).placement };
+    const placement = { ...firstPlacement(displays, primaryId, avoidId).placement };
     return { placement, form: w.form, patch: { placed: true, placement } };
   }
-  const first = firstPlacement(displays, primaryId);
+  const first = firstPlacement(displays, primaryId, avoidId);
   return { placement: first.placement, form: first.form, patch: { placed: true, placement: first.placement, form: first.form } };
 }
 

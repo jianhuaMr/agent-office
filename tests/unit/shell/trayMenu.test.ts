@@ -179,3 +179,35 @@ describe('tray menu model', () => {
     expect(buildTrayMenuModel({ agents: two, locale: 'zh-CN', widgetEnabled: false })[0]).toMatchObject({ label: '等你 0 · 出错 2 · 交付 0 · 工作中 0' });
   });
 });
+
+describe('tray menu: board mode (v0.3.0)', () => {
+  const toggles = (board?: { phase: 'off' | 'shown' | 'waiting'; available: boolean }, locale: 'en' | 'zh-CN' = 'en') =>
+    buildTrayMenuModel({ agents: [], locale, widgetEnabled: false, ...(board ? { board } : {}) }).filter((i) => i.kind === 'toggle');
+
+  it('no board input: no item (callers that do not know about it)', () => {
+    expect(toggles().map((i) => i.kind === 'toggle' && i.action)).toEqual(['toggleWidget']);
+  });
+
+  it('sits right after the widget toggle; checked while on', () => {
+    expect(toggles({ phase: 'off', available: true })).toEqual([
+      { kind: 'toggle', action: 'toggleWidget', label: 'Desktop Widget', checked: false },
+      { kind: 'toggle', action: 'toggleBoard', label: 'Board on Second Display', checked: false, enabled: true }
+    ]);
+    expect(toggles({ phase: 'shown', available: true })[1]).toMatchObject({ checked: true, enabled: true });
+    expect(toggles({ phase: 'shown', available: true }, 'zh-CN')[1]).toMatchObject({ label: '副屏模式' });
+  });
+
+  it('waiting for its display: says so, stays checked and can be turned off', () => {
+    expect(toggles({ phase: 'waiting', available: false }, 'zh-CN')[1]).toEqual({
+      kind: 'toggle',
+      action: 'toggleBoard',
+      label: '副屏模式（显示器未连接）',
+      checked: true,
+      enabled: true
+    });
+  });
+
+  it('off with no display to put it on: disabled', () => {
+    expect(toggles({ phase: 'off', available: false })[1]).toMatchObject({ checked: false, enabled: false });
+  });
+});

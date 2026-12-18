@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import { app } from 'electron';
 
-export type RendererPage = 'index' | 'widget' | 'playground';
+export type RendererPage = 'index' | 'widget' | 'playground' | 'board';
 
 /** `out/` directory produced by `electron-vite build`. */
 export function outDir(): string {

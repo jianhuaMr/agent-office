@@ -1,7 +1,7 @@
 /**
  * Settings defaults + sanitizer. Owned by the architect.
  */
-import type { Settings } from './types';
+import type { BoardDisplayRef, Settings } from './types';
 
 export const DEFAULT_HOOK_PORT = 47821;
 
@@ -24,7 +24,8 @@ export function defaultSettings(): Settings {
     dispatch: { model: 'default', permissionMode: 'default', recentCwds: [], roleId: 'fullstack' },
     nicknames: {},
     onboardingDone: false,
-    autoUpdate: true
+    autoUpdate: true,
+    board: { enabled: false }
   };
 }
 
@@ -36,6 +37,17 @@ function bool(v: unknown, def: boolean): boolean {
 }
 function strArr(v: unknown, max = 20): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, max) : [];
+}
+
+/** (v0.3.0) A stored board display, or undefined when any part of it is not plausible. */
+export function sanitizeBoardDisplay(v: unknown): BoardDisplayRef | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const r = v as Record<string, unknown>;
+  const finite = (x: unknown, min: number, max: number): x is number => typeof x === 'number' && Number.isFinite(x) && x >= min && x <= max;
+  if (!finite(r.id, -(2 ** 53), 2 ** 53) || !Number.isInteger(r.id)) return undefined;
+  if (typeof r.label !== 'string' || r.label.length > 200) return undefined;
+  if (!finite(r.width, 1, 20000) || !finite(r.height, 1, 20000) || !finite(r.scaleFactor, 0.5, 8)) return undefined;
+  return { id: r.id, label: r.label, width: Math.round(r.width), height: Math.round(r.height), scaleFactor: r.scaleFactor };
 }
 
 /** Merge an untrusted partial object into `base`, validating every field. Never throws. */
@@ -67,6 +79,9 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
   const form = w.form === 'office' || w.form === 'roster' || w.form === 'pill' ? w.form : d.widget.form;
   const focusUntil =
     'focusUntil' in w ? (typeof w.focusUntil === 'number' && Number.isFinite(w.focusUntil) ? w.focusUntil : undefined) : d.widget.focusUntil;
+  const b = (i.board && typeof i.board === 'object' ? i.board : {}) as Record<string, unknown>;
+  // `display: null` forgets the display; an implausible one is dropped
+  const boardDisplay = 'display' in b ? sanitizeBoardDisplay(b.display) : d.board?.display;
   const nick: Record<string, string> = { ...d.nicknames };
   if (i.nicknames && typeof i.nicknames === 'object') {
     for (const [k, v] of Object.entries(i.nicknames)) {
@@ -120,6 +135,7 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     },
     nicknames: nick,
     onboardingDone: bool(i.onboardingDone, d.onboardingDone),
-    autoUpdate: bool(i.autoUpdate, d.autoUpdate)
+    autoUpdate: bool(i.autoUpdate, d.autoUpdate),
+    board: { enabled: bool(b.enabled, d.board?.enabled ?? false), ...(boardDisplay ? { display: boardDisplay } : {}) }
   };
 }

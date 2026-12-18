@@ -22,6 +22,7 @@ import type { Settings, WidgetAnchor, WidgetPlacement } from '@shared/types';
 import type { SettingsStore } from '../contracts';
 import { sendTo } from '../ipc';
 import { loadRendererPage, preloadPath, resourcePath } from '../paths';
+import { widgetHiddenByBoard } from './board';
 import {
   clampRectToArea,
   debounce,
@@ -107,6 +108,8 @@ export class WindowManager {
   private drag: { startedAt: number } | null = null;
   /** (v0.3.0) created hidden (start at login): apply the saved maximized state on the first show */
   private maximizeOnShow = false;
+  /** (v0.3.0) the display the board is shown on (docs/BOARD.md): the widget hides there */
+  private boardDisplayId: number | null = null;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
 
   constructor(private readonly deps: WindowManagerDeps) {
@@ -279,7 +282,7 @@ export class WindowManager {
     const existing = this.widgetWindow;
     if (existing) return existing;
     const s = this.deps.settings.get().widget;
-    const resolved = resolvePlacement(s, this.displays(), screen.getPrimaryDisplay().id);
+    const resolved = resolvePlacement(s, this.displays(), screen.getPrimaryDisplay().id, this.boardDisplayId ?? undefined);
     this.placement = resolved.placement;
     if (resolved.patch) this.deps.settings.update({ widget: resolved.patch });
     this.contentSize = initialWidgetSize(resolved.form, s.scale);
@@ -322,7 +325,7 @@ export class WindowManager {
     if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true);
     if (s.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
     win.once('ready-to-show', () => {
-      if (!win.isDestroyed()) win.showInactive();
+      if (!win.isDestroyed() && !this.widgetUnderBoard()) win.showInactive();
     });
     win.webContents.on('did-finish-load', () => {
       win.webContents.setZoomMode('disabled'); // also after a reload
@@ -447,6 +450,34 @@ export class WindowManager {
     return win ? sendTo(win.webContents, channel, payload) : false;
   }
 
+  /**
+   * (v0.3.0) The board is shown on this display (null: not shown). The widget hides while it is on
+   * that display and comes back when the board leaves; its settings are not touched.
+   */
+  setBoardDisplay(displayId: number | null): void {
+    this.boardDisplayId = displayId;
+    this.applyBoardHiding();
+  }
+
+  private widgetUnderBoard(): boolean {
+    if (this.boardDisplayId === null) return false;
+    const own = displayForPlacement(this.placement, this.displays(), screen.getPrimaryDisplay().id).display.id;
+    return widgetHiddenByBoard(own, this.boardDisplayId);
+  }
+
+  private applyBoardHiding(): void {
+    const win = this.widgetWindow;
+    if (!win || win.webContents.isLoading()) return;
+    const hide = this.widgetUnderBoard();
+    if (hide && win.isVisible()) {
+      win.hide();
+      this.log('widget hidden: the board is on its display');
+    } else if (!hide && !win.isVisible()) {
+      win.showInactive();
+      this.log('widget shown again');
+    }
+  }
+
   /* --------------------------------- misc --------------------------------- */
 
   dispose(): void {
@@ -501,6 +532,7 @@ export class WindowManager {
       const rect = this.placedRect({ width: b.width, height: b.height });
       if (rect.x !== b.x || rect.y !== b.y || rect.width !== b.width || rect.height !== b.height) widget.setBounds(rect);
       this.sendAnchor();
+      this.applyBoardHiding();
     } else if (widget) {
       // (v0.3.0) a display went away mid-drag: keep dragging inside the display under the cursor
       // (drag end then stores the placement as usual)

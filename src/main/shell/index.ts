@@ -4,7 +4,8 @@
  *
  * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag /
  * widgetDragEnd / widgetResize (send), update:* (in-app updater, ./updater.ts); pushes
- * widget:anchor and ui:returned (away digest) to the widget.
+ * widget:anchor and ui:returned (away digest) to the widget. (v0.3.0) board:* (board mode on a
+ * second display, ./boardController.ts, docs/BOARD.md).
  */
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,6 +29,8 @@ import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
 import { startMainHidden } from './windowPolicy';
+import { BoardController } from './boardController';
+import type { TrayAction } from './trayMenu';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
 
@@ -268,12 +271,30 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     focusTimer.unref?.();
   }
 
-  const onBeforeQuit = (): void => windows.markQuitting();
+  /* ------------------------------ board (v0.3.0) ------------------------------ */
+
+  const board = new BoardController({
+    settings,
+    mainWindow: () => windows.mainWindow,
+    onStatus: (status) => {
+      broadcast('board:status', status);
+      windows.setBoardDisplay(board.shownOn);
+      tray?.refresh();
+    },
+    log
+  });
+
+  const onBeforeQuit = (): void => {
+    windows.markQuitting();
+    board.markQuitting();
+  };
   app.on('before-quit', onBeforeQuit);
 
   function broadcast<C extends keyof IpcEvents>(channel: C, payload: IpcEvents[C]): void {
     if (disposed) return;
     for (const win of windows.allWindows()) sendTo(win.webContents, channel, payload);
+    const boardWin = board.window;
+    if (boardWin) sendTo(boardWin.webContents, channel, payload);
   }
 
   function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab): void {
@@ -324,32 +345,41 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         stats: core.registry.stats(),
         locale: locale(),
         widgetEnabled: windows.isWidgetOpen(),
-        updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined
+        updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined,
+        board: { phase: board.status().phase, available: board.canEnter() }
       }),
     tooltip: () => trayTooltip(core.registry.list(), locale()),
     onAgent: (id) => showMain(id),
-    onAction: (action) => {
-      switch (action) {
-        case 'showMain':
-          showMain();
-          break;
-        case 'dispatch':
-          openDispatch();
-          break;
-        case 'toggleWidget':
-          setWidgetEnabled(!windows.isWidgetOpen());
-          break;
-        case 'installUpdate':
-          updater.install();
-          break;
-        case 'quit':
-          app.quit();
-          break;
-      }
-    },
+    onAction: (action) => runTrayAction(action),
     onClick: () => windows.toggleMain(),
     log
   });
+
+  function runTrayAction(action: TrayAction): void {
+    if (disposed) return;
+    switch (action) {
+      case 'showMain':
+        showMain();
+        break;
+      case 'dispatch':
+        openDispatch();
+        break;
+      case 'toggleWidget':
+        setWidgetEnabled(!windows.isWidgetOpen());
+        break;
+      case 'toggleBoard':
+        board.toggle();
+        break;
+      case 'installUpdate':
+        updater.install();
+        break;
+      case 'quit':
+        app.quit();
+        break;
+    }
+  }
+  // E2E: tests cannot click a native tray menu; they run its actions through this
+  if (E2E) (globalThis as unknown as Record<string, unknown>).__aoTrayAction = (a: TrayAction) => runTrayAction(a);
 
   const notifier = new FeedNotifier({
     settings: () => settings.get(),
@@ -395,6 +425,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (next.widget.focusUntil !== prev.widget.focusUntil) scheduleFocusExpiry();
       if (next.launchAtLogin !== prev.launchAtLogin) applyLaunchAtLogin(next.launchAtLogin, log);
       if (next.locale !== prev.locale) tray?.refresh();
+      if (next.board?.enabled !== prev.board?.enabled) board.followSettings(next.board?.enabled === true);
     })
   ]);
 
@@ -454,6 +485,15 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     handle('update:status', () => updater.status()),
     handle('update:check', () => updater.check()),
     handle('update:install', () => updater.install()),
+    handle('board:displays', () => board.options()),
+    handle('board:status', () => board.status()),
+    handle('board:set', (_e, on, displayId) => {
+      if (typeof on !== 'boolean') throw new Error('INVALID_ARGS: on must be a boolean');
+      if (displayId !== undefined && displayId !== null && (typeof displayId !== 'number' || !Number.isInteger(displayId))) {
+        throw new Error('INVALID_ARGS: invalid display id');
+      }
+      return board.set(on, typeof displayId === 'number' ? displayId : undefined);
+    }),
     onSend('shell:widgetInteractive', (event, interactive) => {
       if (typeof interactive === 'boolean') windows.setWidgetInteractive(event.sender, interactive);
     }),
@@ -502,6 +542,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   });
   if (quietStart) log('started at login: the main window stays hidden');
   windows.createMain({ show: !quietStart });
+  // before the widget: a first widget placement must not pick the board's display, and the main
+  // window is moved off it before it is first shown
+  board.start();
   if (settings.get().widget.enabled) windows.openWidget();
   tray.refresh();
 
@@ -529,6 +572,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       tray = null;
       for (const n of liveNotifications) n.close();
       liveNotifications.clear();
+      board.dispose();
       windows.dispose();
     }
   };

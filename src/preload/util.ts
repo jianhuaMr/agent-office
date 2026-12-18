@@ -1,7 +1,7 @@
 /** Pure helpers for the preload (no Electron imports, unit-tested). */
 import type { WindowKind } from '@shared/ipc';
 
-const WINDOW_KINDS: readonly WindowKind[] = ['main', 'widget', 'playground'];
+const WINDOW_KINDS: readonly WindowKind[] = ['main', 'widget', 'playground', 'board'];
 const WINDOW_ARG = '--office-window=';
 
 /** Window kind from the `--office-window=<kind>` additional argument (default 'main'). */

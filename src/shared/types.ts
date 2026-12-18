@@ -451,6 +451,46 @@ export interface WidgetSettings {
   awayDigest: boolean;
 }
 
+/**
+ * (v0.3.0) Board mode (UI name 副屏模式, docs/BOARD.md): the display the board was last shown on,
+ * as Electron reported it. Re-found on later connects by id, else by a unique label + size, else
+ * by a unique non-primary label (the resolution changed).
+ */
+export interface BoardDisplayRef {
+  id: number;
+  label: string;
+  /** display bounds in DIP */
+  width: number;
+  height: number;
+  scaleFactor: number;
+}
+
+/** (v0.3.0) `Settings.board` */
+export interface BoardSettings {
+  /** the user turned board mode on (it stays on while its display is away) */
+  enabled: boolean;
+  /** where it is shown; absent until it was first shown */
+  display?: BoardDisplayRef;
+}
+
+/** (v0.3.0) off; shown on its display; waiting = on, but its display is not connected */
+export type BoardPhase = 'off' | 'shown' | 'waiting';
+
+export interface BoardStatus {
+  phase: BoardPhase;
+  display?: BoardDisplayRef;
+  /** the last request to turn it on found no display to use (shown inline, never a dialog) */
+  reason?: 'no-display';
+}
+
+/** (v0.3.0) a display the board can be put on (`board:displays`) */
+export interface BoardDisplayOption extends BoardDisplayRef {
+  primary: boolean;
+  internal: boolean;
+  /** the board is shown on / waiting for this display */
+  current: boolean;
+}
+
 export interface Settings {
   locale: LocaleSetting;
   /** extra config dirs besides ~/.claude and $CLAUDE_CONFIG_DIR */
@@ -480,6 +520,8 @@ export interface Settings {
   onboardingDone: boolean;
   /** check GitHub Releases for app updates on startup and every 6 h (manual checks always work) */
   autoUpdate: boolean;
+  /** (v0.3.0) board mode on a second display (docs/BOARD.md); absent = off */
+  board?: BoardSettings;
 }
 
 /** In-app auto-update state (electron-updater; Windows NSIS installer and Linux AppImage only). */

@@ -70,7 +70,8 @@ const SETTINGS_KEYS = new Set<string>([
   'launchAtLogin',
   'dispatch',
   'nicknames',
-  'onboardingDone'
+  'onboardingDone',
+  'board'
 ]);
 
 /** Shape checks before `sanitizeSettings` (which validates every value). */
@@ -92,6 +93,11 @@ function validateSettingsPatch(patch: unknown): DeepPartial<Settings> {
       if (k.length > MAX_ID) throw new Error('nickname key is too long');
       if (v !== null && typeof v !== 'string') throw new Error('nickname values must be strings or null');
     }
+  }
+  const board = patch.board;
+  if (board !== undefined) {
+    if (!isPlainObject(board)) throw new Error('board must be an object');
+    if (board.display !== undefined && board.display !== null && !isPlainObject(board.display)) throw new Error('board.display must be an object or null');
   }
   const dirs = patch.extraConfigDirs;
   if (dirs !== undefined) {
