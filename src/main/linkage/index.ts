@@ -13,8 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { constants as fsConstants, existsSync, promises as fsp } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { app } from 'electron';
 import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
@@ -22,6 +21,7 @@ import { combineDisposers, errorMessage, handle } from '../ipc';
 import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { shellConfigDirOverride } from '../core/configDirs';
 import { setResumeClaudePath } from '../shell/terminal';
+import { claudeEnvFor, dispatchBaseEnv, primaryConfigDir } from './claudeEnv';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
@@ -36,17 +36,7 @@ import { OfficeAgentRunner, codedError, type LaunchOptions, type SdkModule } fro
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const log = (line: string): void => console.log(`[linkage] ${line}`);
 
-/**
- * `$CLAUDE_CONFIG_DIR` or `~/.claude` (Windows: `%USERPROFILE%\.claude`), where the user-level
- * settings.json lives. `~`, `~/` and `~\` are expanded and a relative value is taken from the
- * home dir, exactly as core/configDirs.ts does, so the dir we write is the dir we watch.
- */
-export function primaryConfigDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  if (!fromEnv) return join(home, '.claude');
-  const expanded = fromEnv === '~' ? home : /^~[\\/]/.test(fromEnv) ? join(home, fromEnv.slice(2)) : fromEnv;
-  return resolve(home, expanded);
-}
+export { primaryConfigDir } from './claudeEnv';
 
 /** Dev only: the SDK's own platform CLI package (not shipped in packaged builds). */
 function sdkBundledCli(): string | undefined {
@@ -128,7 +118,14 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     scripted ? Promise.resolve(SCRIPTED_CLI) : (refresh ? locator.refresh() : locator.locate()).then(rememberCli);
   if (!scripted) void locateCli(); // warm the cache (login-shell PATH probe + `claude --version`)
 
-  // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives (see below)
+  // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives and which dispatched
+  // sessions run with (see below); `shellConfigDir` settles once the login-shell probe has
+  const shellConfigDir: Promise<string | undefined> = scripted
+    ? Promise.resolve(undefined)
+    : locator
+        .shellEnv()
+        .then((sh) => shellConfigDirOverride({ platform: process.platform, processEnv: process.env, shellValue: sh.CLAUDE_CONFIG_DIR }))
+        .catch(() => undefined);
   let claudeEnv: NodeJS.ProcessEnv = process.env;
 
   /* ------------------------------ hook server ------------------------------ */
@@ -280,8 +277,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
         info.error ?? 'Claude Code CLI (claude) was not found. Install Claude Code or set its path in Settings.'
       );
     }
-    const base: NodeJS.ProcessEnv = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `agent-office/${app.getVersion()}` };
-    delete base.ELECTRON_RUN_AS_NODE;
+    // the same CLAUDE_CONFIG_DIR as hooks and watching (not bare process.env): wait for the probe
+    const base = dispatchBaseEnv(claudeEnvFor(process.env, await shellConfigDir), `agent-office/${app.getVersion()}`);
     const env = await locator.childEnv(base);
     return { ...sdkLaunchOptions(info.launch, { onStderr }), env };
   };
@@ -446,10 +443,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   // the background — startup never waits for it) reports it; when it applies, the watched dirs
   // and the settings.json precise mode uses follow it, without a restart.
   if (!scripted) {
-    void locator.shellEnv().then(async (sh) => {
-      const dir = shellConfigDirOverride({ platform: process.platform, processEnv: process.env, shellValue: sh.CLAUDE_CONFIG_DIR });
+    void shellConfigDir.then(async (dir) => {
       if (!dir || disposed) return;
-      claudeEnv = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+      claudeEnv = claudeEnvFor(process.env, dir);
       log('CLAUDE_CONFIG_DIR from the login shell applies (the app was not started with it)');
       try {
         await core.setClaudeConfigDir?.(dir);
