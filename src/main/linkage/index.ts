@@ -23,6 +23,7 @@ import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
+import { OFFICE_SESSIONS_FILE, openOfficeSessionLog } from './officeSessions';
 import { listRoles } from './roles';
 import { createScriptedSdk } from './scriptedSdk';
 import { OfficeAgentRunner, codedError, type LaunchOptions, type SdkModule } from './sdkRunner';
@@ -257,6 +258,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     return { ...sdkLaunchOptions(info.launch, { onStderr }), env };
   };
 
+  // (v0.2.1) which sessions the office dispatched, for the version that removes dispatch
+  const officeSessions = openOfficeSessionLog({ filePath: settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '', log });
   const runner = new OfficeAgentRunner({
     sink: core.sink,
     settings,
@@ -268,6 +271,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       const st = core.registry.get(id)?.status;
       return st === 'working' || st === 'waiting';
     },
+    onDispatched: (rec) => void officeSessions.record(rec),
     log
   });
 

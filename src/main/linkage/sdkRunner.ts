@@ -112,6 +112,8 @@ export interface OfficeAgentRunnerDeps {
   maxSessions?: number;
   /** no SDK message within this time after starting a query → error (default 30s) */
   initTimeoutMs?: number;
+  /** (v0.2.1) a session was dispatched (kept so the next version can list office sessions) */
+  onDispatched?: (rec: { sessionId: string; cwd: string; dispatchedAt: number }) => void;
 }
 
 /* ------------------------------------ helpers ------------------------------------ */
@@ -318,6 +320,11 @@ export class OfficeAgentRunner {
     this.sessions.set(session.agentId, session);
     this.log(`dispatched ${sessionId} (role ${spec.roleId}, mode ${spec.permissionMode}${spec.model ? `, model ${spec.model}` : ''})`);
     this.rememberDispatch(spec, session.agentId);
+    try {
+      this.deps.onDispatched?.({ sessionId: session.sessionId, cwd: spec.cwd, dispatchedAt: this.now() });
+    } catch (err) {
+      this.log(`onDispatched failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
     return { agentId: session.agentId };
   }
 

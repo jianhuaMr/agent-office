@@ -154,6 +154,15 @@ const AGENT = '00000000-0000-4000-8000-000000000001';
 /* ----------------------------------- tests ----------------------------------- */
 
 describe('dispatch', () => {
+  it('(v0.2.1) reports each dispatched session for the office session log', async () => {
+    const seen: unknown[] = [];
+    const runner = makeRunner({ onDispatched: (rec) => seen.push(rec) });
+    await runner.dispatch({ prompt: 'go', cwd, permissionMode: 'default' });
+    expect(seen).toEqual([{ sessionId: AGENT, cwd, dispatchedAt: expect.any(Number) }]);
+    await expect(runner.dispatch({ prompt: '', cwd, permissionMode: 'default' })).rejects.toThrow(/^INVALID_ARGS: /);
+    expect(seen).toHaveLength(1);
+  });
+
   it('starts a streaming query with the expected options and emits office events', async () => {
     const runner = makeRunner();
     const res = await runner.dispatch({ prompt: 'Add a dark mode', cwd, roleId: 'reviewer', permissionMode: 'default', name: '  Reviewer   Bob ' });
