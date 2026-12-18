@@ -104,8 +104,7 @@ export const INFO_PLIST_KEYS = Object.freeze([
   'NSDesktopFolderUsageDescription',
   'NSDownloadsFolderUsageDescription',
   'NSRemovableVolumesUsageDescription',
-  'NSNetworkVolumesUsageDescription',
-  'NSAppleEventsUsageDescription'
+  'NSNetworkVolumesUsageDescription'
 ]);
 
 /**

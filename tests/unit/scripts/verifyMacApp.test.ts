@@ -118,10 +118,10 @@ describe('infoPlistProblems', () => {
   });
 
   it('names what is missing or wrong', () => {
-    const { NSAppleEventsUsageDescription: _gone, ...rest } = good;
+    const { NSNetworkVolumesUsageDescription: _gone, ...rest } = good;
     expect(infoPlistProblems({ ...rest, NSDesktopFolderUsageDescription: ' ' }, ID)).toEqual([
       'Info.plist has no NSDesktopFolderUsageDescription',
-      'Info.plist has no NSAppleEventsUsageDescription'
+      'Info.plist has no NSNetworkVolumesUsageDescription'
     ]);
     expect(infoPlistProblems({ ...good, CFBundleIdentifier: 'com.github.Electron' }, ID)).toHaveLength(1);
     expect(infoPlistProblems({ ...good, LSUIElement: true }, ID)).toHaveLength(1);
@@ -134,5 +134,8 @@ describe('infoPlistProblems', () => {
     expect(mac).toMatch(/^ {2}minimumSystemVersion: '\d+\.\d+'$/m);
     for (const k of INFO_PLIST_KEYS.filter((k) => k !== 'LSMinimumSystemVersion')) expect(mac).toMatch(new RegExp(`^ {4}${k}: \\S`, 'm'));
     expect(yaml).not.toMatch(/^\s*LSUIElement:/m);
+    // no AppleScript anywhere ("在终端继续" uses `open -a Terminal`): no Automation purpose string
+    expect(INFO_PLIST_KEYS).not.toContain('NSAppleEventsUsageDescription');
+    expect(yaml).not.toMatch(/NSAppleEventsUsageDescription/);
   });
 });
