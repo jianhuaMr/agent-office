@@ -17,7 +17,7 @@ import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } f
 import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
-import { FeedNotifier } from './notifications';
+import { FeedNotifier, notificationFailureLine } from './notifications';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
 import { buildResumeCommand, isSafeSessionId, launchInTerminal, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
@@ -88,7 +88,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         showMain(opts.agentId);
       });
       n.on('close', drop);
-      n.on('failed', drop);
+      n.on('failed', (_e, error) => {
+        log(notificationFailureLine(error));
+        drop();
+      });
       setTimeout(drop, 120_000).unref();
       n.show();
     } catch (err) {

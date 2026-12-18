@@ -194,3 +194,15 @@ describe('FeedNotifier', () => {
     expect(h.shown).toHaveLength(2);
   });
 });
+
+describe('notificationFailureLine', () => {
+  it('logs the reason a notification was not shown, on one bounded line', async () => {
+    const { notificationFailureLine } = await import('../../../src/main/shell/notifications');
+    expect(notificationFailureLine('Notifications are not allowed\nfor this application')).toBe(
+      'notification not shown: Notifications are not allowed for this application'
+    );
+    expect(notificationFailureLine(new Error('boom'))).toBe('notification not shown: boom');
+    expect(notificationFailureLine('')).toBe('notification not shown: unknown error');
+    expect(notificationFailureLine('x'.repeat(1000)).length).toBeLessThan(340);
+  });
+});

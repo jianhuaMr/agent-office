@@ -201,3 +201,13 @@ export class FeedNotifier {
     });
   }
 }
+
+/**
+ * (v0.3.0) Log line for a notification the OS did not show (Notification 'failed', macOS and
+ * Windows). Without it a notification that never appears (e.g. an unsigned or ad-hoc signed
+ * macOS build) left no trace. One line, bounded; nothing is shown to the user.
+ */
+export function notificationFailureLine(error: unknown): string {
+  const text = (typeof error === 'string' ? error : error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
+  return `notification not shown: ${text.length > 300 ? `${text.slice(0, 300)}…` : text || 'unknown error'}`;
+}
