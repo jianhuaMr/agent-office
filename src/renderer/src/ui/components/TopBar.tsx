@@ -174,6 +174,7 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
           className={`ao-icon-btn${panelVisible ? ' is-toggled' : ''}`}
           aria-pressed={panelVisible}
           onClick={togglePanel}
+          data-testid="toggle-panel"
           title={panelVisible ? t('top.panelHide') : t('top.panelShow')}
           aria-label={panelVisible ? t('top.panelHide') : t('top.panelShow')}
         >

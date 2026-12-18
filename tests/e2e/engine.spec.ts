@@ -11,11 +11,13 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   FIXTURES,
   agentsOf,
+  closeRosterDrawer,
   collectPageErrors,
   launchApp,
   replay,
   setWindowSize,
   shot,
+  showRoster,
   waitForLog,
   waitForUi,
   type LaunchedApp,
@@ -213,6 +215,48 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await row(LEAD).click();
   await expect.poll(async () => (await engineState(page))?.selected).toBe(LEAD);
   await replayed;
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('narrow window (a small display): the roster is a drawer; a click on a person opens it, a double-click follows them', async () => {
+  app = await launchApp({ settings: { demoMode: 'on' } });
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await setWindowSize(app, page, 960, 600); // the minimum window size: below the 1100px side-panel breakpoint
+  await expect(page.getByTestId('app')).toHaveClass(/is-narrow/);
+  await expect(page.getByTestId('side-panel')).toHaveCount(0);
+  await expect(page.getByTestId('toggle-panel')).toHaveAttribute('aria-pressed', 'false');
+
+  await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
+  await expect
+    .poll(async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.status, { timeout: 15_000 })
+    .toBe('resting');
+  await page.waitForTimeout(2500);
+  const drawer = page.locator('.ao-panel.is-drawer');
+
+  // a click on a person selects them and opens the drawer on their row and detail
+  const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
+  expect(sleepy).not.toBeNull();
+  await page.mouse.click(sleepy.x, sleepy.y);
+  await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByTestId('agent-list').locator('[data-agent-id="demo-sleepy"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(drawer.getByTestId('agent-detail')).toBeVisible();
+  await shot(page, 'engine-960x600-drawer.png');
+
+  // a double-click on a person follows them: the drawer does not open over the canvas in between
+  await closeRosterDrawer(page);
+  await page.mouse.dblclick(sleepy.x, sleepy.y);
+  await expect.poll(async () => (await engineState(page))?.followId).toBe('demo-sleepy');
+  await expect(page.locator('.ao-follow-chip')).toBeVisible();
+  await page.waitForTimeout(1000);
+  await expect(drawer).toHaveCount(0);
+
+  // the top bar's toggle opens the whole roster
+  const list = await showRoster(page);
+  await expect.poll(() => list.locator('li.ao-row').count()).toBeGreaterThanOrEqual(5);
 
   expect(pageErrors).toEqual([]);
 });

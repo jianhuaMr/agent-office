@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { OfficeAPI } from '../../src/shared/ipc';
 import type { AgentSnapshot, Settings } from '../../src/shared/types';
 
@@ -282,4 +282,28 @@ export async function setWindowSize(app: LaunchedApp, page: Page, width: number,
     },
     { width, height }
   );
+}
+
+/**
+ * The roster (agent list) as a person reaches it at the window's current size: below 1100px
+ * wide (e.g. on a small display) the side panel is an overlay drawer, closed until the top bar's
+ * side-panel toggle opens it; on wider windows the panel is shown unless it was collapsed.
+ */
+export async function showRoster(page: Page): Promise<Locator> {
+  const list = page.getByTestId('agent-list');
+  if (!(await list.isVisible())) {
+    const toggle = page.getByTestId('toggle-panel');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+  }
+  await expect(list).toBeVisible();
+  return list;
+}
+
+/** Close the narrow layout's roster drawer (it and its scrim cover the office canvas); no-op otherwise. */
+export async function closeRosterDrawer(page: Page): Promise<void> {
+  const drawer = page.locator('.ao-panel.is-drawer');
+  if ((await drawer.count()) === 0) return;
+  await page.getByTestId('toggle-panel').click();
+  await expect(drawer).toHaveCount(0);
 }

@@ -19,6 +19,14 @@ import { Toasts } from './Toasts';
 /** one +/− click zooms by this factor (the engine clamps and snaps, see engine/api.ts) */
 const ZOOM_BUTTON_FACTOR = 1.2;
 
+/**
+ * Narrow layout: a click on a person opens the roster drawer only after this long (the common
+ * system double-click interval), and not at all when it turns out to be a double-click. Opened
+ * at once, the drawer and its scrim cover the canvas before the second click lands, so a
+ * double-click on a person (follow) could never reach the office.
+ */
+const DRAWER_AFTER_CLICK_MS = 500;
+
 export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -72,13 +80,27 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     }
     engineRef.current = engine;
     const offE2E = exposeForE2E('__aoEngine', engine);
+    let drawerTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelDrawer = (): void => {
+      if (drawerTimer !== undefined) clearTimeout(drawerTimer);
+      drawerTimer = undefined;
+    };
     const offs = [
       engine.on('select', (id) => {
-        const s = officeActions();
-        s.select(id);
-        if (id && narrowRef.current) s.setDrawerOpen(true);
+        officeActions().select(id);
+        cancelDrawer();
+        if (!id || !narrowRef.current) return;
+        drawerTimer = setTimeout(() => {
+          drawerTimer = undefined;
+          const s = officeActions();
+          if (narrowRef.current && s.selectedId === id) s.setDrawerOpen(true);
+        }, DRAWER_AFTER_CLICK_MS);
       }),
-      engine.on('activate', (id) => officeActions().setFollow(id)),
+      engine.on('activate', (id) => {
+        cancelDrawer(); // a double-click follows the person on the canvas: no drawer over it
+        officeActions().setFollow(id);
+      }),
+      cancelDrawer,
       // (WP10/WP12) the desk object, a department sign, a person's name tag
       engine.on('openDelivery', (id) => void openAgentDelivery(id)),
       engine.on('openDepartment', (departmentId) => officeActions().openPanel({ kind: 'department', departmentId })),
