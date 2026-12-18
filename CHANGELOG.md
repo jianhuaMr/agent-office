@@ -11,6 +11,15 @@
   - 为什么：端到端测试只用开发环境启动应用，没有任何检查能说明打包后的应用（asar、包结构、签名状态、沙盒）真的能启动。
 - `8e171b7` [v0.3.0] Run typecheck, unit, E2E and a packaged-app smoke test on macOS in CI
   - 为什么：macOS 安装包一直在发布，但应用从未在 macOS 上运行过；CI 只在 Linux 上跑端到端测试。
+- `14e213a` [v0.3.0] CHANGELOG: open the in-development section and record the first two commits
+- `6e9b88b` [v0.3.0] Narrow window: let a double-click on a person follow them
+  - 为什么：窄窗口里第一下点击就弹出抽屉和遮罩，第二下点不到办公室，双击跟随失效。
+- `075c8f7` [v0.3.0] Shrink the main window into its display when it no longer fits
+  - 为什么：保存的窗口尺寸比它落到的显示器还大时（例如换到一块小屏），窗口会有一部分在屏幕外。
+- `b0abf46` [v0.3.0] E2E: assert against the window size the app really gets; reach the roster as the UI offers it
+  - 为什么：macOS 不允许窗口大于屏幕；小屏上窗口不到 1100 px 宽，同事列表收进抽屉，原来的测试假定屏幕总是够大。
+- `5aa847b` [v0.3.0] macOS CI: print display facts and failed tests' page snapshots to the log
+  - 为什么：失败时的截图和追踪文件不一定取得到，日志需要自带足够的诊断信息。
 
 ## v0.2.1 — 2026-12-18
 
