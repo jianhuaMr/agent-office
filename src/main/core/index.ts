@@ -6,6 +6,7 @@
  * (WP10) delivery:open. Other modules inject hook / SDK events through `CoreHandle.sink`.
  */
 import { app, shell } from 'electron';
+import { realpathSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -24,6 +25,7 @@ import { verifyCandidates } from './delivery/verify';
 import { STAFF_FILE } from './staff/file';
 import { StaffService } from './staff/service';
 import { StaffStore } from './staff/store';
+import { systemTempDirs } from './staff/departments';
 
 const TICK_MS = 1000;
 /** boot waits at most this long for the initial transcript load before showing windows */
@@ -343,12 +345,5 @@ function safeHome(): string {
 
 /** temporary folders (sessions there always work in the temporary project group) */
 function tempDirs(): string[] {
-  const out = new Set<string>();
-  try {
-    out.add(tmpdir());
-  } catch {
-    /* ignore */
-  }
-  if (process.platform !== 'win32') for (const d of ['/tmp', '/var/tmp', '/private/tmp']) out.add(d);
-  return [...out];
+  return systemTempDirs({ platform: process.platform, tmpdir, realpath: (p) => realpathSync.native(p) });
 }

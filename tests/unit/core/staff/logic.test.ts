@@ -3,7 +3,7 @@
  * honest stats, areas, edits, migration. Pure functions on synthetic data.
  */
 import { describe, expect, it } from 'vitest';
-import { findDepartmentKey, isTemporaryDir, normalizeDir, type DepartmentKey, type DepartmentKeyEnv } from '../../../../src/main/core/staff/departments';
+import { findDepartmentKey, isTemporaryDir, normalizeDir, systemTempDirs, type DepartmentKey, type DepartmentKeyEnv } from '../../../../src/main/core/staff/departments';
 import { emptyStaffFile, parseStaffFile, type StaffFile, type StoredDepartment } from '../../../../src/main/core/staff/file';
 import {
   AREA_IDLE_MS,
@@ -89,6 +89,37 @@ describe('department keys', () => {
     const k = await findDepartmentKey('D:\\Work\\Ledger\\src', env, async (d) => d === 'D:\\Work\\Ledger');
     expect(k).toMatchObject({ projectKey: 'd:\\work\\ledger', root: 'D:\\Work\\Ledger', folderName: 'Ledger' });
     expect(isTemporaryDir('c:\\users\\U\\Downloads\\x', env)).toBe(true);
+  });
+
+  it('macOS temp dirs include the real path of $TMPDIR and /private/var/tmp', async () => {
+    const tmp = '/var/folders/ab/xyz/T';
+    const real = '/private/var/folders/ab/xyz/T';
+    const darwin = systemTempDirs({ platform: 'darwin', tmpdir: () => tmp, realpath: (p) => (p === tmp ? real : p) });
+    expect(darwin).toEqual([tmp, '/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp', real]);
+    const env: DepartmentKeyEnv = { homeDir: '/Users/u', tmpDirs: darwin, platform: 'darwin' };
+    // a session started in $TMPDIR reports the real path as its cwd
+    expect(isTemporaryDir(`${real}/scratch`, env)).toBe(true);
+    expect(isTemporaryDir(`${tmp}/scratch`, env)).toBe(true);
+    expect(isTemporaryDir('/private/var/tmp/x', env)).toBe(true);
+    expect(isTemporaryDir('/private/var/db/x', env)).toBe(false);
+    // no real path: the configured one stays, nothing throws
+    expect(
+      systemTempDirs({
+        platform: 'darwin',
+        tmpdir: () => tmp,
+        realpath: () => {
+          throw new Error('ENOENT');
+        }
+      })
+    ).toEqual([tmp, '/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp']);
+  });
+
+  it('temp dirs on Linux and Windows are unchanged (realpath is not consulted)', () => {
+    const realpath = (): string => {
+      throw new Error('must not be called');
+    };
+    expect(systemTempDirs({ platform: 'linux', tmpdir: () => '/tmp', realpath })).toEqual(['/tmp', '/var/tmp', '/private/tmp']);
+    expect(systemTempDirs({ platform: 'win32', tmpdir: () => 'C:\\Temp', realpath })).toEqual(['C:\\Temp']);
   });
 
   it('a failing probe means "no repo here"', async () => {

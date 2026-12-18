@@ -74,6 +74,41 @@ export function isTemporaryDir(cwd: string, env: DepartmentKeyEnv): boolean {
   return false;
 }
 
+/**
+ * The system temp directories for `DepartmentKeyEnv.tmpDirs`: `os.tmpdir()` and, outside Windows,
+ * `/tmp`, `/var/tmp`, `/private/tmp`. On macOS also the real path of `os.tmpdir()` and
+ * `/private/var/tmp`: `$TMPDIR` is `/var/folders/…/T`, but `/var` is a link to `/private/var`, and
+ * a process working there reports its cwd as `/private/var/folders/…/T/…` (getcwd returns the
+ * real path). The I/O is injected: `realpath` is only called on darwin, and may throw.
+ */
+export function systemTempDirs(opts: {
+  platform: NodeJS.Platform;
+  tmpdir: () => string;
+  realpath?: (p: string) => string;
+}): string[] {
+  const out = new Set<string>();
+  let tmp = '';
+  try {
+    tmp = opts.tmpdir();
+  } catch {
+    tmp = '';
+  }
+  if (tmp) out.add(tmp);
+  if (opts.platform !== 'win32') for (const d of ['/tmp', '/var/tmp', '/private/tmp']) out.add(d);
+  if (opts.platform === 'darwin') {
+    out.add('/private/var/tmp');
+    if (tmp && opts.realpath) {
+      try {
+        const real = opts.realpath(tmp);
+        if (real) out.add(real);
+      } catch {
+        /* no real path: the configured one stays */
+      }
+    }
+  }
+  return [...out];
+}
+
 function folderOf(p: string, platform: NodeJS.Platform): string {
   const base = pathFor(platform).basename(p);
   return base || p;
