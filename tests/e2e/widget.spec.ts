@@ -127,8 +127,7 @@ test('form switch in Settings: form + card room, anchored corner unchanged; the 
     .poll(() => electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []))
     .toContain('专注 >');
   const outline = await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoLastWidgetMenu ?? []);
-  expect(outline).toEqual(expect.arrayContaining(['专注 >', '全部已阅', '打开办公室']));
-  expect(outline).not.toContain('形态 >');
+  expect(outline).toEqual(expect.arrayContaining(['形态 >', '专注 >', '全部已阅', '打开办公室']));
 
   // an agent's menu starts with its own items
   const agentId = await widget.getByTestId('widget-card').first().getAttribute('data-agent-id');

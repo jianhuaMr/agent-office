@@ -102,6 +102,16 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
   );
 
   items.push(
+    {
+      kind: 'submenu',
+      label: t(locale, 'wmenu.form'),
+      items: WIDGET_FORMS.map((form) => ({
+        kind: 'radio' as const,
+        label: t(locale, `wmenu.form.${form}`),
+        action: { type: 'form' as const, form },
+        checked: input.form === form
+      }))
+    },
     { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll', seen: { ...input.deliveries } }, enabled: Object.keys(input.deliveries).length > 0 },
     { kind: 'item', label: t(locale, 'wmenu.openOffice'), action: { type: 'openOffice' } },
     { kind: 'separator' },

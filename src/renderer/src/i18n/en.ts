@@ -485,7 +485,7 @@ export const en: Record<MessageKey, string> = {
   'wdg.hrs': '{h} h {m} min',
   'wdg.focus': 'Focus',
   'widget.form': 'Form',
-  'widget.form.desc': 'The form is changed here only: clicks on the widget never change it',
+  'widget.form.desc': 'Also: right-click the widget → Form. Clicks on the widget never change it',
   'widget.form.office': 'Mini office',
   'widget.form.roster': 'Team row',
   'widget.form.pill': 'Status pill',
