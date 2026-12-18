@@ -123,11 +123,38 @@ jobs:
         id: build
         run: npm run build
 
+      # Diagnostics in the log (it is the one thing that always comes back from this runner):
+      # the displays as macOS and as Electron see them. The main window's default size, and so
+      # its layout (side panel or drawer below 1100px), follow the primary display's work area.
+      - name: Display facts (macOS and Electron)
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          system_profiler SPDisplaysDataType
+          node_modules/.bin/electron scripts/print-displays.mjs
+
       # No Xvfb: macOS runners have a real window server (scripts/run-e2e.mjs only wraps in
       # xvfb-run on Linux). playwright.config.ts sets no maxFailures, so the whole suite runs and
-      # the list reporter prints every failure in this log.
+      # the list reporter prints every failure in this log; a failed test also logs the main
+      # window's bounds, display and layout (tests/e2e/helpers.ts, launchApp close()).
       - name: E2E tests (Playwright + Electron)
+        id: e2e
         run: npm run test:e2e -- --no-build
+
+      # Playwright's page snapshot of every failed test (error-context.md: the accessibility tree
+      # at the failure), printed into the log, because the traces and screenshots below are
+      # artifacts that cannot always be fetched. Each file under its own header, cut at 8000 bytes.
+      - name: Print the page snapshots of failed E2E tests
+        if: ${{ failure() && steps.e2e.outcome == 'failure' }}
+        run: |
+          find test-results -name error-context.md -print0 2>/dev/null | sort -z | while IFS= read -r -d '' f; do
+            size=$(wc -c < "$f" | tr -d ' ')
+            echo "===== error-context: $f ($size bytes) ====="
+            head -c 8000 "$f"
+            echo
+            if [ "$size" -gt 8000 ]; then echo "===== (cut: $((size - 8000)) more bytes) ====="; fi
+            echo "===== end of $f ====="
+          done
 
       - name: Upload screenshots
         if: always()
