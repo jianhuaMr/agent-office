@@ -1,4 +1,5 @@
-# CI: typecheck, unit tests, build and the Electron E2E suite (Linux, Xvfb).
+# CI: typecheck, unit tests, build and the Electron E2E suite (Linux under Xvfb; macOS on the
+# runner's own window server, plus a smoke test of an unsigned packaged .app).
 # E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR, scripted fake SDK —
 # no Claude Code, no network, nothing outside the runner's temp dirs.
 name: CI
@@ -92,3 +93,77 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  macos:
+    name: macOS — typecheck, unit + E2E tests, packaged-app smoke test
+    # Apple silicon runner. The app is packaged for macOS but this is the only place it runs there.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Make sure the Electron binary is installed
+        run: node node_modules/electron/install.js
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        id: build
+        run: npm run build
+
+      # No Xvfb: macOS runners have a real window server (scripts/run-e2e.mjs only wraps in
+      # xvfb-run on Linux). playwright.config.ts sets no maxFailures, so the whole suite runs and
+      # the list reporter prints every failure in this log.
+      - name: E2E tests (Playwright + Electron)
+        run: npm run test:e2e -- --no-build
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-macos
+          path: artifacts/screenshots/
+          if-no-files-found: ignore
+
+      - name: Upload Playwright traces (failures only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results-macos
+          path: test-results/
+          if-no-files-found: ignore
+
+      # Runs even when E2E failed (only the build is needed): an unsigned arm64 .app (no dmg/zip),
+      # packaged as the release workflow does it, then started in isolation (smoke-packaged.mjs).
+      - name: Package an unsigned .app (arm64, dir target)
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npx electron-builder --mac dir --arm64 --publish never
+        env:
+          # no signing identity lookup (unsigned build, same as release.yml)
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Smoke-test the packaged app
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          APP="$(ls -d release/mac*/*.app | head -n 1)"
+          echo "App bundle: $APP"
+          # Information only: shows what the signature of an unsigned build looks like (an ad-hoc
+          # linker signature, or none). `|| true` because a missing/invalid signature is expected
+          # here and must not fail the job; the smoke test below is the assertion.
+          codesign -dv --verbose=4 "$APP" || true
+          codesign --verify --deep --strict --verbose=2 "$APP" || true
+          node scripts/smoke-packaged.mjs "$APP" --seconds 15
