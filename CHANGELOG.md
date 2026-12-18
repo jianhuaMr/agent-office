@@ -129,6 +129,9 @@
   - 为什么：系统注销或更新重启时窗口先被关闭，会被误当成用户主动退出副屏模式。
 - `b1a99b4` [v0.3.0] Mark demo people as demo on the board
   - 为什么：副屏是唯一一处把演示人物当成真实“等你处理”显示而不加标注的地方。
+- `01f81ca` [v0.3.0] CHANGELOG: record the fixes made after the review of the macOS and board work
+- `da7f91a` [v0.3.0] Run the resume-command shell test with a no-op program that exists on macOS
+  - 为什么：测试里用作“之后留下的 shell”的空程序在 macOS 上路径不同，导致 macOS 上这四项测试失败；断言没有变。
 
 ## v0.2.1 — 2026-12-18
 
