@@ -22,6 +22,7 @@ import type { SettingsStore } from '../contracts';
 import { loadRendererPage, preloadPath } from '../paths';
 import {
   boardAvailable,
+  boardRectOnShow,
   boardStatusOf,
   boardStep,
   describeDisplays,
@@ -265,8 +266,9 @@ export class BoardController {
     hardenWindow(win);
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
-      // the OS may have adjusted the rect while the window was hidden: put it back
-      win.setBounds(rect);
+      // the OS may have adjusted the rect while the window was hidden: put it where the board is
+      // wanted now (a move may have come in while the page loaded)
+      win.setBounds(this.win === win ? boardRectOnShow(this.state, rect) : rect);
       win.showInactive();
     });
     // Esc leaves (the page asks too; whichever comes first)

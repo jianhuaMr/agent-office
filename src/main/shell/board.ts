@@ -268,6 +268,17 @@ export function boardStep(s: BoardState, e: BoardEvent): BoardStepResult {
   }
 }
 
+/**
+ * The rect the board window is put at when its page is ready to show: where the state machine
+ * wants it now, not where it was opened. A move (another display picked in Settings, a display
+ * that settled) can arrive while the page is still loading; going back to the open-time rect
+ * would leave the window on the old place while the status names the new one, and later
+ * identical display events would count as "no change".
+ */
+export function boardRectOnShow(s: BoardState, openedRect: Rect): Rect {
+  return s.phase === 'shown' && s.shownRect ? s.shownRect : openedRect;
+}
+
 /** What the UI is told about the board. */
 export function boardStatusOf(s: BoardState, reason?: 'no-display'): BoardStatus {
   return { phase: s.phase, ...(s.target && s.phase !== 'off' ? { display: s.target } : {}), ...(reason ? { reason } : {}) };

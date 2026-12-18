@@ -3,6 +3,7 @@ import type { BoardDisplayRef } from '../../../src/shared/types';
 import {
   bestCandidate,
   boardAvailable,
+  boardRectOnShow,
   boardStatusOf,
   boardStep,
   boardWindowBounds,
@@ -355,5 +356,25 @@ describe('relocateMainPlan', () => {
   it('a normal one is just moved, hidden or not (setBounds does not show it)', () => {
     expect(relocateMainPlan({ visible: true, maximized: false })).toBe('move');
     expect(relocateMainPlan({ visible: false, maximized: false })).toBe('move');
+  });
+});
+
+describe('boardRectOnShow', () => {
+  it('a move that came in while the page loaded wins over the open-time rect', () => {
+    const opened = boardStep(INITIAL_BOARD_STATE, { type: 'enter', displays: [PRIMARY, SMALL, LARGE], requestedId: 7 });
+    const openRect = boardWindowBounds(SMALL);
+    expect(opened.effects).toContainEqual({ type: 'open', display: SMALL, rect: openRect });
+    // another display picked before ready-to-show
+    const moved = boardStep(opened.state, { type: 'enter', displays: [PRIMARY, SMALL, LARGE], requestedId: 9 });
+    expect(types(moved.effects)).toContain('move');
+    expect(boardRectOnShow(moved.state, openRect)).toEqual(boardWindowBounds(LARGE));
+    // nothing moved: the open-time rect
+    expect(boardRectOnShow(opened.state, openRect)).toEqual(openRect);
+  });
+  it('a settled work-area change while loading wins too', () => {
+    const opened = boardStep(INITIAL_BOARD_STATE, { type: 'enter', displays: [PRIMARY, SMALL] });
+    const settled = { ...SMALL, workArea: { ...SMALL.workArea, y: 0, height: 820 } };
+    const r = boardStep(opened.state, { type: 'displays', displays: [PRIMARY, settled] });
+    expect(boardRectOnShow(r.state, boardWindowBounds(SMALL))).toEqual(boardWindowBounds(settled));
   });
 });
