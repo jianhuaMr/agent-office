@@ -26,8 +26,10 @@ import {
   debounce,
   displayForPlacement,
   displayForRect,
+  fitMainWindow,
+  initialMainBounds,
   initialWidgetSize,
-  isVisibleOnSomeArea,
+  MAIN_MIN_SIZE,
   nearestArea,
   placementFromRect,
   readWindowState,
@@ -133,17 +135,12 @@ export class WindowManager {
     if (existing) return existing;
     const areas = screen.getAllDisplays().map((d) => d.workArea);
     const primary = screen.getPrimaryDisplay().workArea;
-    const saved = this.state.bounds;
-    const restore = saved && isVisibleOnSomeArea(saved, areas) ? saved : undefined;
-    const width = restore?.width ?? Math.min(1440, Math.max(960, primary.width - 80));
-    const height = restore?.height ?? Math.min(900, Math.max(600, primary.height - 80));
+    const bounds = initialMainBounds(this.state.bounds, areas, primary);
     const icon = resourcePath('icon.png');
     const win = new BrowserWindow({
-      width,
-      height,
-      ...(restore ? { x: restore.x, y: restore.y } : {}),
-      minWidth: 960,
-      minHeight: 600,
+      ...bounds,
+      minWidth: MAIN_MIN_SIZE.width,
+      minHeight: MAIN_MIN_SIZE.height,
       show: false,
       title: 'Agent Office',
       backgroundColor: BG,
@@ -448,8 +445,11 @@ export class WindowManager {
       this.sendAnchor();
     }
     const main = this.mainWindow;
-    if (main && !main.isMaximized() && !main.isFullScreen() && !isVisibleOnSomeArea(main.getBounds(), areas)) {
-      main.setBounds(clampRectToArea(main.getBounds(), primary));
+    if (main && !main.isMaximized() && !main.isFullScreen()) {
+      // off every display → onto the primary one; larger than its display → shrunk into it
+      const b = main.getBounds();
+      const fit = fitMainWindow(b, areas, primary);
+      if (fit.x !== b.x || fit.y !== b.y || fit.width !== b.width || fit.height !== b.height) main.setBounds(fit);
     }
   }
 }

@@ -123,6 +123,39 @@ export function clampRectToArea(rect: Rect, area: Rect): Rect {
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
+/** The main window's minimum size (its BrowserWindow minWidth / minHeight). */
+export const MAIN_MIN_SIZE = { width: 960, height: 600 } as const;
+
+/**
+ * Where the main window should be, given the displays' work areas:
+ *  - on no display → moved (and if needed shrunk) onto the primary work area;
+ *  - larger than the work area it is on (left on a larger display, or its display became
+ *    smaller, e.g. a tablet used as a second display) → shrunk and moved into that area;
+ *  - otherwise unchanged (a window the user left hanging over an edge stays there).
+ */
+export function fitMainWindow(rect: Rect, areas: readonly Rect[], primary: Rect): Rect {
+  if (!isVisibleOnSomeArea(rect, areas)) return clampRectToArea(rect, primary);
+  const area = nearestArea(rect, areas) ?? primary;
+  return rect.width > area.width || rect.height > area.height ? clampRectToArea(rect, area) : rect;
+}
+
+/**
+ * Bounds the main window opens with: the saved bounds while they are still on a display (made
+ * to fit it, `fitMainWindow`), else a default size (no position: centred) from the primary work
+ * area, between the minimum size and 1440x900.
+ */
+export function initialMainBounds(
+  saved: Rect | undefined,
+  areas: readonly Rect[],
+  primary: Rect
+): { x?: number; y?: number; width: number; height: number } {
+  if (saved && isVisibleOnSomeArea(saved, areas)) return fitMainWindow(saved, areas, primary);
+  return {
+    width: Math.min(1440, Math.max(MAIN_MIN_SIZE.width, primary.width - 80)),
+    height: Math.min(900, Math.max(MAIN_MIN_SIZE.height, primary.height - 80))
+  };
+}
+
 /** Bottom-right corner of the work area. */
 export function defaultWidgetBounds(workArea: Rect, size: { width: number; height: number }, margin = WIDGET_MARGIN): Rect {
   return clampRectToArea(
