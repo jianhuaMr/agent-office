@@ -475,6 +475,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   }
   const away = new AwayWatcher({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onReturned: sendReturned });
   away.start();
+  // (v0.3.0) a sleep (lid closed) that starts before 5 min of idle is an absence too
+  const onSuspend = (): void => away.suspend();
+  const onResume = (): void => away.resume();
+  powerMonitor.on('suspend', onSuspend);
+  powerMonitor.on('resume', onResume);
   if (E2E) {
     // E2E: pretend the user just came back after `awayMs` (the real trigger needs a 5 min idle)
     (globalThis as unknown as Record<string, unknown>).__aoSimulateReturn = (awayMs: number) =>
@@ -512,6 +517,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposeShortcut();
       disposeAppMenu();
       away.dispose();
+      powerMonitor.off('suspend', onSuspend);
+      powerMonitor.off('resume', onResume);
       if (focusTimer) clearTimeout(focusTimer);
       updater.dispose();
       notifier.dispose();
