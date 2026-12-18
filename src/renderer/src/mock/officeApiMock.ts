@@ -9,7 +9,7 @@
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
-import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
+import type { AgentSnapshot, BoardDisplayOption, BoardStatus, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
 import { OfficeSimulation } from './simulation';
@@ -47,6 +47,7 @@ export interface OfficeApiMock extends OfficeAPI {
 function kindFromLocation(): WindowKind {
   const path = typeof location !== 'undefined' ? location.pathname : '';
   if (path.includes('widget')) return 'widget';
+  if (path.includes('board')) return 'board';
   if (path.includes('playground')) return 'playground';
   return 'main';
 }
@@ -170,6 +171,20 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       } else if (next.demoMode === 'off') sim.clearDemo();
     }
     return settings;
+  };
+
+  // (v0.3.0) board mode: one synthetic second display; turning it on only flips the status
+  const MOCK_DISPLAYS: BoardDisplayOption[] = [
+    { id: 1, label: 'Built-in Display', width: 1512, height: 982, scaleFactor: 2, primary: true, internal: true, current: false },
+    { id: 2, label: 'Second Display', width: 1180, height: 820, scaleFactor: 2, primary: false, internal: false, current: false }
+  ];
+  let boardStatus: BoardStatus = { phase: 'off' };
+  const setBoard = (on: boolean, displayId?: number): BoardStatus => {
+    const d = MOCK_DISPLAYS.find((x) => x.id === (displayId ?? 2));
+    boardStatus = on && d ? { phase: 'shown', display: { id: d.id, label: d.label, width: d.width, height: d.height, scaleFactor: d.scaleFactor } } : { phase: 'off' };
+    applySettings(sanitizeSettings({ board: { enabled: boardStatus.phase !== 'off', ...(boardStatus.display ? { display: boardStatus.display } : {}) } }, settings));
+    emit('board:status', boardStatus);
+    return boardStatus;
   };
 
   return {
@@ -326,7 +341,12 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onUpdateStatus: (cb) => on('update:status', cb),
     onReturned: (cb) => on('ui:returned', cb),
     onWidgetAnchor: (cb) => on('widget:anchor', cb),
-    onStaff: (cb) => on('staff:update', cb)
+    onStaff: (cb) => on('staff:update', cb),
+
+    boardDisplays: async () => MOCK_DISPLAYS.map((d) => ({ ...d, current: boardStatus.display?.id === d.id })),
+    setBoard: async (on, displayId) => setBoard(on, displayId),
+    boardStatus: async () => boardStatus,
+    onBoardStatus: (cb) => on('board:status', cb)
   };
 }
 

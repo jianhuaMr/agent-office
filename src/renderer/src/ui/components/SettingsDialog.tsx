@@ -15,6 +15,7 @@ import { Badge, Segmented, SettingRow, SwitchRow } from './common';
 import { Coverage } from './Coverage';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
+import { BoardSettingsGroup } from '../board/BoardSettings';
 
 const TAB_ICON: Record<SettingsTab, IconName> = {
   general: 'gear',
@@ -92,6 +93,8 @@ export function SettingsDialog({ tab }: { tab: SettingsTab }): React.JSX.Element
           {tab === 'claude' ? <ClaudeTab /> : null}
           {tab === 'hooks' ? <HooksTab /> : null}
           {tab === 'widget' ? <WidgetTab /> : null}
+          {/* (v0.3.0) board mode on a second display (docs/BOARD.md) */}
+          {tab === 'widget' ? <BoardSettingsGroup /> : null}
           {tab === 'about' ? <AboutTab /> : null}
         </div>
       </div>

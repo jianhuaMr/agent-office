@@ -57,7 +57,7 @@ export default defineConfig({
       }
     }
   },
-  /** Renderer: multi-page (main window, desktop widget, engine playground). */
+  /** Renderer: multi-page (main window, desktop widget, board on a second display, engine playground). */
   renderer: {
     root: r('./src/renderer'),
     resolve: { alias },
@@ -70,6 +70,7 @@ export default defineConfig({
         input: {
           index: r('./src/renderer/index.html'),
           widget: r('./src/renderer/widget.html'),
+          board: r('./src/renderer/board.html'),
           playground: r('./src/renderer/playground.html')
         }
       }
