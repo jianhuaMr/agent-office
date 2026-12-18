@@ -25,6 +25,9 @@ import { setResumeClaudePath } from '../shell/terminal';
 import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
+import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
+import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
+import { scanTranscripts } from '../diagnostics/transcriptScan';
 import { OFFICE_SESSIONS_FILE, openOfficeSessionLog } from './officeSessions';
 import { listRoles } from './roles';
 import { createScriptedSdk } from './scriptedSdk';
@@ -132,6 +135,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   let serverError: string | undefined;
   let firstHookSeen = false;
+  // (v0.3.0) self-check counters: hook traffic by name / refusal reason, counts only
+  const hookCounters = await HookCounters.open({ filePath: settings.filePath ? join(dirname(settings.filePath), HOOK_STATS_FILE) : '', log });
   const server = new HookServer({
     sink: core.sink,
     token: () => settings.get().hooks.token,
@@ -140,6 +145,14 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
         firstHookSeen = true;
         void notifyEnvChanged();
       }
+    },
+    stats: {
+      accepted: (body, at) => {
+        const facts = classifyHook(body);
+        // the entrance (transcript entrypoint) of the session, when the office already knows it
+        hookCounters.accepted(facts, facts.sessionId ? core.registry.get(facts.sessionId)?.entrypoint : undefined, at);
+      },
+      rejected: (reason, at) => hookCounters.rejected(reason, at)
     }
   });
   const currentPort = (): number => server.port ?? settings.get().hooks.port;
@@ -384,6 +397,33 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       void notifyEnvChanged();
       return status;
     }),
+    handle('diagnostics:selfCheck', async () => {
+      const now = Date.now();
+      const dirs = core.configDirEntries?.() ?? core.configDirStats().map((d) => ({ ...d, origin: 'extra' as const }));
+      const [st, cli, scan] = await Promise.all([installer.status(), locateCli(false), scanTranscripts(dirs, { now })]);
+      return buildSelfCheck({
+        now,
+        app: appFacts({
+          version: app.getVersion(),
+          platform: process.platform,
+          systemVersion: process.getSystemVersion?.(),
+          arch: process.arch,
+          electron: process.versions.electron,
+          packaged: app.isPackaged
+        }),
+        cli: { found: cli.found, ...(cli.version ? { version: cli.version } : {}) },
+        scan,
+        hooks: {
+          installed: st.installed,
+          partial: st.partial,
+          ...(st.transport ? { transport: st.transport } : {}),
+          ports: st.ports,
+          serverRunning: server.running,
+          ...(server.port !== undefined ? { serverPort: server.port } : {})
+        },
+        counts: hookCounters.snapshot(now)
+      });
+    }),
     handle('hooks:uninstall', async () => {
       await serverOp(async () => {
         await installer.uninstall();
@@ -429,6 +469,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       disposeIpc();
       runner.disposeAll();
       await server.stop().catch(() => undefined);
+      await hookCounters.dispose();
     }
   };
 }

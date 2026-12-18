@@ -137,6 +137,8 @@ export interface IpcInvoke {
   /** (v0.3.0) turn board mode on (optionally on that display) or off; resolves with the status after */
   'board:set': { args: [on: boolean, displayId?: number]; ret: BoardStatus };
   'board:status': { args: []; ret: BoardStatus };
+  /** (v0.3.0) read-only self-check: what the office can see on this computer (counts only) */
+  'diagnostics:selfCheck': { args: []; ret: import('./selfCheck').SelfCheck };
 }
 
 /** renderer -> main, fire-and-forget */
@@ -226,7 +228,8 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'update:install',
   'board:displays',
   'board:set',
-  'board:status'
+  'board:status',
+  'diagnostics:selfCheck'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -307,6 +310,8 @@ export interface OfficeAPI {
   getUpdateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
   installUpdate(): Promise<void>;
+  /** (v0.3.0) 'diagnostics:selfCheck'; optional: absent in the renderer mock */
+  selfCheck?(): Promise<import('./selfCheck').SelfCheck>;
 
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;

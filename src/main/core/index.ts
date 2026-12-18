@@ -340,6 +340,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
         return { path: d.path, exists: st ? st.exists || d.exists : d.exists, sessionCount: st?.sessionCount ?? 0 };
       });
     },
+    configDirEntries: () => dirs.map((d) => ({ path: d.path, exists: d.exists, origin: d.origin })),
     async dispose() {
       disposed = true;
       clearInterval(tickTimer);

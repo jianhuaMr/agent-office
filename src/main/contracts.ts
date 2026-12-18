@@ -86,6 +86,8 @@ export interface CoreHandle {
    * older test doubles.
    */
   setClaudeConfigDir?(dir: string): Promise<void>;
+  /** (v0.3.0) the watched config dirs and where each came from (self-check); optional for test doubles */
+  configDirEntries?(): { path: string; exists: boolean; origin: 'env' | 'home' | 'extra' }[];
   dispose(): Promise<void>;
 }
 
