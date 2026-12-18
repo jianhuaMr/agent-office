@@ -84,6 +84,18 @@ export function toggleMainPlan(input: ToggleMainInput): ToggleMainPlan {
   return { kind: 'hide', leaveFullScreen: mac && input.fullScreen, hideApp: mac && !input.otherWindowVisible };
 }
 
+/**
+ * macOS Window > Close Window (Cmd+W), by the app's window that has the focus. The main window
+ * closes (hides, see mainCloseAction); the board window leaves board mode, the same as Esc
+ * (docs/BOARD.md §2: the board is frameless, Cmd+W is its documented way out); any other window
+ * (the widget) and no window: nothing.
+ */
+export function closeWindowAction(focused: 'main' | 'board' | 'other' | null): 'closeMain' | 'leaveBoard' | 'none' {
+  if (focused === 'main') return 'closeMain';
+  if (focused === 'board') return 'leaveBoard';
+  return 'none';
+}
+
 export interface MainCloseInput {
   platform: NodeJS.Platform;
   /** before-quit seen (Cmd+Q, tray Quit, update restart) or the window manager is disposed */

@@ -28,7 +28,7 @@ import { AwayWatcher, type AwayReturn } from './away';
 import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
-import { startMainHidden } from './windowPolicy';
+import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import type { TrayAction } from './trayMenu';
 
@@ -401,14 +401,19 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
 
   const disposeShortcut = registerToggleShortcut(() => windows.toggleMain(), log);
   applyLaunchAtLogin(settings.get().launchAtLogin, log);
-  // (v0.3.0) macOS menu bar: Cmd+W closes the main window only, no Reload/DevTools when packaged
+  // (v0.3.0) macOS menu bar: Cmd+W closes the main window or leaves board mode (never closes the
+  // widget), no Reload/DevTools when packaged
   const disposeAppMenu = installAppMenu({
     platform: process.platform,
     isPackaged: app.isPackaged,
     settings,
     closeMain: () => {
+      const focused = BrowserWindow.getFocusedWindow();
       const main = windows.mainWindow;
-      if (main && BrowserWindow.getFocusedWindow() === main) main.close();
+      const kind = !focused ? null : focused === main ? 'main' : focused === board.window ? 'board' : 'other';
+      const action = closeWindowAction(kind);
+      if (action === 'closeMain') main?.close();
+      else if (action === 'leaveBoard') board.set(false);
     }
   });
 

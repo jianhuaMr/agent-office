@@ -16,7 +16,7 @@ export interface MacMenuInput {
   locale: Locale;
   /** packaged builds never offer Reload / Developer Tools */
   isPackaged: boolean;
-  /** Window > Close Window (Cmd+W): closes the main window only, never the widget or another auxiliary window */
+  /** Window > Close Window (Cmd+W): closes the main window, or leaves board mode when the board has the focus; never closes the widget (windowPolicy.closeWindowAction) */
   closeMain: () => void;
 }
 

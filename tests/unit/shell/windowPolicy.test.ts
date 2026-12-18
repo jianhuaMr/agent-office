@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, dragArea, LOGIN_ITEM_ARG, mainCloseAction, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, closeWindowAction, dragArea, LOGIN_ITEM_ARG, mainCloseAction, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -84,6 +84,17 @@ describe('bringing the office to the front / the show-hide toggle', () => {
     expect(toggleMainPlan({ ...base, platform: 'darwin', otherWindowVisible: false })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: true });
     // app.hide() would hide the widget too
     expect(toggleMainPlan({ ...base, platform: 'darwin', otherWindowVisible: true })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: false });
+  });
+});
+
+describe('closeWindowAction (macOS Cmd+W by focused window)', () => {
+  it('main closes the main window; the board leaves board mode, like Esc (BOARD.md §2)', () => {
+    expect(closeWindowAction('main')).toBe('closeMain');
+    expect(closeWindowAction('board')).toBe('leaveBoard');
+  });
+  it('never closes the widget or anything else; no focused window: nothing', () => {
+    expect(closeWindowAction('other')).toBe('none');
+    expect(closeWindowAction(null)).toBe('none');
   });
 });
 
