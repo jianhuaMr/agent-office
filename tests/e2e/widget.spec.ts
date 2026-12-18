@@ -96,7 +96,7 @@ test('widget window toggles from the top bar; first enable on one display is the
   expect(widgetErrors).toEqual([]);
 });
 
-test('form switch in Settings: form + card room, anchored corner unchanged; the menu has no form switch', async () => {
+test('form switch in Settings: form + card room, anchored corner unchanged; the menu offers the form switch too', async () => {
   app = await launchApp({
     settings: {
       demoMode: 'on',
