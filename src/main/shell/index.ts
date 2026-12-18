@@ -24,6 +24,7 @@ import { TrayController } from './tray';
 import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
 import { AwayWatcher, type AwayReturn } from './away';
+import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
 
@@ -354,6 +355,16 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
 
   const disposeShortcut = registerToggleShortcut(() => windows.toggleMain(), log);
   applyLaunchAtLogin(settings.get().launchAtLogin, log);
+  // (v0.3.0) macOS menu bar: Cmd+W closes the main window only, no Reload/DevTools when packaged
+  const disposeAppMenu = installAppMenu({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    settings,
+    closeMain: () => {
+      const main = windows.mainWindow;
+      if (main && BrowserWindow.getFocusedWindow() === main) main.close();
+    }
+  });
 
   /* ------------------------------ subscriptions ------------------------------ */
 
@@ -488,6 +499,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposeIpc();
       disposeSubs();
       disposeShortcut();
+      disposeAppMenu();
       away.dispose();
       if (focusTimer) clearTimeout(focusTimer);
       updater.dispose();
