@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, dragArea, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, dragArea, mainCloseAction, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -84,5 +84,29 @@ describe('bringing the office to the front / the show-hide toggle', () => {
     expect(toggleMainPlan({ ...base, platform: 'darwin', otherWindowVisible: false })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: true });
     // app.hide() would hide the widget too
     expect(toggleMainPlan({ ...base, platform: 'darwin', otherWindowVisible: true })).toEqual({ kind: 'hide', leaveFullScreen: false, hideApp: false });
+  });
+});
+
+describe('mainCloseAction (closing the main window)', () => {
+  const base = { quitting: false, hasTray: true, fullScreen: false };
+
+  it('always closes while quitting (Cmd+Q, tray Quit, update restart), on every platform', () => {
+    for (const platform of ['darwin', 'win32', 'linux'] as const) {
+      expect(mainCloseAction({ ...base, platform, quitting: true })).toBe('close');
+    }
+  });
+
+  it('Windows/Linux: hides to the tray when there is one (the one-time notice goes with it), else closes', () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      expect(mainCloseAction({ ...base, platform })).toBe('hideToTray');
+      expect(mainCloseAction({ ...base, platform, fullScreen: true })).toBe('hideToTray');
+      expect(mainCloseAction({ ...base, platform, hasTray: false })).toBe('close');
+    }
+  });
+
+  it('macOS: hides (no tray notice), with or without a menu bar icon; closes in native full screen', () => {
+    expect(mainCloseAction({ ...base, platform: 'darwin' })).toBe('hide');
+    expect(mainCloseAction({ ...base, platform: 'darwin', hasTray: false })).toBe('hide');
+    expect(mainCloseAction({ ...base, platform: 'darwin', fullScreen: true })).toBe('close');
   });
 });

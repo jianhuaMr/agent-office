@@ -83,3 +83,26 @@ export function toggleMainPlan(input: ToggleMainInput): ToggleMainPlan {
   const mac = input.platform === 'darwin';
   return { kind: 'hide', leaveFullScreen: mac && input.fullScreen, hideApp: mac && !input.otherWindowVisible };
 }
+
+export interface MainCloseInput {
+  platform: NodeJS.Platform;
+  /** before-quit seen (Cmd+Q, tray Quit, update restart) or the window manager is disposed */
+  quitting: boolean;
+  /** a tray icon exists (Windows/Linux: else closing the window is the only way to quit) */
+  hasTray: boolean;
+  fullScreen: boolean;
+}
+
+/**
+ * What closing the main window does.
+ * - 'close': really close it (quitting; Windows/Linux without a tray; macOS in native full
+ *   screen, where hiding would leave an empty Space behind).
+ * - 'hideToTray': Windows/Linux with a tray; the first time a notification says where it went.
+ * - 'hide': macOS. The app stays in the Dock and the menu bar as before, but reopening is
+ *   instant and the office keeps its view state instead of reloading.
+ */
+export function mainCloseAction(input: MainCloseInput): 'close' | 'hideToTray' | 'hide' {
+  if (input.quitting) return 'close';
+  if (input.platform === 'darwin') return input.fullScreen ? 'close' : 'hide';
+  return input.hasTray ? 'hideToTray' : 'close';
+}

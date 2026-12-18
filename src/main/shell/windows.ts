@@ -3,8 +3,9 @@
  *
  * Main window: bounds/maximized persisted in `<userData>/window-state.json`, restored only
  * when still visible on a display; shown on `ready-to-show`; on Windows/Linux closing it
- * hides to the tray (a one-time notification explains this); on macOS it closes normally
- * (the app stays in the dock and `activate` re-opens it).
+ * hides to the tray (a one-time notification explains this); on macOS closing it hides it too
+ * (v0.3.0; the app stays in the dock and `activate` shows it again, state kept), except in native
+ * full screen, where it closes. Quitting always closes (see windowPolicy.mainCloseAction).
  *
  * Widget: frameless, transparent, always-on-top ('floating'), not in the taskbar, not
  * resizable by the user, no shadow, shown inactive. Position = settings.widget.placement
@@ -44,7 +45,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
-import { bringAppForwardOnShow, dragArea, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
+import { bringAppForwardOnShow, dragArea, mainCloseAction, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -177,10 +178,16 @@ export class WindowManager {
     win.on('close', (event) => {
       remember();
       this.saveState.flush();
-      if (this.quitting || this.disposed || process.platform === 'darwin' || !this.deps.canHideToTray()) return;
+      const action = mainCloseAction({
+        platform: process.platform,
+        quitting: this.quitting || this.disposed,
+        hasTray: this.deps.canHideToTray(),
+        fullScreen: win.isFullScreen()
+      });
+      if (action === 'close') return;
       event.preventDefault();
       win.hide();
-      if (!this.state.closeHintShown) {
+      if (action === 'hideToTray' && !this.state.closeHintShown) {
         this.state.closeHintShown = true;
         this.saveState.flush();
         this.deps.onFirstHideToTray();
