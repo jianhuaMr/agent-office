@@ -234,6 +234,7 @@
 | `npm run package:linux` / `package:win` / `package:mac` | electron-builder 打包到 `release/` |
 | `node scripts/replay.mjs --src fixtures/transcripts/basic-cli.jsonl --config /tmp/claude-x --speed 4` | 把会话记录按真实节奏“重放”进配置目录（配合 `CLAUDE_CONFIG_DIR=/tmp/claude-x npm run dev`） |
 | `node scripts/perf-check.mjs` | 性能检查：构建产物 + 演示模式 + 回放（8 名以上员工），分别统计窗口可见 / 隐藏时各进程的 CPU 与内存、每秒状态推送次数 |
+| `node scripts/soak.mjs --minutes 20` | 长时间运行检查（不在 CI 里）：构建产物 + 循环回放，定时采样所有进程的内存、CPU 时间和帧数，内存持续上涨或超过限制时失败，见 [docs/SOAK.md](docs/SOAK.md) |
 
 ### 架构概览
 
