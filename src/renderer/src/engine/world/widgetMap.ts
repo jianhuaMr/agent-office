@@ -2,7 +2,8 @@
  * The desktop widget "office island": a floating wooden slab with 6 mini desks (two rows of
  * three, everyone facing the viewer), a little elevator door on the right, and (WP8) a lounge
  * for whoever has no desk right now: a loveseat on the left (2 seats) and a coffee spot on the
- * right (1 standing spot). A small board top-left shows today's deliveries.
+ * right (1 standing spot). (v0.3.0) No board of today's deliveries: the office keeps no running
+ * totals.
  *
  * Seating is decided by priority (sim/widgetSeats.ts): desks first, then the lounge, the rest is
  * folded into the "+N" chip.
@@ -39,8 +40,7 @@ function buildWidget(): WorldDef {
   );
   furniture.push(
     { kind: 'miniDoor', tx: 11, ty: 0, w: 1, h: 1, block: false },
-    { kind: 'plantSmall', tx: 0, ty: 0, w: 1, h: 1 },
-    { kind: 'todayBoard', tx: 1, ty: 0, w: 1, h: 1, block: false }
+    { kind: 'plantSmall', tx: 0, ty: 0, w: 1, h: 1 }
   );
   spots.push({ id: 'door', kind: 'door', tx: 11, ty: 0, x: 11 * TILE + 8, y: 6, facing: 'down', seat: 'stand' });
   return {

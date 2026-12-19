@@ -2079,7 +2079,7 @@ export class Engine implements OfficeEngine {
         const px = Math.max(8 * d, Math.min(5.4 * K, 16 * d));
         const pad = 3 * K;
         // the counts fit the upper half: smaller type, then two lines, then fewer segments
-        // (today first); a number is never cut (infoLayout.ts)
+        // (working first); a number is never cut (infoLayout.ts)
         const L = this.infoLayout(info, S, w - 2 * pad, h * 0.52, px, 8 * d);
         ctx.save();
         ctx.beginPath();

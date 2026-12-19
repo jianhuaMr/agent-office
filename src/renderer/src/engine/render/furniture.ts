@@ -9,7 +9,7 @@ import { REPORT_STACK } from '../sim/meeting';
 import type { DepartmentTheme } from '../../../../shared/staff';
 import { TILE, type CeilingLightDef, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from '../world/types';
 import { WIDGET_SOFA } from '../world/widgetMap';
-import { compactNumber, drawPixelText, textWidth } from './font';
+import { compactNumber, drawPixelText } from './font';
 import { LIGHT_COLORS, type Drawable, type FrameInfo, type LightPool } from './frame';
 import { bake, Painter } from './paint';
 import { deskSlots, drawAt, drawDelivery, drawTray, itemSprite, lampSprite, screenBarSprite, slotOf, type DeskSlots } from './deskItems';
@@ -1873,9 +1873,6 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
       case 'loveseat':
         drawables.push(loveseat());
         break;
-      case 'todayBoard':
-        drawables.push(todayBoard(fd));
-        break;
       case 'window':
         wall.push(windowItem(fd));
         break;
@@ -2299,43 +2296,6 @@ function loveseat(): Drawable {
     p.rbox(23, 5, 6, 6, '#c99aa6', O).hl(24, 6, 4, '#e2c0c8');
   });
   return { y: WIDGET_SOFA.y + 18, draw: (g) => g.drawImage(img, WIDGET_SOFA.x, WIDGET_SOFA.y) };
-}
-
-/**
- * (WP8) widget: a little chalkboard showing today's deliveries (`stats.today.deliveries`, a
- * document + the count). Not drawn when the stat is missing.
- */
-function todayBoard(fd: FurnitureDef): Drawable {
-  const W = 25;
-  const board = bake(W, 17, (p) => {
-    p.rbox(0, 0, W, 13, PAL.wood2, O);
-    p.r(2, 2, W - 4, 9, '#2f5145');
-    p.hl(2, 2, W - 4, '#3d6656');
-    // legs
-    p.r(3, 13, 1, 4, O).r(W - 4, 13, 1, 4, O);
-    // the document
-    p.r(4, 3, 5, 7, PAL.white).r(5, 5, 3, 1, PAL.grey2).r(5, 7, 3, 1, PAL.grey2).px(8, 3, '#2f5145');
-    // chalk tray
-    p.r(2, 11, W - 4, 1, PAL.wood3).px(6, 10, PAL.white).px(7, 10, PAL.white);
-  });
-  const x = fd.tx * TILE + 2;
-  const y = fd.ty * TILE - 1;
-  let n = -1;
-  let label = '';
-  return {
-    y: y + 14,
-    draw(g, f) {
-      const d = f.stats?.today.deliveries;
-      if (d === undefined || d === null) return;
-      if (d !== n) {
-        n = d;
-        label = d > 999 ? '999' : String(Math.max(0, Math.round(d)));
-      }
-      g.drawImage(board, x, y);
-      const tx = x + 11 + Math.floor((W - 13 - textWidth(label)) / 2);
-      drawPixelText(g, label, tx, y + 4, PAL.cream2);
-    }
-  };
 }
 
 // ------------------------------------------------------------------ (WP11) desk geometry for hit testing
