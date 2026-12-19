@@ -157,6 +157,18 @@ const SCENARIOS: Scenario[] = [
       .step(9000, [], [toolResult('b1', '[Request interrupted by user for tool use]', true), user([{ type: 'text', text: '[Request interrupted by user for tool use]' }])])
       .check(14_000)
   ),
+  scenario('the person interrupts a running command (hooks report it first)', (b) =>
+    b
+      .prompt(0, 'Placeholder task five b')
+      .tool(1000, 'b1', 'Bash', { command: 'make slow' })
+      .check(5000)
+      .step(
+        9000,
+        [{ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_use_id: 'b1', error: 'Placeholder: the command was stopped', is_interrupt: true }],
+        [toolResult('b1', '[Request interrupted by user for tool use]', true), user([{ type: 'text', text: '[Request interrupted by user for tool use]' }])]
+      )
+      .check(14_000)
+  ),
   scenario('a question to the person, answered', (b) =>
     b
       .prompt(0, 'Placeholder task six')
@@ -402,6 +414,11 @@ describe('signals in any order within the reorder window end in the in-order sta
     const interrupted = by('the person interrupts');
     expect(interrupted[1]).toMatchObject({ status: 'idle', level: 'calm' });
     expect(interrupted[1]!.counters).toMatchObject({ errors: 0 });
+
+    const interruptedHooks = by('the person interrupts a running command (hooks');
+    expect(interruptedHooks[1]).toMatchObject({ status: 'idle', level: 'calm', tools: { b1: 'failed' } });
+    expect(interruptedHooks[1]!.counters).toMatchObject({ errors: 0 });
+    expect(interruptedHooks[1]!.feed.error).toBeUndefined();
 
     const asked = by('a question to the person');
     expect(asked[0]).toMatchObject({ status: 'waiting', level: 'waiting', waiting: { reason: 'question' } });

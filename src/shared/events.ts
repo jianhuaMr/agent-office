@@ -81,6 +81,11 @@ export type NormalizedEventBody =
        * `isDeniedToolResult` in tools.ts). Implies `isError`.
        */
       denied?: boolean;
+      /**
+       * (v0.3.0) the person stopped it while it ran (Esc): not an error (docs/STATE-TABLE.md
+       * principle 3). Implies `isError`.
+       */
+      interrupted?: boolean;
     }
   | { type: 'usage'; messageId: string; usage: TokenUsage; model?: string }
   | { type: 'turn.end'; reason: TurnEndReason; error?: string }

@@ -63,6 +63,11 @@ export function isDeniedToolResult(text: string): boolean {
   return DENIED_RESULT.some((re) => re.test(t));
 }
 
+/** (v0.3.0) the result text of a call the person stopped while it ran (Esc) */
+export function isInterruptedToolResult(text: string): boolean {
+  return text.trimStart().startsWith('[Request interrupted by user');
+}
+
 export function classifyTool(name: string): AgentActivity {
   const direct = ACTIVITY_BY_TOOL[name];
   if (direct) return direct;

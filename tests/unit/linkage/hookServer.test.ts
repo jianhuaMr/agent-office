@@ -393,6 +393,12 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     ).toEqual([{ ...base, type: 'tool.end', toolUseId: 'toolu_3', isError: true, preview: 'Exit code 1' }]);
   });
 
+  it('PostToolUseFailure with is_interrupt → tool.end { interrupted } (the person stopped it: not an error)', () => {
+    expect(
+      map({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: {}, tool_use_id: 'toolu_4', error: 'Placeholder stop text', is_interrupt: true })
+    ).toEqual([{ ...base, type: 'tool.end', toolUseId: 'toolu_4', isError: true, preview: 'Placeholder stop text', interrupted: true }]);
+  });
+
   it('Notification → waiting with a reason', () => {
     expect(
       map({ hook_event_name: 'Notification', message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' })

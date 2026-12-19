@@ -8,7 +8,7 @@
  * See docs/DESIGN.md §4.3 (status table) and §5.4 (registry rules).
  */
 import { agentIdOf, type AgentRef, type NormalizedEvent, type NormalizedEventType, type SourceKind } from '@shared/events';
-import { classifyTool, mayNeedPermission, summarizeToolInput } from '@shared/tools';
+import { classifyTool, isInterruptedToolResult, mayNeedPermission, summarizeToolInput } from '@shared/tools';
 import type {
   AgentActivity,
   AgentCounters,
@@ -264,6 +264,9 @@ class BoundedSet {
   has(v: string): boolean {
     return this.set.has(v);
   }
+  delete(v: string): void {
+    this.set.delete(v);
+  }
   add(v: string): void {
     if (this.set.has(v)) return;
     this.set.add(v);
@@ -277,6 +280,14 @@ class BoundedSet {
 /* ------------------------------------------------------------------------------------ */
 /* internal state                                                                       */
 /* ------------------------------------------------------------------------------------ */
+
+interface EarlyEnd {
+  at: number;
+  isError: boolean;
+  denied: boolean;
+  interrupted: boolean;
+  preview?: string;
+}
 
 interface Delegation {
   toolUseId: string;
@@ -420,7 +431,12 @@ interface AgentState {
    * (WP9) Results of tools whose end arrived before their start (async hooks): applied when the
    * start shows up, so the tool still counts once it is known to have succeeded.
    */
-  earlyEnds: Map<string, { at: number; isError: boolean; denied: boolean; preview?: string }>;
+  earlyEnds: Map<string, EarlyEnd>;
+  /**
+   * (v0.3.0) recent ended tools counted in `counters.errors`: a later report of the same end
+   * that says it was refused or stopped takes the error back (hook first, transcript later)
+   */
+  erroredToolIds: BoundedSet;
   /** (WP9) input of open tools, to count their edits / files once they succeed */
   toolInputs: Map<string, unknown>;
   /** (v0.3.0) the unit of work each recent tool call belongs to (its result counts there) */
@@ -1032,6 +1048,7 @@ export class AgentRegistry {
       knownToolIds: new BoundedSet(5000),
       endedToolIds: new BoundedSet(64),
       earlyEnds: new Map(),
+      erroredToolIds: new BoundedSet(64),
       toolInputs: new Map(),
       toolWork: new Map(),
       usageIds: new BoundedSet(5000),
@@ -1345,12 +1362,12 @@ export class AgentRegistry {
     id: string,
     name: string,
     e: Extract<NormalizedEvent, { type: 'tool.start' }>,
-    end: { at: number; isError: boolean; denied: boolean; preview?: string },
+    end: EarlyEnd,
     live: Live
   ): void {
     if (e.at > a.lastActivityAt) a.lastActivityAt = e.at;
     const tool = this.addTool(a, id, name, e);
-    this.settleTool(a, tool, e.input, end.at, end.isError, end.denied, end.preview, live);
+    this.settleTool(a, tool, e.input, end.at, end.isError, end.denied, end.interrupted, end.preview, live);
   }
 
   /**
@@ -1364,6 +1381,7 @@ export class AgentRegistry {
     at: number,
     isError: boolean,
     denied: boolean,
+    interrupted: boolean,
     preview: string | undefined,
     live: Live
   ): void {
@@ -1374,8 +1392,11 @@ export class AgentRegistry {
     a.toolInputs.delete(t.id);
     // (v0.3.0) a call the person stopped (Esc while it ran) is not an error either
     // (docs/STATE-TABLE.md principle 3); it stays "did not succeed"
-    const stopped = preview !== undefined && preview.trimStart().startsWith('[Request interrupted by user');
-    if (t.isError && !denied && !stopped) a.counters.errors++;
+    const stopped = interrupted || (preview !== undefined && isInterruptedToolResult(preview));
+    if (t.isError && !denied && !stopped) {
+      a.counters.errors++;
+      a.erroredToolIds.add(t.id);
+    }
     this.updateToolTimeline(a, t, denied ? undefined : preview);
     const work = a.toolWork.get(t.id) ?? a.work;
     a.toolWork.delete(t.id);
@@ -1399,6 +1420,7 @@ export class AgentRegistry {
 
   private onToolEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'tool.end' }>, live: Live): void {
     const denied = e.denied === true;
+    const interrupted = e.interrupted === true || (e.isError && e.preview !== undefined && isInterruptedToolResult(e.preview));
     const t = a.tools.get(e.toolUseId);
     if (typeof e.toolUseId === 'string' && e.toolUseId) {
       a.endedToolIds.add(e.toolUseId);
@@ -1406,10 +1428,12 @@ export class AgentRegistry {
       if (!t && !a.knownToolIds.has(e.toolUseId)) {
         const early = a.earlyEnds.get(e.toolUseId);
         if (early) {
-          // (v0.3.0) a second report of the same end: a refusal corrects a failure, never the reverse
+          // (v0.3.0) a second report of the same end: a refusal or a stop corrects a failure,
+          // never the reverse
           if (denied && early.isError && !early.denied) early.denied = true;
+          if (interrupted && early.isError && !early.denied) early.interrupted = true;
         } else {
-          a.earlyEnds.set(e.toolUseId, { at: e.at, isError: !!e.isError, denied, ...(e.preview ? { preview: e.preview } : {}) });
+          a.earlyEnds.set(e.toolUseId, { at: e.at, isError: !!e.isError, denied, interrupted, ...(e.preview ? { preview: e.preview } : {}) });
         }
         if (a.earlyEnds.size > 64) {
           const first = a.earlyEnds.keys().next();
@@ -1419,16 +1443,20 @@ export class AgentRegistry {
     }
     if (!t) return; // unknown (its start may still come)
     if (t.endedAt !== undefined) {
-      // (v0.3.0) already ended: a refusal reported after a failure (hook first, transcript later)
-      // corrects it — a refusal is not an error (docs/STATE-TABLE.md row tool.deny)
+      // (v0.3.0) already ended: a refusal or a stop reported after a failure (hook first,
+      // transcript later) corrects it — neither is an error (docs/STATE-TABLE.md rows tool.deny,
+      // interrupt)
       if (denied && t.isError && !t.denied) {
         t.denied = true;
-        a.counters.errors = Math.max(0, a.counters.errors - 1);
         this.updateToolTimeline(a, t);
+      }
+      if ((denied || interrupted) && a.erroredToolIds.has(t.id)) {
+        a.erroredToolIds.delete(t.id);
+        a.counters.errors = Math.max(0, a.counters.errors - 1);
       }
       return;
     }
-    this.settleTool(a, t, a.toolInputs.get(t.id), e.at, !!e.isError, denied, e.preview, live);
+    this.settleTool(a, t, a.toolInputs.get(t.id), e.at, !!e.isError, denied, interrupted, e.preview, live);
     if (a.status === 'offline') return;
     this.bumpActivity(a, e.at, 'tool.end');
     this.clearWaiting(a, e, t.id === a.waitToolId ? 'always' : 'movedOn');

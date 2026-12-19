@@ -8,7 +8,8 @@
  *                         (`classifyPrompt`, docs/STATE-TABLE.md §4); otherwise heartbeat('alive')
  *   PreToolUse          → tool.start (+ todos for TodoWrite)
  *   PostToolUse         → tool.end
- *   PostToolUseFailure  → tool.end { isError: true, denied when the text says it was refused }
+ *   PostToolUseFailure  → tool.end { isError: true, denied when the text says it was refused,
+ *                         interrupted when `is_interrupt` (or the text) says the person stopped it }
  *   PermissionRequest   → waiting { reason: 'permission', certain: true }
  *   Notification        → waiting (permission / input / question: certain; a type we do not
  *                         know: a guess)
@@ -21,7 +22,7 @@
  *   others / malformed  → heartbeat('unknown')
  */
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
-import { isDeniedToolResult, summarizeToolInput } from '@shared/tools';
+import { isDeniedToolResult, isInterruptedToolResult, summarizeToolInput } from '@shared/tools';
 import type { TodoItem, WaitingReason } from '@shared/types';
 import { classifyPrompt } from '../../core/transcript/promptKind';
 
@@ -167,7 +168,16 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       const p = isError ? preview(input.error) : preview(input.tool_response);
       // a refusal is not a failure: the tool never ran (docs/STATE-TABLE.md row tool.deny)
       const denied = isError && p !== undefined && isDeniedToolResult(p);
-      push({ type: 'tool.end', toolUseId, isError, ...(p ? { preview: p } : {}), ...(denied ? { denied: true } : {}) });
+      // nor is a call the person stopped (Esc); the hook says so in `is_interrupt`
+      const interrupted = isError && !denied && (input.is_interrupt === true || (p !== undefined && isInterruptedToolResult(p)));
+      push({
+        type: 'tool.end',
+        toolUseId,
+        isError,
+        ...(p ? { preview: p } : {}),
+        ...(denied ? { denied: true } : {}),
+        ...(interrupted ? { interrupted: true } : {})
+      });
       break;
     }
     case 'PermissionRequest': {
