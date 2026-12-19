@@ -18,10 +18,12 @@
  * - installing with the other transport replaces our entries in the same (atomic) write
  * - token (`^[A-Za-z0-9_-]{16,64}$`) and port (1024-65535) are validated before anything is
  *   built (the command goes through a shell)
- * - rewritten in the file's own style (indentation of the first indented line, EOL, final
- *   newline or not, BOM; 2 spaces + newline for a new file), atomically (temp file + rename),
- *   after a backup `settings.json.agent-office.bak.<timestamp>`; nothing is written when
- *   nothing changes (idempotent)
+ * - edited in place (`editSettingsText`, jsonEdit.ts): only the text of the entries we add,
+ *   change or remove is touched; everything else stays byte for byte (spacing, blank lines,
+ *   inline arrays, key order). New entries follow the file's own style (indentation of the
+ *   first indented line, EOL; 2 spaces + newline for a new file). Written atomically (temp
+ *   file + rename) after a backup `settings.json.agent-office.bak.<timestamp>`; nothing is
+ *   written when nothing changes (idempotent)
  * - invalid JSON (or a non-object root / malformed `hooks`) → error, no write
  * - an existing `allowedHttpHookUrls` list gets our URL pattern on an http install (removed on
  *   uninstall and on a command install); the list is never created or deleted by us
@@ -36,6 +38,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { HookTransport, HooksPreview } from '@shared/types';
+import { editJsonText, jsonEqual } from './jsonEdit';
 
 export const OFFICE_HOOK_EVENTS = [
   'SessionStart',
@@ -286,6 +289,16 @@ export function stringifySettings(settings: JsonObject, style: JsonStyle = DEFAU
   return (style.bom ? '\uFEFF' : '') + out + (style.finalNewline ? style.eol : '');
 }
 
+/**
+ * The new text of a settings file: `text` (parsed: `before`) with only the parts that differ in
+ * `after` edited; a missing / blank file is written whole in `style`.
+ */
+export function editSettingsText(text: string, exists: boolean, before: JsonObject, after: JsonObject, style: JsonStyle): string {
+  const whole = (): string => stringifySettings(after, style);
+  if (!exists || !text.replace(/^\uFEFF/, '').trim()) return whole();
+  return editJsonText(text, before, after, style, whole);
+}
+
 function groupsOf(hooks: JsonObject, event: string): unknown[] {
   const v = hooks[event];
   if (v === undefined) return [];
@@ -491,7 +504,8 @@ export class HooksInstaller {
     const { text, exists } = await this.read(this.settingsPath);
     const target = await this.target();
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
-    const after = stringifySettings(applyInstall(parseSettingsText(text), target), style);
+    const before = parseSettingsText(text);
+    const after = editSettingsText(text, exists, before, applyInstall(before, target), style);
     return { settingsPath: this.settingsPath, before: exists ? text : '', after, creates: !exists, transport: target.transport };
   }
 
@@ -608,12 +622,11 @@ export class HooksInstaller {
     if (!exists && !createIfMissing) return { changed: false, settingsPath };
     const before = parseSettingsText(text); // throws → no write
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
-    const afterText = stringifySettings(transform(before), style);
+    const next = transform(before);
+    // semantically unchanged: leave the user's file alone (an existing blank file stays blank)
+    if (exists && jsonEqual(before, next)) return { changed: false, settingsPath };
+    const afterText = editSettingsText(text, exists, before, next, style);
     if (exists && afterText === text) return { changed: false, settingsPath };
-    if (exists && afterText === stringifySettings(before, style) && text.trim() !== '') {
-      // semantically unchanged (only formatting would differ): leave the user's file alone
-      return { changed: false, settingsPath };
-    }
 
     const dir = dirname(settingsPath);
     await fsp.mkdir(dir, { recursive: true });
