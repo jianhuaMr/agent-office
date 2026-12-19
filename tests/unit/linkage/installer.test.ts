@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, mkdirSync, promises as fsPromises } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, mkdirSync, lstatSync, readlinkSync, symlinkSync, promises as fsPromises } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -636,6 +636,95 @@ describe('entries left in another config dir (primary dir moved to a login-shell
     expect(await after.status()).toMatchObject({ partial: false, elsewhere: [] });
     await expect(after.uninstall()).resolves.toMatchObject({ changed: false });
     expect(readFileSync(homeFile(), 'utf8')).toBe('{ not json');
+  });
+});
+
+describe('backups in the app\'s data folder; a linked settings.json stays a link (v0.3.0)', () => {
+  let userData: string;
+  let withBackupDir: HooksInstaller;
+  beforeEach(() => {
+    userData = mkdtempSync(join(tmpdir(), 'ao-userdata-'));
+    let tick = 0;
+    withBackupDir = new HooksInstaller({
+      configDir: () => dir,
+      port: () => port,
+      token: () => TOKEN,
+      transport: () => transport,
+      backupDir: () => join(userData, 'hooks-backups'),
+      now: () => new Date(Date.UTC(2026, 11, 15, 1, 2, 3, tick++)),
+      log: () => {}
+    });
+  });
+  afterEach(() => {
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const ourBackups = (): string[] => readdirSync(join(userData, 'hooks-backups')).filter((n) => n.startsWith('settings.json.agent-office.bak.'));
+
+  it('backs up into the backup folder, adds nothing next to the user\'s file, keeps 10 there and leaves older backups alone', async () => {
+    const original = JSON.stringify(USER_SETTINGS, null, 2);
+    writeFileSync(settingsFile(), original);
+    const older = 'settings.json.agent-office.bak.20261201T000000000Z';
+    writeFileSync(join(dir, older), '{"made":"by an earlier version"}');
+    const res = await withBackupDir.install();
+    expect(res.backupPath).toBe(join(userData, 'hooks-backups', ourBackups()[0]!));
+    expect(readFileSync(res.backupPath!, 'utf8')).toBe(original);
+    expect(readdirSync(dir).sort()).toEqual(['settings.json', older]);
+    for (let i = 0; i < 12; i++) {
+      await withBackupDir.uninstall();
+      await withBackupDir.install();
+    }
+    expect(ourBackups()).toHaveLength(10);
+    expect(readdirSync(dir).sort()).toEqual(['settings.json', older]); // the earlier version's backup is still there
+  });
+
+  it('two backups in the same millisecond do not overwrite each other', async () => {
+    const fixed = new HooksInstaller({
+      configDir: () => dir,
+      port: () => port,
+      token: () => TOKEN,
+      transport: () => transport,
+      backupDir: () => join(userData, 'hooks-backups'),
+      now: () => new Date(Date.UTC(2026, 11, 15, 1, 2, 3, 0)),
+      log: () => {}
+    });
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await fixed.install();
+    await fixed.uninstall();
+    expect(ourBackups().sort()).toEqual(['settings.json.agent-office.bak.20261215T010203000Z', 'settings.json.agent-office.bak.20261215T010203000Z-2']);
+  });
+
+  it('a settings.json that is a symbolic link stays a link; the file it points to is updated', async (ctx) => {
+    const dotfiles = mkdtempSync(join(tmpdir(), 'ao-dotfiles-'));
+    try {
+      const real = join(dotfiles, 'claude-settings.json');
+      const original = JSON.stringify(USER_SETTINGS, null, 2);
+      writeFileSync(real, original);
+      try {
+        symlinkSync(real, settingsFile());
+      } catch (err) {
+        // Windows without the privilege to create symbolic links (no Developer Mode)
+        if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') ctx.skip();
+        throw err;
+      }
+      await withBackupDir.install();
+      expect(lstatSync(settingsFile()).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(settingsFile())).toBe(real);
+      expect(JSON.parse(readFileSync(real, 'utf8')).hooks.SessionStart).toBeDefined();
+      expect(readdirSync(dotfiles)).toEqual(['claude-settings.json']); // no temp file left
+      expect(readFileSync(join(userData, 'hooks-backups', ourBackups()[0]!), 'utf8')).toBe(original);
+      expect(await withBackupDir.status()).toMatchObject({ installed: true });
+      await withBackupDir.uninstall();
+      expect(lstatSync(settingsFile()).isSymbolicLink()).toBe(true);
+      expect(readFileSync(real, 'utf8')).toBe(original);
+
+      // a link to a file that does not exist: refused, nothing created
+      rmSync(real);
+      await expect(withBackupDir.install()).rejects.toThrow(/HOOKS_SETTINGS_LINK_BROKEN/);
+      expect(existsSync(real)).toBe(false);
+      expect(lstatSync(settingsFile()).isSymbolicLink()).toBe(true);
+    } finally {
+      rmSync(dotfiles, { recursive: true, force: true });
+    }
   });
 });
 

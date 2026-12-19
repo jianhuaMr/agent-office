@@ -104,7 +104,9 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   expect(installed.hooks.Stop?.[0]).toEqual(USER_SETTINGS.hooks.Stop[0]);
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
   expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${status.port}/hooks/`));
-  expect(readdirSync(app.claudeConfigDir).some((f) => f.startsWith('settings.json.agent-office.bak.'))).toBe(true);
+  // (v0.3.0) the backup goes into the app's data folder, nothing is added next to the user's file
+  expect(readdirSync(join(app.userDataDir, 'hooks-backups')).some((f) => f.startsWith('settings.json.agent-office.bak.'))).toBe(true);
+  expect(readdirSync(app.claudeConfigDir).some((f) => f.includes('.agent-office.'))).toBe(false);
 
   // a Claude Code session reporting through the hooks
   const sessionId = '33333333-3333-4333-8333-333333333333';

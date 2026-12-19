@@ -351,7 +351,7 @@ export const zhCN = {
   'diff.title': '预览 settings.json 改动',
   'diff.creates': '文件还不存在，安装时会新建。',
   'diff.noChanges': '没有需要改动的地方。',
-  'diff.backup': '写入前会备份为 settings.json.agent-office.bak.<时间戳>',
+  'diff.backup': '写入前会把原文件备份到应用数据目录的 hooks-backups 文件夹（settings.json.agent-office.bak.<时间戳>）',
   'diff.added': '+{n}',
   'diff.removed': '−{n}',
   'diff.unchanged': '… {n} 行未改动 …',

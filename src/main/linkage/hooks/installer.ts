@@ -23,8 +23,11 @@
  *   change or remove is touched; everything else stays byte for byte (spacing, blank lines,
  *   inline arrays, key order). New entries follow the file's own style (indentation of the
  *   first indented line, EOL; 2 spaces + newline for a new file). Written atomically (temp
- *   file + rename) after a backup `settings.json.agent-office.bak.<timestamp>`; nothing is
- *   written when nothing changes (idempotent)
+ *   file + rename) after a backup `settings.json.agent-office.bak.<timestamp>` (v0.3.0: in
+ *   `backupDir`, the app's own data folder, not next to the user's file; the newest
+ *   MAX_BACKUPS are kept there); nothing is written when nothing changes (idempotent)
+ * - (v0.3.0) a settings.json that is a symbolic link (dotfiles kept in a repository) stays a
+ *   link: the temp file is written next to the link's target and renamed over the target
  * - invalid JSON (or a non-object root / malformed `hooks`) → error, no write
  * - an existing `allowedHttpHookUrls` list gets our URL pattern on an http install (removed on
  *   uninstall and on a command install); the list is never created or deleted by us
@@ -36,7 +39,7 @@
  * No Electron imports.
  */
 import { randomBytes } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
+import { constants as fsConstants, promises as fsp } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { HookTransport, HooksPreview } from '@shared/types';
 import { editJsonText, jsonEqual } from './jsonEdit';
@@ -90,6 +93,8 @@ export const MIN_HOOKS_CLI_VERSION = '2.1.75';
 export const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const BACKUP_PREFIX = '.agent-office.bak.';
 const MAX_BACKUPS = 10;
+/** (v0.3.0) folder in the app's data folder (userData) that holds the backups */
+export const HOOKS_BACKUP_DIR = 'hooks-backups';
 
 type JsonObject = Record<string, unknown>;
 
@@ -607,6 +612,11 @@ export interface InstallerDeps {
   token: () => string;
   /** transport an install writes ('auto' already resolved) */
   transport: () => HookTransport | Promise<HookTransport>;
+  /**
+   * (v0.3.0) folder for the backups made before each write (the app's data folder). Without it a
+   * backup goes next to the file, as up to 0.2.x.
+   */
+  backupDir?: () => string;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -656,6 +666,40 @@ export interface WriteOutcome {
 function backupStamp(d: Date): string {
   const iso = d.toISOString(); // 2026-12-15T01:38:00.123Z
   return iso.replace(/[-:]/g, '').replace('.', '');
+}
+
+/**
+ * (v0.3.0) The file a write must replace: `path` itself, or the target of a symbolic link (so
+ * the link stays a link). A link whose target does not exist is refused: creating a file at
+ * a place the user's link points to is not ours to decide.
+ */
+export async function linkTarget(path: string): Promise<string> {
+  let st;
+  try {
+    st = await fsp.lstat(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return path;
+    throw err;
+  }
+  if (!st.isSymbolicLink()) return path;
+  try {
+    return await fsp.realpath(path);
+  } catch (err) {
+    throw new Error(`HOOKS_SETTINGS_LINK_BROKEN: settings.json is a link to a file that cannot be found (${(err as NodeJS.ErrnoException).code ?? 'error'}).`);
+  }
+}
+
+/** Copy `from` to `to`, or to `to-2`, `to-3`… when a backup of that name exists (same millisecond). */
+async function copyUnique(from: string, to: string): Promise<string> {
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? to : `${to}-${n}`;
+    try {
+      await fsp.copyFile(from, name, fsConstants.COPYFILE_EXCL);
+      return name;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 100) throw err;
+    }
+  }
 }
 
 export class HooksInstaller {
@@ -896,21 +940,24 @@ export class HooksInstaller {
     const afterText = editSettingsText(text, exists, before, next, style);
     if (exists && afterText === text) return { changed: false, settingsPath };
 
-    const dir = dirname(settingsPath);
+    // a symbolic link stays one: write next to its target and rename over the target
+    const target = await linkTarget(settingsPath);
+    const dir = dirname(target);
     await fsp.mkdir(dir, { recursive: true });
     let backupPath: string | undefined;
     let mode: number | undefined;
     if (exists) {
-      const stat = await fsp.stat(settingsPath);
+      const stat = await fsp.stat(target);
       mode = stat.mode & 0o777;
-      backupPath = `${settingsPath}${BACKUP_PREFIX}${backupStamp(this.deps.now?.() ?? new Date())}`;
-      await fsp.copyFile(settingsPath, backupPath);
-      await this.pruneBackups(dir, settingsPath).catch(() => undefined);
+      const backupDir = this.deps.backupDir?.() || dirname(settingsPath);
+      await fsp.mkdir(backupDir, { recursive: true });
+      backupPath = await copyUnique(target, join(backupDir, `${basename(settingsPath)}${BACKUP_PREFIX}${backupStamp(this.deps.now?.() ?? new Date())}`));
+      await this.pruneBackups(backupDir, settingsPath).catch(() => undefined);
     }
-    const tmp = join(dir, `.${basename(settingsPath)}.agent-office-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
+    const tmp = join(dir, `.${basename(target)}.agent-office-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
     try {
       await fsp.writeFile(tmp, afterText, { encoding: 'utf8', mode: mode ?? 0o644 });
-      await renameReplacing(tmp, settingsPath);
+      await renameReplacing(tmp, target);
     } catch (err) {
       await fsp.rm(tmp, { force: true }).catch(() => undefined);
       throw err;

@@ -23,7 +23,7 @@ import { shellConfigDirOverride } from '../core/configDirs';
 import { setResumeClaudePath } from '../shell/terminal';
 import { claudeEnvFor, otherHookConfigDirs, primaryConfigDir } from './claudeEnv';
 import { ClaudeLocator, type ClaudeCliInfo } from './claudeLocator';
-import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
+import { HOOKS_BACKUP_DIR, HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
 import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
 import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
@@ -176,7 +176,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     otherConfigDirs: () => otherHookConfigDirs(primaryConfigDir(claudeEnv), primaryConfigDir(process.env)),
     port: currentPort,
     token: () => settings.get().hooks.token,
-    transport: targetTransport
+    transport: targetTransport,
+    // (v0.3.0) backups of the user's settings.json go into the app's own data folder
+    backupDir: () => join(app.getPath('userData'), HOOKS_BACKUP_DIR)
   });
 
   /** Precise mode needs Claude Code >= 2.1.75; an unknown version (no CLI, E2E) is allowed. */

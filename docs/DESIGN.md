@@ -179,7 +179,7 @@ src/
 - BrowserWindow：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；preload 只暴露 `window.office`（OfficeAPI）；渲染进程设置严格 CSP。
 - 所有 IPC 入参在主进程校验（类型、长度、路径存在性）。
 - Hook 服务器只监听 `127.0.0.1`，URL 路径含随机 token；请求体上限 1MB；只接受 POST JSON。
-- 修改 `~/.claude/settings.json` 前：生成预览 diff 给用户确认 → 备份为 `settings.json.agent-office.bak.<时间戳>` → 原子写入（临时文件 + rename）→ 只增删带本应用标记 URL 的 hook 条目，绝不动其他配置。
+- 修改 `~/.claude/settings.json` 前：生成预览 diff 给用户确认 → 备份为 `<userData>/hooks-backups/settings.json.agent-office.bak.<时间戳>`（保留 10 份；v0.3.0 起不再放在用户文件旁边）→ 原子写入（临时文件 + rename；`settings.json` 是符号链接时写到链接目标旁边再 rename 到目标上，链接保持不变）→ 只增删带本应用标记 URL 的 hook 条目，绝不动其他配置。
 - 不收集、不上传任何数据；不在日志中打印 prompt 全文以外的敏感信息（API key 等永不落盘到日志）。
 
 ### 5.6 性能预算

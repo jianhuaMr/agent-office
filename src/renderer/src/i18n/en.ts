@@ -350,7 +350,7 @@ export const en: Record<MessageKey, string> = {
   'diff.title': 'Preview settings.json changes',
   'diff.creates': "The file doesn't exist yet — installing creates it.",
   'diff.noChanges': 'Nothing needs to change.',
-  'diff.backup': 'A backup is written to settings.json.agent-office.bak.<timestamp> first',
+  'diff.backup': 'A backup is written first, to settings.json.agent-office.bak.<timestamp> in the hooks-backups folder of the app’s data folder',
   'diff.added': '+{n}',
   'diff.removed': '−{n}',
   'diff.unchanged': '… {n} unchanged lines …',
