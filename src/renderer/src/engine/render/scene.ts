@@ -16,7 +16,7 @@ import { hash01 } from '../core/rng';
 import { isWalkPose, type Pose } from '../sim/director';
 import type { Actor } from '../sim/sim';
 import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
-import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
+import { animFor, CHAR_AX, CHAR_AY, frameIndex, frameRemaining, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
 import { LightPool, type AreaView, type Drawable, type FrameInfo } from './frame';
 import { DELIVERY_BOX, DELIVERY_SLOT } from './deskItems';
 import { buildFurniture, deliveryAnchor, PLATE, smallSprites, standDeskDrawable, type BuiltFurniture } from './furniture';
@@ -62,6 +62,8 @@ export interface ActorVisual {
   headTop: number;
   /** sprite rows >= clip are empty (seated behind a desk) */
   clip: number;
+  /** (v0.3.0) ms of the actor's clock until `fi` changes (Infinity: a held frame) */
+  untilNext: number;
 }
 
 /**
@@ -84,6 +86,7 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
   const walking = isWalkPose(pose);
   const still = reduced ? !walking : focus && !typing && !walking && !needsMe(a.level);
   const fi = still ? 0 : frameIndex(anim, a.t);
+  out.untilNext = still ? Infinity : frameRemaining(anim, a.t);
   const fr = anim.frames[fi] ?? anim.frames[0]!;
   out.anim = anim;
   out.fi = fi;
@@ -98,7 +101,7 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
 }
 
 export function newVisual(): ActorVisual {
-  return { anim: animFor('stand', 'down', 'idle'), fi: 0, flip: false, posture: 'stand', pose: 'idle', facing: 'down', seated: false, headTop: 0, clip: 26 };
+  return { anim: animFor('stand', 'down', 'idle'), fi: 0, flip: false, posture: 'stand', pose: 'idle', facing: 'down', seated: false, headTop: 0, clip: 26, untilNext: Infinity };
 }
 
 /** world-space hit box of a character (sprite bounds, slightly inset) */
@@ -595,9 +598,12 @@ export class SceneRenderer {
     if (this.widget) g.clearRect(0, 0, W, H);
     g.drawImage(this.staticLayer, 0, 0);
     g.setTransform(1, 0, 0, 1, ox, oy);
-    // focus mode: the room holds still (screens, steam, blinking lamps) — agents keep their clocks
+    // focus mode: the room holds still (screens, steam, blinking lamps) — agents keep their clocks;
+    // (v0.3.0) otherwise the room runs on its own clock, which stands still while the office is
+    // at rest (nobody walks or works: engine.ts, loop/scheduler.ts) so a static scene needs no frames
     const liveT = f.t;
     if (f.focus) f.t = f.focusT;
+    else if (f.roomT !== undefined) f.t = f.roomT;
     for (const w of this.built.wall) w.draw(g, f);
 
     // characters sorted by foot y (insertion sort, reused array)

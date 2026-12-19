@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
-import { activityLine, bubbleBudget, captionLine, clipUnits, levelLine, textUnits, workingLine } from '../../../../src/renderer/src/engine/text';
+import { activityLine, bubbleBudget, captionLine, clipUnits, levelLine, levelLineChangesAt, textUnits, workingLine } from '../../../../src/renderer/src/engine/text';
 
 const NOW = 1_765_000_000_000;
 
@@ -70,5 +70,36 @@ describe('phrases', () => {
     expect(captionLine('阿蓝', 'waiting', w, NOW, 'zh-CN')).toBe('阿蓝 等你授权：Bash npm publish');
     expect(captionLine('小橙', 'working', snap({ liveText: { text: '在写测试', kind: 'text', at: NOW } }), NOW, 'zh-CN')).toBe('小橙：在写测试');
     expect(levelLine('error', snap({ status: 'error', lastError: 'API Error: 529' }), NOW, 'en')).toMatch(/529/);
+  });
+});
+
+describe('(v0.3.0) levelLineChangesAt: when a drawn line changes by the clock alone', () => {
+  it('a working line without live text changes with its duration: each second, then each minute', () => {
+    const s = snap({ statusSince: NOW - 12_400 });
+    const at = levelLineChangesAt('working', s, NOW);
+    expect(at).toBe(NOW + 600);
+    expect(levelLine('working', s, at - 1, 'zh-CN')).not.toBe(levelLine('working', s, at, 'zh-CN'));
+    const long = snap({ statusSince: NOW - 5 * 60_000 - 20_000 });
+    const at2 = levelLineChangesAt('working', long, NOW);
+    expect(at2).toBe(NOW + 40_000);
+    expect(levelLine('working', long, at2 - 1, 'en')).not.toBe(levelLine('working', long, at2, 'en'));
+    expect(levelLine('working', long, NOW, 'en')).toBe(levelLine('working', long, at2 - 1, 'en'));
+  });
+
+  it('live text does not depend on the clock; nor do waits, errors and deliveries', () => {
+    expect(levelLineChangesAt('working', snap({ liveText: { text: 'reading the parser', kind: 'thinking', at: NOW } }), NOW)).toBe(Infinity);
+    expect(levelLineChangesAt('waiting', snap({ status: 'waiting', waiting: { reason: 'permission', certain: true } }), NOW)).toBe(Infinity);
+    expect(levelLineChangesAt('error', snap(), NOW)).toBe(Infinity);
+    expect(levelLineChangesAt('delivered', snap(), NOW)).toBe(Infinity);
+  });
+
+  it('an unconfirmed line changes at the next whole minute of silence', () => {
+    const s = snap({ lastActivityAt: NOW - 6 * 60_000 - 5000 });
+    const at = levelLineChangesAt('unconfirmed', s, NOW);
+    expect(at).toBe(NOW + 55_000);
+    expect(levelLine('unconfirmed', s, at - 1, 'zh-CN')).not.toBe(levelLine('unconfirmed', s, at, 'zh-CN'));
+    // under two minutes it says "1 分钟" until the second minute is full
+    const fresh = snap({ lastActivityAt: NOW - 10_000 });
+    expect(levelLineChangesAt('unconfirmed', fresh, NOW)).toBe(NOW - 10_000 + 120_000);
   });
 });

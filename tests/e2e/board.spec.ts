@@ -131,6 +131,16 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
   await expect
     .poll(() => board.evaluate(() => (globalThis as unknown as { __aoBoardEngine?: { debugState(): { K: number } } }).__aoBoardEngine?.debugState().K ?? 0))
     .toBe(k);
+  // (v0.3.0) the same on-demand frame loop as the office and the widget, under the board's 20 fps cap
+  type BoardFrames = { frames: number; tier: string; wakes: { start: number } };
+  const frames = (): Promise<BoardFrames | null> =>
+    board.evaluate(() => (globalThis as unknown as { __aoBoardEngine?: { debugState(): BoardFrames } }).__aoBoardEngine?.debugState() ?? null);
+  const b0 = (await frames())!;
+  expect(b0.wakes.start).toBe(1);
+  expect(['motion', 'ambient', 'rest']).toContain(b0.tier);
+  const bt0 = Date.now();
+  await board.waitForTimeout(2000);
+  expect((await frames())!.frames - b0.frames).toBeLessThanOrEqual(Math.ceil(((Date.now() - bt0) / 1000) * 20) + 2);
 
   const strip = board.getByTestId('board-strip');
   await expect(strip).toBeVisible();
@@ -334,7 +344,6 @@ test('the widget hides under the board and comes back; a widget hidden for anoth
     });
   expect(await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setWidgetEnabled(true))).toBe(true);
   await expect.poll(widgetVisible, { timeout: 15_000 }).toBe(true);
-
   // the board on the widget's display hides it; leaving shows it again
   await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
   await expect.poll(widgetVisible).toBe(false);

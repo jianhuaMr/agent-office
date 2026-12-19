@@ -43,6 +43,11 @@ interface EngineDebug {
   paused: boolean;
   reducedMotion: boolean;
   frames: number;
+  /** (v0.3.0) wakes of the frame loop, painted or not; what it does now; frames per reason */
+  ticks: number;
+  tier: 'hidden' | 'motion' | 'ambient' | 'rest';
+  roomLive: boolean;
+  wakes: Record<'start' | 'state' | 'input' | 'resize' | 'visibility' | 'options' | 'motion' | 'ambient' | 'change' | 'deadline', number>;
   actors: number;
   hour: number;
   darkness: number;
@@ -204,8 +209,12 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await setHidden(true);
   await expect.poll(async () => (await engineState(page))?.paused).toBe(true);
   const f0 = (await engineState(page))!.frames;
+  // (v0.3.0) not even a wake of the loop while hidden
+  const t0 = (await engineState(page))!.ticks;
   await page.waitForTimeout(1500);
   expect((await engineState(page))!.frames).toBe(f0);
+  expect((await engineState(page))!.ticks).toBe(t0);
+  expect((await engineState(page))!.tier).toBe('hidden');
   await setHidden(false);
   await expect.poll(async () => (await engineState(page))?.paused).toBe(false);
   await expect.poll(async () => (await engineState(page))!.frames).toBeGreaterThan(f0 + 5);
@@ -221,6 +230,75 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await row(LEAD).click();
   await expect.poll(async () => (await engineState(page))?.selected).toBe(LEAD);
   await replayed;
+
+  expect(pageErrors).toEqual([]);
+});
+
+/** Simulate the page being hidden / shown (a page Playwright is attached to always reports 'visible'). */
+function setPageHidden(page: Page, hidden: boolean): Promise<void> {
+  return page.evaluate((h) => {
+    const doc = (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document;
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => h });
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+    doc.dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('visibilitychange'));
+  }, hidden);
+}
+
+test('(v0.3.0) on-demand frames: a static office paints nothing, a change is painted at once, walking is capped, hidden sleeps', async () => {
+  // nobody connected: an empty office (no demo)
+  app = await launchApp();
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await setWindowSize(app, page, 1280, 800);
+
+  // a static scene settles to rest within a few seconds …
+  await expect.poll(async () => (await engineState(page))?.tier, { timeout: 10_000 }).toBe('rest');
+  const s0 = (await engineState(page))!;
+  expect(s0.wakes.start).toBe(1);
+  await page.waitForTimeout(4000);
+  const s1 = (await engineState(page))!;
+  // … and then paints ~0 frames per second (one may fall on a new minute's daylight) while the
+  // loop is asleep: about one probe of the simulation per second, not a wake per display frame
+  expect(s1.frames - s0.frames).toBeLessThanOrEqual(1);
+  expect(s1.ticks - s0.ticks).toBeLessThanOrEqual(8);
+  expect(s1.roomLive).toBe(false);
+  expect(s1.tier).toBe('rest');
+
+  // a change from outside is painted on the next frame: zoom in, fit again
+  await page.getByRole('button', { name: '放大' }).click();
+  await expect.poll(async () => (await engineState(page))!.frames, { timeout: 2000 }).toBeGreaterThan(s1.frames);
+  await page.getByRole('button', { name: '适应窗口' }).click();
+  await expect.poll(async () => (await engineState(page))?.auto).toBe(true);
+  // a resize too
+  const f1 = (await engineState(page))!.frames;
+  await setWindowSize(app, page, 1200, 760);
+  await expect.poll(async () => (await engineState(page))!.frames, { timeout: 2000 }).toBeGreaterThan(f1);
+  await expect.poll(async () => (await engineState(page))?.tier, { timeout: 10_000 }).toBe('rest');
+
+  // someone arrives: the arrival is painted, the walk runs at most at the motion cap (30 fps)
+  const before = (await engineState(page))!;
+  const t0 = Date.now();
+  const replayed = replay(app, join(FIXTURES, 'basic-cli.jsonl'), ['--speed', '4', '--max-gap', '1.5']);
+  await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(async () => (await engineState(page))!.wakes.motion, { timeout: 20_000 }).toBeGreaterThan(before.wakes.motion + 5);
+  await replayed;
+  const after = (await engineState(page))!;
+  const seconds = (Date.now() - t0) / 1000;
+  expect(after.wakes.state).toBeGreaterThan(before.wakes.state);
+  expect(after.frames - before.frames).toBeLessThanOrEqual(Math.ceil(seconds * 31) + 5);
+
+  // hidden: no frames and no wakes at all; shown again: painted at once
+  await setPageHidden(page, true);
+  await expect.poll(async () => (await engineState(page))?.tier).toBe('hidden');
+  const h0 = (await engineState(page))!;
+  await page.waitForTimeout(1500);
+  const h1 = (await engineState(page))!;
+  expect(h1.frames).toBe(h0.frames);
+  expect(h1.ticks).toBe(h0.ticks);
+  await setPageHidden(page, false);
+  await expect.poll(async () => (await engineState(page))!.wakes.visibility, { timeout: 2000 }).toBeGreaterThan(h1.wakes.visibility);
+  expect((await engineState(page))!.frames).toBeGreaterThan(h1.frames);
 
   expect(pageErrors).toEqual([]);
 });
@@ -297,6 +375,13 @@ test('widget engine: island over transparent corners, click-through follows the 
 
   const st = (await engineState(widget, true))!;
   expect(st).toMatchObject({ scene: 'widget', auto: false, paused: false });
+  // (v0.3.0) the widget runs the same on-demand loop: at most its 15 fps cap, never a frame per display refresh
+  expect(st.wakes.start).toBe(1);
+  expect(['motion', 'ambient', 'rest']).toContain(st.tier);
+  const w0 = Date.now();
+  await widget.waitForTimeout(2000);
+  const st2 = (await engineState(widget, true))!;
+  expect(st2.frames - st.frames).toBeLessThanOrEqual(Math.ceil(((Date.now() - w0) / 1000) * 15) + 2);
   const stats = await canvasStats(widget, 'canvas');
   expect(stats.corners).toEqual([0, 0, 0, 0]);
   expect(stats.centerAlpha).toBe(255);

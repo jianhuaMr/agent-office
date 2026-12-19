@@ -39,10 +39,12 @@ import {
   type TagText
 } from './render/overlay';
 import { BUBBLE_H } from './render/icons';
+import { ActivityTracker, newActivity } from './loop/activity';
+import { FrameScheduler, type FrameDemand, type FrameTier, type WakeReason, WAKE_REASONS } from './loop/scheduler';
 import { actorBox, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
 import { CaptionRotator, foldedChip, pickBubbles, type BubbleCandidate, type CaptionCandidate, type ChipHeat } from './sim/hud';
 import { OfficeSim, type Actor } from './sim/sim';
-import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine } from './text';
+import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine, levelLineChangesAt } from './text';
 import { SoundFx } from './sound';
 import { OFFICE_WORLD } from './world/officeMap';
 import { TILE } from './world/types';
@@ -52,6 +54,20 @@ import { WIDGET_WORLD } from './world/widgetMap';
 export const SIM_STEP = 1000 / 30;
 const MAX_ZOOM = 8;
 const DRAG_THRESHOLD = 4;
+/**
+ * (v0.3.0) On-demand frames (loop/scheduler.ts, docs/DESIGN.md §5.6). Frame caps: while someone
+ * walks — `maxFps` (default 30 office / 15 widget, 20 / 10 in reduced motion); for in-place
+ * animation only (typing, screens, the room's decor while someone works, a sleeper's "zZ") —
+ * the ambient cap below. At rest nothing is painted until something changes or a declared
+ * moment arrives (the next blink, a caption rotation, the next minute's daylight).
+ */
+export const AMBIENT_FPS = { office: 12, widget: 8 } as const;
+/** at rest the simulation is still advanced (without painting) at least this often */
+export const REST_PROBE_MS = 1000;
+/** a wake from rest advances the simulation by at most this much (it stops at the first motion) */
+const MAX_CATCHUP_MS = 5000;
+/** a wake due within this many ms is taken on the next animation frame instead of a timer */
+const RAF_LEAD_MS = 17;
 
 type Handler = (...args: never[]) => void;
 
@@ -184,9 +200,26 @@ export class Engine implements OfficeEngine {
   private docHidden = false;
   private destroyed = false;
   private raf = 0;
+  /** (v0.3.0) a planned wake further away than one animation frame */
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private wakeAt = Infinity;
   private lastTs = 0;
-  private lastFrameTs = 0;
   private acc = 0;
+  /** (v0.3.0) on-demand frames: what to paint when (loop/scheduler.ts) */
+  private readonly sched: FrameScheduler;
+  private readonly tracker = new ActivityTracker();
+  private readonly activity = newActivity();
+  private readonly demand: FrameDemand = { motion: false, ambient: false, nextAt: Infinity };
+  private readonly sigExtra: unknown[] = [];
+  /** the last wake found something moving: advance in plain frame steps (no catch-up) */
+  private moving = false;
+  /** (v0.3.0) the room's clock (furniture, screens, decor): runs while someone walks or works */
+  private roomT = 0;
+  private roomLive = false;
+  /** sim events drained so far (a placed deliverable, an arrival …): part of the scene signature */
+  private eventCount = 0;
+  /** (v0.3.0) wall time (epoch ms) at which a drawn time-dependent text ("42 秒") changes */
+  private textAt = Infinity;
   private lastSecond = -1;
   private lastMinute = -1;
   private listLen = -1;
@@ -269,18 +302,22 @@ export class Engine implements OfficeEngine {
       info: { waiting: 0, error: 0, maybe: 0, working: 0, today: null, latest: null },
       spaceVersion: 0
     };
+    this.frame.roomT = 0;
     this.camX = this.renderer.layout.W / 2;
     this.camY = this.renderer.layout.H / 2;
+    this.sched = new FrameScheduler({ motionFps: this.fpsCap(), ambientFps: this.ambientCap(), probeMs: REST_PROBE_MS });
     this.bindInput();
     this.docHidden = typeof document !== 'undefined' && document.hidden;
+    this.sched.setVisible(!this.docHidden);
     this.resize();
-    this.schedule();
+    this.invalidate('start');
   }
 
   // ------------------------------------------------------------------ public API
 
   setAgents(agents: AgentSnapshot[]): void {
     if (this.destroyed) return;
+    this.syncClock();
     this.latest = agents;
     const office = this.scene === 'office';
     if (office) {
@@ -298,6 +335,7 @@ export class Engine implements OfficeEngine {
     this.refreshBoard();
     this.refreshSpace();
     if (this.followId && !this.sim.actors.has(this.followId)) this.followId = null;
+    this.invalidate('state');
   }
 
   /** (WP11/WP12) latest staff directory; the space lane renders areas, plates and desks from it */
@@ -312,6 +350,7 @@ export class Engine implements OfficeEngine {
 
   setStaff(dir: StaffDirectory): void {
     if (this.destroyed) return;
+    this.syncClock();
     this.staff = dir;
     this.staffById.clear();
     for (const s of dir.staff) this.staffById.set(s.id, s);
@@ -322,6 +361,7 @@ export class Engine implements OfficeEngine {
     this.applyAppearance();
     this.refreshPods();
     this.refreshSpace();
+    this.invalidate('state');
   }
 
   /**
@@ -329,6 +369,7 @@ export class Engine implements OfficeEngine {
    * held there, off (dim room, glass reflections kept) while unused.
    */
   setMeetingLights(on: boolean): void {
+    if (on !== this.meetingLights) this.invalidate('state');
     this.meetingLights = on;
     this.frame.meetingLights = on;
   }
@@ -341,6 +382,7 @@ export class Engine implements OfficeEngine {
     this.stats = stats;
     this.frame.stats = stats;
     this.refreshInfo();
+    this.invalidate('state');
   }
 
   private markMoved(ids: readonly AgentId[]): void {
@@ -375,6 +417,7 @@ export class Engine implements OfficeEngine {
   select(id: AgentId | null): void {
     this.selected = id;
     this.refreshBoard();
+    this.invalidate('state');
   }
 
   focus(id: AgentId): void {
@@ -382,14 +425,17 @@ export class Engine implements OfficeEngine {
     const a = this.sim.actors.get(id);
     if (!a) return;
     this.panTo(a.x, a.y - 12, !this.reduced);
+    this.invalidate('state');
   }
 
   follow(id: AgentId | null): void {
     this.followId = id;
     if (id) this.focus(id);
+    this.invalidate('state');
   }
 
   setLocale(locale: Locale): void {
+    if (locale !== this.locale) this.invalidate('options');
     this.locale = locale;
   }
 
@@ -398,7 +444,8 @@ export class Engine implements OfficeEngine {
       this.focusMode = opts.focusMode;
       this.sim.setFocus(opts.focusMode);
       this.frame.focus = opts.focusMode;
-      this.frame.focusT = this.sim.time;
+      // the room holds still where it is now
+      this.frame.focusT = this.roomT;
     }
     if (opts.reducedMotion !== undefined) {
       this.reduced = opts.reducedMotion;
@@ -407,12 +454,14 @@ export class Engine implements OfficeEngine {
     }
     if (opts.sound !== undefined) this.sound.enabled = opts.sound;
     if (opts.maxFps !== undefined) this.maxFps = opts.maxFps;
+    this.sched.setRates({ motionFps: this.fpsCap(), ambientFps: this.ambientCap() });
     if (opts.scale !== undefined) {
       // (v0.2.1) an office zoom at or below the smallest one is the auto fit (see onWheel)
       this.scaleOpt =
         this.scene === 'office' && typeof opts.scale === 'number' && opts.scale * this.dpr <= this.minK() * (1 + 1e-6) ? 'auto' : opts.scale;
       this.applyScale(null);
     }
+    this.invalidate('options');
   }
 
   resize(): void {
@@ -428,13 +477,13 @@ export class Engine implements OfficeEngine {
     this.cw = w;
     this.ch = h;
     this.applyScale(null);
-    if (!this.paused && !this.docHidden) this.renderFrame();
+    // (a new canvas size clears it: paint now, not on the next frame)
+    this.paintNow('resize');
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) this.stop();
-    else this.schedule();
+    this.syncVisibility();
   }
 
   on<E extends keyof EngineEvents>(event: E, cb: EngineEvents[E]): () => void {
@@ -457,6 +506,7 @@ export class Engine implements OfficeEngine {
     this.camX = this.renderer.layout.W / 2;
     this.camY = this.renderer.layout.H / 2;
     this.applyScale(null);
+    this.invalidate('state');
   }
 
   getScale(): number {
@@ -465,8 +515,9 @@ export class Engine implements OfficeEngine {
 
   step(ms: number): void {
     if (this.destroyed) return;
-    this.advance(Math.max(0, ms), true);
+    this.advance(Math.max(0, ms), true, false);
     this.renderFrame();
+    this.perf.frames++;
   }
 
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null {
@@ -500,7 +551,16 @@ export class Engine implements OfficeEngine {
     paused: boolean;
     reducedMotion: boolean;
     focusMode: boolean;
+    /** frames painted since the start (every paint: loop, resize, zoom, drag, `step`) */
     frames: number;
+    /** (v0.3.0) wakes of the frame loop, painted or not */
+    ticks: number;
+    /** (v0.3.0) what the loop does now: 'motion' / 'ambient' (frames at their cap), 'rest' (asleep until a change or a deadline), 'hidden' */
+    tier: FrameTier;
+    /** (v0.3.0) the room's own animations run (someone walks or works) */
+    roomLive: boolean;
+    /** (v0.3.0) frames painted per reason (loop/scheduler.ts) */
+    wakes: Record<WakeReason, number>;
     actors: number;
     hour: number;
     darkness: number;
@@ -521,6 +581,10 @@ export class Engine implements OfficeEngine {
       reducedMotion: this.reduced,
       focusMode: this.focusMode,
       frames: this.perf.frames,
+      ticks: this.sched.counters.ticks,
+      tier: this.paused || this.docHidden ? 'hidden' : this.sched.tier,
+      roomLive: this.roomLive,
+      wakes: Object.fromEntries(WAKE_REASONS.map((r) => [r, this.sched.counters.byReason[r]])) as Record<WakeReason, number>,
       actors: this.sim.list.filter((a) => !a.hidden).length,
       hour: this.frame.hour,
       darkness: this.frame.light.darkness,
@@ -675,8 +739,7 @@ export class Engine implements OfficeEngine {
     if (typeof document !== 'undefined') {
       const onVis = (): void => {
         this.docHidden = document.hidden;
-        if (this.docHidden) this.stop();
-        else this.schedule();
+        this.syncVisibility();
       };
       document.addEventListener('visibilitychange', onVis);
       this.cleanups.push(() => document.removeEventListener('visibilitychange', onVis));
@@ -719,8 +782,7 @@ export class Engine implements OfficeEngine {
         this.camX = d.camX - dx / this.K;
         this.camY = d.camY - dy / this.K;
         this.clampCam();
-        if (this.paused || this.docHidden) return;
-        this.renderFrame();
+        this.paintNow('input');
         return;
       }
     }
@@ -762,6 +824,7 @@ export class Engine implements OfficeEngine {
     }
     if (this.scene === 'office') this.selected = id;
     this.refreshBoard();
+    this.invalidate('input');
     this.emit('select', id);
   }
 
@@ -827,6 +890,7 @@ export class Engine implements OfficeEngine {
     if (this.hovered !== null) {
       this.hovered = null;
       this.emit('hover', null);
+      this.invalidate('input');
     }
     if (this.overContent) {
       this.overContent = false;
@@ -850,7 +914,7 @@ export class Engine implements OfficeEngine {
     this.scaleOpt = next;
     this.camAnim = null;
     this.applyScale(p);
-    if (!this.paused && !this.docHidden) this.renderFrame();
+    this.paintNow('input');
   }
 
   private updateHover(p: { x: number; y: number }): void {
@@ -861,6 +925,7 @@ export class Engine implements OfficeEngine {
       this.hovered = id;
       this.spaceHover = space;
       this.canvas.style.cursor = id || space ? 'pointer' : '';
+      this.invalidate('input');
     }
     if (this.scene === 'widget') {
       const over = id !== null || this.contentAt(p.x, p.y);
@@ -928,66 +993,216 @@ export class Engine implements OfficeEngine {
 
   // ------------------------------------------------------------------ loop
 
+  /** frame cap while something moves */
   private fpsCap(): number {
     const base = this.maxFps ?? (this.scene === 'widget' ? 15 : 30);
     return this.reduced ? Math.min(base, this.scene === 'widget' ? 10 : 20) : base;
   }
 
-  private schedule(): void {
-    if (this.raf || this.paused || this.docHidden || this.destroyed) return;
+  /** (v0.3.0) frame cap for in-place animation only (never above the motion cap) */
+  private ambientCap(): number {
+    return Math.min(this.fpsCap(), AMBIENT_FPS[this.scene]);
+  }
+
+  private get running(): boolean {
+    return !this.paused && !this.docHidden && !this.destroyed;
+  }
+
+  /** (v0.3.0) hidden or paused: no frames and no wakes; shown again: a frame at once */
+  private syncVisibility(): void {
+    this.sched.setVisible(!this.paused && !this.docHidden);
+    if (this.running) this.requestWake(0);
+    else this.stop();
+  }
+
+  /** (v0.3.0) something outside the scene changed: it is painted on the next frame */
+  private invalidate(reason: WakeReason): void {
+    if (this.destroyed) return;
+    this.sched.invalidate(reason);
+    this.requestWake(0);
+  }
+
+  /** (v0.3.0) paint right now, outside the loop (a resize clears the canvas, a drag / zoom follows the pointer) */
+  private paintNow(reason: WakeReason): void {
+    if (!this.running) return;
+    this.sched.invalidate(reason);
+    this.renderFrame();
+    this.perf.frames++;
+    this.requestWake(0);
+  }
+
+  /**
+   * (v0.3.0) Before a change from outside: bring the simulation up to now (the loop may have
+   * slept), so the change happens at its real moment — not before the time slept, which the
+   * next wake would then have to drop to avoid a jump.
+   */
+  private syncClock(): void {
+    if (!this.running || this.moving || this.lastTs === 0 || typeof performance === 'undefined') return;
+    const now = performance.now();
+    const dt = now - this.lastTs;
+    if (dt < SIM_STEP) return;
+    this.lastTs = now;
+    this.tracker.mark(this.sim.list);
+    this.advance(Math.min(MAX_CATCHUP_MS, dt), false, true);
+    // whatever started moving meanwhile is painted by the wake the change asks for
+    if (this.tracker.moved(this.sim.list)) this.moving = true;
+  }
+
+  /** wake the loop at `at` (loop clock): on the next animation frame when that is close, else by a timer */
+  private requestWake(at: number): void {
+    if (!this.running || this.raf) return;
     if (typeof requestAnimationFrame === 'undefined') return;
-    this.raf = requestAnimationFrame(this.tick);
+    const now = performance.now();
+    if (at - now <= RAF_LEAD_MS) {
+      this.clearTimer();
+      this.raf = requestAnimationFrame(this.tick);
+      return;
+    }
+    if (!Number.isFinite(at)) return;
+    if (this.timer !== null && this.wakeAt <= at) return;
+    this.clearTimer();
+    this.wakeAt = at;
+    // a little early: the animation frame that follows lands on time
+    this.timer = setTimeout(this.onTimer, Math.max(0, at - now - 4));
+  }
+
+  private readonly onTimer = (): void => {
+    this.timer = null;
+    this.wakeAt = Infinity;
+    if (this.running && !this.raf && typeof requestAnimationFrame !== 'undefined') this.raf = requestAnimationFrame(this.tick);
+  };
+
+  private clearTimer(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    this.wakeAt = Infinity;
   }
 
   private stop(): void {
     if (this.raf && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this.clearTimer();
     this.lastTs = 0;
   }
 
+  /**
+   * One wake of the loop (loop/scheduler.ts): advance the simulation, see what changed, paint
+   * only when there is a reason, plan the next wake.
+   */
   private readonly tick = (ts: number): void => {
     this.raf = 0;
-    if (this.paused || this.docHidden || this.destroyed) return;
-    this.schedule();
-    if (this.lastTs === 0) {
-      this.lastTs = ts;
-      this.lastFrameTs = ts - 1000;
-    }
-    const minDt = 1000 / this.fpsCap();
-    if (ts - this.lastFrameTs < minDt - 2) return;
-    this.lastFrameTs = ts;
-    const dt = Math.min(250, ts - this.lastTs);
+    if (!this.running) return;
+    const dt = this.lastTs === 0 ? 0 : Math.max(0, ts - this.lastTs);
     this.lastTs = ts;
-    const t0 = performance.now();
-    this.advance(dt, false);
-    this.renderFrame();
-    const ft = performance.now() - t0;
-    this.perf.frames++;
-    this.perf.total += ft;
-    if (ft > this.perf.max) this.perf.max = ft;
+    const list = this.sim.list;
+    this.tracker.mark(list);
+    const door = this.sim.doorOpen;
+    const ox = this.offX();
+    const oy = this.offY();
+    // from rest: catch up with the time slept, stopping at the first step that moves anyone
+    const catchUp = !this.moving;
+    const steps = this.advance(Math.min(catchUp ? MAX_CATCHUP_MS : 250, dt), false, catchUp);
+    const motion =
+      // (a wake sooner than one simulation step moved nobody: what moved before still does)
+      (steps === 0 && this.moving) ||
+      this.tracker.moved(this.sim.list) ||
+      this.sim.doorOpen !== door ||
+      this.camAnim !== null ||
+      this.offX() !== ox ||
+      this.offY() !== oy ||
+      (this.down?.dragging ?? false);
+    const demand = this.sceneDemand(ts, motion);
+    const changed = this.tracker.differs(this.sim.list, this.scanOpts(), this.signatureExtra());
+    const d = this.sched.decide(ts, demand, changed);
+    if (d.paint) {
+      const t0 = performance.now();
+      this.renderFrame();
+      const ft = performance.now() - t0;
+      this.perf.frames++;
+      this.perf.total += ft;
+      if (ft > this.perf.max) this.perf.max = ft;
+      // what is on screen now (the HUD may have picked new bubbles while painting)
+      this.tracker.differs(this.sim.list, this.scanOpts(), this.signatureExtra());
+      this.tracker.commit();
+    }
+    this.moving = d.tier === 'motion';
+    this.requestWake(d.next);
   };
 
-  /** advance the simulation by dt ms in fixed steps */
-  private advance(dt: number, sync: boolean): void {
+  private scanOpts(): { reduced: boolean; focus: boolean; widget: boolean; time: number } {
+    const o = this.scanOptsObj;
+    o.reduced = this.reduced;
+    o.focus = this.focusMode;
+    o.widget = this.scene === 'widget';
+    o.time = this.sim.time;
+    return o;
+  }
+
+  private readonly scanOptsObj = { reduced: false, focus: false, widget: false, time: 0 };
+
+  /** scene values outside the people that a frame shows and the simulation can change */
+  private signatureExtra(): readonly unknown[] {
+    const x = this.sigExtra;
+    x.length = 0;
+    x.push(this.sim.doorOpen, this.sim.meetingVersion, this.sim.list.length, this.eventCount, this.selected, this.hovered);
+    return x;
+  }
+
+  /** (v0.3.0) what the scene needs from the loop now: motion, in-place animation, the next deadline */
+  private sceneDemand(ts: number, motion: boolean): FrameDemand {
+    const act = this.tracker.scan(this.sim.list, this.scanOpts(), this.activity);
+    // the room's own animations (screens, server lights, plants, fan …) run while someone walks
+    // or works; they hold still in focus mode (frozen clock) and while the office is at rest
+    this.roomLive = motion || act.working;
+    const d = this.demand;
+    d.motion = motion;
+    d.ambient = act.ambient || (this.roomLive && !this.focusMode);
+    let nextIn = act.nextIn;
+    if (this.scene === 'widget') nextIn = Math.min(nextIn, this.caption.nextAt - this.sim.time);
+    const wall = this.now();
+    // the next minute: daylight, the city lights, "N 分钟" texts
+    nextIn = Math.min(nextIn, (Math.floor(wall / 60_000) + 1) * 60_000 - wall, this.textAt - wall);
+    d.nextAt = ts + Math.max(0, nextIn);
+    return d;
+  }
+
+  /**
+   * advance the simulation by dt ms in fixed steps; `stopOnMotion`: stop (dropping the rest) once
+   * anyone moves. Returns the number of steps taken.
+   */
+  private advance(dt: number, sync: boolean, stopOnMotion: boolean): number {
     this.acc += dt;
     let n = 0;
+    const max = stopOnMotion ? Math.ceil(MAX_CATCHUP_MS / SIM_STEP) : 12;
+    const door = this.sim.doorOpen;
+    let steps = 0;
     while (this.acc >= SIM_STEP) {
       this.sim.update(SIM_STEP);
       this.syncMeeting();
       this.updateCamera(SIM_STEP);
+      if (this.roomLive) this.roomT += SIM_STEP;
       this.acc -= SIM_STEP;
-      if (!sync && ++n > 12) {
+      steps++;
+      if (sync) continue;
+      if (stopOnMotion && (this.sim.doorOpen !== door || this.camAnim !== null || this.tracker.moved(this.sim.list))) {
+        // the first moving step is shown as it is: no jump over the time slept
+        this.acc = 0;
+        break;
+      }
+      if (++n > max) {
         this.acc = 0;
         break;
       }
     }
     this.drainEvents();
+    return steps;
   }
 
   private drainEvents(): void {
     const ev = this.sim.events;
     if (ev.length === 0) return;
     const t = this.sim.time;
+    this.eventCount += ev.length;
     let placed = false;
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i]!;
@@ -1177,6 +1392,7 @@ export class Engine implements OfficeEngine {
     const f = this.frame;
     const sim = this.sim;
     f.t = sim.time;
+    f.roomT = this.roomT;
     const now = this.now();
     f.now = now;
     const sec = Math.floor(now / 1000);
@@ -1626,6 +1842,7 @@ export class Engine implements OfficeEngine {
     const S = engineStrings(this.locale);
     const rects = this.hudRects;
     rects.length = 0;
+    this.textAt = Infinity;
     const margin = 2 * d;
     const u = Math.max(1, Math.round(d * 1.5));
 
@@ -1644,6 +1861,7 @@ export class Engine implements OfficeEngine {
       const st = hudStyleOf(a.level);
       styles[i] = st;
       texts[i] = clipUnits(levelLine(a.level, a.levelSnap, now, this.locale), budget);
+      this.textAt = Math.min(this.textAt, levelLineChangesAt(a.level, a.levelSnap, now));
       const box = measureHudBubble(ctx, texts[i]!, st, d, maxW, this.boxes[i]!);
       const cx = this.sx(Math.round(a.x));
       // needs-me bubbles bob like the pixel "!" they replace (not in reduced motion)
@@ -1712,6 +1930,7 @@ export class Engine implements OfficeEngine {
       const st = calmish ? HUD_STYLE.strip : hudStyleOf(level);
       const name = calmish ? `${subj.snap.displayName}${S.colon}` : `${subj.snap.displayName} `;
       drawStrip(ctx, stripX, stripY, stripW, stripH, name, levelLine(level, subj.levelSnap, now, this.locale), st, d);
+      this.textAt = Math.min(this.textAt, levelLineChangesAt(level, subj.levelSnap, now));
       rects.push({ id: subj.id, x: stripX, y: stripY, w: stripW, h: stripH });
     } else {
       drawStrip(ctx, stripX, stripY, stripW, stripH, '', this.sim.roster.length > 0 ? S.calm : S.empty, HUD_STYLE.quiet, d);

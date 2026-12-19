@@ -22,6 +22,11 @@ export interface FrameInfo {
   /** (WP8) focus mode: furniture animates on the frozen `focusT` instead of `t` */
   focus: boolean;
   focusT: number;
+  /**
+   * (v0.3.0) the room's clock (furniture, screens, decor): sim time that only advances while
+   * someone walks or works, so the room holds still while the office is at rest (default `t`)
+   */
+  roomT?: number;
   stats: OfficeStats | null;
   /** whiteboard content */
   board: { name: string; todos: readonly TodoItem[] } | null;

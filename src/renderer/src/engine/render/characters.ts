@@ -601,6 +601,20 @@ export function frameIndex(a: AnimDef, t: number): number {
   return 0;
 }
 
+/**
+ * (v0.3.0) ms from animation time `t` until `frameIndex(a, t)` changes (Infinity for a single
+ * frame): the next moment this sprite needs a new frame painted (loop/scheduler.ts).
+ */
+export function frameRemaining(a: AnimDef, t: number): number {
+  if (a.frames.length <= 1 || !(a.total > 0)) return Infinity;
+  let m = ((t % a.total) + a.total) % a.total;
+  for (let i = 0; i < a.durations.length; i++) {
+    m -= a.durations[i]!;
+    if (m < 0) return -m;
+  }
+  return a.total - (((t % a.total) + a.total) % a.total);
+}
+
 // ------------------------------------------------------------------ colours + baking
 
 export function characterColors(app: Appearance, accent: number): Record<string, number> {

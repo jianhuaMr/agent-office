@@ -300,6 +300,27 @@ export function levelLine(level: AttentionLevel, who: AgentSnapshot, nowMs: numb
   }
 }
 
+/**
+ * (v0.3.0) The wall time (epoch ms) at which `levelLine(level, who, nowMs)` next reads
+ * differently because of the clock alone ("42 秒" → "43 秒", "已 6 分钟" → "已 7 分钟");
+ * Infinity for a line that does not depend on the time. The frame loop repaints then.
+ */
+export function levelLineChangesAt(level: AttentionLevel, who: AgentSnapshot, nowMs: number): number {
+  if (level === 'unconfirmed') {
+    // "已 N 分钟没有新动静", N = max(1, whole minutes)
+    const m = Math.max(1, Math.floor((nowMs - who.lastActivityAt) / 60_000));
+    return who.lastActivityAt + (m + 1) * 60_000;
+  }
+  if (level === 'waiting' || level === 'maybeWaiting' || level === 'error' || level === 'delivered') return Infinity;
+  if (who.liveText?.text && oneLine(who.liveText.text)) return Infinity;
+  // activityLine's duration (shortDuration): whole seconds below a minute, then whole minutes
+  const tool = who.currentTool;
+  const since = tool && who.activity !== 'thinking' ? tool.startedAt : (who.turnStartedAt ?? who.statusSince);
+  const ms = nowMs - since;
+  if (ms < 60_000) return since + (Math.max(0, Math.floor(ms / 1000)) + 1) * 1000;
+  return since + (Math.floor(ms / 60_000) + 1) * 60_000;
+}
+
 /** caption strip text: "阿蓝 等你授权：Bash npm publish" for needs-me levels, "小橙：<live text>" otherwise */
 export function captionLine(name: string, level: AttentionLevel, who: AgentSnapshot, nowMs: number, locale: Locale): string {
   const S = engineStrings(locale);

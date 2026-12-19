@@ -61,11 +61,14 @@ export class CaptionRotator {
   private current: string | null = null;
   private since = 0;
   private pinned = false;
+  /** (v0.3.0) more than one subject takes turns: the caption changes at `nextAt` */
+  private rotating = false;
 
   constructor(private readonly period = CAPTION_ROTATE_MS) {}
 
   pick(entries: readonly CaptionCandidate[], now: number): string | null {
     const first = entries[0];
+    this.rotating = false;
     if (first && needsMe(first.level)) {
       if (!this.pinned || this.current !== first.id) this.since = now;
       this.current = first.id;
@@ -80,6 +83,7 @@ export class CaptionRotator {
       this.current = null;
       return null;
     }
+    this.rotating = pool.length > 1;
     const i = this.current === null ? -1 : pool.findIndex((e) => e.id === this.current);
     if (i < 0 || wasPinned) {
       // nobody shown yet, the shown one is gone or no longer eligible, or a pin just ended
@@ -90,6 +94,11 @@ export class CaptionRotator {
       this.since = now;
     }
     return this.current;
+  }
+
+  /** (v0.3.0) when (same clock as `pick`'s `now`) the next subject takes the strip; Infinity: no rotation */
+  get nextAt(): number {
+    return this.rotating ? this.since + this.period : Infinity;
   }
 
   /** for tests */
