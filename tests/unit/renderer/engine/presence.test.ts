@@ -15,9 +15,11 @@ const NOW = 1_765_000_000_000;
 const STEP = 1000 / 30;
 const FIN = '/work/fin';
 
-/** the office with a desk reserved for the user (the floor plan's `meSeat`) */
-const ME_DESK = OFFICE_WORLD.areas[3]!.desks[3]!;
-const WORLD = { ...OFFICE_WORLD, meSeat: ME_DESK } as WorldDef;
+/** the office, whose floor plan reserves a desk for the user (`mySeat`) */
+const ME_DESK = OFFICE_WORLD.mySeat!;
+const WORLD: WorldDef = OFFICE_WORLD;
+/** the same office without a desk for the user */
+const NO_ME_WORLD: WorldDef = { ...OFFICE_WORLD, mySeat: undefined };
 
 function snap(id: string, patch: Partial<AgentSnapshot> = {}): AgentSnapshot {
   return {
@@ -133,7 +135,8 @@ describe('presence rules (pure)', () => {
   });
 
   it("the user's desk comes from the floor plan only (no fallback)", () => {
-    expect(meSeatOf(OFFICE_WORLD)).toBe(null);
+    expect(meSeatOf(NO_ME_WORLD)).toBe(null);
+    expect(ME_DESK).toBeTruthy();
     expect(meSeatOf(WORLD)!.id).toBe(ME_DESK);
   });
 });

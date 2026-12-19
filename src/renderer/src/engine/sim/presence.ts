@@ -99,12 +99,12 @@ export function residentSnapshot(spec: ResidentSpec): AgentSnapshot {
 }
 
 /**
- * The user's desk: the spot the floor plan reserves for "me" (`meSeat`, a spot id of the layout
+ * The user's desk: the spot the floor plan reserves for "me" (`world.mySeat`, a spot id of the layout
  * table), an ordinary desk among the staff's. null when the plan reserves none (then there is no
  * figure for the user and no beat goes to the user's desk).
  */
 export function meSeatOf(world: WorldDef): SpotDef | null {
-  const id = (world as WorldDef & { meSeat?: string }).meSeat;
+  const id = world.mySeat;
   if (!id) return null;
   return world.spots.find((s) => s.id === id) ?? null;
 }

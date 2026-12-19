@@ -320,7 +320,7 @@ export class OfficeSim {
    * elevator in the morning; everyone else is simply there (the office opens with its team)
    */
   private readonly wentHome = new Set<string>();
-  /** (v0.3.0) the user's desk (office: `world.meSeat`, else none) and the user as last fed */
+  /** (v0.3.0) the user's desk (office: `world.mySeat`, else none) and the user as last fed */
   readonly meSeat: SpotDef | null = null;
   private meSpec: MeSpec | null = null;
   /** (v0.3.0) the copy of a result left on the user's desk by the delivery beat */
