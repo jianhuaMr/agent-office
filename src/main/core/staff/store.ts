@@ -10,12 +10,15 @@
  *   `readOnly`), so a real staff.json is never overwritten by one we could not read. The same
  *   when a corrupt file cannot be moved aside. `recover()` tries again later (the service
  *   schedules it); once it succeeds the store holds the file's data and is writable. Never throws.
- * - Save: debounced (1 s), atomic (temp file + rename), `flush()` on quit.
+ * - Save: debounced (1 s), atomic and durable (temp file, fsync, rename), `flush()` on quit. A
+ *   crash between writing the temp file and the rename leaves staff.json as it was; the orphaned
+ *   temp file is removed at the next start.
  * - `filePath: ''` keeps everything in memory (tests, no userData).
  */
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { staleTempFiles } from './backups';
 import type { GitProbe } from './departments';
 import { emptyStaffFile, parseStaffFileReport, type StaffFile } from './file';
 
@@ -36,7 +39,7 @@ export interface StaffStoreOptions {
   log?: (msg: string) => void;
   /** (tests) file reading */
   readFile?: (path: string) => Promise<string>;
-  /** (tests) moving a corrupt file aside */
+  /** (tests) every rename: moving a corrupt file aside, and the temp file → staff.json step of a write */
   rename?: (from: string, to: string) => Promise<void>;
   retryDelaysMs?: readonly number[];
   /** (tests) the `.git` probe */
@@ -136,7 +139,10 @@ export class StaffStore {
         content = await read(opts.filePath);
         break;
       } catch (err) {
-        if ((err as { code?: string }).code === 'ENOENT') return { data: emptyStaffFile(now), state: 'new' };
+        if ((err as { code?: string }).code === 'ENOENT') {
+          await removeStaleTemps(opts.filePath);
+          return { data: emptyStaffFile(now), state: 'new' };
+        }
         const wait = delays[attempt];
         if (wait === undefined) {
           return {
@@ -148,6 +154,7 @@ export class StaffStore {
         await new Promise((r) => setTimeout(r, wait));
       }
     }
+    await removeStaleTemps(opts.filePath);
     const parsed = parseStaffFileReport(content);
     if (parsed) {
       // partial damage: the valid entries are kept; say how many were not (a count, never content)
@@ -235,8 +242,8 @@ export class StaffStore {
     const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await mkdir(dirname(this.filePath), { recursive: true });
-      await writeFile(tmp, text, 'utf8');
-      await rename(tmp, this.filePath);
+      await writeDurable(tmp, text);
+      await (this.opts.rename ?? rename)(tmp, this.filePath);
     } catch (err) {
       this.log(`cannot write ${this.filePath}: ${errMsg(err)}`);
       try {
@@ -244,6 +251,38 @@ export class StaffStore {
       } catch {
         /* ignore */
       }
+    }
+  }
+}
+
+/**
+ * Write `text` to `path` and fsync it before returning: the rename that follows must never put a
+ * file in place whose content is still only in the OS cache (after a power loss that is a 0-byte
+ * or partly written staff.json).
+ */
+async function writeDurable(path: string, text: string): Promise<void> {
+  const fh = await open(path, 'w');
+  try {
+    await fh.writeFile(text, 'utf8');
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+}
+
+/** remove `staff.json.tmp-*` (and backup temp files) left behind by a write that never finished */
+async function removeStaleTemps(filePath: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(dirname(filePath));
+  } catch {
+    return;
+  }
+  for (const n of staleTempFiles(names, basename(filePath))) {
+    try {
+      await unlink(join(dirname(filePath), n));
+    } catch {
+      /* ignore: tried again at the next start */
     }
   }
 }

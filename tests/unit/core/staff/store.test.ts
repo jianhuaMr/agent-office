@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyStaffFile, parseStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
 import { bindStaff, ensureDepartment } from '../../../../src/main/core/staff/logic';
+import { staleTempFiles } from '../../../../src/main/core/staff/backups';
 import { StaffStore, badFileName } from '../../../../src/main/core/staff/store';
 import { tempDir } from '../helpers';
 
@@ -217,6 +218,55 @@ describe('StaffStore', () => {
     const s = await StaffStore.open({ filePath: '', statGit: async () => (++n === 1 ? Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' })) : {}), ...quiet });
     expect(await s.hasGitEntry('/Users/u/Documents/ledger')).toBe('unknown');
     expect(await s.hasGitEntry('/Users/u/Documents/ledger')).toBe(true);
+  });
+
+  it('a crash between writing the temp file and the rename leaves staff.json as it was; the temp file goes at the next start', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const before = JSON.stringify(emptyStaffFile(T0 - 1000));
+    writeFileSync(filePath, before);
+    // the process "dies" right after the temp file is written: the rename never happens
+    let renames = 0;
+    const s = await StaffStore.open({
+      filePath,
+      rename: async () => {
+        renames++;
+        throw Object.assign(new Error('simulated crash'), { code: 'EIO' });
+      },
+      ...quiet
+    });
+    s.data.recordingSince = T0;
+    s.changed();
+    await s.flush();
+    expect(renames).toBe(1);
+    expect(readFileSync(filePath, 'utf8')).toBe(before);
+    // a real crash cannot clean up after itself: leave a half-written temp file behind
+    const orphan = `${STAFF_FILE}.tmp-4242-deadbeef`;
+    writeFileSync(join(d, orphan), '{ "version": 1, "recordingSi');
+    writeFileSync(join(d, `${STAFF_FILE}.bak-1.tmp-4242-deadbeef`), '{');
+    writeFileSync(join(d, 'settings.json.tmp-4242-deadbeef'), '{'); // not ours
+    const again = await StaffStore.open({ filePath, ...quiet });
+    expect(again.state).toBe('loaded');
+    expect(again.data.recordingSince).toBe(T0 - 1000);
+    expect(readdirSync(d).sort()).toEqual(['settings.json.tmp-4242-deadbeef', STAFF_FILE]);
+  });
+
+  it('a temp file left by a crashed first write is removed too (staff.json never existed)', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(join(d, `${STAFF_FILE}.tmp-1-00000000`), '');
+    const s = await StaffStore.open({ filePath, now: () => T0, ...quiet });
+    expect(s.state).toBe('new');
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  it('staleTempFiles: only temp files of this file and of its backups', () => {
+    expect(
+      staleTempFiles(
+        ['staff.json', 'staff.json.tmp-1-ab', 'staff.json.bak-1', 'staff.json.bak-2.tmp-9-cd', 'staff.json.bad-20261217T090005Z', 'staff.jsonXtmp-1', 'settings.json.tmp-1-ab', 'acks.json.tmp-2-ef'],
+        'staff.json'
+      )
+    ).toEqual(['staff.json.tmp-1-ab', 'staff.json.bak-2.tmp-9-cd']);
   });
 
   it('in memory when there is no path', async () => {
