@@ -268,6 +268,42 @@
   - 为什么：长时间测试反复回放同一段记录时，重复的编号会让回合永远结束不了，测出的帧率失真；这是测试工具的问题，不是应用的问题。
 - `0f94a0b` [v0.3.0] Judge soak memory growth by private memory over the later half of the run
   - 为什么：工作集里含有系统随时回收的文件缓存，忽高忽低，看不出趋势；改为看进程私有内存在后半程的增长，上限仍是每小时 30 MB。
+- `56d4a45` [v0.3.0] CHANGELOG: record the slow waiting clock and the sprite cache fix
+  - 为什么：开发记录要覆盖每个提交。
+- `b5c57c2` [v0.3.0] Never write defaults over a settings.json that could not be read
+  - 为什么：设置文件暂时读不到（被杀毒软件或同步盘占用）时，默认设置会在一秒内覆盖原文件，所有设置和精准模式的口令都会丢；现在先重试，仍读不到就只在内存里运行，绝不覆盖。
+- `37cd208` [v0.3.0] Keep an unreadable acks.json in memory instead of overwriting it
+  - 为什么：已读记录文件读不到时同样会被覆盖，已结束的会话可能重新出现；改为只在内存里运行，并在自检里说明。
+- `80c3f80` [v0.3.0] README: remove precise mode before going back to 0.2.x
+  - 为什么：新版写入的钩子格式旧版认不出，退回旧版后会重复记录事件；先说明退回前要“彻底移除”。
+- `43ffe70` [v0.3.0] Back up settings.json into userData and keep a linked settings.json a link
+  - 为什么：备份文件以前堆在用户的 Claude 设置旁边；设置文件是链接时，写入还会把链接换成普通文件。现在备份放进应用自己的数据目录，链接保持为链接。
+- `3275efa` [v0.3.0] Match only the exact URL shape we write in the complete removal
+  - 为什么：“彻底移除”以前会把其他工具外形相似的本机钩子也当成办公室的；现在只认办公室自己写的那一种格式。
+- `3e895f5` [v0.3.0] STATE-TABLE §4: queued command modes as classifyPrompt sorts them
+  - 为什么：规则表的写法要和代码完全一致，并由测试直接读表核对。
+- `0618e5e` [v0.3.0] Throttle a widget created under the board; keep window throttling in step after reloads
+  - 为什么：挂件在副屏下面创建时从未显示过，后台节流一直关着，整天为没人看的窗口作画；同时在页面重载、系统唤醒后重新对齐节流设置。
+- `e807044` [v0.3.0] Paint the new minute when the loop wakes just past it
+  - 为什么：办公室静止时，整点分钟的唤醒刚好错过就不再画，窗外天色可能几个小时不变。
+- `edc5a21` [v0.3.0] Keep the frame loop running after a frame that throws
+  - 为什么：画面循环中任何一次出错都会让它停住，直到有新数据才恢复；现在按退避重试，并只记录一次错误类型。
+- `f8541f5` [v0.3.0] Draw people's sprites on sim time, not the room's clock
+  - 为什么：人物用的是静止时冻结的时钟，画出的帧与调度器声明的不一致。
+- `06a885d` [v0.3.0] Do not open the fallback page's reopen link in the browser
+  - 为什么：开发环境下点“重新打开”还会额外打开系统浏览器。
+- `936f7b5` [v0.3.0] Derive the top-bar signal light and the self-check from the same fields
+  - 为什么：顶栏信号灯和自检在配置目录读不到等情况下会说法不一；两处必须说同一件事。
+- `3d5da43` [v0.3.0] Retry a render error by itself on the widget and the board
+  - 为什么：挂件和副屏通常没人点，一次偶发的界面错误会让“重试”面板挂一整天；现在自己隔一段时间重试几次。
+- `0892463` [v0.3.0] Restart a widget or board page that stops sending heartbeats
+  - 为什么：没人操作的挂件或副屏如果卡死，系统的“无响应”检测不会触发；用心跳发现并自动重开。
+- `abd2328` [v0.3.0] Aim the new-minute wake past the minute so it paints once
+  - 为什么：新分钟的唤醒刚好落在分钟之前，会先画旧分钟、紧接着再画一次。
+- `a06ac5b` [v0.3.0] Do not repaint on a resize report that changes nothing
+  - 为什么：尺寸没变的通知也会触发重画。
+- `a941345` [v0.3.0] Count a frame painted outside the loop instead of painting it twice
+  - 为什么：缩放、拖动时立即画的一帧之后，循环又把同样的画面再画一遍。
 
 ## v0.2.1 — 2026-12-18
 
