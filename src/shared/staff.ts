@@ -144,7 +144,22 @@ export interface StaffInfo {
   lastWorkedAt?: number;
   /** the present agent bound to this person right now (undefined = not in the office) */
   presentAgentId?: AgentId;
+  /**
+   * (v0.3.0) Where the person is (docs/OFFICE.md §8, "the team is always in"). Absent: the
+   * producer predates it, and a person without a session is not drawn (as before 0.3.0).
+   */
+  presence?: StaffPresence;
 }
+
+/**
+ * (v0.3.0) A person's presence in the office:
+ * - 'unbound' — in the office without a session: monitor dark, grey name tag, never counted as
+ *   working; hangs out at a break spot or at their own desk (the existing idle looks only)
+ * - 'bound'   — a session is attached (`presentAgentId`): that session's agent is this person
+ * - 'offDuty' — gone home. The office engine also sends 'unbound' people home at night
+ *   (sim/presence.ts), so producers normally send only 'unbound' / 'bound'.
+ */
+export type StaffPresence = 'unbound' | 'bound' | 'offDuty';
 
 export interface StaffDirectory {
   departments: DepartmentInfo[];

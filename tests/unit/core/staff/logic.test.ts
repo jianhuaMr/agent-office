@@ -470,6 +470,14 @@ describe('directory output', () => {
     expect(en.staff[0]?.presentAgentId).toBeUndefined();
     expect(zh.recordingSince).toBe(T0);
   });
+
+  it('(v0.3.0) says where each person is: bound to a session, or in the office without one', () => {
+    const { file, dept } = setup();
+    bindStaff(file, { agentId: 'a', departmentId: dept('/work/demo-finance'), kind: 'staff', seed: 42 }, new Set(), T0);
+    const s = file.staff[0]!;
+    expect(toDirectory(file, 'zh-CN', new Map([[s.id, 'a']])).staff[0]?.presence).toBe('bound');
+    expect(toDirectory(file, 'zh-CN', new Map()).staff[0]?.presence).toBe('unbound');
+  });
 });
 
 describe('migration', () => {

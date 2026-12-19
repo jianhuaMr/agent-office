@@ -626,6 +626,8 @@ export function toStaffInfo(file: StaffFile, s: StoredStaff, locale: Locale, pre
   if (s.appearance) info.appearance = { ...s.appearance };
   if (s.lastWorkedAt !== undefined) info.lastWorkedAt = s.lastWorkedAt;
   if (presentAgentId) info.presentAgentId = presentAgentId;
+  // (v0.3.0) the team is always in the office: with or without a session (the office decides night)
+  info.presence = presentAgentId ? 'bound' : 'unbound';
   return info;
 }
 
