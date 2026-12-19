@@ -39,6 +39,11 @@ export interface SettingsStore {
   /** absolute path of settings.json (userData) */
   readonly filePath: string;
   flush(): Promise<void>;
+  /**
+   * (v0.2.2) settings.json exists but could not be read: defaults in memory for this run, nothing
+   * is written, and `hooks.token` stays empty (the real one is unknown; none is generated)
+   */
+  readonly unreadable?: boolean;
 }
 
 export interface EventSink {

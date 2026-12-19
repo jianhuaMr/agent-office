@@ -534,6 +534,39 @@ describe('renameReplacing (Windows: a scanner may hold the file for a moment)', 
   });
 });
 
+describe('status without a token (the office\'s own settings could not be read this run)', () => {
+  const unknown = (): HooksInstaller =>
+    new HooksInstaller({ configDir: () => dir, port: () => port, token: () => '', transport: () => transport, log: () => {} });
+
+  it('entries of our shape are not reported as "not installed": present, with the reason', async () => {
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+      await installer.install(); // the current install, whose token the office cannot read now
+      const st = await unknown().status();
+      expect(st).toMatchObject({ installed: false, partial: true, ports: [] });
+      expect(st.error).toMatch(/^HOOKS_TOKEN_UNKNOWN:/);
+      // the same file with the token known: installed
+      expect(await installer.status()).toMatchObject({ installed: true });
+    }
+  });
+
+  it('without any entry of our shape, "not installed" is certain', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    const st = await unknown().status();
+    expect(st).toMatchObject({ installed: false, partial: false });
+    expect(st.error).toBeUndefined();
+  });
+
+  it('never installs or uninstalls with a token it does not have, and writes nothing', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await expect(unknown().install()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    await expect(unknown().uninstall()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(JSON.stringify(USER_SETTINGS));
+    expect(backups()).toEqual([]);
+  });
+});
+
 /** Lines of `before` that a line diff (longest common subsequence) reports as removed. */
 function removedLines(before: string, after: string): string[] {
   const a = before.split(/\r?\n/);

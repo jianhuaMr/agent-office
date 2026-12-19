@@ -219,6 +219,41 @@ function ourHookInfo(h: unknown, token: string): { transport: HookTransport; por
   return null;
 }
 
+/**
+ * A handler of exactly the shape we write (http URL or curl command, any port), with any token
+ * that looks like ours. Only used while our own token is unknown (status without a token).
+ */
+function isOurShapedHook(h: unknown): boolean {
+  if (!isObj(h)) return false;
+  if (h.type === 'http' && typeof h.url === 'string') {
+    try {
+      const u = new URL(h.url);
+      const m = /^\/hooks\/([^/]+)$/.exec(u.pathname);
+      return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && !!m && TOKEN_RE.test(m[1] as string);
+    } catch {
+      return false;
+    }
+  }
+  if (h.type === 'command' && typeof h.command === 'string') {
+    if (!h.command.startsWith(CMD_HEAD) || !h.command.endsWith(CMD_TAIL)) return false;
+    const m = /^(\d{1,5})\/hooks\/([^/]+)$/.exec(h.command.slice(CMD_HEAD.length, h.command.length - CMD_TAIL.length));
+    return !!m && TOKEN_RE.test(m[2] as string);
+  }
+  return false;
+}
+
+/** Does `settings` hold any handler of our shape (whatever its token)? */
+function hasOurShapedHooks(settings: JsonObject): boolean {
+  if (!isObj(settings.hooks)) return false;
+  for (const groups of Object.values(settings.hooks)) {
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      if (isObj(g) && Array.isArray(g.hooks) && g.hooks.some(isOurShapedHook)) return true;
+    }
+  }
+  return false;
+}
+
 function desiredGroup(event: string, handler: JsonObject): JsonObject {
   return {
     ...(TOOL_MATCHER_EVENTS.has(event) ? { matcher: '*' } : {}),
@@ -445,6 +480,13 @@ export interface InstallerStatus {
   error?: string;
 }
 
+/**
+ * status() without a token: the office's settings file could not be read this run, so it cannot
+ * tell whether entries of its shape are the current install or leftovers.
+ */
+export const HOOKS_TOKEN_UNKNOWN =
+  "HOOKS_TOKEN_UNKNOWN: the office's settings file could not be read, so it cannot tell whether the hooks in settings.json are its current ones. Restart the app once the file can be read.";
+
 export interface WriteOutcome {
   changed: boolean;
   settingsPath: string;
@@ -498,7 +540,13 @@ export class HooksInstaller {
       const { text, exists } = await this.read();
       if (!exists) return { installed: false, partial: false, settingsPath, ports: [] };
       const token = this.deps.token();
-      if (!token) return { installed: false, partial: false, settingsPath, ports: [] };
+      if (!token) {
+        // the app's own settings could not be read, so the token our entries carry is unknown:
+        // entries of our shape can be neither "installed" nor someone else's. Without any, "not
+        // installed" is certain; with some, they are reported as present, with the reason.
+        const ours = hasOurShapedHooks(parseSettingsText(text));
+        return { installed: false, partial: ours, settingsPath, ports: [], ...(ours ? { error: HOOKS_TOKEN_UNKNOWN } : {}) };
+      }
       const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
       const transport = info.transports.length === 1 ? info.transports[0] : undefined;
       const installed = info.exact.length === OFFICE_HOOK_EVENTS.length && transport !== undefined;
