@@ -1,7 +1,7 @@
 /**
  * The office scene: owns ONE engine instance (`scene: 'office'`) and keeps it in sync with
  * the store (agents, stats, selection, follow, locale, options). Handles resize/dpr,
- * visibility pause, camera commands, floating zoom/fit/follow controls and the empty state.
+ * visibility pause, camera commands, floating zoom/fit/follow controls and the empty strip.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSnapshot } from '@shared/types';
@@ -165,7 +165,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     setZoom(engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR));
   };
 
-  const showEmpty = ready && present === 0 && !engineError;
+  // the follow chip sits where the strip would: one line at the top at a time
+  const showEmpty = ready && present === 0 && !engineError && !followName;
 
   return (
     <section className="ao-office" aria-label={t('office.label')} data-testid="office">
@@ -215,35 +216,15 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   );
 }
 
+/**
+ * (v0.3.0) No session yet: one quiet line at the top. The team is in the office all the same
+ * (resting, reading, at their desks), so nothing covers it, and there is nothing to click.
+ */
 function EmptyOffice(): React.JSX.Element {
   const t = useT();
   return (
-    <div className="ao-empty" data-testid="empty-office">
-      <div className="ao-empty-card">
-        <div className="ao-empty-art" aria-hidden="true">
-          <span className="ao-empty-desk" />
-          <span className="ao-empty-desk" />
-          <span className="ao-empty-desk" />
-          <span className="ao-empty-plant" />
-        </div>
-        <h2>{t('office.empty.title')}</h2>
-        <p>{t('office.empty.body')}</p>
-        <div className="ao-empty-actions">
-          <button
-            type="button"
-            className="ao-btn primary"
-            onClick={() => void window.office.updateSettings({ demoMode: 'on' })}
-            data-testid="empty-demo"
-          >
-            <Icon name="sparkle" size={14} />
-            {t('office.empty.demo')}
-          </button>
-          <button type="button" className="ao-btn ghost" onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'claude' })}>
-            <Icon name="plug" size={14} />
-            {t('office.empty.howto')}
-          </button>
-        </div>
-      </div>
+    <div className="ao-empty-strip" role="status" data-testid="empty-office">
+      {t('office.empty.strip')}
     </div>
   );
 }

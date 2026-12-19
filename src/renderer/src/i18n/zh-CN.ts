@@ -53,6 +53,7 @@ export const zhCN = {
   'top.panelShow': '显示侧栏',
   'top.panelHide': '收起侧栏',
 
+  'office.empty.strip': '还没有会话 · 你在 Claude 里开始工作，同事就会坐回位子',
   'office.label': '像素办公室',
   'office.zoomIn': '放大',
   'office.zoomOut': '缩小',
@@ -60,10 +61,6 @@ export const zhCN = {
   'office.follow': '镜头跟随选中的员工（F）',
   'office.following': '镜头跟随中：{name}',
   'office.stopFollow': '停止跟随',
-  'office.empty.title': '办公室还没人上班',
-  'office.empty.body': '在终端里启动 Claude Code，员工会自动走进来。也可以先开启演示，看看大家怎么干活。',
-  'office.empty.demo': '开启演示',
-  'office.empty.howto': '如何连接',
 
   'panel.resize': '拖动调整宽度',
   'panel.collapse': '收起侧栏',

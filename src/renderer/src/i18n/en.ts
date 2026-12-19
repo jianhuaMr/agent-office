@@ -51,6 +51,7 @@ export const en: Record<MessageKey, string> = {
   'top.panelShow': 'Show side panel',
   'top.panelHide': 'Hide side panel',
 
+  'office.empty.strip': 'No sessions yet · start working in Claude and your colleagues sit back down at their desks',
   'office.label': 'Pixel office',
   'office.zoomIn': 'Zoom in',
   'office.zoomOut': 'Zoom out',
@@ -58,10 +59,6 @@ export const en: Record<MessageKey, string> = {
   'office.follow': 'Follow the selected agent (F)',
   'office.following': 'Following {name}',
   'office.stopFollow': 'Stop following',
-  'office.empty.title': 'Nobody is in the office yet',
-  'office.empty.body': 'Start Claude Code in a terminal and agents walk in on their own. Or turn on the demo to see how everyone works.',
-  'office.empty.demo': 'Start demo',
-  'office.empty.howto': 'How to connect',
 
   'panel.resize': 'Drag to resize',
   'panel.collapse': 'Hide side panel',

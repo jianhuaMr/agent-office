@@ -317,98 +317,23 @@
 }
 
 /* ================================================================== empty office */
-.ao-empty {
+/* (v0.3.0) one unobtrusive line at the top; the office stays visible and needs no click */
+.ao-empty-strip {
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: var(--sp-6);
-  background: radial-gradient(ellipse at center, rgba(27, 24, 32, 0.35) 0%, rgba(27, 24, 32, 0.78) 70%);
-  z-index: 3;
-}
-.ao-empty-card {
-  width: min(460px, 100%);
-  padding: var(--sp-6) var(--sp-8) var(--sp-6);
-  text-align: center;
-  background: rgba(36, 30, 43, 0.94);
-  box-shadow: inset 0 0 0 2px #3d3449;
-  clip-path: var(--notch-4);
-}
-.ao-empty-card h2 {
-  margin-top: var(--sp-4);
-  font-size: 18px;
-}
-.ao-empty-card p {
-  margin: var(--sp-2) auto 0;
-  max-width: 360px;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 5px var(--sp-4);
+  background: rgba(27, 24, 32, 0.72);
   color: var(--text-dim);
-  font-size: 13px;
-  line-height: 1.65;
-}
-.ao-empty-actions {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  margin-top: var(--sp-5);
-}
-.ao-empty-art {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: flex-end;
-  gap: 14px;
-  height: 64px;
-  margin: 0 auto;
-  width: 240px;
-  background: repeating-linear-gradient(90deg, #5b3f33 0 22px, #664638 22px 24px);
-  background-size: 100% 18px;
-  background-repeat: no-repeat;
-  background-position: bottom;
-  box-shadow: 0 2px 0 #3b2922;
-}
-.ao-empty-desk {
-  position: relative;
-  width: 44px;
-  height: 22px;
-  margin-bottom: 10px;
-  background: #b98a5e;
-  box-shadow:
-    inset 0 -6px 0 #8f6643,
-    0 2px 0 #3b2922;
-}
-.ao-empty-desk::before {
-  content: '';
-  position: absolute;
-  left: 11px;
-  bottom: 18px;
-  width: 22px;
-  height: 16px;
-  background: #2e2a3a;
-  box-shadow:
-    inset 0 0 0 2px #46405a,
-    inset 0 0 0 4px #1a1722;
-}
-.ao-empty-desk::after {
-  content: '';
-  position: absolute;
-  left: 19px;
-  bottom: 14px;
-  width: 6px;
-  height: 4px;
-  background: #46405a;
-}
-.ao-empty-plant {
-  position: absolute;
-  right: 6px;
-  bottom: 10px;
-  width: 12px;
-  height: 12px;
-  background: #a5603e;
-  box-shadow:
-    0 -8px 0 -2px #5fae63,
-    -4px -12px 0 -2px #4f9a55,
-    4px -14px 0 -2px #6fc275;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 3;
 }
 
 /* ================================================================== toasts */
