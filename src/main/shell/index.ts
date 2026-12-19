@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
+import { awayDigestIds } from '@shared/collab';
 import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
 import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { ShellDeps, ShellHandle } from '../contracts';
@@ -19,6 +20,7 @@ import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { FeedNotifier, notificationFailureLine } from './notifications';
+import { meState, onMeState, setMeOverride, type MeState } from './meSource';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
 import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
@@ -78,8 +80,18 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   const liveNotifications = new Set<Notification>();
   const appIcon = resourcePath('icon.png');
 
+  /** (E2E) every notification asked for, in order (tests cannot read the OS notification centre) */
+  const e2eNotified: Array<{ title: string; body: string }> = [];
+  if (E2E) {
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.__aoNotified = e2eNotified;
+    g.__aoSetMeState = (s: MeState | null) => setMeOverride(s);
+  }
+
   function notify(opts: { title: string; body: string; agentId?: AgentId; silent?: boolean }): void {
-    if (disposed || !Notification.isSupported()) return;
+    if (disposed) return;
+    if (E2E) e2eNotified.push({ title: opts.title, body: opts.body });
+    if (!Notification.isSupported()) return;
     try {
       const n = new Notification({
         title: opts.title,
@@ -398,8 +410,15 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     locale,
     isMainFocused: () => windows.isMainFocused(),
     show: (n) => notify(n),
-    isDemo: (id) => core.registry.get(id)?.origin === 'demo'
+    isDemo: (id) => core.registry.get(id)?.origin === 'demo',
+    // (v0.3.0) do-not-disturb holds notifications; its end summary uses the away digest's lists
+    dnd: () => meState().dnd.active,
+    digest: (since) => {
+      const d = awayDigestIds(core.registry.list().filter((a) => a.origin !== 'demo'), since);
+      return { waiting: d?.waiting.length ?? 0, finished: d?.finished.length ?? 0 };
+    }
   });
+  notifier.setDnd(meState().dnd.active);
 
   const disposeShortcut = registerToggleShortcut(() => windows.toggleMain(), log);
   applyLaunchAtLogin(settings.get().launchAtLogin, log);
@@ -437,6 +456,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       notifier.handle(f);
       tray?.refresh();
     }),
+    onMeState((s) => notifier.setDnd(s.dnd.active)),
     settings.onChange((next, prev) => {
       broadcast('settings:changed', next);
       if (next.widget.enabled !== prev.widget.enabled) syncWidget();

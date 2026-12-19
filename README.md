@@ -33,7 +33,7 @@
 
 ### 精准模式（Hooks）
 
-- **做什么**：在 Claude Code 的用户设置 `~/.claude/settings.json`（设置了 `$CLAUDE_CONFIG_DIR` 时为该目录下的 `settings.json`）里加入本应用的 hook 条目（SessionStart、SessionEnd、UserPromptSubmit、PreToolUse、PostToolUse、PostToolUseFailure、Notification、Stop、StopFailure、SubagentStart、SubagentStop、PreCompact、PermissionDenied；命令方式下还有 PermissionRequest）。Claude Code 把这些事件 POST 到应用内只监听 `127.0.0.1` 的本地服务，地址里带随机令牌。等待授权 / 等待输入变成确定状态（**!**），并会弹系统通知。
+- **做什么**：在 Claude Code 的用户设置 `~/.claude/settings.json`（设置了 `$CLAUDE_CONFIG_DIR` 时为该目录下的 `settings.json`）里加入本应用的 hook 条目（SessionStart、SessionEnd、UserPromptSubmit、PreToolUse、PostToolUse、PostToolUseFailure、Notification、Stop、StopFailure、SubagentStart、SubagentStop、PreCompact、PermissionDenied；命令方式下还有 PermissionRequest）。Claude Code 把这些事件 POST 到应用内只监听 `127.0.0.1` 的本地服务，地址里带随机令牌。等待授权 / 等待输入变成确定状态（**!**）；等授权、提问会弹系统通知（等输入不弹）。
 - **两种传输方式**（设置 → 精准模式 → 传输方式；已安装时切换会先预览，再在同一次写入里替换本应用的条目）：
   - **命令（推荐，“自动”时优先）**：`{"type": "command", "command": "curl -s --noproxy '*' --connect-timeout 1 -m 2 … 'http://127.0.0.1:<端口>/hooks/<令牌>' >/dev/null 2>&1 || true", "async": true, "timeout": 5}`。Claude Code 在后台异步运行 curl，输出全部丢弃、总是正常退出——**办公室没开时（或卸载后仍在运行的会话里）完全静默**：没有输出，最多 1 秒就放弃连接，退出码总是 0；连 curl 都找不到时也一样。也无法影响 Claude Code。命令只用最基本的 sh 写法，在 Linux 的 sh/dash/bash、macOS 的 /bin/sh 和 Windows 的 Git Bash 下都一样。0.2.x 写下的旧命令（没有 `--connect-timeout`）仍被认作本应用的条目，设置里会显示“有更新可用”。“自动”在 macOS / Linux 上找得到 `curl` 时选它；在 **Windows** 上找得到 **Git Bash** 时选它（Claude Code 在 Windows 上用 Git Bash 运行命令 hook，Git for Windows 自带 curl；查找顺序与 Claude Code 相同：`CLAUDE_CODE_GIT_BASH_PATH` → PATH 上的 `git.exe` 对应的 `bin\bash.exe` → `%ProgramFiles%` / `%ProgramFiles(x86)%` / `%LOCALAPPDATA%\Programs` 下的 `Git\bin\bash.exe`）。异步 hook 偶尔乱序到达，应用会忽略已结束工具的迟到“开始”事件。
   - **HTTP**：`{"type": "http", "url": "http://127.0.0.1:<端口>/hooks/<令牌>", "timeout": 2}`。找不到 curl / Git Bash 时“自动”使用它。
@@ -167,7 +167,7 @@
 ### 托盘与通知
 
 - 托盘图标的提示文字显示计数；菜单列出员工及状态（点击定位），以及显示办公室、桌面挂件开关、退出。关闭主窗口后应用继续在托盘（macOS 菜单栏）里运行；桌面环境不支持托盘时，关闭主窗口即退出。
-- 系统通知（可分别关闭）：员工**确定**需要你处理时（精准模式；推断出的 **?** 不通知）；员工完成一轮持续 30 秒以上的工作时。点击通知打开主窗口并定位到该员工。
+- 系统通知只在**确定**需要你时响：同事在等你授权、在问你问题（精准模式；推断出的 **?** 不通知），或者登录失效了。“完成一轮工作”的通知默认关闭，需要的话在设置里打开（只提醒持续 30 秒以上的工作）。交付放在桌上就好，没看不算待办：不闪、托盘不挂红点。勿扰期间通知先不响，结束时汇总一条“勿扰期间：等你 N · 完成 M”。点击通知打开主窗口并定位到那位同事。
 
 ### 本机自检
 
@@ -195,7 +195,7 @@
 
 | 分页 | 设置项 |
 |---|---|
-| 通用 | 界面语言（跟随系统 / 简体中文 / English）、音效（默认关）、减少动画、开机启动、系统通知（需要我处理时 / 完成一轮工作时） |
+| 通用 | 界面语言（跟随系统 / 简体中文 / English）、音效（默认关）、减少动画、开机启动、系统通知（确定需要我时 / 完成一轮工作时，后者默认关） |
 | 办公室 | 活跃窗口（默认 30 分钟，超过算下班）、休息时间（默认 5 分钟）、历史范围（启动时载入多久内的会话，默认 24 小时）、演示模式（关闭 / 自动 / 开启，默认关闭） |
 | Claude | Claude Code 命令行的检测结果与自定义路径、会话目录（可追加其他 Claude 配置目录）；有以前从办公室启动的会话时，列出这些会话（只读） |
 | 精准模式 | 安装状态、本地服务端口、最近一次事件；预览改动 / 安装 / 有更新时预览更新 / 端口变了时修复 / 彻底移除（都先预览） |
