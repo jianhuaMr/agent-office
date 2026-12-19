@@ -163,7 +163,7 @@ src/
 - 通用字段：`sessionId`、`cwd`、`gitBranch`、`version`、`entrypoint`（`cli`/`sdk-ts`/`remote_mobile`…）、`permissionMode`（用户行上，`default`/`acceptEdits`/`plan`/`bypassPermissions`/`auto`…）、`timestamp`（ISO）、`isSidechain`、`agentId`（子代理行）。
 - 启动时：只处理 mtime 在 `historyHours` 内的文件；每个文件读**头部 64KB**（cwd/首条 prompt）+ **尾部 512KB**（当前状态/标题），作为 `historical` 事件喂给状态机（不产生通知/动态）；之后按偏移量增量读取新追加内容（处理半行）。活跃会话可在后台低优先级全量扫描以补全 token 统计（文件 < 50MB）。
 - 文件发现：轮询（1s 统计近期活跃文件大小，10s 全量重扫目录）——跨平台最稳；可叠加 `fs.watch` 加速。
-- **等待授权启发式**（无 hooks 时）：最后一个事件是 `tool.start`（Bash/Edit/Write/MultiEdit/NotebookEdit/WebFetch/WebSearch/mcp__*），8s 内无 `tool.end` 且文件无增长，且 `permissionMode` 不是 `bypassPermissions`/`dontAsk` → `waiting{reason:'permission', certain:false}`；之后任何新事件清除。
+- **等待授权启发式**（无 hooks 时）：最后一个事件是 `tool.start`（Bash/Edit/Write/MultiEdit/NotebookEdit/WebFetch/WebSearch/mcp__*），8s 内无 `tool.end` 且文件无增长，且 `permissionMode` 不是 `bypassPermissions`/`dontAsk` → `waiting{reason:'permission', certain:false}`；之后有内容的新事件或“往前走”的信号清除（0.3.0 起，只说明“还活着”的无内容增长不清除，见 `docs/STATE-TABLE.md` 的 `alive` 行）。
 
 ### 5.4 AgentRegistry 状态机
 

@@ -25,6 +25,8 @@
 - 动态（feed）里的“修改了 X”只在成功结束时发出。正在等授权的工具已经有“等你授权：编辑 X”的等待项，不再另外发编辑动态。
 - 计数和交付只算成功的：`counters.edits`、`counters.commands`、今日的 `edits`/`commands`、本轮的 `work.edits`/`work.commands`/`work.files`（也就是 `delivery` 里的改动数和文件）。`counters.toolCalls` 仍然在开始时计数（它统计的是尝试次数）。
 - 被拒绝的工具：解析器根据 tool_result 识别“用户拒绝”或“权限被拒绝”（集中写在一处，配单测），记为 `ToolCall.denied = true`，时间线显示“未执行（你拒绝了）”。失败的工具显示“失败”。两者都不产生“修改了”这类说法。
+- （0.3.0）拒绝不是出错：被拒绝的工具不计入出错数（hook 的 `PostToolUseFailure` 带拒绝文字时同样按拒绝处理；先收到“失败”、后收到“拒绝”时更正为拒绝）。你打断正在运行的工具（`[Request interrupted by user…]`）也不计入出错数。
+- （0.3.0）打断不是出错，也不是“刚完成”：你打断一轮以后员工直接回到“空闲”，没有交付，没有“完成”或“出错”动态。每种信号在每种状态下的结果见 `docs/STATE-TABLE.md`。
 
 ### 2.2 结束就是结束
 
@@ -37,6 +39,8 @@
 ### 2.3 证据新鲜度：“暂时无法确认”
 
 - **证据**：这个会话的任何转录增长（包括 heartbeat）、任何 hook 事件，以及它的子代理的任何证据（子代理在干活，说明主管在等它，不算没动静）。`lastActivityAt` 就是最新的证据时间。
+- （0.3.0）**看不懂的信号不算证据**：无法解析的转录行、不认识的记录类型、不认识的 hook 事件只说明进程还在（员工不会因此下线），不更新 `lastActivityAt`，所以长时间只有这类信号时员工照样变成 `unconfirmed`。
+- （0.3.0）只有“有动静但没有内容”的信号（已知的无内容记录、非人类的提示，见 `docs/STATE-TABLE.md` 的 `alive` 行）不能解除推测的等待；只有“会话在往前走”的信号（API 重试提示、上下文压缩）和真正的内容才能。
 - 员工处于 `working`，并且距离最新证据超过下表的阈值时，registry 设置 `AgentSnapshot.unconfirmedSince`（越过阈值的那一刻）。注意力等级变成 `unconfirmed`。一有新证据就清除。
 
 | 当前情况 | 阈值 |
@@ -105,7 +109,7 @@
 7. 长时间 Bash（9 分钟），中间没有转录增长：一直是 working（10 分钟阈值）；第 11 分钟变成 `unconfirmed`；`tool.end` 到达后恢复。
 8. 主管调用 Agent，子代理持续工作 15 分钟：主管不会变成 `unconfirmed`，因为子代理的证据算数。
 9. AskUserQuestion：确定的等待，不是推测。
-10. hooks 与转录同时存在，事件乱序（PostToolUse 先于 PreToolUse）：结果与只有其中一路时一致。
+10. hooks 与转录同时存在，事件乱序（PostToolUse 先于 PreToolUse）：结果与只有其中一路时一致。（0.3.0 起另有 `tests/unit/trust/ordering.test.ts` 把一组场景随机打乱、重复投递并加上时钟偏差，要求和按顺序投递的结果一致，见 `docs/STATE-TABLE.md` §5。）
 11. 回合结束后约 60 秒的 Notification `idle_prompt`（“Claude is waiting for your input”）：不能变成“等授权”。
 12. `--resume` 和 `/clear`：新会话或续接后的员工状态正确，旧的那个按规则下线。
 13. 推测等待：一个已被允许的命令运行很久，被误判为可能在等。文案和计数都标明“可能”，不计入确定的“等你”。

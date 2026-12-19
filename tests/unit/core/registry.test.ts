@@ -137,13 +137,17 @@ describe('AgentRegistry: lifecycle', () => {
     expect(get().lastError).toBeUndefined();
   });
 
-  it('interrupted turns end as done without a finished feed item; short turns too', () => {
+  it('(v0.3.0) interrupted turns end as idle — neither "just finished" nor an error — without a finished feed item; short turns too', () => {
     const { send, clock, get, kinds, reg } = setup();
     reg.finishInitialLoad();
     send({ type: 'user.prompt', text: 'long one' });
     clock.advance(30 * SEC);
     send({ type: 'turn.end', reason: 'interrupted' });
-    expect(get().status).toBe('done');
+    expect(get().status).toBe('idle');
+    expect(get().counters.errors).toBe(0);
+    expect(kinds()).not.toContain('error');
+    // the history still says the turn ended
+    expect(reg.timeline('s1').at(-1)).toMatchObject({ kind: 'status', status: 'done', text: 'done (interrupted)' });
     send({ type: 'user.prompt', text: 'quick' });
     clock.advance(2 * SEC);
     send({ type: 'turn.end', reason: 'end_turn' });

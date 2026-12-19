@@ -7,7 +7,7 @@
  *
  * See docs/DESIGN.md §4.3 (status table) and §5.4 (registry rules).
  */
-import { agentIdOf, type AgentRef, type NormalizedEvent, type NormalizedEventType } from '@shared/events';
+import { agentIdOf, type AgentRef, type NormalizedEvent, type NormalizedEventType, type SourceKind } from '@shared/events';
 import { classifyTool, mayNeedPermission, summarizeToolInput } from '@shared/tools';
 import type {
   AgentActivity,
@@ -72,6 +72,17 @@ export const REGISTRY_TIMING = {
   hookSuppressMs: 10 * 60_000,
   /** identical prompts within this window are the same prompt reported by two sources */
   promptDedupeMs: 10_000,
+  /**
+   * (v0.3.0) prompts from two different sources this close are the same prompt, whatever their
+   * text (the hook has the raw input, the transcript the expanded message)
+   */
+  promptCrossSourceMs: 3_000,
+  /**
+   * (v0.3.0, docs/STATE-TABLE.md §5) signals closer than this may arrive in either order (hook
+   * events carry their arrival time and race each other; transcript records carry their own
+   * clock): such a signal never clears a certain wait, reopens a closed turn or closes the next one.
+   */
+  reorderWindowMs: 2_000,
   /** a subagent leaves this long after its final turn.end without further growth */
   subagentOfflineMs: 15_000,
   /**
@@ -302,6 +313,23 @@ interface TurnWork {
   publishedAt?: number;
 }
 
+/**
+ * (v0.3.0, docs/STATE-TABLE.md §5) The unit of work a new prompt replaced, kept so that signals of
+ * that turn arriving after the prompt (its end, its late reply, its last tool results) settle it
+ * instead of the new turn.
+ */
+interface PrevTurn {
+  work: TurnWork;
+  /** epoch ms the replaced turn started */
+  startedAt: number;
+  /** event time of the prompt that replaced it (or of the session end that cut it) */
+  replacedAt: number;
+  /** no end of the replaced turn has been seen yet */
+  open: boolean;
+  /** sources that reported its end, with the time of that end */
+  endedBy: Map<SourceKind, number>;
+}
+
 interface AgentState {
   id: AgentId;
   ref: AgentRef;
@@ -336,6 +364,23 @@ interface AgentState {
   turnOpen: boolean;
   /** event time the last turn was closed (turn.end / session.end / inactivity) */
   turnClosedAt?: number;
+  /** (v0.3.0) the source of the signal that closed it */
+  turnClosedBy?: SourceKind;
+  /** (v0.3.0) sources that reported the end of the current / last turn, with the time of that end */
+  turnEndedBy: Map<SourceKind, number>;
+  /** (v0.3.0) the replaced unit of work, see PrevTurn */
+  prev?: PrevTurn;
+  /** (v0.3.0) human prompts accepted so far, and the latest one each source reported */
+  promptSeq: number;
+  srcPromptSeq: Partial<Record<SourceKind, number>>;
+  lastPromptSource?: SourceKind;
+  /** (v0.3.0) the tool a certain wait is about (its end resolves the wait), when known */
+  waitToolId?: string;
+  /**
+   * (v0.3.0) newest signal of any kind, including ones we cannot read: keeps the agent present,
+   * while only `lastActivityAt` (understood evidence) says it is working
+   */
+  lastSeenAt: number;
   /**
    * (WP9) Event time the session ENDED (session.end: the SessionEnd hook) — as opposed to going
    * offline for inactivity. While set, only a later
@@ -378,6 +423,8 @@ interface AgentState {
   earlyEnds: Map<string, { at: number; isError: boolean; denied: boolean; preview?: string }>;
   /** (WP9) input of open tools, to count their edits / files once they succeed */
   toolInputs: Map<string, unknown>;
+  /** (v0.3.0) the unit of work each recent tool call belongs to (its result counts there) */
+  toolWork: Map<string, TurnWork>;
   usageIds: BoundedSet;
   lastPromptText?: string;
   lastPromptAt?: number;
@@ -785,6 +832,7 @@ export class AgentRegistry {
 
     // (v0.2.0) a session that ended before the app (re)started: end it where it ended
     this.applyPersistedEnd(a, ev.at);
+    if (at > a.lastSeenAt) a.lastSeenAt = at;
     // (WP9) ended means ended: only a later prompt / session start brings the agent back; any
     // other late event may record usage and history, never reopen a turn or change the status
     if (a.endedAt !== undefined && !this.revivesEnded(a, ev)) {
@@ -840,8 +888,8 @@ export class AgentRegistry {
     }
 
     // (WP9) every event of the session is evidence it is alive (TRUST.md §2.3) — except its end
-    // and the runner's "process stopped" bookkeeping
-    if (ev.type !== 'session.end' && at > a.lastActivityAt) {
+    // and (v0.3.0) a signal we cannot read (docs/STATE-TABLE.md row unknown)
+    if (ev.type !== 'session.end' && !isUnknownSignal(ev) && at > a.lastActivityAt) {
       a.lastActivityAt = at;
     }
     if (ev.configDir && !a.configDir) a.configDir = ev.configDir;
@@ -974,13 +1022,18 @@ export class AgentRegistry {
       counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 },
       createdAt: e.at,
       lastActivityAt: e.at,
+      lastSeenAt: e.at,
       turnOpen: e.type === 'subagent.meta',
+      turnEndedBy: new Map(),
+      promptSeq: 0,
+      srcPromptSeq: {},
       tools: new Map(),
       open: new Map(),
       knownToolIds: new BoundedSet(5000),
       endedToolIds: new BoundedSet(64),
       earlyEnds: new Map(),
       toolInputs: new Map(),
+      toolWork: new Map(),
       usageIds: new BoundedSet(5000),
       timeline: [],
       timelineSeq: 0,
@@ -1015,7 +1068,10 @@ export class AgentRegistry {
   /** (WP9) may `e` bring back an agent whose session ended? */
   private revivesEnded(a: AgentState, e: NormalizedEvent): boolean {
     if (a.endedAt === undefined || e.at < a.endedAt) return false;
-    if (e.type === 'user.prompt') return a.kind === 'main' && typeof e.text === 'string' && e.text.trim().length > 0;
+    // (v0.3.0) a prompt within the reorder window of the end may have been typed before it
+    if (e.type === 'user.prompt') {
+      return a.kind === 'main' && typeof e.text === 'string' && e.text.trim().length > 0 && e.at >= a.endedAt + REGISTRY_TIMING.reorderWindowMs;
+    }
     return e.type === 'session.meta' && e.sessionStart === true && a.kind === 'main';
   }
 
@@ -1040,11 +1096,22 @@ export class AgentRegistry {
         break;
       case 'assistant.text': {
         const text = typeof e.text === 'string' ? e.text.trim() : '';
-        if (text) this.addTimeline(a, 'text', clip(text, 300), e.at);
+        if (!text) break;
+        this.addTimeline(a, 'text', clip(text, 300), e.at);
+        // (v0.3.0) the reply of the last turn, read after the session end overtook it: it counts
+        // for that turn as it would have in order (STATE-TABLE §5)
+        if (a.endedAt !== undefined && e.at < a.endedAt + REGISTRY_TIMING.reorderWindowMs) this.updateWorkText(a, text, e.at, e.source);
         break;
       }
+      case 'turn.end':
+        // (v0.3.0) the end of the turn that was running when the session ended, arriving just
+        // after the end: settle that turn (counts, history, feed), no status change
+        if (a.prev?.open && a.endedAt !== undefined && e.at < a.endedAt + REGISTRY_TIMING.reorderWindowMs && !a.prev.endedBy.has(e.source)) {
+          this.settlePrevious(a, e, live);
+        }
+        break;
       default:
-        // thinking, tool.start, waiting, turn.end, heartbeat, …: nothing to show for an ended session
+        // thinking, tool.start, waiting, heartbeat, …: nothing to show for an ended session
         break;
     }
   }
@@ -1099,18 +1166,33 @@ export class AgentRegistry {
     const text = typeof e.text === 'string' ? e.text.trim() : '';
     if (!text) return;
     if (a.lastPromptAt !== undefined) {
-      // same prompt reported by two sources (hook + transcript + sdk)
-      if (a.lastPromptText === text && Math.abs(e.at - a.lastPromptAt) <= REGISTRY_TIMING.promptDedupeMs) return;
+      // same prompt reported by two sources (hook + transcript): the same text, or (v0.3.0) another
+      // source within a few seconds whatever the text (raw input vs. the expanded message)
+      const dt = Math.abs(e.at - a.lastPromptAt);
+      const sameText = a.lastPromptText === text && dt <= REGISTRY_TIMING.promptDedupeMs;
+      const otherSource = a.lastPromptSource !== undefined && a.lastPromptSource !== e.source && dt <= REGISTRY_TIMING.promptCrossSourceMs;
+      if (sameText || otherSource) {
+        a.srcPromptSeq[e.source] = a.promptSeq;
+        return;
+      }
       // stale prompt (older than the latest known one): re-read history, ignore
       if (e.at < a.lastPromptAt - REGISTRY_TIMING.promptDedupeMs) return;
     }
     this.bumpActivity(a, e.at, 'user.prompt');
     const revived = this.reviveIfOffline(a, e.at, live);
-    this.clearWaiting(a, e, true);
+    this.clearWaiting(a, e, 'always');
     this.closeOpenTools(a);
+    // (v0.3.0) the replaced unit of work: its end / late reply may still arrive (STATE-TABLE §5)
+    if (a.work && a.kind === 'main') {
+      a.prev = { work: a.work, startedAt: a.turnStartedAt ?? a.work.startAt, replacedAt: e.at, open: a.turnOpen, endedBy: new Map(a.turnEndedBy) };
+    }
+    a.turnEndedBy = new Map();
     a.turnOpen = true;
     a.turnStartedAt = e.at;
     a.counters.turns++;
+    a.promptSeq++;
+    a.srcPromptSeq[e.source] = a.promptSeq;
+    a.lastPromptSource = e.source;
     a.lastPrompt = clip(text, 500);
     a.lastPromptText = text;
     a.lastPromptAt = e.at;
@@ -1135,18 +1217,18 @@ export class AgentRegistry {
     e: Extract<NormalizedEvent, { type: 'assistant.thinking' } | { type: 'assistant.text' }>,
     live: Live
   ): void {
-    const stale = this.isStale(a, e.at);
+    const stale = this.isStale(a, e.at, e.source);
     this.bumpActivity(a, e.at, e.type);
     const revived = stale ? false : this.reviveIfOffline(a, e.at, live);
     if (!stale) {
-      this.clearWaiting(a, e, false);
+      this.clearWaiting(a, e, 'movedOn');
       this.openTurnIfClosed(a, e.at);
     }
     this.updateLiveText(a, e);
     if (e.type === 'assistant.text') {
       const text = typeof e.text === 'string' ? e.text.trim() : '';
       if (text) {
-        this.updateWorkText(a, text, e.at);
+        this.updateWorkText(a, text, e.at, e.source);
         a.lastText = clip(text, 500);
         const prev = a.lastTimelineText;
         if (!prev || prev.text !== text || Math.abs(prev.at - e.at) > REGISTRY_TIMING.promptDedupeMs) {
@@ -1176,11 +1258,22 @@ export class AgentRegistry {
       if (end) this.recordFinishedTool(a, id, name, e, end, live);
       return;
     }
-    // a lagging source reporting a tool of an already closed turn: remember the id only
-    if (this.isStale(a, e.at)) return;
+    // a lagging source reporting a tool of an already closed turn: (v0.3.0) record the call (it
+    // counts, its result settles it), never reopen the turn
+    if (this.isStale(a, e.at, e.source)) {
+      if (a.status !== 'offline') {
+        this.addTool(a, id, name, e);
+        a.toolInputs.set(id, e.input);
+        this.noteDelegation(a, id, name, e);
+      }
+      return;
+    }
     this.bumpActivity(a, e.at, 'tool.start');
     const revived = this.reviveIfOffline(a, e.at, live);
-    this.clearWaiting(a, e, false);
+    // (v0.3.0) a tool that starts within the reorder window of a certain wait may have started
+    // before it (async hooks race): it does not clear the wait, it is what the wait is about
+    const beforeWait = a.status === 'waiting' && !!a.waiting?.certain && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs;
+    if (!beforeWait) this.clearWaiting(a, e, 'movedOn');
     this.openTurnIfClosed(a, e.at);
 
     const tool = this.addTool(a, id, name, e);
@@ -1188,25 +1281,17 @@ export class AgentRegistry {
     a.toolInputs.set(id, e.input);
     a.currentTool = tool;
     const activity = tool.activity;
-
-    if (DELEGATION_TOOLS.has(name)) {
-      const input = (e.input && typeof e.input === 'object' ? e.input : {}) as Record<string, unknown>;
-      const d: Delegation = { toolUseId: id, at: e.at };
-      const desc = str(input.description);
-      const type = str(input.subagent_type);
-      if (desc) d.description = desc;
-      if (type) d.subagentType = type;
-      a.delegations.push(d);
-      if (a.delegations.length > 100) a.delegations.shift();
-      this.linkChildrenOf(a);
-    }
+    this.noteDelegation(a, id, name, e);
 
     if (name === 'AskUserQuestion') {
       // the CLI shows the question and blocks until the user answers
-      this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name);
+      this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name, id);
     } else if (a.status !== 'waiting') {
       this.setStatus(a, 'working', e.at, live);
       a.activity = activity;
+    } else if (beforeWait) {
+      if (a.waitToolId === undefined) a.waitToolId = id;
+      this.syncActivityFromOpenTools(a);
     }
 
     // (WP9) no "edited X" here: the tool has only been proposed (it may still await permission,
@@ -1214,14 +1299,35 @@ export class AgentRegistry {
     if (live && revived) this.feedArrived(a, e.at, true);
   }
 
+  /** an Agent / Task call: remember it to link the subagent it starts */
+  private noteDelegation(a: AgentState, id: string, name: string, e: Extract<NormalizedEvent, { type: 'tool.start' }>): void {
+    if (!DELEGATION_TOOLS.has(name)) return;
+    const input = (e.input && typeof e.input === 'object' ? e.input : {}) as Record<string, unknown>;
+    const d: Delegation = { toolUseId: id, at: e.at };
+    const desc = str(input.description);
+    const type = str(input.subagent_type);
+    if (desc) d.description = desc;
+    if (type) d.subagentType = type;
+    a.delegations.push(d);
+    if (a.delegations.length > 100) a.delegations.shift();
+    this.linkChildrenOf(a);
+  }
+
   /** (WP9) a tool call record: attempts count at start (`toolCalls`), timeline entry */
   private addTool(a: AgentState, id: string, name: string, e: Extract<NormalizedEvent, { type: 'tool.start' }>): ToolCall {
     const activity = classifyTool(name);
     const tool: ToolCall = { id, name, activity, summary: summarizeToolInput(name, e.input), startedAt: e.at };
     a.tools.set(id, tool);
+    // (v0.3.0) its result counts in the unit of work it started in, even if it arrives after the
+    // next prompt
+    const work = this.ofPreviousTurn(a, e.source, e.at) ? a.prev?.work : a.work;
+    if (work) a.toolWork.set(id, work);
     if (a.tools.size > 400) {
       const first = a.tools.keys().next();
-      if (!first.done && !a.open.has(first.value)) a.tools.delete(first.value);
+      if (!first.done && !a.open.has(first.value)) {
+        a.tools.delete(first.value);
+        a.toolWork.delete(first.value);
+      }
     }
     a.counters.toolCalls++;
     if (e.at >= this.day.start) {
@@ -1266,12 +1372,20 @@ export class AgentRegistry {
     if (denied) t.denied = true;
     a.open.delete(t.id);
     a.toolInputs.delete(t.id);
-    if (t.isError && !denied) a.counters.errors++;
+    // (v0.3.0) a call the person stopped (Esc while it ran) is not an error either
+    // (docs/STATE-TABLE.md principle 3); it stays "did not succeed"
+    const stopped = preview !== undefined && preview.trimStart().startsWith('[Request interrupted by user');
+    if (t.isError && !denied && !stopped) a.counters.errors++;
     this.updateToolTimeline(a, t, denied ? undefined : preview);
+    const work = a.toolWork.get(t.id) ?? a.work;
+    a.toolWork.delete(t.id);
     if (t.isError) return;
     if (t.activity === 'writing') a.counters.edits++;
     if (t.activity === 'running') a.counters.commands++;
-    this.addToolToWork(a, t.name, t.activity, input, at);
+    this.addToolToWork(a, t.name, t.activity, input, at, work);
+    // (v0.3.0) the result of a turn that already ended (its end overtook it): that turn's delivery
+    // includes it, as it would have in order
+    if (work && work.endedAt !== undefined && a.kind === 'main') this.reconsiderEndedWork(a, work);
     if (at >= this.day.start && (t.activity === 'writing' || t.activity === 'running')) {
       if (t.activity === 'writing') this.today.edits++;
       else this.today.commands++;
@@ -1290,18 +1404,34 @@ export class AgentRegistry {
       a.endedToolIds.add(e.toolUseId);
       // its start may still come (async hooks): keep the result for it
       if (!t && !a.knownToolIds.has(e.toolUseId)) {
-        a.earlyEnds.set(e.toolUseId, { at: e.at, isError: !!e.isError, denied, ...(e.preview ? { preview: e.preview } : {}) });
+        const early = a.earlyEnds.get(e.toolUseId);
+        if (early) {
+          // (v0.3.0) a second report of the same end: a refusal corrects a failure, never the reverse
+          if (denied && early.isError && !early.denied) early.denied = true;
+        } else {
+          a.earlyEnds.set(e.toolUseId, { at: e.at, isError: !!e.isError, denied, ...(e.preview ? { preview: e.preview } : {}) });
+        }
         if (a.earlyEnds.size > 64) {
           const first = a.earlyEnds.keys().next();
           if (!first.done) a.earlyEnds.delete(first.value);
         }
       }
     }
-    if (!t || t.endedAt !== undefined) return; // unknown (its start may still come) / already ended
+    if (!t) return; // unknown (its start may still come)
+    if (t.endedAt !== undefined) {
+      // (v0.3.0) already ended: a refusal reported after a failure (hook first, transcript later)
+      // corrects it — a refusal is not an error (docs/STATE-TABLE.md row tool.deny)
+      if (denied && t.isError && !t.denied) {
+        t.denied = true;
+        a.counters.errors = Math.max(0, a.counters.errors - 1);
+        this.updateToolTimeline(a, t);
+      }
+      return;
+    }
     this.settleTool(a, t, a.toolInputs.get(t.id), e.at, !!e.isError, denied, e.preview, live);
     if (a.status === 'offline') return;
     this.bumpActivity(a, e.at, 'tool.end');
-    this.clearWaiting(a, e, false);
+    this.clearWaiting(a, e, t.id === a.waitToolId ? 'always' : 'movedOn');
     if (a.currentTool?.id === t.id) a.currentTool = undefined;
     if (a.turnOpen && (a.status === 'working' || a.status === 'waiting')) {
       if (a.status !== 'waiting') this.setStatus(a, 'working', e.at, false);
@@ -1326,15 +1456,32 @@ export class AgentRegistry {
 
   private onTurnEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'turn.end' }>, live: Live): void {
     if (a.status === 'offline') return;
+    // (v0.3.0) the end of the turn a new prompt replaced, arriving after it: it settles that turn
+    // and leaves the new one open (docs/STATE-TABLE.md §5); a second delivery of that end changes nothing
+    if (this.repeatsPreviousEnd(a, e)) return;
+    if (this.endsPreviousTurn(a, e)) {
+      this.settlePrevious(a, e, live);
+      return;
+    }
+    a.turnEndedBy.set(e.source, e.at);
     if (!a.turnOpen && a.status !== 'working' && a.status !== 'waiting') return; // already ended
     this.bumpActivity(a, e.at, 'turn.end');
     a.turnOpen = false;
     a.turnClosedAt = e.at;
+    a.turnClosedBy = e.source;
     this.closeOpenTools(a);
     a.waiting = undefined;
+    a.waitToolId = undefined;
     const isError = e.reason === 'error';
+    const interrupted = e.reason === 'interrupted';
     if (isError) a.counters.errors++;
-    this.setStatus(a, isError ? 'error' : 'done', e.at, live, isError ? undefined : `done (${e.reason})`);
+    if (interrupted) {
+      // (v0.3.0) an interruption is neither an error nor "just finished": back to idle at once
+      this.addTimeline(a, 'status', 'done (interrupted)', e.at, undefined, 'done');
+      this.setStatus(a, 'idle', e.at, live);
+    } else {
+      this.setStatus(a, isError ? 'error' : 'done', e.at, live, isError ? undefined : `done (${e.reason})`);
+    }
     a.activity = 'none';
     if (isError) {
       const msg = clipLine(e.error ?? 'error', 300);
@@ -1372,9 +1519,9 @@ export class AgentRegistry {
    * verified on disk first (docs/OFFICE.md §2.4); the delivery is published once, when the
    * verification is done (<= 1 s), never as an empty one that changes afterwards.
    */
-  private deliver(a: AgentState, at: number): void {
+  private deliver(a: AgentState, at: number, work?: TurnWork, recordOnly = false): void {
     if (a.kind !== 'main') return;
-    const w = a.work ?? (a.work = newWork(a.turnStartedAt ?? at));
+    const w = work ?? a.work ?? (a.work = newWork(a.turnStartedAt ?? at));
     w.endedAt = at;
     if (!w.text && w.files.length === 0 && w.writes.size === 0) {
       // nothing to show yet; a reply that arrives late (transcript behind the Stop hook) delivers
@@ -1389,7 +1536,84 @@ export class AgentRegistry {
         this.statsDirty = true;
       }
     }
-    this.publishWork(a, w, false);
+    this.publishWork(a, w, false, recordOnly);
+  }
+
+  /**
+   * (v0.3.0) A unit of work that already ended got something late (its reply, a tool result that
+   * the end overtook): deliver it now if it had nothing to show, else build its delivery again. A
+   * replaced unit of work (a new prompt came since) is recorded only, as in order it would have
+   * been shown and then put away by the new prompt.
+   */
+  private reconsiderEndedWork(a: AgentState, w: TurnWork): void {
+    if (w.endedAt === undefined) return;
+    const recordOnly = w !== a.work || a.status === 'offline';
+    if (recordOnly && a.prev?.work === w && a.prev.open) return; // its end has not come yet
+    if (w.emptyEnd) this.deliver(a, w.endedAt, w, recordOnly);
+    else if (w.delivered) this.publishWork(a, w, true, recordOnly);
+  }
+
+  /**
+   * (v0.3.0) a hook turn end delivered twice (a hook installed twice, a retried request) after the
+   * next prompt: the same source already ended the replaced turn less than a reorder window
+   * before. (A real end of the new turn this early would be closed by the transcript's own end.)
+   */
+  private repeatsPreviousEnd(a: AgentState, e: NormalizedEvent): boolean {
+    const p = a.prev;
+    if (!p || e.source !== 'hook' || a.turnStartedAt === undefined || e.at >= a.turnStartedAt + REGISTRY_TIMING.reorderWindowMs) return false;
+    const last = p.endedBy.get('hook');
+    return last !== undefined && Math.abs(e.at - last) < REGISTRY_TIMING.reorderWindowMs;
+  }
+
+  /**
+   * (v0.3.0) does a signal belong to the turn before the current prompt? The transcript is in
+   * order: until it has reported the current prompt, its lines are the previous turn's (whatever
+   * their clock says). Other sources by time.
+   */
+  private ofPreviousTurn(a: AgentState, source: SourceKind, at: number): boolean {
+    const cur = a.work;
+    if (!cur) return false;
+    if (at < cur.startAt) return true;
+    // (bounded by the reorder window: a transcript that never reports the prompt — classified
+    // differently from the hook — must not send the whole new turn to the old one)
+    return (
+      source === 'transcript' &&
+      a.prev !== undefined &&
+      at < cur.startAt + REGISTRY_TIMING.reorderWindowMs &&
+      (a.srcPromptSeq.transcript ?? 0) < a.promptSeq
+    );
+  }
+
+  /** (v0.3.0) does this turn end belong to the turn the current prompt replaced? */
+  private endsPreviousTurn(a: AgentState, e: NormalizedEvent): boolean {
+    const p = a.prev;
+    if (!p || a.turnStartedAt === undefined || p.endedBy.has(e.source)) return false;
+    if (e.at >= a.turnStartedAt + REGISTRY_TIMING.reorderWindowMs) return false;
+    // the transcript is in order: once it has reported the current prompt, its ends are this turn's
+    if (e.source === 'transcript' && (a.srcPromptSeq.transcript ?? 0) >= a.promptSeq) return false;
+    return true;
+  }
+
+  /** (v0.3.0) settle the replaced turn with its (late) end: counts, history, feed — no status change */
+  private settlePrevious(a: AgentState, e: Extract<NormalizedEvent, { type: 'turn.end' }>, live: Live): void {
+    const p = a.prev!;
+    p.endedBy.set(e.source, e.at);
+    if (!p.open) return; // another source already reported it
+    p.open = false;
+    const at = Math.min(e.at, p.replacedAt);
+    if (e.reason === 'error') {
+      a.counters.errors++;
+      const msg = clipLine(e.error ?? 'error', 300);
+      this.addTimeline(a, 'error', msg, at);
+      if (live) this.feed(a, 'error', 'error', at, { message: msg });
+      return;
+    }
+    this.addTimeline(a, 'status', `done (${e.reason})`, at, undefined, 'done');
+    if (e.reason === 'interrupted') return;
+    if (live && at - p.startedAt >= REGISTRY_TIMING.finishedMinMs) {
+      this.feed(a, 'finished', 'success', at, { durationSec: Math.round((at - p.startedAt) / 1000), ...(a.title ? { title: clipLine(a.title, 120) } : {}) });
+    }
+    this.deliver(a, at, p.work, true);
   }
 
   /** (WP8) persist "turns of `a` ending at or before `at` are seen / finished" (not for demo agents) */
@@ -1429,7 +1653,7 @@ export class AgentRegistry {
       // keeps its seat meanwhile — only a turn that will really be shown: one the user already
       // saw (acks.json, or before the first run) or older than 12 h must not keep a long-gone
       // session in the office (it would be hired, or take a live session's person)
-      a.pendingDeliveryAt = this.clock() - at < DELIVERY_KEEP_MS && !this.isAcked(a, at) ? at : undefined;
+      if (!recordOnly) a.pendingDeliveryAt = this.clock() - at < DELIVERY_KEEP_MS && !this.isAcked(a, at) ? at : undefined;
       return;
     }
     const staff = a.origin !== 'demo' ? this.staff : undefined;
@@ -1530,7 +1754,7 @@ export class AgentRegistry {
     const text = plainLines(raw).join(' ').replace(/\s+/g, ' ').trim();
     if (!text) return;
     if (e.type === 'assistant.thinking' && /^[.…·\s]+$/.test(text)) return;
-    if (a.work && e.at < a.work.startAt) return; // older than the current prompt (lagging source)
+    if (this.ofPreviousTurn(a, e.source, e.at)) return; // older than the current prompt (lagging source)
     if (a.liveText && e.at < a.liveText.at) return;
     a.liveText = { text: clip(text, LIVE_TEXT_MAX), kind: e.type === 'assistant.thinking' ? 'thinking' : 'text', at: e.at };
   }
@@ -1540,22 +1764,24 @@ export class AgentRegistry {
    * that arrives after its turn already ended (transcript lagging behind the Stop hook) updates
    * the delivery that turn produced.
    */
-  private updateWorkText(a: AgentState, text: string, at: number): void {
-    const w = a.work;
-    if (!w || at < w.startAt) return;
+  private updateWorkText(a: AgentState, text: string, at: number, source: SourceKind): void {
+    const cur = a.work;
+    // (v0.3.0) the late reply of the turn a new prompt replaced (STATE-TABLE §5)
+    const w = this.ofPreviousTurn(a, source, at) ? (a.prev && at >= a.prev.work.startAt - REGISTRY_TIMING.reorderWindowMs ? a.prev.work : undefined) : cur;
+    if (!w) return;
     if (w.textAt !== undefined && at < w.textAt) return;
     w.text = text;
     w.textAt = at;
     // (WP10) the reply of a turn that already ended (transcript behind the Stop hook): deliver it
-    // now, or build that turn's delivery again (summary, full text, files the reply names)
-    if (!a.turnOpen && a.kind === 'main' && w.endedAt !== undefined && at <= w.endedAt) {
-      if (w.emptyEnd) this.deliver(a, w.endedAt);
-      else if (w.delivered) this.publishWork(a, w, true);
+    // now, or build that turn's delivery again (summary, full text, files the reply names).
+    // (v0.3.0) "already ended" includes a reply stamped a little after the end by another clock
+    if (a.kind === 'main' && w.endedAt !== undefined && (w !== cur || (!a.turnOpen && at < w.endedAt + REGISTRY_TIMING.reorderWindowMs))) {
+      this.reconsiderEndedWork(a, w);
     }
   }
 
-  /** (WP8) Count a tool call into the current work (and the parent's, for a subagent). */
-  private addToolToWork(a: AgentState, name: string, activity: AgentActivity, input: unknown, at: number): void {
+  /** (WP8) Count a tool call into its unit of work (and the parent's, for a subagent). */
+  private addToolToWork(a: AgentState, name: string, activity: AgentActivity, input: unknown, at: number, work: TurnWork | undefined): void {
     const file = editedFile(name, input);
     // (WP10) delivery candidates: the target of a write tool, document paths of a command
     const target = writeToolPath(name, input);
@@ -1583,7 +1809,7 @@ export class AgentRegistry {
         if (w.files.length > DELIVERY_FILES_MAX) w.files.length = DELIVERY_FILES_MAX;
       }
     };
-    add(a.work);
+    add(work);
     if (a.kind === 'subagent' && a.parentId) {
       const parent = this.agents.get(a.parentId);
       if (parent && parent.turnOpen) add(parent.work);
@@ -1592,15 +1818,20 @@ export class AgentRegistry {
 
   private onWaiting(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting' }>, live: Live): void {
     if (a.status === 'offline' && e.at < a.statusSince) return; // stale
+    const reason: WaitingReason =
+      e.reason === 'permission' || e.reason === 'question' || e.reason === 'input' ? e.reason : 'unknown';
     // (WP9, TRUST.md §4 scenario 11) "waiting for your input" after the turn already ended is the
     // CLI's idle reminder (Notification `idle_prompt`), not a request: the finished turn already
     // says so (delivered / idle). It must never turn into a wait, let alone a permission wait.
-    if (e.reason === 'input' && !a.turnOpen) return;
+    // (v0.3.0) Nor does a notification of a kind we do not know.
+    if ((reason === 'input' || reason === 'unknown') && !a.turnOpen && a.status !== 'offline') return;
+    // (v0.3.0) a request that may have come before the end of the turn (reorder window)
+    if (a.status !== 'offline' && this.isStale(a, e.at, e.source)) return;
     this.bumpActivity(a, e.at, 'waiting');
     const revived = this.reviveIfOffline(a, e.at, live);
     if (live && revived) this.feedArrived(a, e.at, true);
-    const reason: WaitingReason =
-      e.reason === 'permission' || e.reason === 'question' || e.reason === 'input' ? e.reason : 'unknown';
+    // (v0.3.0) a request for permission or an answer means a turn is running
+    this.openTurnIfClosed(a, e.at);
     const info: WaitingInfo = { reason, certain: !!e.certain };
     if (str(e.message)) info.message = clip(e.message as string, 300);
     this.setWaiting(a, info, e.at, live, a.currentTool?.name);
@@ -1608,7 +1839,7 @@ export class AgentRegistry {
 
   private onWaitingCleared(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting.cleared' }>): void {
     this.bumpActivity(a, e.at, 'waiting.cleared');
-    this.clearWaiting(a, e, true);
+    this.clearWaiting(a, e, 'always');
   }
 
   private onTodos(a: AgentState, e: Extract<NormalizedEvent, { type: 'todos' }>): void {
@@ -1626,7 +1857,7 @@ export class AgentRegistry {
     a.todos = todos;
     if (a.status === 'offline') return;
     this.bumpActivity(a, e.at, 'todos');
-    this.clearWaiting(a, e, false);
+    this.clearWaiting(a, e, 'movedOn');
   }
 
   private onSessionEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.end' }>, live: Live): void {
@@ -1643,6 +1874,11 @@ export class AgentRegistry {
       return;
     }
     a.lastSemantic = 'session.end';
+    // (v0.3.0) a turn still open at the end may have ended just before it (its end overtaken by
+    // the session end): kept so that end, arriving late, still settles it (recordAfterEnd)
+    if (a.kind === 'main' && a.turnOpen && a.work && a.turnStartedAt !== undefined) {
+      a.prev = { work: a.work, startedAt: a.turnStartedAt, replacedAt: e.at, open: true, endedBy: new Map() };
+    }
     this.goOffline(a, e.at, live);
     this.markEnded(a, e.at);
     this.recordAck(a, dropped);
@@ -1689,9 +1925,16 @@ export class AgentRegistry {
     for (const c of this.agents.values()) if (c.parentId === a.id) c.endedAt = at;
   }
 
+  /**
+   * (v0.3.0, docs/STATE-TABLE.md rows progress / alive / unknown) Only progress (the session moved
+   * on: an API retry, a compaction) may clear a guessed wait; 'alive' is evidence of a live
+   * process and nothing more; 'unknown' is not even evidence that it is working.
+   */
   private onHeartbeat(a: AgentState, e: Extract<NormalizedEvent, { type: 'heartbeat' }>): void {
+    const signal = e.signal ?? 'progress';
+    if (signal === 'unknown') return;
     if (e.at > a.lastActivityAt) a.lastActivityAt = e.at;
-    if (a.status === 'offline') return;
+    if (a.status === 'offline' || signal !== 'progress') return;
     if (a.waiting && !a.waiting.certain && e.at >= a.waitingSince) {
       a.waiting = undefined;
       this.setStatus(a, a.turnOpen ? 'working' : 'idle', e.at, false);
@@ -1713,10 +1956,14 @@ export class AgentRegistry {
    * offline) comes from a source lagging behind another one (e.g. the transcript poller
    * after a Stop hook). It must not reopen the turn.
    */
-  private isStale(a: AgentState, at: number): boolean {
+  private isStale(a: AgentState, at: number, source?: SourceKind): boolean {
     if (a.turnOpen) return false;
     if (a.status === 'offline') return at < a.statusSince;
-    return a.turnClosedAt !== undefined && at < a.turnClosedAt;
+    if (a.turnClosedAt === undefined) return false;
+    // (v0.3.0) only the transcript is in order with itself: a hook signal, or one from another
+    // source than the end, within the reorder window may belong to the turn that just ended
+    const tolerance = source !== undefined && (source === 'hook' || source !== a.turnClosedBy) ? REGISTRY_TIMING.reorderWindowMs : 0;
+    return at < a.turnClosedAt + tolerance;
   }
 
   private reviveIfOffline(a: AgentState, at: number, live: Live): boolean {
@@ -1757,12 +2004,17 @@ export class AgentRegistry {
   }
 
   /**
-   * Clear the current waiting state if `e` is newer than it.
+   * Clear the current waiting state if `e` is newer than it (docs/STATE-TABLE.md principle 5).
+   * 'always': the person acted or the wait's own tool ended (approved / refused / answered).
+   * 'movedOn': the session went on — (v0.3.0) for a certain wait only once the reorder window has
+   * passed, since a signal closer than that may have come before the wait.
    */
-  private clearWaiting(a: AgentState, e: NormalizedEvent, explicit: boolean): void {
+  private clearWaiting(a: AgentState, e: NormalizedEvent, how: 'always' | 'movedOn'): void {
     if (!a.waiting) return;
     if (e.at < a.waitingSince) return; // older record (e.g. transcript lagging behind a hook)
+    if (how === 'movedOn' && a.waiting.certain && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs) return;
     a.waiting = undefined;
+    a.waitToolId = undefined;
     if (a.status === 'waiting') {
       if (a.turnOpen) {
         this.setStatus(a, 'working', e.at, false);
@@ -1774,11 +2026,17 @@ export class AgentRegistry {
     }
   }
 
-  private setWaiting(a: AgentState, info: WaitingInfo, at: number, live: Live, tool?: string): void {
+  private setWaiting(a: AgentState, info: WaitingInfo, at: number, live: Live, tool?: string, toolId?: string): void {
     const prev = a.waiting;
     const wasWaiting = a.status === 'waiting';
+    // (v0.3.0) a guess never replaces a certain wait (docs/STATE-TABLE.md row notify.other)
+    if (wasWaiting && prev?.certain && !info.certain) return;
+    // the tool the wait is about: the one given, else the one already known for this wait, else
+    // the most recent open tool that may need permission
+    if (toolId !== undefined) a.waitToolId = toolId;
+    else if (!(wasWaiting && prev?.certain && a.waitToolId !== undefined)) a.waitToolId = this.permissionCandidate(a)?.id;
     a.waiting = info;
-    a.waitingSince = info.certain ? at : Math.min(at, a.lastActivityAt);
+    if (!(wasWaiting && prev?.certain && info.certain)) a.waitingSince = info.certain ? at : Math.min(at, a.lastActivityAt);
     this.setStatus(a, 'waiting', at, live, undefined, true);
     const changed =
       !wasWaiting ||
@@ -1830,6 +2088,7 @@ export class AgentRegistry {
     a.turnClosedAt = Math.max(a.turnClosedAt ?? at, at);
     this.closeOpenTools(a);
     a.waiting = undefined;
+    a.waitToolId = undefined;
     a.delivery = undefined; // an agent that leaves takes its unseen delivery with it
     a.pendingDeliveryAt = undefined;
     this.setStatus(a, 'offline', at, live);
@@ -1860,6 +2119,13 @@ export class AgentRegistry {
     if (a.permissionMode) return a.permissionMode;
     if (a.parentId) return this.agents.get(a.parentId)?.permissionMode;
     return undefined;
+  }
+
+  /** (v0.3.0) the most recent open tool that may be waiting for permission */
+  private permissionCandidate(a: AgentState): ToolCall | undefined {
+    let candidate: ToolCall | undefined;
+    for (const t of a.open.values()) if (mayNeedPermission(t.name) || t.name === 'ExitPlanMode') candidate = t;
+    return candidate;
   }
 
   private hooksActive(a: AgentState, now: number): boolean {
@@ -1948,7 +2214,8 @@ export class AgentRegistry {
       // so does an unseen delivery, until it expires)
       const offlineMs =
         a.status === 'waiting' && a.waiting?.certain ? Math.max(REGISTRY_TIMING.certainWaitOfflineMinMs, activeMs * 4) : activeMs;
-      let offlineAt = a.lastActivityAt + offlineMs;
+      // (v0.3.0) signals we cannot read keep a live session present (but never "working")
+      let offlineAt = Math.max(a.lastActivityAt, a.lastSeenAt) + offlineMs;
       if (keepUntil !== undefined) offlineAt = Math.max(offlineAt, keepUntil);
       if (now >= offlineAt) {
         const crossing = Math.min(now, offlineAt);
@@ -2226,6 +2493,11 @@ function demoItems(cwd: string, candidates: readonly DeliveryCandidate[]): Deliv
     items.push({ path, name, kind: deliveryKindOf(path) });
   }
   return items.sort((x, y) => KIND_PRIORITY.indexOf(x.kind) - KIND_PRIORITY.indexOf(y.kind)).slice(0, 20);
+}
+
+/** (v0.3.0) a signal we cannot read: no evidence of anything but a live process */
+function isUnknownSignal(e: NormalizedEvent): boolean {
+  return e.type === 'heartbeat' && e.signal === 'unknown';
 }
 
 function createsAgent(type: NormalizedEventType): boolean {
