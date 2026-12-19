@@ -533,3 +533,63 @@ describe('renameReplacing (Windows: a scanner may hold the file for a moment)', 
     expect(calls).toBe(2);
   });
 });
+
+/** Lines of `before` that a line diff (longest common subsequence) reports as removed. */
+function removedLines(before: string, after: string): string[] {
+  const a = before.split(/\r?\n/);
+  const b = after.split(/\r?\n/);
+  const L: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i]![j] = a[i] === b[j] ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length) {
+    if (j < b.length && a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (j < b.length && L[i]![j + 1]! >= L[i + 1]![j]!) j++;
+    else out.push(a[i++] as string);
+  }
+  return out;
+}
+
+describe('settings.json edited in place (only our entries change)', () => {
+  // hand-written: tabs and spaces mixed, blank lines, inline arrays, escapes, CRLF, no final newline
+  const ODD =
+    '{\r\n\t"model":"opus" ,\r\n\r\n\t"permissions": { "allow": ["Bash(npm test)", "Read(~/x\\u00e9)"], "deny": [] },\r\n' +
+    '\t"hooks": {\r\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "say \\"done\\"" } ] } ],\r\n\r\n' +
+    '\t\t"PreToolUse": [\r\n\t\t\t{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}\r\n\t\t]\r\n\t},\r\n' +
+    '\t"zzz": [1,2,  3]\r\n}';
+
+  it('install only adds lines; uninstall gives the original bytes back (http and command)', async () => {
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      writeFileSync(settingsFile(), ODD);
+      const preview = await installer.preview();
+      expect(preview.before).toBe(ODD);
+      await installer.install();
+      const installed = readFileSync(settingsFile(), 'utf8');
+      expect(installed).toBe(preview.after);
+      // the preview diff: only the two lines that gain something at their end change (the inline
+      // Stop array gets our group appended, the last PreToolUse group a ","); all else is added
+      expect(removedLines(ODD, installed).map((l) => l.trim())).toEqual([
+        '"Stop": [ { "hooks": [ { "type": "command", "command": "say \\"done\\"" } ] } ],',
+        '{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}'
+      ]);
+      expect(installed).toContain('\r\n\t"zzz": [1,2,  3]\r\n}');
+      expect(read().hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say "done"' }] });
+      await installer.uninstall();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(ODD);
+    }
+  });
+
+  it('a port change rewrites only the port inside our entries', async () => {
+    writeFileSync(settingsFile(), ODD);
+    await installer.install();
+    const first = readFileSync(settingsFile(), 'utf8');
+    port = 47900;
+    await installer.install();
+    const second = readFileSync(settingsFile(), 'utf8');
+    expect(second).toBe(first.replaceAll(':47821/', ':47900/'));
+  });
+});
