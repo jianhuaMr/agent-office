@@ -190,6 +190,68 @@
   - 为什么：开发记录里每个提交只应出现一次。
 - `290179f` [v0.3.0] Keep the board window unthrottled while shown so it paints without focus
   - 为什么：副屏整天放在第二块屏幕上、从不被点中；改为按需重画后，macOS 上它在后台被当成不可见而一帧不画。显示时关闭后台节流、隐藏时恢复，副屏就能及时画出每次变化，隐藏后也不白画。
+- `6c18750` [v0.3.0] CHANGELOG: record the board throttling fix
+  - 为什么：开发记录要覆盖每个提交。
+- `18826b8` [v0.3.0] Keep a redacted local log file and open its folder from the self-check
+  - 为什么：出问题时以前无据可查；现在在本机留一份有大小上限的日志，只记事件类型和错误类型，不记对话内容、用户名或完整路径，并能从自检里直接打开。
+- `7428ce3` [v0.3.0] Reload crashed or hung windows with backoff, then show a fallback page
+  - 为什么：窗口崩溃或卡死后会一直白着；现在自动重开，连续失败时显示一页白话说明和“重新打开”，不会出现空白窗口。
+- `6a2efcb` [v0.3.0] Catch render errors at each window root with a retry panel
+  - 为什么：界面某处出错会让整个窗口空白；现在只显示一个带“重试”的小面板，其他窗口不受影响。
+- `805d2eb` [v0.3.0] Start in parts: a failing startup step degrades instead of stopping the app
+  - 为什么：启动时任何一步失败都会让整个应用起不来；现在各步互不拖累，失败的一步在自检里用一句白话说明。
+- `ae5986e` [v0.3.0] Ignore reload and DevTools shortcuts in packaged builds
+  - 为什么：误按刷新快捷键会让窗口重载、丢掉当前视图；正式包里这些开发用快捷键不再生效。
+- `8aa1c88` [v0.3.0] Flush the staff directory and acknowledgements synchronously on quit
+  - 为什么：快速退出时最后一秒的档案和已读改动可能没写进文件；退出时同步写盘，确认文件也改为原子写入。
+- `03ad59f` [v0.3.0] Clear a startup issue from the self-check once that part works again
+  - 为什么：自检显示的内容必须属实：某部分恢复后，不应继续显示它启动失败。
+- `33efb7a` [v0.3.0] Match blocked reload / DevTools letters by the typed key, not only the physical code
+  - 为什么：只按物理键位判断，在其他键盘布局下会拦错键或漏拦；改为同时看实际输入的字母。
+- `b2689aa` [v0.3.0] Shorten absolute paths with spaces in log lines
+  - 为什么：含空格的路径以前只截掉了前半段，后面的文件夹名会留在日志里；现在整段缩短。
+- `0437021` [v0.3.0] Classify prompt sources and signal kinds before they reach the registry
+  - 为什么：工具结果、系统注入、子代理和压缩摘要等也会被当成“你发了话”；现在只有人亲手输入的话才算。
+- `a8e0a47` [v0.3.0] Follow one state decision table, whatever order signals arrive in
+  - 为什么：同一组信号先后顺序不同时，办公室显示的状态也不同；现在按一张决策表处理，乱序到达也得到相同结果，拒绝和中断不再算出错。
+- `cd5f016` [v0.3.0] Test that every surface reads the same derived state
+  - 为什么：主窗口、挂件、托盘和副屏必须说同一件事；用测试锁住它们读的是同一份状态。
+- `442b537` [v0.3.0] Treat a tool stopped with Esc as no error when hooks report it first
+  - 为什么：按 Esc 停下工具本来不是出错，但在精准模式下仍会记一次错误。
+- `865504d` [v0.3.0] Let a running tool's progress records clear a guessed permission wait
+  - 为什么：长时间运行的自动放行命令会一直显示“可能在等你”；它的进度输出说明它在运行，应当清除这个猜测。
+- `9e56f62` [v0.3.0] Leave IDE and harness context blocks out of a typed prompt
+  - 为什么：在编辑器里使用时，最近一句话和标题显示成了编辑器附带的上下文标签，而不是人输入的话。
+- `2d7e562` [v0.3.0] Treat a prompt from an unrecognised source as an unreadable signal
+  - 为什么：来源不明的信号不能当作“在工作”的证据，否则会让人误以为会话还活着；与决策表保持一致。
+- `97a919e` [v0.3.0] Compare the widget's and the notifier's output with the shared state
+  - 为什么：原来的测试只检查了源码，没有真正比较挂件和通知的输出。
+- `00e61cb` [v0.3.0] Precise mode: edit settings.json in place, touching only our entries
+  - 为什么：修改 Claude 设置文件时只能动办公室自己写的条目，用户的其他内容必须一个字节都不变。
+- `1f5164e` [v0.3.0] Precise mode: install StopFailure, PermissionDenied and PermissionRequest; offer the update
+  - 为什么：要准确区分出错、被拒绝和等授权，需要这三个只读钩子；已安装的用户只会看到“有更新可用”和改动预览，不会被悄悄改写。
+- `9bd5426` [v0.3.0] Precise mode: one-click "修复" points our entries at the moved port
+  - 为什么：端口变化后以前只能卸载再重装；现在预览后一键改到新端口。
+- `b4c58a9` [v0.3.0] Precise mode: the hook command gives up within a second when nothing listens
+  - 为什么：办公室没在运行或已卸载时，钩子命令不能拖慢 Claude，也不能输出任何内容。
+- `dc59caa` [v0.3.0] Precise mode: "彻底移除" deletes every entry we ever wrote, after a preview
+  - 为什么：要能干净地移除办公室写过的所有条目，包括旧格式和其他位置的设置文件，并且先给预览。
+- `60d40a0` [v0.3.0] Top bar: one signal light — precise, estimating or not connected
+  - 为什么：一眼就能看出现在是精准、估算还是没连上；用词与自检一致。
+- `8039cd5` [v0.3.0] Precise mode: PermissionRequest is a guessed wait until the dialog is confirmed
+  - 为什么：这个钩子在别的规则自动放行、根本没有弹窗时也会触发；在弹窗确认出现之前只能算猜测，不能画成确定的“等你”。
+- `2d07c68` [v0.3.0] Precise mode: the update offer says which lines change, per transport
+  - 为什么：更新提示说“只新增几行”，但对部分用户其实会改写已有的行；提示必须如实。
+- `a0e322d` [v0.3.0] Precise mode: document that an empty "hooks" object goes with our entries
+  - 为什么：说明文档说移除后文件逐字节还原，但原本就有的空 hooks 对象也会被删掉；文档必须如实。
+- `ffb1e31` [v0.3.0] Test the hook command's connect timeout against a connect nobody answers
+  - 为什么：原来的测试连接被立即拒绝，分不出新旧命令；改为对无人应答的连接测试超时。
+- `49ed6ac` [v0.3.0] Precise mode: the leftover-entries line says old entries still run
+  - 为什么：旧端口的残留条目其实仍会触发，原来的说法让人以为它们无害。
+- `61d86bf` [v0.3.0] Treat PermissionRequest as a guessed wait in the state table, whatever the order
+  - 为什么：两份改动对授权请求的判断相反；统一为“先猜测、弹窗确认后才确定”，并保证信号乱序到达时结果不变。
+- `3671dab` [v0.3.0] Resilience e2e: check the main window is ready through the main process before crashing it
+  - 为什么：这个测试偶尔失败：在测试工具还没收到回复时就让页面崩溃，会让整条连接断掉；改为通过主进程确认页面就绪。
 
 ## v0.2.1 — 2026-12-18
 
