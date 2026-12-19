@@ -256,6 +256,18 @@
   - 为什么：开发记录要覆盖每个提交。
 - `80db984` [v0.3.0] Make the staff and acks store tests pass on Windows
   - 为什么：一个测试按“/”截取文件夹路径，在 Windows 上不成立；另一个固定只等 80 毫秒，写盘加上落盘和备份后在慢机器上不够。断言不变。
+- `b53fa32` [v0.3.0] CHANGELOG: record the Windows test fixes
+  - 为什么：开发记录要覆盖每个提交。
+- `05c5bdc` [v0.3.0] Step a long wait's pulse ring, sprite and markers on a slow shared clock
+  - 为什么：有人等你很久时，提示圈让画面一直以每秒 12 帧刷新；改为统一的慢节奏（办公室每秒 4 次、挂件 2 次），提示照样醒目，整天开着也不白耗电。减少动态效果时仍是静止标记。
+- `85ab92e` [v0.3.0] Put a nap's "zZ" on the same slow clock as a long wait
+  - 为什么：打盹的“zZ”也让画面一直刷新，改到同一个慢节奏上。
+- `63495e0` [v0.3.0] Keep sprite frames as image bitmaps, for the 128 looks drawn most recently
+  - 为什么：同事来来去去时，人物图片缓存会一直增长，长时间运行内存缓慢上涨；改为占用更小的位图，并只保留最近用到的 128 种外观。
+- `67db96a` [v0.3.0] Let a replay give its message and tool ids a suffix of their own
+  - 为什么：长时间测试反复回放同一段记录时，重复的编号会让回合永远结束不了，测出的帧率失真；这是测试工具的问题，不是应用的问题。
+- `0f94a0b` [v0.3.0] Judge soak memory growth by private memory over the later half of the run
+  - 为什么：工作集里含有系统随时回收的文件缓存，忽高忽低，看不出趋势；改为看进程私有内存在后半程的增长，上限仍是每小时 30 MB。
 
 ## v0.2.1 — 2026-12-18
 
