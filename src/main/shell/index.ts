@@ -36,7 +36,7 @@ import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import { rendererHeartbeat } from './rendererGuard';
 import type { TrayAction } from './trayMenu';
-import { onMeState, startMe, type PowerEvent } from './me';
+import { startMe, type PowerEvent } from './me';
 import type { DndChoice } from './dnd';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);

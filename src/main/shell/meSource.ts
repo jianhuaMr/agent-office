@@ -4,31 +4,24 @@
  * The state itself is made by the presence / do-not-disturb module (`src/main/shell/me.ts`,
  * `meState()` + `onMeState(cb)`, type `MeState` in `src/shared/me.ts`). This adapter is the only
  * place the notifier touches it, so the notifier and its tests depend on the shape below and
- * nothing else. Until that module is present the adapter reports "unknown presence, no
- * do-not-disturb", which is exactly the behaviour without the feature.
+ * nothing else.
  *
  * E2E mode can override the state (`setMeOverride`), so end-to-end tests can turn
  * do-not-disturb on and off without the tray menu.
  */
 
-/** Same shape as `MeState` in src/shared/me.ts. */
-export interface MeState {
-  present: boolean | null;
-  dnd: { active: boolean; until: number | null; source: 'manual' | 'schedule' | null };
-}
+import type { MeState } from '@shared/me';
+import * as me from './me';
+
+export type { MeState };
 
 export interface MeSource {
   meState(): MeState;
   onMeState(cb: (s: MeState) => void): () => void;
 }
 
-const NOT_SET: MeState = { present: null, dnd: { active: false, until: null, source: null } };
-
-/** The presence / do-not-disturb module. Point this at `./me` once it exists. */
-const base: MeSource = {
-  meState: () => NOT_SET,
-  onMeState: () => () => {}
-};
+/** The presence / do-not-disturb module. */
+const base: MeSource = { meState: me.meState, onMeState: me.onMeState };
 
 let override: MeState | null = null;
 const overrideListeners = new Set<(s: MeState) => void>();
