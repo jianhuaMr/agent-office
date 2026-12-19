@@ -39,15 +39,34 @@ export function signalLevel(f: SignalFacts, now: number): SignalLevel {
   return 'none';
 }
 
-/** The facts as the main window has them (`env:get` / `env:changed`). */
+/**
+ * The installed hooks point to other ports than the one the running hook server listens on. The
+ * main process computes it from the same fields for the environment info
+ * (`HooksStatus.portMismatch`) and the self-check (`precise.hookPorts` / `serverPort`).
+ */
+export function hookPortMismatch(p: { serverRunning: boolean; serverPort?: number; hookPorts: readonly number[] }): boolean {
+  return p.serverRunning && p.serverPort !== undefined && p.hookPorts.length > 0 && !p.hookPorts.includes(p.serverPort);
+}
+
+/** a config dir the transcripts can be read from: it exists and can be listed */
+export function dirReadable(d: { exists: boolean; readable?: boolean }): boolean {
+  return d.exists && d.readable !== false;
+}
+
+/**
+ * The facts as the main window has them (`env:get` / `env:changed`). (v0.3.0) The same fields as
+ * the self-check: a config dir that exists but cannot be read does not count, and the port
+ * mismatch is the flag the main process sets (an environment info from before that flag existed
+ * falls back to the error's code).
+ */
 export function signalFactsFromEnv(env: Pick<ClaudeEnvInfo, 'hooks' | 'configDirs'>): SignalFacts {
   const h = env.hooks;
   return {
     hooksInstalled: h.installed,
     serverRunning: h.serverRunning,
-    portMismatch: !!h.error?.startsWith('PORT_MISMATCH:'),
+    portMismatch: h.portMismatch ?? !!h.error?.startsWith('PORT_MISMATCH:'),
     ...(h.lastEventAt !== undefined ? { lastEventAt: h.lastEventAt } : {}),
-    transcriptsReadable: env.configDirs.some((d) => d.exists)
+    transcriptsReadable: env.configDirs.some(dirReadable)
   };
 }
 
@@ -57,8 +76,8 @@ export function signalFactsFromSelfCheck(sc: Pick<SelfCheck, 'precise' | 'dirs'>
   return {
     hooksInstalled: p.installed,
     serverRunning: p.serverRunning,
-    portMismatch: p.serverRunning && p.serverPort !== undefined && p.hookPorts.length > 0 && !p.hookPorts.includes(p.serverPort),
+    portMismatch: hookPortMismatch(p),
     ...(p.lastEventAt !== undefined ? { lastEventAt: p.lastEventAt } : {}),
-    transcriptsReadable: sc.dirs.some((d) => d.exists && d.readable)
+    transcriptsReadable: sc.dirs.some(dirReadable)
   };
 }

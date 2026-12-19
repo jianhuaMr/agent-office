@@ -59,7 +59,8 @@ async function isDir(p: string): Promise<boolean> {
   }
 }
 
-async function canRead(p: string): Promise<boolean> {
+/** (v0.3.0) a config dir can be listed: the self-check's and the environment info's test (shared/signal.ts) */
+export async function canRead(p: string): Promise<boolean> {
   try {
     await access(p, fsConstants.R_OK);
     await readdir(p);

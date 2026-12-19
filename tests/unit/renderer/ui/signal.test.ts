@@ -4,7 +4,7 @@
  * both use the same words.
  */
 import { describe, expect, it } from 'vitest';
-import { SIGNAL_RECENT_MS, signalFactsFromEnv, signalFactsFromSelfCheck, signalLevel, type SignalFacts, type SignalLevel } from '@shared/signal';
+import { hookPortMismatch, SIGNAL_RECENT_MS, signalFactsFromEnv, signalFactsFromSelfCheck, signalLevel, type SignalFacts, type SignalLevel } from '@shared/signal';
 import { selfCheckLights, type SelfCheck } from '@shared/selfCheck';
 import type { ClaudeEnvInfo, HooksStatus } from '@shared/types';
 import { makeT } from '../../../../src/renderer/src/i18n';
@@ -46,35 +46,44 @@ interface MachineState {
   hookPort: number;
   serverPort: number;
   lastEventAt?: number;
-  dirs: boolean;
+  /** the config dir: there and readable, missing, or there but not readable */
+  dirs: 'ok' | 'missing' | 'unreadable';
+  /** (v0.3.0) the hooks status carries another error (that the old env path took for "no port mismatch") */
+  otherError?: boolean;
 }
 
+/** both views built the way the main process builds them (linkage/index.ts env() / selfCheck) */
 function both(o: MachineState): {
   env: ClaudeEnvInfo;
   sc: SelfCheck;
 } {
-  const mismatch = o.installed && o.running && o.hookPort !== o.serverPort;
+  const hookPorts = o.installed ? [o.hookPort] : [];
+  const mismatch = hookPortMismatch({ serverRunning: o.running, serverPort: o.serverPort, hookPorts });
+  const error = o.otherError ? 'HOOKS_VERSION: the installed entries are from another version' : mismatch ? `PORT_MISMATCH: the installed hooks point to port ${o.hookPort} but the hook server listens on ${o.serverPort}.` : undefined;
   const hooks: HooksStatus = {
-    installed: o.installed && !mismatch,
-    partial: o.installed && mismatch,
+    installed: o.installed,
+    partial: false,
     settingsPath: '/x/settings.json',
     serverRunning: o.running,
     port: o.serverPort,
     ...(o.lastEventAt !== undefined ? { lastEventAt: o.lastEventAt } : {}),
-    ...(mismatch ? { error: `PORT_MISMATCH: the installed hooks point to port ${o.hookPort} but the hook server listens on ${o.serverPort}.` } : {})
+    ...(error ? { error } : {}),
+    portMismatch: mismatch
   };
-  const env: ClaudeEnvInfo = { cliFound: true, configDirs: [{ path: '/x', exists: o.dirs }], hooks, platform: 'linux', appVersion: '0.3.0' };
+  const exists = o.dirs !== 'missing';
+  const readable = o.dirs === 'ok';
+  const env: ClaudeEnvInfo = { cliFound: true, configDirs: [{ path: '/x', exists, readable }], hooks, platform: 'linux', appVersion: '0.3.0' };
   const counts = { events: {}, rejected: {}, promptSources: {}, waiting: {} };
   const facts: Omit<SelfCheck, 'lights'> = {
     generatedAt: NOW,
     app: { version: '0.3.0', os: 'Linux', arch: 'x64', electron: '1.0.0', packaged: false },
     cli: { found: true },
-    dirs: [{ kind: 'home', index: 1, exists: o.dirs, readable: o.dirs, files24h: 0, files7d: 0 }],
+    dirs: [{ kind: 'home', index: 1, exists, readable, files24h: 0, files7d: 0 }],
     sessions: { last24h: [], last7d: [], truncated: false },
     precise: {
       installed: hooks.installed,
       partial: hooks.partial,
-      hookPorts: o.installed ? [o.hookPort] : [],
+      hookPorts,
       ...(o.running ? { serverPort: o.serverPort } : {}),
       serverRunning: o.running,
       sinceStart: counts,
@@ -92,7 +101,9 @@ describe('the top bar and the self-check card agree', () => {
     for (const running of [true, false])
       for (const serverPort of [47821, 47822])
         for (const lastEventAt of [undefined, NOW - HOUR, NOW - 2 * SIGNAL_RECENT_MS])
-          for (const dirs of [true, false]) cases.push({ installed, running, hookPort: 47821, serverPort, ...(lastEventAt !== undefined ? { lastEventAt } : {}), dirs });
+          for (const dirs of ['ok', 'missing', 'unreadable'] as const)
+            for (const otherError of [false, true])
+              cases.push({ installed, running, hookPort: 47821, serverPort, ...(lastEventAt !== undefined ? { lastEventAt } : {}), dirs, otherError });
 
   it('gives the same level from the env info and from the self-check, for every state', () => {
     const seen = new Set<SignalLevel>();
@@ -103,6 +114,27 @@ describe('the top bar and the self-check card agree', () => {
       seen.add(fromEnv);
     }
     expect([...seen].sort()).toEqual(['estimating', 'none', 'precise']);
+  });
+
+  it('a config dir that exists but cannot be read is "not connected" in both (without live hook events)', () => {
+    const { env, sc } = both({ installed: false, running: false, hookPort: 47821, serverPort: 47821, dirs: 'unreadable' });
+    expect(signalLevel(signalFactsFromEnv(env), NOW)).toBe('none');
+    expect(signalLevel(signalFactsFromSelfCheck(sc), NOW)).toBe('none');
+  });
+
+  it('a port mismatch counts in both even when the hooks status carries another error', () => {
+    const { env, sc } = both({ installed: true, running: true, hookPort: 47821, serverPort: 47822, lastEventAt: NOW - HOUR, dirs: 'ok', otherError: true });
+    expect(signalFactsFromEnv(env).portMismatch).toBe(true);
+    expect(signalLevel(signalFactsFromEnv(env), NOW)).toBe('estimating');
+    expect(signalLevel(signalFactsFromSelfCheck(sc), NOW)).toBe('estimating');
+  });
+
+  it('an env info without the new fields falls back to the error code and to "exists"', () => {
+    const f = signalFactsFromEnv({
+      configDirs: [{ path: '/x', exists: true }],
+      hooks: { installed: true, partial: false, settingsPath: '/x/settings.json', serverRunning: true, error: 'PORT_MISMATCH: …' }
+    });
+    expect(f).toMatchObject({ portMismatch: true, transcriptsReadable: true });
   });
 
   it('precise only where the self-check\'s live-signal light is green', () => {
@@ -124,7 +156,7 @@ describe('the top bar and the self-check card agree', () => {
         lines.add(w.line);
       }
       expect(lines.size).toBe(3);
-      const { sc } = both({ installed: true, running: true, hookPort: 47821, serverPort: 47821, lastEventAt: NOW - HOUR, dirs: true });
+      const { sc } = both({ installed: true, running: true, hookPort: 47821, serverPort: 47821, lastEventAt: NOW - HOUR, dirs: 'ok' });
       expect(selfCheckText(sc, t, locale, NOW)).toContain(signalText('precise', t).line);
     }
   });

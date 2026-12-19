@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { constants as fsConstants, promises as fsp } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app } from 'electron';
+import { hookPortMismatch } from '@shared/signal';
 import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
@@ -28,7 +29,7 @@ import { HookServer } from './hooks/server';
 import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
 import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
 import { clearStartupIssue, issueCode, recordStartupIssue, startupIssues } from '../diagnostics/startupIssues';
-import { scanTranscripts } from '../diagnostics/transcriptScan';
+import { canRead, scanTranscripts } from '../diagnostics/transcriptScan';
 import { OFFICE_SESSIONS_FILE, readOfficeSessions } from './officeSessions';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
@@ -73,10 +74,11 @@ function envSignature(e: ClaudeEnvInfo): string {
     h.serverRunning,
     h.port,
     h.error,
+    h.portMismatch,
     // the hour of the last event: the top-bar signal light counts events of the last 24 h, so the
     // renderer hears about new events at least hourly (not on every event)
     h.lastEventAt === undefined ? null : Math.floor(h.lastEventAt / HOUR_MS),
-    e.configDirs.map((d) => [d.path, d.exists])
+    e.configDirs.map((d) => [d.path, d.exists, d.readable])
   ]);
 }
 
@@ -243,7 +245,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     const counted = hookCounters.snapshot().lastEventAt;
     const lastEventAt = Math.max(server.lastEventAt ?? -1, counted ?? -1);
     let error = st.error ?? serverError;
-    if (!error && st.ports.length > 0 && server.running && !st.ports.includes(port)) {
+    // (v0.3.0) the same derivation as the self-check's (shared/signal.ts), also when `error` holds another problem
+    const portMismatch = hookPortMismatch({ serverRunning: server.running, serverPort: port, hookPorts: st.ports });
+    if (!error && portMismatch) {
       error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Repair the hooks.`;
     }
     return {
@@ -254,6 +258,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       port,
       ...(lastEventAt >= 0 ? { lastEventAt } : {}),
       ...(error ? { error } : {}),
+      portMismatch,
       ...(st.transport && (st.installed || st.partial) ? { transport: st.transport } : {}),
       ...(st.elsewhere.length > 0 ? { otherSettingsPaths: st.elsewhere } : {}),
       ...(st.updateAvailable ? { updateAvailable: true } : {}),
@@ -266,12 +271,14 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
     if (refresh) commandProbe = undefined;
-    const [cli, hooks] = await Promise.all([locateCli(refresh), hooksStatus()]);
+    // (v0.3.0) `readable`: the self-check's test, so the top-bar light and the self-check agree
+    const dirStats = core.configDirStats();
+    const [cli, hooks, readable] = await Promise.all([locateCli(refresh), hooksStatus(), Promise.all(dirStats.map((d) => canRead(d.path)))]);
     return {
       cliFound: cli.found,
       ...(cli.path ? { cliPath: cli.path } : {}),
       ...(cli.version ? { cliVersion: cli.version } : {}),
-      configDirs: core.configDirStats().map((d) => ({ path: d.path, exists: d.exists, sessionCount: d.sessionCount })),
+      configDirs: dirStats.map((d, i) => ({ path: d.path, exists: d.exists, readable: readable[i] === true, sessionCount: d.sessionCount })),
       hooks,
       platform: process.platform,
       appVersion: app.getVersion()

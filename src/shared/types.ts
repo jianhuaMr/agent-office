@@ -309,6 +309,12 @@ export interface HooksStatus {
   /** last accepted hook event; (v0.3.0) also from an earlier run (the self-check's hook counters) */
   lastEventAt?: number;
   error?: string;
+  /**
+   * (v0.3.0) the installed hooks point to other ports than the one the running server listens on
+   * (shared/signal.ts hookPortMismatch: the same derivation as the self-check's); set also when
+   * `error` holds another problem
+   */
+  portMismatch?: boolean;
   /** how the installed office entries deliver events (absent when not installed) */
   transport?: HookTransport;
   /** (WP5b) the transport an install would write now: settings.hooks.transport, 'auto' resolved */
@@ -374,6 +380,11 @@ export interface HooksPreview {
 export interface ConfigDirInfo {
   path: string;
   exists: boolean;
+  /**
+   * (v0.3.0) it can be listed (the self-check's test): a dir that exists but cannot be read does
+   * not make the office "estimating" (shared/signal.ts). Absent: not known (counted as readable)
+   */
+  readable?: boolean;
   /** number of session files seen in the history window */
   sessionCount?: number;
 }
