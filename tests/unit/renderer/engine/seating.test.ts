@@ -49,8 +49,10 @@ describe('desk assignment', () => {
     const tiles = got.map((x) => `${x.tx},${x.ty}`);
     expect(new Set(tiles).size).toBe(tiles.length);
     const kinds = got.map((x) => x.kind);
-    const desks = OFFICE_WORLD.spots.filter((x) => x.kind === 'desk').length;
+    // (v0.3.0) every desk but the user's own (the plan's mySeat), which is never handed out
+    const desks = OFFICE_WORLD.spots.filter((x) => x.kind === 'desk' && x.id !== OFFICE_WORLD.mySeat).length;
     expect(kinds.slice(0, desks).every((k) => k === 'desk')).toBe(true);
+    expect(ids).not.toContain(OFFICE_WORLD.mySeat);
     const firstLaptop = kinds.indexOf('laptop');
     const firstStand = kinds.indexOf('stand');
     expect(firstLaptop).toBe(desks);

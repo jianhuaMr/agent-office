@@ -218,3 +218,38 @@ describe('seating by staff (WP11)', () => {
     });
   });
 });
+
+describe("the user's desk (v0.3.0, the floor plan's mySeat)", () => {
+  const MINE = OFFICE_WORLD.mySeat!;
+  const desks = OFFICE_WORLD.spots.filter((x) => x.kind === 'desk').length;
+
+  /** more agents than there are seats: every free desk is handed out, then the bar and standing desks */
+  function crowd(s: Seating, n = desks + 12): (string | undefined)[] {
+    const out: (string | undefined)[] = [];
+    for (let i = 0; i < n; i++) out.push(s.assign({ id: `ag-${i}`, projectKey: `/work/p${i % 3}`, kind: 'main' })?.id);
+    for (let i = 0; i < 6; i++) out.push(s.assign({ id: `sub-${i}`, projectKey: '/work/p0', kind: 'subagent', parentId: `ag-${i}` })?.id);
+    return out;
+  }
+
+  it('is a desk of the plan', () => {
+    expect(MINE).toBeTruthy();
+    expect(OFFICE_WORLD.spots.find((x) => x.id === MINE)?.kind).toBe('desk');
+  });
+
+  it('is never picked as "any free desk" without a staff directory', () => {
+    const s = newSeating();
+    const got = crowd(s);
+    expect(got.filter((x) => x?.startsWith('desk:')).length).toBe(desks - 1);
+    expect(got).not.toContain(MINE);
+    expect(s.isFree(MINE)).toBe(true);
+  });
+
+  it('is never picked with a directory, nor after the user\'s figure is removed (reserve(null))', () => {
+    const s = newSeating();
+    s.setStaff(directory([dept('fin', 0), dept('tmp', 4)], [person('a', 'fin', 0, 'ag-0'), person('b', 'tmp', 0, 'ag-1')]));
+    s.reserve(MINE);
+    s.reserve(null);
+    expect(crowd(s)).not.toContain(MINE);
+    expect(s.isFree(MINE)).toBe(true);
+  });
+});

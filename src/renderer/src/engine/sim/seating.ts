@@ -68,7 +68,7 @@ export class Seating {
   private readonly tempDesks = new Set<string>();
   /** (v0.3.0) people without a session: their actor id → staff id (sim/presence.ts) */
   private readonly residents = new Map<AgentId, string>();
-  /** (v0.3.0) the user's desk: nobody else's, never a free desk */
+  /** (v0.3.0) the user's desk as `reserve` set it (the plan's `world.mySeat` is always theirs too: `isMine`) */
   private reserved: string | null = null;
 
   constructor(
@@ -188,7 +188,7 @@ export class Seating {
     const idx = deskIndexOf(s.slot);
     const id = idx === undefined ? undefined : this.world.areas[d.area]?.desks[idx];
     // (v0.3.0) the user's desk is nobody's
-    if (id && id === this.reserved) return null;
+    if (id && this.isMine(id)) return null;
     return id ? (this.spotById.get(id) ?? null) : null;
   }
 
@@ -459,7 +459,16 @@ export class Seating {
 
   /** (v0.3.0) held by someone, or the user's desk */
   private taken(spotId: string): boolean {
-    return this.occupant.has(spotId) || spotId === this.reserved;
+    return this.occupant.has(spotId) || this.isMine(spotId);
+  }
+
+  /**
+   * (v0.3.0) The user's desk: the one the floor plan reserves (`world.mySeat`), whether or not the
+   * user's figure is shown (with or without a staff directory, before `reserve`, after
+   * `reserve(null)`), and any desk `reserve` named. Never handed to anyone else.
+   */
+  private isMine(spotId: string): boolean {
+    return spotId === this.reserved || spotId === this.world.mySeat;
   }
 
   private firstFreeOf(ids: ReadonlySet<string>): SpotDef | null {
@@ -502,7 +511,7 @@ export class Seating {
       const t = this.firstFreeOf(this.tempDesks);
       if (t) return t;
     }
-    const desks = this.spots('desk').filter((s) => !this.deskOwner.has(s.id) && s.id !== this.reserved);
+    const desks = this.spots('desk').filter((s) => !this.deskOwner.has(s.id) && !this.isMine(s.id));
     if (desks.length === 0) return null;
     const pods = new Map<number, { free: SpotDef[]; same: number; total: number }>();
     for (const s of desks) {
