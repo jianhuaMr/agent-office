@@ -51,6 +51,7 @@ import {
   type WindowState
 } from './windowState';
 import { RendererGuard } from './rendererGuard';
+import { keepThrottlingInStep } from './throttling';
 import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
@@ -393,24 +394,21 @@ export class WindowManager {
     if (s.alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
     if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true);
     if (s.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
+    // (v0.3.0) without background throttling while shown, with it while hidden (./throttling.ts)
+    const throttling = keepThrottlingInStep(win);
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
-      // under the board: not shown, and the board shows it when it leaves
-      if (this.widgetUnderBoard()) this.hiddenByBoard = this.widget === win;
-      else win.showInactive();
+      // under the board: not shown, and the board shows it when it leaves. It was created without
+      // throttling and is never shown (so never hidden): throttled now, or its page would go on
+      // drawing for nobody until the board leaves
+      if (this.widgetUnderBoard()) {
+        this.hiddenByBoard = this.widget === win;
+        throttling.check();
+      } else win.showInactive();
     });
     win.webContents.on('did-finish-load', () => {
       win.webContents.setZoomMode('disabled'); // also after a reload
       this.sendAnchor();
-    });
-    // (v0.3.0) the widget runs without background throttling, which also keeps its page
-    // "visible" while the window is hidden (its frame loop would go on drawing for nobody): hidden,
-    // the page gets throttling back and reports itself hidden (the engine stops drawing); shown, off again
-    win.on('hide', () => {
-      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
-    });
-    win.on('show', () => {
-      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(false);
     });
     // Windows log off / shut down: the widget closing then is not the user turning it off
     win.on('session-end', () => this.markQuitting());

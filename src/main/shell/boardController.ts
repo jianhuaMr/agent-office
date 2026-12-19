@@ -40,6 +40,7 @@ import {
 } from './board';
 import { hardenWindow } from './windows';
 import { RendererGuard } from './rendererGuard';
+import { keepThrottlingInStep } from './throttling';
 import { debounce, DISPLAY_SETTLE_MS } from './windowState';
 
 const BG = '#1b1820';
@@ -296,13 +297,9 @@ export class BoardController {
     });
     // without throttling the page would stay "visible" while the window is hidden (app.hide(),
     // Cmd+H) and go on drawing for nobody: hidden, throttling is back on and the page reports
-    // itself hidden (the engine stops); shown again, off (the same as the widget window)
-    win.on('hide', () => {
-      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
-    });
-    win.on('show', () => {
-      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(false);
-    });
+    // itself hidden (the engine stops); shown again, off; applied again to the page of a new
+    // renderer (crash, reload) and on wake; a 'hide' while still on screen is ignored (./throttling.ts)
+    keepThrottlingInStep(win);
     // Esc leaves (the page asks too; whichever comes first)
     win.webContents.on('before-input-event', (_e, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && this.win === win) this.set(false);

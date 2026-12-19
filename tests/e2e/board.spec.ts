@@ -357,6 +357,30 @@ test('"automatic" picked in Settings moves the board off a saved primary display
   await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(null));
 });
 
+test('a widget opened while the board is on its display is throttled until the board leaves', async () => {
+  app = await launchApp();
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const primary = await primaryDisplay(electronApp);
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
+  await boardPage(electronApp);
+  // created under the board: never shown, so it never gets a 'hide' — it must still not run
+  // without throttling (its page would go on drawing for nobody until the board leaves). A page
+  // Playwright is attached to always reports 'visible', so the setting is read from the main process
+  const widget = (): Promise<{ visible: boolean; throttling: boolean } | null> =>
+    electronApp.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'));
+      return w ? { visible: w.isVisible(), throttling: w.webContents.getBackgroundThrottling() } : null;
+    });
+  expect(await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setWidgetEnabled(true))).toBe(true);
+  await waitForLog(app, /widget opened at/);
+  await expect.poll(widget, { timeout: 15_000 }).toEqual({ visible: false, throttling: true });
+  // the board leaves: shown, and painting again without throttling
+  await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setBoard!(false));
+  await expect.poll(widget, { timeout: 15_000 }).toEqual({ visible: true, throttling: false });
+});
+
 test('the widget hides under the board and comes back; a widget hidden for another reason stays hidden', async () => {
   app = await launchApp();
   const electronApp = app.electronApp;
