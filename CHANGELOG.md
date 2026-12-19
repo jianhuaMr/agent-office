@@ -28,7 +28,22 @@
   - 为什么：按 v0.3.0 开发线的 37cd208 手工移植（同上）；读取、重试和不写入的行为相同，失败只记日志。
 - `af47ef7` [v0.2.2] Test that the hooks installer never writes a settings.json it cannot read
   - 为什么：只加测试，钉住“读不出来就不写”的现有行为。
-- （本提交）版本号与 CHANGELOG
+- `6ddd282` [v0.2.2] Version 0.2.2; CHANGELOG with the 0.2.2 notes and every commit since 0.2.1
+  - 为什么：发版提交，版本号与 CHANGELOG。
+- `a6cfed4` [Policy] Add the PR approval policy (docs/APPROVALS.md) and its path list
+  - 为什么：几乎所有改动都直接进了 main 没有评审，而未签名、退出时自动安装的更新会把进了 release 的东西直接装到用户电脑上；按风险把改动分成 A（人工审批）/ B（检查全绿）/ C（共享路径排队）三类。
+- `97bd48f` [Policy] PR policy check: label for class-A paths, no drafts, no added skipped tests
+  - 为什么：PR 作者就是唯一的维护者，GitHub 的“必须有人批准”无法使用，改用标签 `人工已批` 并由检查强制；PR 不能放宽评判自己的检查。
+- `5399283` [Policy] Run the full CI on the same commit before packaging
+  - 为什么：v0.2.0 在同一提交 CI 失败时照样发布了；现在打包（含试用包）必须等同一提交上的完整 CI 通过。
+- `cbf167d` [Policy] Rules: changes reach main only through PRs; release only from a green commit
+  - 为什么：实现者守则要求直接在 main 上工作，发版规则要求直接推送 main，这两条绕过了所有评审和检查；现在统一指向 docs/APPROVALS.md。
+- `20ce10e` [Policy] PR policy check runs from the base branch (pull_request_target)
+  - 为什么：用 pull_request 时工作流文件取自 PR 本身，PR 可以改写评判它自己的检查；改为 pull_request_target 后工作流、脚本和路径清单都取自目标分支，从不运行 PR 里的代码；来自 PR 的文件名和测试行写进日志前先转义。
+- `840be66`、`9353453` 合并 PR #4（审批规则）与 PR #3（本版修复）
+  - 为什么：两个 PR 都是 A 类，维护者批准后合并；用合并提交保留上面列出的提交编号。
+- （本提交）把审批规则的提交补进开发记录
+  - 为什么：按 docs/APPROVALS.md，PR 不改 CHANGELOG（避免并行 PR 冲突），合并后由合并方补记。
 
 ## v0.2.1 — 2026-12-18
 
