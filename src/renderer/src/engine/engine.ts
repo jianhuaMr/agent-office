@@ -69,6 +69,12 @@ export const REST_PROBE_MS = 1000;
 const MAX_CATCHUP_MS = 5000;
 /** a wake due within this many ms is taken on the next animation frame instead of a timer */
 const RAF_LEAD_MS = 17;
+/**
+ * (v0.3.0) a frame that threw is tried again after this pause, doubled on every throw in a row up
+ * to FRAME_RETRY_MAX_MS; changes that come in meanwhile do not make it try sooner
+ */
+export const FRAME_RETRY_MS = 1000;
+export const FRAME_RETRY_MAX_MS = 30_000;
 
 type Handler = (...args: never[]) => void;
 
@@ -214,6 +220,9 @@ export class Engine implements OfficeEngine {
   private readonly sigExtra: unknown[] = [];
   /** the last wake found something moving: advance in plain frame steps (no catch-up) */
   private moving = false;
+  /** (v0.3.0) wakes in a row that threw, and the earliest loop time of the next try */
+  private failStreak = 0;
+  private retryAt = 0;
   /** (v0.3.0) the room's clock (furniture, screens, decor): runs while someone walks or works */
   private roomT = 0;
   private roomLive = false;
@@ -1053,6 +1062,8 @@ export class Engine implements OfficeEngine {
   private requestWake(at: number): void {
     if (!this.running || this.raf) return;
     if (typeof requestAnimationFrame === 'undefined') return;
+    // after a frame that threw: not before the pause is over, whatever asks
+    if (this.failStreak > 0 && at < this.retryAt) at = this.retryAt;
     const now = performance.now();
     if (at - now <= RAF_LEAD_MS) {
       this.clearTimer();
@@ -1093,6 +1104,40 @@ export class Engine implements OfficeEngine {
   private readonly tick = (ts: number): void => {
     this.raf = 0;
     if (!this.running) return;
+    let next: number;
+    try {
+      const framesBefore = this.perf.frames;
+      next = this.wake(ts);
+      // a streak ends with a frame painted (a wake that paints nothing proves nothing)
+      if (this.perf.frames !== framesBefore) this.failStreak = 0;
+    } catch (err) {
+      next = this.wakeFailed(err, ts);
+    }
+    this.requestWake(next);
+  };
+
+  /**
+   * (v0.3.0) A wake threw (a bug, or a state the scene cannot draw): the loop must not stop with
+   * it — nobody may click the widget or the board for hours. It tries again after a pause that
+   * grows with every throw in a row; the error (its type only, see RootErrorBoundary.tsx) is
+   * reported once per streak, not on every try.
+   */
+  private wakeFailed(err: unknown, ts: number): number {
+    this.failStreak++;
+    this.moving = false;
+    this.acc = 0;
+    // the frame it owed (the scheduler took it as painted) is owed again
+    this.sched.invalidate('change');
+    if (this.failStreak === 1) {
+      if (typeof reportError === 'function') reportError(err);
+      else console.error('[engine] frame failed', err);
+    }
+    this.retryAt = ts + Math.min(FRAME_RETRY_MAX_MS, FRAME_RETRY_MS * 2 ** (this.failStreak - 1));
+    return this.retryAt;
+  }
+
+  /** one wake; returns the loop time of the next one */
+  private wake(ts: number): number {
     const dt = this.lastTs === 0 ? 0 : Math.max(0, ts - this.lastTs);
     this.lastTs = ts;
     const list = this.sim.list;
@@ -1127,8 +1172,8 @@ export class Engine implements OfficeEngine {
       this.tracker.commit();
     }
     this.moving = d.tier === 'motion';
-    this.requestWake(d.next);
-  };
+    return d.next;
+  }
 
   private scanOpts(): { reduced: boolean; focus: boolean; widget: boolean; time: number } {
     const o = this.scanOptsObj;
