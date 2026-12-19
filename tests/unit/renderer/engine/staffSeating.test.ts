@@ -81,13 +81,16 @@ describe('seating by staff (WP11)', () => {
     expect(n + bar).toBeLessThan(staff.length);
     expect(got.slice(0, n).map((x) => x.id)).toEqual([...area(4)]);
     expect(got.slice(n, n + bar).every((x) => x.kind === 'laptop')).toBe(true);
-    // then standing desks: first along the front wall, never a bare corridor tile next to another
+    // then standing desks: first the floor plan's standing row, never a bare corridor tile next to another
     const extra = got.slice(n + bar);
     expect(extra.every((x) => x.id.startsWith('extra:') && x.kind === 'stand')).toBe(true);
-    // the front wall first: no standing desk elsewhere before the free places along it are used
-    const wall = extra.findIndex((x) => x.ty !== OFFICE_WORLD.rows - 2);
-    expect(wall).toBeGreaterThanOrEqual(6);
-    expect(extra.slice(wall).every((x) => x.ty !== OFFICE_WORLD.rows - 2)).toBe(true);
+    // the standing row first, every place of it, in its order; only then anywhere else
+    const row = OFFICE_WORLD.standingRow!;
+    expect(row.length).toBeGreaterThan(0);
+    expect(extra.length).toBeGreaterThan(row.length);
+    expect(extra.slice(0, row.length).map((x) => [x.tx, x.ty])).toEqual(row.map(([x, y]) => [x, y]));
+    const onRow = (x: { tx: number; ty: number }): boolean => row.some(([rx, ry]) => rx === x.tx && ry === x.ty);
+    expect(extra.slice(row.length).some(onRow)).toBe(false);
     expect(new Set(got.map((x) => x.id)).size).toBe(got.length);
     for (let a = 0; a < extra.length; a++) {
       for (let b = a + 1; b < extra.length; b++) {

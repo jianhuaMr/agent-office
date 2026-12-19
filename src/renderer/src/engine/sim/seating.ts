@@ -540,8 +540,9 @@ export class Seating {
 
   /**
    * When every desk, hot-desk stool and standing spot is taken: a standing desk of its own (the
-   * scene draws one at every `extra:` home), first along the front wall under the bottom areas,
-   * then on any free floor tile scanned from the middle of the map.
+   * scene draws one at every `extra:` home), first on the floor plan's standing row
+   * (`world.standingRow`, in its order), then on any free floor tile scanned from the middle of
+   * the map.
    */
   private syntheticSpot(): SpotDef | null {
     if (!this.allowSynthetic || !this.grid) return null;
@@ -558,7 +559,7 @@ export class Seating {
       this.spotById.set(s.id, s);
       return s;
     };
-    for (const [x, y] of STANDING_ROW) if (free(x, y)) return make(x, y);
+    for (const [x, y] of this.world.standingRow ?? []) if (free(x, y)) return make(x, y);
     // scan from the middle of the map outwards for a deterministic, central placement
     for (let y = Math.floor(rows / 2); y < rows; y++) {
       for (let x = 2; x < cols - 2; x++) {
@@ -572,6 +573,3 @@ export class Seating {
     return null;
   }
 }
-
-/** the standing desks' first places: along the front wall, below the bottom areas (office) */
-const STANDING_ROW: readonly [number, number][] = [9, 11, 13, 15, 19, 21, 23].map((x) => [x, 20] as [number, number]);
