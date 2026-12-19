@@ -98,7 +98,7 @@
 
 - 主窗口新增“团队”：按部门列出所有员工，包括今天不在的，标注在岗、休息或今天没来；点开就是档案。
 - 部门设置：改名、主题（自动或手动）、位置（左上、右上、左下、右下）、固定位置。
-- 派活对话框去掉“员工名字”字段，改为显示“将由 小午（财务部）接手”或“将招聘一位新员工”。名字只在档案里改。
+- 名字只在档案里改。（当时的派活对话框在这里加过“将由谁接手”的预览；0.3.0 起办公室不再派活，对话框和预览一起移除。）
 
 ---
 
@@ -328,7 +328,7 @@ export function autoTitle(theme: DepartmentTheme, kind: 'staff' | 'intern', inte
 - invoke `staff:edit (staffId, patch: { name?: string | null; title?: string | null; appearance?: AppearanceOverride | null })` → `StaffInfo`（null 表示恢复自动）。
 - invoke `departments:edit (departmentId, patch: { name?: string | null; theme?: DepartmentTheme | 'auto'; area?: number | null; pinned?: boolean })` → `StaffDirectory`（交换位置时两个部门同时更新）。
 - invoke `delivery:open (ref: { agentId?: AgentId; staffId?: string }, path: string, action: 'open' | 'reveal')` → `void`（校验见 §2.5）。
-- invoke `staff:preview (cwd: string)` → `{ departmentName: string; staffName?: string }`（派活对话框用；`staffName` 缺省 = 将招聘新员工）。
+- （已移除）invoke `staff:preview`：只给派活对话框用，0.3.0 随派活一起删除。
 
 ### 6.3 引擎 API
 
@@ -345,7 +345,7 @@ export function autoTitle(theme: DepartmentTheme, kind: 'staff' | 'intern', inte
 |---|---|---|
 | 数据线 | WP10 数据（交付核验、类型、全文、`delivery:open` 的校验与打开）+ WP12 数据（部门与员工持久化 `staff.json`、绑定、统计、区分配、迁移、IPC） | WP9 合入后，与空间线、界面线并行 |
 | 空间线 | WP11（地图收紧与重排、视觉层次、光照五时段、部门区与主题道具、名牌、信息屏、会议室灯、交付物与桌面物品的美术、`setStaff` 渲染不在场员工的工位） | 同上 |
-| 界面线 | WP10 界面（交付卡片、挂件里的交付、打开与在文件夹中显示）+ WP12 界面（档案、换装、团队视图、部门设置、派活预览） | 同上，先用 mock |
+| 界面线 | WP10 界面（交付卡片、挂件里的交付、打开与在文件夹中显示）+ WP12 界面（档案、换装、团队视图、部门设置；当时还有派活预览，0.3.0 已移除） | 同上，先用 mock |
 | 人物线 | WP10 行为（伸懒腰、放下物件、去休息、桌子保留）+ WP12 行为（按员工入座、走路方式、休息偏好与动作、外观覆盖值）+ WP11b 会议 | 空间线合入后 |
 
 验收截图（每条线都要有，统一放在 `artifacts/screenshots/v020/`）：
