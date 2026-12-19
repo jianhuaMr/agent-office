@@ -567,6 +567,37 @@ describe('status without a token (the office\'s own settings could not be read t
   });
 });
 
+describe('settings.json that exists but cannot be read', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('install, uninstall and status fail without writing anything (no backup, no new file)', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await installer.install();
+    const installed = readFileSync(settingsFile(), 'utf8');
+    const before = readdirSync(dir).sort();
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      const real = fsPromises.readFile.bind(fsPromises);
+      const spy = vi.spyOn(fsPromises, 'readFile').mockImplementation((async (p: unknown, o?: unknown) => {
+        if (String(p) === settingsFile()) throw Object.assign(new Error(`${code}: resource busy or locked`), { code });
+        return real(p as string, o as BufferEncoding);
+      }) as typeof fsPromises.readFile);
+      port = 47900; // a port change would otherwise rewrite our entries
+      await expect(installer.install()).rejects.toThrow(code);
+      await expect(installer.uninstall()).rejects.toThrow(code);
+      await expect(installer.preview()).rejects.toThrow(code);
+      const st = await installer.status();
+      expect(st).toMatchObject({ installed: false, partial: false });
+      expect(st.error).toContain(code);
+      spy.mockRestore();
+      port = 47821;
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(installed);
+      expect(readdirSync(dir).sort()).toEqual(before);
+    }
+  });
+});
+
 /** Lines of `before` that a line diff (longest common subsequence) reports as removed. */
 function removedLines(before: string, after: string): string[] {
   const a = before.split(/\r?\n/);
