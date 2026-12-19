@@ -174,6 +174,23 @@
   - 为什么：用测试锁住“只看不碰”：以后任何改动若重新引入操控会话的依赖、进程或通道，测试会直接失败。
 - `721993e` [v0.3.0] Rewrite the docs for an office that only shows sessions
   - 为什么：文档要和产品一致，不能再描述已经去掉的派活功能。
+- `a551e83` [v0.3.0] Remove the dispatch, follow-up, interrupt, end and approval UI
+- `8d7241a` [v0.3.0] Remove the SDK runner, the dispatch IPC and the approval contract
+- `5e7c7ea` [v0.3.0] List sessions an earlier version started, read-only, in Settings
+- `0b38e6d` [v0.3.0] Drop the dispatch settings with a settings migration
+- `02a0fa8` [v0.3.0] Remove the dependencies only dispatching needed
+- `5a4afb5` [v0.3.0] Add a guard test that keeps the office read-only
+- `721993e` [v0.3.0] Rewrite the docs for an office that only shows sessions
+- `64540de` [v0.3.0] CHANGELOG: record the removal of dispatching
+  - 为什么：开发记录要覆盖每个提交。
+- `d2b310a` [v0.3.0] Paint office, widget and board frames only when something changed
+  - 为什么：以前不管有没有变化都按固定帧率一直重画，整天挂着会白白耗电、占 CPU；现在只在有变化或动画需要时才画，同样负载下 CPU 和帧数约减半。
+- `164a62b` [v0.3.0] Turn background throttling back on while the widget window is hidden
+  - 为什么：挂件窗口为了保持流畅关掉了后台节流，结果隐藏后仍以每秒约 60 次继续重画；隐藏时恢复节流就不再白画。
+- `e0c3292` [v0.3.0] Add a soak script that runs the built app for hours and checks memory, CPU and frames
+  - 为什么：要能整天开着用，就得有办法长时间运行并检查内存、CPU 和帧率是否越跑越高；这个脚本给出可重复的检查和明确的上限。
+- `aedb26c` [v0.3.0] Drop the removed capabilities field from the scene activity test
+  - 为什么：这个测试写在去掉派活之前，两边合到一起后类型检查失败。
 
 ## v0.2.1 — 2026-12-18
 
