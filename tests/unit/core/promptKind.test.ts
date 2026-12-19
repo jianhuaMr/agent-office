@@ -4,6 +4,8 @@
  * Claude Code writes (see the sanitized real fixtures) run through the real parser, and hook
  * payloads through the real hook mapping.
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { NormalizedEvent } from '@shared/events';
 import { classifyPrompt, isHumanPrompt, type PromptKind } from '../../../src/main/core/transcript/promptKind';
@@ -215,5 +217,26 @@ describe('a non-human prompt never starts a turn "from me" nor clears a wait', (
     s.hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_use_id: 'r1', tool_input: { file_path: '/w/demo/a.ts' } });
     expect(s.get()).toMatchObject({ status: 'working', lastPrompt: 'Placeholder task' });
     expect(s.get().counters.turns).toBe(1);
+  });
+});
+
+describe('docs/STATE-TABLE.md §4 says what classifyPrompt does', () => {
+  const doc = readFileSync(fileURLToPath(new URL('../../../docs/STATE-TABLE.md', import.meta.url)), 'utf8');
+  const row = (kind: string): string => doc.split('\n').find((l) => l.startsWith(`| \`${kind}\` |`)) ?? '';
+
+  it('every queued command mode the automation row names as automated is classified so', () => {
+    const text = row('automation');
+    const sentence = text.slice(text.indexOf('排队命令'));
+    const named = [...sentence.matchAll(/`([a-z][a-z_-]*)`/g)].map((m) => m[1] as string);
+    const automated = named.slice(0, named.indexOf('prompt') < 0 ? named.length : named.indexOf('prompt'));
+    expect(automated.length).toBeGreaterThan(0);
+    for (const mode of automated) expect(classifyPrompt({ via: 'queued', text: 'x', commandMode: mode }), mode).toBe('automation');
+    // and the modes it sends elsewhere
+    expect(sentence).toMatch(/`prompt` 或缺省算 `human`，`bash` 算 `command`，其余算 `unknown`/);
+    expect(classifyPrompt({ via: 'queued', text: 'x', commandMode: 'prompt' })).toBe('human');
+    expect(classifyPrompt({ via: 'queued', text: 'x' })).toBe('human');
+    expect(classifyPrompt({ via: 'queued', text: 'x', commandMode: 'bash' })).toBe('command');
+    expect(classifyPrompt({ via: 'queued', text: 'x', commandMode: 'something-new' })).toBe('unknown');
+    expect(row('command')).toContain('`commandMode` 为 `bash`');
   });
 });

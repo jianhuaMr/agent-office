@@ -97,10 +97,10 @@
 | `interrupt` | `[Request interrupted by user…]`：作为“打断”处理，不是提示 |
 | `tool_result` | 和 `tool_result` 在同一条记录里的文字；带 `sourceToolUseID` 的记录 |
 | `injected` | `isMeta`；`<system-reminder>`、`<local-command-…>`、`<user-memory-input>`、`Caveat:` 等由程序写入的内容；hook `source` 为 `system`；转录 `promptSource` 为 `system` |
-| `command` | 斜杠命令（`<command-name>…`、hook 里以 `/命令` 开头的提示）和 `!` 命令模式（`<bash-…>`）；命令展开出来的内容带 `isMeta`，归为 `injected` |
+| `command` | 斜杠命令（`<command-name>…`、hook 里以 `/命令` 开头的提示）和 `!` 命令模式（`<bash-…>`，排队命令里的 `commandMode` 为 `bash`）；命令展开出来的内容带 `isMeta`，归为 `injected` |
 | `sidechain` | 子代理收到的任务（子代理文件，或 `isSidechain: true`）：只记作子代理的任务说明，不算提示 |
 | `compaction` | 上下文压缩摘要（`isCompactSummary` / `isVisibleInTranscriptOnly`） |
-| `automation` | 定时、循环、轮询唤醒（hook `source` 为 `loop_wakeup` / `schedule_wakeup` / `poll_event`）；后台任务通知（`<task-notification>`、`origin.kind` 为 `task-notification`）；其他会话发来的消息（`origin.kind` 为 `peer`）；排队命令里非 `prompt` 的模式 |
+| `automation` | 定时、循环、轮询唤醒（hook `source` 为 `loop_wakeup` / `schedule_wakeup` / `poll_event`）；后台任务通知（`<task-notification>`、`origin.kind` 为 `task-notification`）；其他会话发来的消息（`origin.kind` 为 `peer`）。排队命令只有 `commandMode` 是这些已知的自动来源之一时才算（`task-notification`、`loop_wakeup`、`schedule_wakeup`、`poll_event`、`peer` 等）；`prompt` 或缺省算 `human`，`bash` 算 `command`，其余算 `unknown` |
 | `unknown` | 认不出的来源（不认识的 `origin.kind` / hook `source`，排队命令里不认识的模式）：按“看不懂的信号”处理（表里的 `unknown` 行），不算你交代的任务，也不算在工作的证据 |
 
 ## 5. 乱序、重复、时钟偏差
