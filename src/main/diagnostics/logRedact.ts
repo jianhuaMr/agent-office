@@ -79,10 +79,24 @@ export function shortenPath(path: string, ctx: RedactContext = {}): string {
 }
 
 const URL_RE = String.raw`\b[a-zA-Z][a-zA-Z0-9+.-]{1,15}:\/\/[^\s'"<>()\[\]{},]*`;
-const WIN_PATH_RE = String.raw`(?<![\w])[A-Za-z]:[\\/][^\s'"<>|,;()\[\]{}]*`;
-const UNC_RE = String.raw`\\\\[^\s'"<>|,;()\[\]{}\\]+(?:\\[^\s'"<>|,;()\[\]{}\\]*)*`;
-const POSIX_PATH_RE = String.raw`(?<![\w.~/:…-])\/[^\s'"<>|,;()\[\]{}]+`;
-const TILDE_PATH_RE = String.raw`(?<![\w])~(?:[\\/][^\s'"<>|,;()\[\]{}]*)?`;
+/** characters that end a path (besides whitespace) */
+const STOP = String.raw`'"<>|,;()\[\]{}`;
+/**
+ * Spaces inside a path: between two path characters, when the words after them (spaces apart)
+ * run into another separator (`Mobile Documents/…`, `OneDrive - Contoso Ltd\…`,
+ * `Client Work\repo`). So every folder of a path with spaces is part of the match, while the
+ * last segment stops at its first space (`…/settings.json: EPERM`). Words after a path that run
+ * into a slash further on (`/a/b to c/d`) are taken in as well: more is cut, never less.
+ */
+const JOIN = String.raw`(?<=[^\s${STOP}]) +(?=[^\s${STOP}\\/]+(?: +[^\s${STOP}\\/]+)*[\\/])`;
+/** one character of a path: a path character, or a space as above */
+const PC = String.raw`(?:[^\s${STOP}]|${JOIN})`;
+/** the same within a UNC segment (backslash is the separator there) */
+const UC = String.raw`(?:[^\s${STOP}\\]|${JOIN})`;
+const WIN_PATH_RE = String.raw`(?<![\w])[A-Za-z]:[\\/]${PC}*`;
+const UNC_RE = String.raw`\\\\${UC}+(?:\\${UC}*)*`;
+const POSIX_PATH_RE = String.raw`(?<![\w.~/:…-])\/${PC}+`;
+const TILDE_PATH_RE = String.raw`(?<![\w])~(?:[\\/]${PC}*)?`;
 const PATHS = new RegExp(`(${URL_RE})|(${WIN_PATH_RE})|(${UNC_RE})|(${TILDE_PATH_RE})|(${POSIX_PATH_RE})`, 'g');
 
 function shortenUrl(url: string, ctx: RedactContext): string {

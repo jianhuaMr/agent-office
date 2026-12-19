@@ -61,6 +61,29 @@ describe('redactLogText', () => {
     clean(redactLogText(`\\\\fileserver\\zqxparentzq\\zqxsecretprojzq\\c.txt`, WIN));
   });
 
+  it('paths with spaces outside quotes: every folder goes, the words after the path stay', () => {
+    expect(redactLogText(`updated /Users/${USER}/Library/Mobile Documents/com~apple~CloudDocs/zqxparentzq Merger/.claude/settings.json`, MAC)).toBe(
+      'updated ~/…/settings.json'
+    );
+    expect(redactLogText(`could not remove our hooks from C:\\Users\\${USER}\\OneDrive - zqxparentzq Ltd\\zqxsecretprojzq Deal\\settings.json: EPERM`, WIN)).toBe(
+      'could not remove our hooks from ~/…/settings.json: EPERM'
+    );
+    expect(redactLogText('watching D:\\Client Work\\zqxsecretprojzq Merger\\repo', WIN)).toBe('watching …/repo');
+    expect(redactLogText(`copy /Volumes/${USER} Backup/zqxparentzq/x failed`, MAC)).toBe('copy …/x failed');
+    expect(redactLogText(`stat ~/Client Work/zqxsecretprojzq Deal/a.json`, POSIX)).toBe('stat ~/…/a.json');
+    expect(redactLogText(`\\\\file server\\zqxparentzq share\\zqxsecretprojzq\\c.txt is busy`, WIN)).toBe('…/c.txt is busy');
+    for (const msg of [
+      `updated /Users/${USER}/Library/Mobile Documents/zqxparentzq Merger/.claude/settings.json`,
+      `C:\\Users\\${USER}\\OneDrive - zqxparentzq\\zqxsecretprojzq Deal\\settings.json`,
+      `/srv/zqxparentzq  two  spaces/zqxsecretprojzq dir/f`
+    ]) {
+      clean(redactLogText(msg, msg.includes('C:') ? WIN : MAC));
+    }
+    // ordinary words after a path are kept; a slash further on takes the words before it in too
+    expect(redactLogText('wrote /tmp/a.json and moved on', POSIX)).toBe('wrote …/a.json and moved on');
+    expect(redactLogText('from /a/b to c/d', POSIX)).toBe('from …/d');
+  });
+
   it('a path with the home in the middle of a word is not cut wrongly', () => {
     // not the home (another user's): still shortened, the other user name dropped too
     expect(redactLogText(`/home/${USER}x/projects`, POSIX)).toBe('~/…/projects');
