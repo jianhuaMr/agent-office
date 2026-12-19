@@ -7,7 +7,7 @@ import { hash01 } from '../core/rng';
 import { SCREEN_GLOW, type ScreenMode } from '../sim/director';
 import { REPORT_STACK } from '../sim/meeting';
 import type { DepartmentTheme } from '../../../../shared/staff';
-import { TILE, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from '../world/types';
+import { TILE, type CeilingLightDef, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from '../world/types';
 import { WIDGET_SOFA } from '../world/widgetMap';
 import { compactNumber, drawPixelText, textWidth } from './font';
 import { LIGHT_COLORS, type Drawable, type FrameInfo, type LightPool } from './frame';
@@ -1654,18 +1654,8 @@ function sideWindowItem(fd: FurnitureDef): WallItem {
 
 // ------------------------------------------------------------------ public: build everything
 
-export interface CeilingLight {
-  x: number;
-  y: number;
-  r: number;
-  a: number;
-  /** lit only while one of these spots is occupied (null = always) */
-  spots: readonly string[] | null;
-  /** brightness factor while none of `spots` is occupied (default 0: off) */
-  idle?: number;
-  /** the meeting room's light: on only with `FrameInfo.meetingLights` */
-  meeting?: boolean;
-}
+/** a ceiling light pool (night): the layout table's lights (world/types.ts) */
+export type CeilingLight = CeilingLightDef;
 
 export interface BuiltFurniture {
   drawables: Drawable[];
@@ -1788,20 +1778,12 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
     drawables.push(...glassWallH(world), ...halfWall(world));
   }
   void miniDoorItem;
-  const ceiling: CeilingLight[] = [];
-  // (WP11) a ceiling light over each department area: full while someone works there, a dim
-  // glow over an empty one; the lobby, the lounge and the hot desk; the meeting room only while
-  // its lights are on (meetings)
-  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 });
-  if (world.name === 'office') {
-    const hot = world.spots.filter((sp) => sp.kind === 'laptop' && sp.ty === 20).map((sp) => sp.id);
-    ceiling.push(
-      { x: 3.5 * TILE, y: 6 * TILE, r: 46, a: 0.45, spots: null },
-      { x: 5.5 * TILE, y: 19 * TILE, r: 40, a: 0.5, spots: hot, idle: 0 },
-      { x: 31.5 * TILE, y: 16 * TILE, r: 66, a: 0.45, spots: null },
-      { x: 32 * TILE, y: 7 * TILE, r: 72, a: 0.55, spots: null, meeting: true }
-    );
-  }
+  // (WP11) the ceiling lights come from the layout table (office: over each department area,
+  // full while someone works there and a dim glow over an empty one; the lobby, the lounge, the
+  // hot desk; the meeting room only during meetings). Without a table: one per pod (widget).
+  const ceiling: CeilingLight[] = world.ceiling
+    ? world.ceiling.map((c) => ({ ...c }))
+    : world.pods.map((pod) => ({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 }));
   drawables.sort((a, b) => a.y - b.y);
   return { drawables, wall, ceiling };
 }
