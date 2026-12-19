@@ -184,6 +184,12 @@
   - 为什么：要能整天开着用，就得有办法长时间运行并检查内存、CPU 和帧率是否越跑越高；这个脚本给出可重复的检查和明确的上限。
 - `aedb26c` [v0.3.0] Drop the removed capabilities field from the scene activity test
   - 为什么：这个测试写在去掉派活之前，两边合到一起后类型检查失败。
+- `c102bbe` [v0.3.0] CHANGELOG: record on-demand frames and the soak script
+  - 为什么：开发记录要覆盖每个提交。
+- `c03b01a` [v0.3.0] CHANGELOG: remove duplicated dispatch-removal entries
+  - 为什么：开发记录里每个提交只应出现一次。
+- `290179f` [v0.3.0] Keep the board window unthrottled while shown so it paints without focus
+  - 为什么：副屏整天放在第二块屏幕上、从不被点中；改为按需重画后，macOS 上它在后台被当成不可见而一帧不画。显示时关闭后台节流、隐藏时恢复，副屏就能及时画出每次变化，隐藏后也不白画。
 
 ## v0.2.1 — 2026-12-18
 
