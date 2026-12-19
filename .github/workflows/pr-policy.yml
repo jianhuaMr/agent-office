@@ -4,12 +4,14 @@
 # label `人工已批`, or class-A paths first touched after the label was added. A shared (class-C)
 # path that another open PR also changes is a warning only. Result: the job summary.
 #
-# The script and the policy file are taken from the BASE commit, not from the PR: a PR cannot
-# loosen the check that judges it. Only the PR that first adds them runs its own copy.
+# pull_request_target: this workflow file, the script and the policy file all come from the BASE
+# branch, so a PR cannot edit the check that judges it. Code from the PR is never checked out or
+# run: only the base commit is checked out, and the PR is read as data through the REST API. The
+# check takes effect from the first PR after the one that adds it; that one is approved directly.
 name: PR policy
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review, converted_to_draft]
 
 concurrency:
@@ -31,13 +33,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
-
-      - name: Fall back to the PR's copy when the base has no policy yet
-        if: hashFiles('scripts/pr-policy.mjs', '.github/approval-policy.json') == ''
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4

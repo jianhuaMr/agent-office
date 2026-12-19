@@ -15,6 +15,9 @@
  * A class-C (shared) path that another open PR also changes is a warning only.
  * The result is written to the job summary ($GITHUB_STEP_SUMMARY) in Chinese.
  *
+ * Runs under pull_request_target from the base branch: nothing from the PR is checked out, imported
+ * or executed. The PR (files, patches, commits, labels) is only read as data through the REST API.
+ *
  * Everything that decides is a pure, exported function (unit-tested in
  * tests/unit/scripts/prPolicy.test.ts); only main() does I/O. Node built-ins only.
  */
@@ -270,6 +273,16 @@ export function summaryMarkdown(v, policy) {
   return lines.join('\n');
 }
 
+/**
+ * A message as the data of a workflow command (`::error::<data>`): `%`, CR and LF encoded, so text
+ * from the PR stays on one line and cannot start another command.
+ * @param {string} s
+ * @returns {string}
+ */
+export function escapeCommand(s) {
+  return s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+
 // ---------------------------------------------------------------------------------------------
 // I/O: GitHub REST (read-only)
 
@@ -369,10 +382,12 @@ async function main() {
 
   const verdict = evaluate(facts, policy);
   const summary = summaryMarkdown(verdict, policy);
-  console.log(summary);
+  // File names and test lines come from the PR: in the log they only ever appear escaped inside
+  // one workflow command, so they cannot start a command of their own.
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-  for (const w of verdict.warnings) console.log(`::warning::${w}`);
-  for (const e of verdict.errors) console.log(`::error::${e}`);
+  else console.log(escapeCommand(summary));
+  for (const w of verdict.warnings) console.log(`::warning::${escapeCommand(w)}`);
+  for (const e of verdict.errors) console.log(`::error::${escapeCommand(e)}`);
   return verdict.errors.length ? 1 : 0;
 }
 

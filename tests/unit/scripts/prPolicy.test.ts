@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classify,
+  escapeCommand,
   evaluate,
   findAddedSkips,
   findOverlaps,
@@ -213,5 +214,11 @@ describe('evaluate', () => {
     expect(md).toContain('A 类');
     expect(md).toContain('`src/main/core/settingsStore.ts`（用户数据与迁移）');
     expect(md).toContain('不通过');
+  });
+});
+
+describe('escapeCommand', () => {
+  it('keeps text from the PR on one line of one workflow command', () => {
+    expect(escapeCommand('a%b\r\n::error::x')).toBe('a%25b%0D%0A::error::x');
   });
 });
