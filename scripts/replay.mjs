@@ -21,6 +21,9 @@
  *                          like Claude Code does: every non-alphanumeric char -> '-')
  *   --subagents <dir>      subagents dir (default: <src-without-.jsonl>/subagents or
  *                          <src-dir>/<sessionId>/subagents when present)
+ *   --fresh-ids            give this replay's message / turn / tool ids a suffix of their own, so
+ *                          replaying a fixture again into the same session reads as new turns
+ *                          (scripts/lib/replay-ids.mjs)
  *   --no-subagents         replay the main file only
  *   --instant              no waiting at all
  *   --quiet                no per-line output
@@ -28,6 +31,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { freshIds } from './lib/replay-ids.mjs';
 
 const { values: v } = parseArgs({
   options: {
@@ -39,6 +43,7 @@ const { values: v } = parseArgs({
     project: { type: 'string' },
     subagents: { type: 'string' },
     'no-subagents': { type: 'boolean', default: false },
+    'fresh-ids': { type: 'boolean', default: false },
     instant: { type: 'boolean', default: false },
     quiet: { type: 'boolean', default: false }
   }
@@ -125,10 +130,13 @@ timeline.sort((a, b) => a.ts - b.ts || a.order - b.order);
 /** @param {number} ms */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** suffix of this replay's ids (--fresh-ids) */
+const idTag = `r${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+
 /** @param {Line} line @returns {string} */
 function rewrite(line) {
   if (!line.rec) return line.raw;
-  const rec = { ...line.rec };
+  const rec = v['fresh-ids'] ? /** @type {Record<string, unknown>} */ (freshIds(line.rec, idTag)) : { ...line.rec };
   if (typeof rec.timestamp === 'string') rec.timestamp = new Date().toISOString();
   if (v.session && typeof rec.sessionId === 'string' && rec.sessionId === origSession) rec.sessionId = session;
   return JSON.stringify(rec);
