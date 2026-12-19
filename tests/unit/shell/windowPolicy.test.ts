@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, closeWindowAction, dragArea, LOGIN_ITEM_ARG, mainCloseAction, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, closeWindowAction, dragArea, isBlockedDevShortcut, LOGIN_ITEM_ARG, type KeyInput, mainCloseAction, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -176,5 +176,68 @@ describe('pendingMainMovePlan (a move saved while the main window was out of sig
     const plan = pendingMainMovePlan({ bounds: rect, maximize: false, wasVisible: false, wasMinimized: false });
     expect(plan.setBounds).not.toBe(rect);
     expect(plan.setBounds).toEqual(rect);
+  });
+});
+
+describe('isBlockedDevShortcut (v0.3.0)', () => {
+  const k = (key: string, mods: Partial<KeyInput> = {}): KeyInput => ({
+    type: 'keyDown',
+    key,
+    code: /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key,
+    control: false,
+    meta: false,
+    shift: false,
+    alt: false,
+    ...mods
+  });
+  const packaged = (platform: NodeJS.Platform) => ({ platform, isPackaged: true });
+
+  it('packaged Windows / Linux: Ctrl+R, Ctrl+Shift+R, F5, Ctrl+Shift+I, F12', () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      expect(isBlockedDevShortcut(k('r', { control: true }), packaged(platform))).toBe(true);
+      expect(isBlockedDevShortcut(k('R', { control: true, shift: true }), packaged(platform))).toBe(true);
+      expect(isBlockedDevShortcut(k('F5'), packaged(platform))).toBe(true);
+      expect(isBlockedDevShortcut(k('F5', { control: true }), packaged(platform))).toBe(true);
+      expect(isBlockedDevShortcut(k('I', { control: true, shift: true }), packaged(platform))).toBe(true);
+      expect(isBlockedDevShortcut(k('F12'), packaged(platform))).toBe(true);
+      // Cmd (meta) is not the modifier here
+      expect(isBlockedDevShortcut(k('r', { meta: true }), packaged(platform))).toBe(false);
+    }
+  });
+
+  it('packaged macOS: Cmd+R, Cmd+Shift+R, F5, Cmd+Option+I (Option changes the key, not the code)', () => {
+    const mac = packaged('darwin');
+    expect(isBlockedDevShortcut(k('r', { meta: true }), mac)).toBe(true);
+    expect(isBlockedDevShortcut(k('r', { meta: true, shift: true }), mac)).toBe(true);
+    expect(isBlockedDevShortcut(k('F5'), mac)).toBe(true);
+    expect(isBlockedDevShortcut({ type: 'keyDown', key: 'ˆ', code: 'KeyI', meta: true, alt: true, control: false, shift: false }, mac)).toBe(true);
+    // Ctrl+R is not a macOS shortcut of ours
+    expect(isBlockedDevShortcut(k('r', { control: true }), mac)).toBe(false);
+  });
+
+  it('ordinary keys, other combinations and key-up pass', () => {
+    const lin = packaged('linux');
+    expect(isBlockedDevShortcut(k('r'), lin)).toBe(false); // typing an r
+    expect(isBlockedDevShortcut(k('R', { shift: true }), lin)).toBe(false);
+    expect(isBlockedDevShortcut(k('i', { control: true }), lin)).toBe(false);
+    expect(isBlockedDevShortcut(k('c', { control: true }), lin)).toBe(false); // copy
+    expect(isBlockedDevShortcut(k('w', { control: true }), lin)).toBe(false);
+    expect(isBlockedDevShortcut(k('Escape'), lin)).toBe(false);
+    expect(isBlockedDevShortcut(k('o', { control: true, alt: true, shift: true }), lin)).toBe(false); // the global toggle
+    expect(isBlockedDevShortcut({ ...k('r', { control: true }), type: 'keyUp' }, lin)).toBe(false);
+    expect(isBlockedDevShortcut(k('r', { control: true, alt: true }), lin)).toBe(false);
+  });
+
+  it('without a physical code the key decides', () => {
+    expect(isBlockedDevShortcut({ type: 'keyDown', key: 'r', control: true, meta: false, shift: false, alt: false }, packaged('linux'))).toBe(true);
+  });
+
+  it('dev builds keep every shortcut', () => {
+    for (const platform of ['win32', 'linux', 'darwin'] as const) {
+      const dev = { platform, isPackaged: false };
+      expect(isBlockedDevShortcut(k('r', { control: true, meta: true }), dev)).toBe(false);
+      expect(isBlockedDevShortcut(k('F5'), dev)).toBe(false);
+      expect(isBlockedDevShortcut(k('I', { control: true, shift: true, meta: true, alt: true }), dev)).toBe(false);
+    }
   });
 });

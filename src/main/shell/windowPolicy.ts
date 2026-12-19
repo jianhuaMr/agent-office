@@ -177,3 +177,36 @@ export function startMainHidden(input: StartHiddenInput): boolean {
   if (input.platform === 'win32') return input.hasTray && input.argv.includes(LOGIN_ITEM_ARG);
   return false;
 }
+
+/** (v0.3.0) the parts of Electron's `before-input-event` input the shortcut guard looks at */
+export interface KeyInput {
+  type: string;
+  key: string;
+  /** physical key (`KeyR`, `KeyI`, `F5`): the same on every keyboard layout, also with Option held on macOS */
+  code?: string;
+  control: boolean;
+  meta: boolean;
+  shift: boolean;
+  alt: boolean;
+}
+
+/**
+ * (v0.3.0) Packaged builds ignore the reload and developer-tools shortcuts in every window:
+ * Cmd/Ctrl+R, Cmd/Ctrl+Shift+R and F5 reload the page (the office loses its state and flashes
+ * empty; the widget and the board have no menu that would say what happened), Cmd+Option+I
+ * (macOS) / Ctrl+Shift+I and F12 open DevTools. Electron's default menu binds them on Windows and
+ * Linux even with the menu bar hidden. Dev builds keep them all.
+ */
+export function isBlockedDevShortcut(input: KeyInput, opts: { platform: NodeJS.Platform; isPackaged: boolean }): boolean {
+  if (!opts.isPackaged || input.type !== 'keyDown') return false;
+  const code = input.code ?? '';
+  const key = input.key.toLowerCase();
+  const is = (letter: 'r' | 'i'): boolean => code === `Key${letter.toUpperCase()}` || (code === '' && key === letter);
+  if (code === 'F5' || input.key === 'F5' || code === 'F12' || input.key === 'F12') return true;
+  const mac = opts.platform === 'darwin';
+  const mod = mac ? input.meta : input.control;
+  if (!mod) return false;
+  if (is('r') && !input.alt) return true; // reload, force reload (with Shift)
+  if (is('i')) return mac ? input.alt && !input.shift : input.shift && !input.alt; // DevTools
+  return false;
+}

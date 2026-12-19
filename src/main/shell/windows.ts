@@ -51,7 +51,7 @@ import {
   type WindowState
 } from './windowState';
 import { RendererGuard } from './rendererGuard';
-import { bringAppForwardOnShow, dragArea, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
+import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -73,8 +73,17 @@ function isHttpUrl(url: string): boolean {
   }
 }
 
-/** Shared hardening for every app window: no navigation away, external links -> browser. */
+/**
+ * Shared hardening for every app window: no navigation away, external links -> browser.
+ * (v0.3.0) Packaged builds: no reload / DevTools shortcuts (windowPolicy.isBlockedDevShortcut).
+ */
 export function hardenWindow(win: BrowserWindow): void {
+  if (app.isPackaged) {
+    win.webContents.on('before-input-event', (event, input) => {
+      // preventDefault here also keeps the key from reaching menu accelerators (Electron docs)
+      if (isBlockedDevShortcut(input, { platform: process.platform, isPackaged: true })) event.preventDefault();
+    });
+  }
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isHttpUrl(url)) void electronShell.openExternal(url);
     return { action: 'deny' };
