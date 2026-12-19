@@ -143,6 +143,9 @@ export interface IpcInvoke {
   'diagnostics:openLogFolder': { args: []; ret: void };
 }
 
+/** (v0.3.0) where a renderer error was caught: a React render, `window.onerror`, an unhandled rejection */
+export type RendererErrorWhere = 'render' | 'window' | 'promise';
+
 /** renderer -> main, fire-and-forget */
 export interface IpcSend {
   /** widget: toggle click-through (true = mouse is over opaque content) */
@@ -159,6 +162,8 @@ export interface IpcSend {
    * clamped to the work area. Debounced by the renderer; main ignores no-op sizes.
    */
   'shell:widgetResize': [width: number, height: number];
+  /** (v0.3.0) a page caught an error: its type only (`TypeError`), for the local log */
+  'diagnostics:rendererError': [where: RendererErrorWhere, name: string];
 }
 
 /** main -> renderer push */
@@ -231,7 +236,8 @@ export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetMenu',
   'shell:widgetDrag',
   'shell:widgetDragEnd',
-  'shell:widgetResize'
+  'shell:widgetResize',
+  'diagnostics:rendererError'
 ];
 export const EVENT_CHANNELS: EventChannel[] = [
   'agents:update',
@@ -301,6 +307,8 @@ export interface OfficeAPI {
   pastOfficeSessions?(): Promise<PastOfficeSession[]>;
   /** (v0.3.0) 'diagnostics:openLogFolder'; optional: absent in the renderer mock */
   openLogFolder?(): Promise<void>;
+  /** (v0.3.0) 'diagnostics:rendererError' (type only); optional: absent in the renderer mock */
+  reportRendererError?(where: RendererErrorWhere, name: string): void;
 
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;

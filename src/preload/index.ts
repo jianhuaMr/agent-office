@@ -80,6 +80,7 @@ const api: OfficeAPI = {
   selfCheck: () => invoke('diagnostics:selfCheck'),
   pastOfficeSessions: () => invoke('office:pastSessions'),
   openLogFolder: () => invoke('diagnostics:openLogFolder'),
+  reportRendererError: (where, name) => send('diagnostics:rendererError', where, name),
 
   onAgents: (cb) => subscribe('agents:update', cb),
   onFeed: (cb) => subscribe('feed:item', cb),

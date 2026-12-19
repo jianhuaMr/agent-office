@@ -4,6 +4,7 @@
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { installRendererErrorReporting, RootErrorBoundary } from './ui/RootErrorBoundary';
 import { BoardApp } from './ui/board/BoardApp';
 import './ui/theme.css';
 
@@ -12,11 +13,14 @@ async function bootstrap(): Promise<void> {
     const { installOfficeApiMock } = await import('./mock/officeApiMock');
     installOfficeApiMock({ windowKind: 'board' });
   }
+  installRendererErrorReporting();
   const root = document.getElementById('root');
   if (!root) throw new Error('#root element missing');
   createRoot(root).render(
     <StrictMode>
-      <BoardApp />
+      <RootErrorBoundary>
+        <BoardApp />
+      </RootErrorBoundary>
     </StrictMode>
   );
 }

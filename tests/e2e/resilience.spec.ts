@@ -4,6 +4,8 @@
  *     Settings → About → self-check opens its folder.
  *   - a crashed page is loaded again by itself; after repeated crashes the window shows a static
  *     fallback page whose "重新打开" brings the office back (pauses shortened for the test).
+ *   - a render error inside a window shows a small panel with "重试" (the other windows go on);
+ *     only the error's type is logged.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -156,4 +158,38 @@ test('a crashed widget page reloads by itself; repeated crashes show the compact
   await captureWindow(app, id, 'widget-fallback');
   await inWindow(app, id, `document.querySelector('[data-testid="window-fallback-reopen"]').click(), true`);
   await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+});
+
+test('a render error shows the panel with "重试"; the widget goes on; only the error type is logged', async () => {
+  app = await launchApp({ settings: { widget: { enabled: true } as never } });
+  const page = await app.mainWindow();
+  await waitForUi(page);
+  await waitForLog(app, /widget opened at/);
+  const widgetId = await windowIdOf(app, 'widget.html');
+  await expect.poll(() => inWindow(app!, widgetId, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+
+  await page.evaluate(() => (globalThis as unknown as { __aoForceRenderError: () => void }).__aoForceRenderError());
+  await expect(page.getByTestId('render-error')).toBeVisible();
+  await expect(page.getByTestId('render-error')).toContainText('这里出了点问题');
+  await expect(page.locator('[data-testid="app"]')).toHaveCount(0);
+  await captureWindow(app, await windowIdOf(app, 'index.html'), 'main-render-error');
+  await waitForLog(app, /main window: render error TypeError/);
+  // the widget is a separate page: still there
+  expect(await inWindow(app, widgetId, `!!document.querySelector('#root')?.children.length`)).toBe(true);
+
+  await page.getByTestId('render-error-retry').click();
+  await waitForUi(page);
+  await expect(page.getByTestId('render-error')).toHaveCount(0);
+
+  // the widget's own boundary: the compact panel, then back
+  await inWindow(app, widgetId, 'window.__aoForceRenderError(), true');
+  await expect.poll(() => inWindow(app!, widgetId, `!!document.querySelector('[data-testid="render-error"]')`)).toBe(true);
+  await waitForLog(app, /widget window: render error TypeError/);
+  await captureWindow(app, widgetId, 'widget-render-error');
+  await inWindow(app, widgetId, `document.querySelector('[data-testid="render-error-retry"]').click(), true`);
+  await expect.poll(() => inWindow(app!, widgetId, `!document.querySelector('[data-testid="render-error"]')`)).toBe(true);
+
+  const text = readFileSync(logFile(app), 'utf8');
+  expect(text).toMatch(/error renderer\.error main render TypeError/);
+  expect(text).not.toContain('forced render error');
 });

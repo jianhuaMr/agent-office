@@ -28,7 +28,7 @@ import { AwayWatcher, type AwayReturn } from './away';
 import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
-import { logDir } from '../diagnostics/log';
+import { logDir, logEvent } from '../diagnostics/log';
 import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import type { TrayAction } from './trayMenu';
@@ -531,7 +531,15 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (x !== null && y !== null && (x !== 0 || y !== 0)) windows.dragWidget(event.sender, x, y);
     }),
     onSend('shell:widgetDragEnd', (event) => windows.endWidgetDrag(event.sender)),
-    onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height))
+    onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height)),
+    // (v0.3.0) a page caught an error (RootErrorBoundary): its type only, into the local log
+    onSend('diagnostics:rendererError', (event, where, name) => {
+      const kind = event.sender === windows.mainWindow?.webContents ? 'main' : event.sender === windows.widgetWindow?.webContents ? 'widget' : event.sender === board.window?.webContents ? 'board' : 'other';
+      const w = where === 'render' || where === 'window' || where === 'promise' ? where : 'unknown';
+      const n = typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(name) ? name : 'Error';
+      logEvent('error', 'renderer.error', `${kind} ${w} ${n}`);
+      log(`${kind} window: ${w} error ${n}`);
+    })
   ]);
 
   /* --------------------------- away digest (WP8, §7) --------------------------- */
