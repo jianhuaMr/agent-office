@@ -7,8 +7,13 @@ import { describe, expect, it } from 'vitest';
 import { ACCESSORY_COLORS, appearanceFor, appearanceKey } from '../../../../src/renderer/src/engine/core/appearance';
 import { PAL } from '../../../../src/renderer/src/engine/core/palette';
 import { DND_HEADPHONES, meLook } from '../../../../src/renderer/src/engine/sim/presence';
-import { dndLine } from '../../../../src/main/shell/trayMenu';
 import { dndText, meViewOf } from '../../../../src/renderer/src/ui/lib/me';
+
+/** the tray's line lives in the main process: loaded at run time (outside this project), typed here */
+const TRAY_MENU = '../../../../src/main/shell/trayMenu';
+const { dndLine } = (await import(/* @vite-ignore */ TRAY_MENU)) as {
+  dndLine(dnd: { active: boolean; until: number | null; source: 'manual' | 'schedule' | null }, now: number, locale: 'zh-CN' | 'en'): string | null;
+};
 
 const SEED = 0x6d65;
 
