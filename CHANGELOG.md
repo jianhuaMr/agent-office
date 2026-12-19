@@ -374,6 +374,32 @@
   - 为什么：渲染端的类型检查不收录主进程文件，改成运行时加载。
 - `6f895fb` [v0.3.0] Remove the today's-tokens counter from the top bar
   - 为什么：办公室里不放累计数字。
+- `6ef46db` [v0.3.0] CHANGELOG: record all-day use, me in the office and do-not-disturb
+  - 为什么：开发记录要覆盖每个提交。
+- `d941e06` [v0.3.0] Make an unanswered long call's request "maybe running" on every surface
+  - 为什么：长时间运行的命令可能早就被允许了，只是还没返回；超过 60 秒仍没回应时不再当成确定在等你，所有窗口一起改成“？”。
+- `eec6768` [v0.3.0] Draw the end state of moments the office does not act out; add the longRun beat
+  - 为什么：回放历史不演动画，但该留下的结果要画出来：没答复的请求让同事站在你桌前，交付的东西放在你桌上。
+- `df22fc0` [v0.3.0] Feed the collaboration record to the office and the board as beats, once each
+  - 为什么：协作时刻只来自协作记录，每个只演一次；重新打开窗口不会重演。
+- `6d70df0` [v0.3.0] Wall screen line 2 and the desk note come from the collaboration record
+  - 为什么：墙上屏幕说当下的事：你不在时发生了什么、你正和谁一起做、刚完成了什么，不放累计数字。
+- `52ef782` [v0.3.0] Add the "会议室" sign on the meeting room's glass
+  - 为什么：让会议室一眼可认。
+- `fa43e00` [v0.3.0] Call subagents "帮手" (Helper) instead of "实习生" (Intern)
+  - 为什么：子代理是来帮忙的同事，不是层级里的实习生。
+- `7e6a005` [v0.3.0] Remove the widget's "today's deliveries" board; guard against day totals
+  - 为什么：小组件上的今日交付数是累计数字，去掉，并加测试防止再出现。
+- `86471f5` [v0.3.0] Give the demo directory the same presence as the real one
+  - 为什么：演示里同事也要一直在办公室，和真实目录一致。
+- `1185501` [v0.3.0] Update the visual baseline for the wall line, the room sign and the widget board
+  - 为什么：墙屏第二行、会议室门牌和小组件变化是有意的，更新基准图。
+- `1aa5596` [v0.3.0] e2e: asksMe and approved are acted out once, a reload replays nothing
+  - 为什么：端到端确认来找你和点头各只演一次，刷新窗口不重演。
+- `53edf8c` [v0.3.0] One collaboration-record field in the renderer store
+  - 为什么：并行任务合并后统一成一个字段。
+- `716d318` [v0.3.0] Visual baseline with my figure, the room sign and the new wall line together
+  - 为什么：合并后的画面重新生成基准图。
 
 ## v0.2.1 — 2026-12-18
 
