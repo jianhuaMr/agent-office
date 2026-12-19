@@ -4,7 +4,7 @@
  * Pure: every input is passed in, every output field is a count, a flag, a port, a version or a
  * short machine token (see src/shared/selfCheck.ts). No Electron imports.
  */
-import { selfCheckLights, type SelfCheck, type SelfCheckApp } from '@shared/selfCheck';
+import { selfCheckLights, type SelfCheck, type SelfCheckApp, type StartupIssue } from '@shared/selfCheck';
 import type { HookCountsSnapshot } from './hookCounters';
 import type { ScanResult } from './transcriptScan';
 
@@ -23,6 +23,8 @@ export interface SelfCheckInputs {
     serverPort?: number;
   };
   counts: HookCountsSnapshot;
+  /** (v0.3.0) parts that failed at startup (diagnostics/startupIssues.ts) */
+  startup?: readonly StartupIssue[];
 }
 
 const OS_NAMES: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
@@ -77,5 +79,6 @@ export function buildSelfCheck(i: SelfCheckInputs): SelfCheck {
       waitingEntrances: i.counts.waitingEntrances
     }
   };
-  return { ...facts, lights: selfCheckLights(facts, i.now) };
+  const startup = (i.startup ?? []).map((s) => ({ step: s.step, error: /^[A-Za-z][\w-]{0,31}$/.test(s.error) ? s.error : 'error' }));
+  return { ...facts, lights: selfCheckLights(facts, i.now), ...(startup.length ? { startup } : {}) };
 }

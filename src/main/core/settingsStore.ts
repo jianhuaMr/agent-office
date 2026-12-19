@@ -38,6 +38,10 @@ export interface SettingsStoreOptions {
   generateToken?: () => string;
   /** log sink for IO problems */
   log?: (msg: string) => void;
+  /** (v0.3.0) keep the settings in memory only (the store could not be opened: defaults for this run) */
+  inMemory?: boolean;
+  /** (v0.3.0) settings.json exists but could not be read (the error) or parsed ('corrupt'): defaults are used */
+  onLoadIssue?: (err: unknown) => void;
 }
 
 export const SETTINGS_FILE = 'settings.json';
@@ -77,12 +81,12 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
   const debounceMs = opts.debounceMs ?? DEBOUNCE_MS;
   const genToken = opts.generateToken ?? generateHookToken;
 
-  let filePath = opts.filePath ?? (opts.dir ? join(opts.dir, SETTINGS_FILE) : '');
+  let filePath = opts.inMemory ? '' : (opts.filePath ?? (opts.dir ? join(opts.dir, SETTINGS_FILE) : ''));
   let systemLocale = opts.systemLocale;
-  if (!filePath || !systemLocale) {
+  if ((!filePath && !opts.inMemory) || !systemLocale) {
     const app = await electronApp();
     if (app) {
-      if (!filePath) {
+      if (!filePath && !opts.inMemory) {
         try {
           filePath = join(app.getPath('userData'), SETTINGS_FILE);
         } catch {
@@ -106,7 +110,10 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
     try {
       text = await readFile(filePath, 'utf8');
     } catch (err) {
-      if ((err as { code?: string }).code !== 'ENOENT') log(`cannot read ${filePath}: ${errMsg(err)}`);
+      if ((err as { code?: string }).code !== 'ENOENT') {
+        log(`cannot read ${filePath}: ${errMsg(err)}`);
+        opts.onLoadIssue?.(err);
+      }
     }
     if (text !== undefined) {
       try {
@@ -119,6 +126,7 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
         }
       } catch (err) {
         log(`corrupt settings file, using defaults: ${errMsg(err)}`);
+        opts.onLoadIssue?.('corrupt');
         current = defaultSettings();
         dirtyOnLoad = true;
         try {

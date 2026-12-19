@@ -23,7 +23,8 @@ import { startLinkage } from './linkage';
 import { errorMessage } from './ipc';
 import { e2eClock, installE2EHooks } from './e2e';
 import { beforeQuitPlan, handlesSystemShutdown, type QuitState } from './quitPolicy';
-import { initLog, logEvent, mirrorConsole } from './diagnostics/log';
+import { initLog, logDir, logEvent, mirrorConsole } from './diagnostics/log';
+import { recordStartupIssue, softStep } from './diagnostics/startupIssues';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const DEV = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
@@ -55,6 +56,20 @@ initLog({
   context: { home: safe(homedir), user: safe(() => userInfo().username), host: safe(hostname) }
 });
 mirrorConsole();
+/*
+ * (v0.3.0) An uncaught exception or unhandled rejection in the main process is logged and the app
+ * goes on (with a listener, Electron no longer shows its native error box and keeps running): one
+ * failed timer or event handler must not take the office away. Fatal start failures are handled
+ * by `fatal` below.
+ */
+process.on('uncaughtException', (err) => {
+  logEvent('error', 'main.uncaught', err);
+  process.stderr.write(`[agent-office] uncaught exception: ${errorMessage(err)}\n`);
+});
+process.on('unhandledRejection', (reason) => {
+  logEvent('error', 'main.unhandled-rejection', reason);
+  process.stderr.write(`[agent-office] unhandled rejection: ${errorMessage(reason)}\n`);
+});
 logEvent(
   'info',
   'app.start',
@@ -105,15 +120,33 @@ interface Handles {
 }
 const handles: Handles = {};
 
+/*
+ * (v0.3.0) Boot in parts. The data core and the windows are needed for anything to be shown; every
+ * other part degrades: settings that cannot be read or opened → defaults for this run; the
+ * linkage (CLI probe, precise mode) failing → the office without it. Inside core and shell, the
+ * staff directory, the transcript watcher, the hook server, the tray, the board and the widget
+ * degrade the same way. Each failure is recorded (diagnostics/startupIssues.ts), logged, and shown
+ * as one line in Settings → About → self-check.
+ */
 async function boot(): Promise<void> {
-  handles.settings = await createSettingsStore({
-    filePath: join(app.getPath('userData'), 'settings.json'),
-    systemLocale: () => app.getLocale()
-  });
+  const systemLocale = (): string => app.getLocale();
+  const settings = await softStep(
+    'settings',
+    () =>
+      createSettingsStore({
+        filePath: join(app.getPath('userData'), 'settings.json'),
+        systemLocale,
+        onLoadIssue: (err) => recordStartupIssue('settings', err)
+      }),
+    () => createSettingsStore({ inMemory: true, systemLocale })
+  );
+  handles.settings = settings;
   const clock = e2eClock(); // E2E screenshots only: a shifted clock (fixed time of day)
-  handles.core = await startCore({ settings: handles.settings, ...(clock ? { now: clock } : {}) });
-  handles.shell = await startShell({ settings: handles.settings, core: handles.core });
-  handles.linkage = await startLinkage({ settings: handles.settings, core: handles.core, shell: handles.shell });
+  const core = await startCore({ settings, ...(clock ? { now: clock } : {}) });
+  handles.core = core;
+  const shell = await startShell({ settings, core });
+  handles.shell = shell;
+  handles.linkage = await softStep('linkage', () => startLinkage({ settings, core, shell }));
 
   if (DEV || E2E) {
     log(`booted (version ${app.getVersion()}, electron ${process.versions.electron}, userData ${app.getPath('userData')})`);
@@ -168,7 +201,17 @@ function onBeforeQuit(event: Electron.Event): void {
 
 function fatal(err: unknown): void {
   console.error('[agent-office] fatal boot error:', err);
-  if (!E2E) dialog.showErrorBox('Agent Office', `Failed to start: ${errorMessage(err)}`);
+  logEvent('error', 'startup.fatal', err);
+  if (!E2E) {
+    const zh = safe(() => app.getLocale().toLowerCase().startsWith('zh')) === true;
+    const where = logDir() ?? '';
+    dialog.showErrorBox(
+      'Agent Office',
+      zh
+        ? `办公室没能启动：${errorMessage(err)}\n\n日志在这个文件夹里，反馈问题时可以附上：\n${where}`
+        : `Agent Office could not start: ${errorMessage(err)}\n\nThe log is in this folder; attach it when you report the problem:\n${where}`
+    );
+  }
   void disposeAll().finally(() => app.exit(1));
 }
 

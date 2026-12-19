@@ -6,11 +6,14 @@
  *     fallback page whose "重新打开" brings the office back (pauses shortened for the test).
  *   - a render error inside a window shows a small panel with "重试" (the other windows go on);
  *     only the error's type is logged.
+ *   - a startup part that fails (here: staff.json is a folder) does not stop the rest; the
+ *     self-check says so in one line; uncaught errors in the main process are logged, not fatal.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { launchApp, SCREENSHOT_DIR, waitForLog, waitForUi, type LaunchedApp } from './helpers';
+import { BASE_SETTINGS, launchApp, SCREENSHOT_DIR, waitForLog, waitForUi, type LaunchedApp } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -61,6 +64,8 @@ test('the local log: written under userData/logs, redacted; the self-check opens
   // the boot line names userData by its full path on the console; the file keeps the last segment
   expect(text).toMatch(/info console\.agent-office booted .*userData …\/userData/);
   expect(text).not.toContain(app.tmpDir);
+  // a normal start: every part started
+  expect(text).not.toMatch(/startup\.failed/);
   for (const line of text.split('\n').filter(Boolean)) expect(line).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z (info|warn|error) [a-z][a-z0-9._-]*( |$)/);
 
   await openAbout(page);
@@ -192,4 +197,34 @@ test('a render error shows the panel with "重试"; the widget goes on; only the
   const text = readFileSync(logFile(app), 'utf8');
   expect(text).toMatch(/error renderer\.error main render TypeError/);
   expect(text).not.toContain('forced render error');
+});
+
+test('a failing startup part does not stop the app; the self-check names it; uncaught main errors are logged, not fatal', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
+  // a folder where staff.json should be: it can never be read (EISDIR), also as root
+  mkdirSync(join(base, 'userData', 'staff.json'), { recursive: true });
+  writeFileSync(join(base, 'userData', 'settings.json'), JSON.stringify({ ...BASE_SETTINGS }, null, 2));
+  mkdirSync(join(base, 'claude', 'projects'), { recursive: true });
+  app = await launchApp({ tmpDir: base });
+  const page = await app.mainWindow();
+  await waitForUi(page);
+  await waitForLog(app, /\[startup\] staff failed \(unavailable\); the rest of the app starts anyway/);
+
+  // uncaught errors of the main process: logged, the app goes on
+  await app.electronApp.evaluate(() => {
+    setTimeout(() => {
+      throw new TypeError('E2E uncaught in a timer');
+    }, 0);
+    void Promise.reject(new RangeError('E2E unhandled rejection'));
+  });
+  await expect.poll(() => readFileSync(logFile(app!), 'utf8')).toMatch(/error main\.uncaught TypeError: E2E uncaught in a timer/);
+  await expect.poll(() => readFileSync(logFile(app!), 'utf8')).toMatch(/error main\.unhandled-rejection RangeError: E2E unhandled rejection/);
+  expect(await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBeGreaterThan(0);
+
+  await openAbout(page);
+  const startup = page.getByTestId('selfcheck-startup');
+  await expect(startup).toBeVisible();
+  await expect(startup.locator('li[data-step="staff"]')).toHaveText('员工名册没能读取，这次的改动不会保存 (unavailable)');
+  await expect(startup).toContainText('其余部分照常运行');
+  expect(readFileSync(logFile(app), 'utf8')).toMatch(/error startup\.failed staff unavailable/);
 });

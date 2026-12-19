@@ -12,7 +12,7 @@ import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
-import { dirLine, dirName, entranceName, LIGHT_KEYS, lightLine, selfCheckText } from '../lib/selfCheckText';
+import { dirLine, dirName, entranceName, LIGHT_KEYS, lightLine, selfCheckText, startupLine } from '../lib/selfCheckText';
 import { Icon } from './Icon';
 
 function EntranceTable({ title, rows }: { title: string; rows: readonly SelfCheckEntrance[] }): React.JSX.Element {
@@ -117,6 +117,22 @@ export function SelfCheck(): React.JSX.Element {
         <div className="ao-callout tone-danger" role="alert">
           <Icon name="warning" size={14} />
           <span>{t('sc.failed', { error })}</span>
+        </div>
+      ) : null}
+      {data?.startup?.length ? (
+        <div className="ao-callout tone-danger" role="status" data-testid="selfcheck-startup">
+          <Icon name="warning" size={14} />
+          <div>
+            <b>{t('sc.section.startup')}</b>
+            <ul>
+              {data.startup.map((s) => (
+                <li key={s.step} data-step={s.step}>
+                  {startupLine(s, t)}
+                </li>
+              ))}
+            </ul>
+            <span className="ao-dim-small">{t('sc.startup.hint')}</span>
+          </div>
         </div>
       ) : null}
       {data ? (

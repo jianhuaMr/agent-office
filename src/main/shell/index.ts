@@ -29,6 +29,7 @@ import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
 import { logDir, logEvent } from '../diagnostics/log';
+import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
 import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import type { TrayAction } from './trayMenu';
@@ -364,6 +365,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     onClick: () => windows.toggleMain(),
     log
   });
+  // (v0.3.0) the tray could not be created (TrayController logs why): the global shortcut and the
+  // widget still open the office; recorded for the self-check
+  if (!tray.available) recordStartupIssue('tray', 'unavailable');
 
   function runTrayAction(action: TrayAction): void {
     if (disposed) return;
@@ -575,9 +579,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   if (quietStart) log('started at login: the main window stays hidden');
   windows.createMain({ show: !quietStart });
   // before the widget: a first widget placement must not pick the board's display, and the main
-  // window is moved off it before it is first shown
-  board.start();
-  if (settings.get().widget.enabled) windows.openWidget();
+  // window is moved off it before it is first shown. (v0.3.0) Either failing leaves the office.
+  softStepSync('board', () => board.start());
+  if (settings.get().widget.enabled) softStepSync('widget', () => windows.openWidget());
   tray.refresh();
 
   return {

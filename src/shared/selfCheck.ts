@@ -106,6 +106,18 @@ export interface SelfCheckApp {
   packaged: boolean;
 }
 
+/**
+ * (v0.3.0) A part of the app that failed at startup; the rest started anyway. `error` is a code or
+ * an error type only (`EACCES`, `TypeError`, `corrupt`, `unavailable`), never a message.
+ */
+export type StartupStep = 'settings' | 'staff' | 'acks' | 'transcripts' | 'hooks' | 'linkage' | 'tray' | 'board' | 'widget';
+export const STARTUP_STEPS: readonly StartupStep[] = ['settings', 'staff', 'acks', 'transcripts', 'hooks', 'linkage', 'tray', 'board', 'widget'];
+
+export interface StartupIssue {
+  step: StartupStep;
+  error: string;
+}
+
 export interface SelfCheck {
   generatedAt: number;
   app: SelfCheckApp;
@@ -114,6 +126,8 @@ export interface SelfCheck {
   sessions: SelfCheckSessions;
   precise: SelfCheckPrecise;
   lights: SelfCheckLights;
+  /** (v0.3.0) parts that failed at startup (empty / absent: none); optional for older main processes */
+  startup?: StartupIssue[];
 }
 
 export const DAY_MS = 86_400_000;

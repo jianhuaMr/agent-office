@@ -133,7 +133,12 @@ async function fullSelfCheck(): Promise<SelfCheck> {
     cli: { found: true, version: '2.1.347' },
     scan,
     hooks: { installed: true, partial: false, transport: 'command', ports: [47821], serverRunning: true, serverPort: 47821 },
-    counts: counters.snapshot(NOW)
+    counts: counters.snapshot(NOW),
+    // (v0.3.0) a part that failed at startup; a code that is not a short token is never passed on
+    startup: [
+      { step: 'staff', error: 'EISDIR' },
+      { step: 'hooks', error: `/home/${S.user}/${S.project}` }
+    ]
   });
 }
 
@@ -411,5 +416,26 @@ describe('privacy guard', () => {
     expect(texts[0]).toContain('UserPromptSubmit 2');
     expect(texts[0]).toContain('~/.claude');
     expect(texts[1]).toContain('macOS 15');
+    // (v0.3.0) the parts that failed at startup: one plain line each, code only
+    expect(sc.startup).toEqual([
+      { step: 'staff', error: 'EISDIR' },
+      { step: 'hooks', error: 'error' }
+    ]);
+    expect(texts[0]).toContain('员工名册没能读取，这次的改动不会保存 (EISDIR)');
+    expect(texts[1]).toContain('The local server of precise mode could not start; no live signals this time (error)');
+  });
+
+  it('(v0.3.0) no startup failures: no startup field, no startup lines', () => {
+    const sc = buildSelfCheck({
+      now: NOW,
+      app: appFacts({ version: '0.3.0', platform: 'linux', arch: 'x64', packaged: false }),
+      cli: { found: false },
+      scan: { dirs: [], sessions: { last24h: [], last7d: [], truncated: false } },
+      hooks: { installed: false, partial: false, ports: [], serverRunning: false },
+      counts: { sinceStart: { events: {}, rejected: {}, promptSources: {}, waiting: {} }, last7d: { events: {}, rejected: {}, promptSources: {}, waiting: {} }, waitingEntrances: [] },
+      startup: []
+    });
+    expect(sc.startup).toBeUndefined();
+    expect(selfCheckText(sc, tz('zh-CN'), 'zh-CN', NOW)).not.toContain('这次启动时没成功的部分');
   });
 });

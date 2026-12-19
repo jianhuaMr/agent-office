@@ -5,10 +5,16 @@
  * checks both against sentinel paths, prompts, ids and names). Pure, no DOM.
  */
 import { sourceI18nKey, sourceOf } from '@shared/sources';
-import { hookEventTotal, hookRejectedTotal, sessionsScanCutShort, type SelfCheck, type SelfCheckDir, type SelfCheckEntrance, type SelfCheckHookCounts, type SelfCheckLights } from '@shared/selfCheck';
+import { hookEventTotal, hookRejectedTotal, sessionsScanCutShort, STARTUP_STEPS, type SelfCheck, type StartupIssue, type SelfCheckDir, type SelfCheckEntrance, type SelfCheckHookCounts, type SelfCheckLights } from '@shared/selfCheck';
 import type { Locale } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
 import type { MessageKey, TFunction } from '../../i18n';
+
+/** (v0.3.0) one plain-language line for a part that failed at startup ("员工名册没能读取…（EACCES）") */
+export function startupLine(issue: StartupIssue, t: TFunction): string {
+  const key = STARTUP_STEPS.includes(issue.step) ? (`sc.startup.${issue.step}` as MessageKey) : 'sc.startup.other';
+  return `${t(key)} (${issue.error})`;
+}
 
 export const LIGHT_KEYS: readonly (keyof SelfCheckLights)[] = ['sessions', 'entrypoints', 'live', 'waiting'];
 
@@ -103,6 +109,10 @@ export function selfCheckText(sc: SelfCheck, t: TFunction, locale: Locale, now: 
   lines.push(
     `${t('sc.section.app')}: ${a.version} · ${a.os}${a.osMajor ? ` ${a.osMajor}` : ''} · ${a.arch} · Electron ${a.electron} · ${a.packaged ? t('sc.app.packaged') : t('sc.app.dev')}`
   );
+  if (sc.startup?.length) {
+    lines.push(`${t('sc.section.startup')}:`);
+    for (const s of sc.startup) lines.push(`  ${startupLine(s, t)}`);
+  }
   lines.push(`${t('sc.section.cli')}: ${sc.cli.found ? t('sc.cli.found') : t('sc.cli.notFound')}${sc.cli.version ? ` · ${t('sc.cli.version', { v: sc.cli.version })}` : ''}`);
   lines.push(`${t('sc.text.lights')}:`);
   for (const k of LIGHT_KEYS) {

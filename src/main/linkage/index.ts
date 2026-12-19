@@ -26,6 +26,7 @@ import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport
 import { HookServer } from './hooks/server';
 import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
 import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
+import { issueCode, recordStartupIssue, startupIssues } from '../diagnostics/startupIssues';
 import { scanTranscripts } from '../diagnostics/transcriptScan';
 import { OFFICE_SESSIONS_FILE, readOfficeSessions } from './officeSessions';
 
@@ -108,6 +109,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   /* ------------------------------ hook server ------------------------------ */
 
   let serverError: string | undefined;
+  /** (v0.3.0) the start failure's code or type only (self-check) */
+  let serverErrorCode: string | undefined;
   let firstHookSeen = false;
   // (v0.3.0) self-check counters: hook traffic by name / refusal reason, counts only
   const pastSessionsFile = settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '';
@@ -191,9 +194,11 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       const wanted = preferred ?? chooseHookPort(installed, settings.get().hooks.port);
       const port = await server.start(wanted, 10, installed.includes(wanted) ? { busyRetries: 5, busyRetryDelayMs: 500 } : {});
       serverError = undefined;
+      serverErrorCode = undefined;
       if (port !== wanted) log(`hook port ${wanted} is busy, using ${port} for this run`);
     } catch (err) {
       serverError = errorMessage(err);
+      serverErrorCode = issueCode(err);
       log(`hook server failed to start: ${serverError}`);
     }
   }
@@ -340,7 +345,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
           serverRunning: server.running,
           ...(server.port !== undefined ? { serverPort: server.port } : {})
         },
-        counts: hookCounters.snapshot(now)
+        counts: hookCounters.snapshot(now),
+        startup: startupIssues()
       });
     }),
     // (v0.3.0) read-only: the sessions 0.2.1 started from the office (Settings lists them)
@@ -360,7 +366,14 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     })
   ]);
 
-  await syncServer();
+  // (v0.3.0) a hook server that cannot start leaves the office without live signals, not without
+  // the office (recorded for the self-check)
+  try {
+    await syncServer();
+    if (serverError !== undefined) recordStartupIssue('hooks', serverErrorCode ?? 'error');
+  } catch (err) {
+    recordStartupIssue('hooks', err);
+  }
 
   // macOS, started from Finder / the Dock: CLAUDE_CONFIG_DIR exported by the user's shell is not
   // in our environment. The login-shell probe (already running for the PATH, once per launch, in

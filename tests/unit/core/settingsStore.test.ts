@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultSettings } from '@shared/settings';
@@ -165,5 +165,39 @@ describe('settingsStore.flushSync (system shutdown)', () => {
     expect(again.get().demoMode).toBe('auto');
     expect(again.get().doneHoldSeconds).toBe(42);
     expect(migrations.filter((l) => /migrated/.test(l))).toEqual([]);
+  });
+});
+
+describe('settingsStore: startup problems (v0.3.0)', () => {
+  it('a corrupt or unreadable settings.json is reported (defaults are used)', async () => {
+    const d = dir();
+    writeFileSync(join(d, 'settings.json'), '{ not json');
+    const issues: unknown[] = [];
+    const s = await createSettingsStore({ dir: d, systemLocale: () => 'en', log: noLog, onLoadIssue: (e) => issues.push(e) });
+    expect(s.get().locale).toBe(defaultSettings().locale);
+    expect(issues).toEqual(['corrupt']);
+
+    const d2 = dir();
+    mkdirSync(join(d2, 'settings.json')); // a folder where the file should be: EISDIR
+    const issues2: unknown[] = [];
+    await createSettingsStore({ dir: d2, systemLocale: () => 'en', log: noLog, onLoadIssue: (e) => issues2.push(e) });
+    expect((issues2[0] as { code?: string }).code).toBe('EISDIR');
+  });
+
+  it('a missing file is the first run, not a problem', async () => {
+    const issues: unknown[] = [];
+    await createSettingsStore({ dir: dir(), systemLocale: () => 'en', log: noLog, onLoadIssue: (e) => issues.push(e) });
+    expect(issues).toEqual([]);
+  });
+
+  it('inMemory: never touches the disk, even with a path given', async () => {
+    const d = dir();
+    const s = await createSettingsStore({ inMemory: true, filePath: join(d, 'settings.json'), systemLocale: () => 'en', debounceMs: 1, log: noLog });
+    expect(s.filePath).toBe('');
+    s.update({ sound: true });
+    await s.flush();
+    s.flushSync?.();
+    expect(readdirSync(d)).toEqual([]);
+    expect(s.get().sound).toBe(true);
   });
 });

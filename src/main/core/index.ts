@@ -26,6 +26,7 @@ import { STAFF_FILE } from './staff/file';
 import { StaffService } from './staff/service';
 import { StaffStore } from './staff/store';
 import { systemTempDirs } from './staff/departments';
+import { recordStartupIssue, softStep } from '../diagnostics/startupIssues';
 
 const TICK_MS = 1000;
 /** boot waits at most this long for the initial transcript load before showing windows */
@@ -118,11 +119,21 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const s0 = settings.get();
 
   // acknowledged deliveries live next to settings.json (in memory when settings are)
-  const acks = await AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now });
+  // (v0.3.0) a store that cannot be opened runs in memory for this run (recorded for the self-check)
+  const acks = await softStep(
+    'acks',
+    () => AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now }),
+    () => AckStore.open({ filePath: '', now })
+  );
 
   // (WP12) the staff directory (staff.json next to settings.json; in memory when settings are)
   const home = deps.homeDir ?? safeHome();
-  const staffStore = await StaffStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), STAFF_FILE) : '', now });
+  const staffStore = await softStep(
+    'staff',
+    () => StaffStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), STAFF_FILE) : '', now }),
+    () => StaffStore.open({ filePath: '', now })
+  );
+  if (staffStore.state === 'unavailable') recordStartupIssue('staff', 'unavailable');
   const staff = new StaffService({
     store: staffStore,
     locale: () => settings.locale(),
@@ -189,7 +200,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   let disposed = false;
   const initialLoad = source
     .start()
-    .catch((err: unknown) => console.warn('[core] initial transcript load failed', err))
+    .catch((err: unknown) => {
+      console.warn('[core] initial transcript load failed', err);
+      recordStartupIssue('transcripts', err);
+    })
     .then(async () => {
       if (disposed) return;
       registry.finishInitialLoad(now());
@@ -198,7 +212,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       // disk or network mount only means names / deliveries arrive a little later
       const settled = staff
         .afterInitialLoad()
-        .catch((err: unknown) => console.warn('[core] staff directory load failed', err))
+        .catch((err: unknown) => {
+          console.warn('[core] staff directory load failed', err);
+          recordStartupIssue('staff', err);
+        })
         .then(() => registry.whenSettled());
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = await Promise.race([
