@@ -1,0 +1,45 @@
+# PR policy: which pull requests need the maintainer's approval (docs/APPROVALS.md).
+# scripts/pr-policy.mjs reads .github/approval-policy.json and the PR through the REST API
+# (read-only token) and fails on a draft, an added skipped / focused test, class-A paths without the
+# label `人工已批`, or class-A paths first touched after the label was added. A shared (class-C)
+# path that another open PR also changes is a warning only. Result: the job summary.
+#
+# pull_request_target: this workflow file, the script and the policy file all come from the BASE
+# branch, so a PR cannot edit the check that judges it. Code from the PR is never checked out or
+# run: only the base commit is checked out, and the PR is read as data through the REST API. The
+# check takes effect from the first PR after the one that adds it; that one is approved directly.
+name: PR policy
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review, converted_to_draft]
+
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  policy:
+    name: 审批策略
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the base commit (the policy that applies)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the PR against the approval policy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-policy.mjs

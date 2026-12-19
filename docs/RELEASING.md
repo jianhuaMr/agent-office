@@ -12,8 +12,10 @@
 
 1. 把 `package.json` 的 `version` 改成新版本号（只增不减，例如 `0.1.5` → `0.1.6`）。
 2. 在 `CHANGELOG.md` 最上面加对应小节 `## v<版本> — YYYY-MM-DD`（格式见下文）。
-3. 这两处改动放在同一个提交里（“发版提交”），推到 `main`，再推到 `release` 分支：
-   `git push origin main && git push origin main:release`。
+3. 这两处改动放在同一个提交里（“发版提交”），通过 PR 合并进 `main`（改了 `package.json`，是 A 类，需要 `人工已批`，见 `docs/APPROVALS.md`），等 `main` 上这个提交的 CI 全绿后，再推到 `release` 分支：
+   `git push origin main:release`。
+
+只从 CI 全绿的提交发版。推送到 `release` 永远按 A 类对待：进了 `release` 的东西会被打包发布，并由自动更新装到用户电脑上。为此发版流程会先在同一个提交上把 CI（`.github/workflows/ci.yml`）完整跑一遍，CI 不通过就不打包、不发布；试用包也一样。
 
 `.github/workflows/release.yml` 随后会：
 
