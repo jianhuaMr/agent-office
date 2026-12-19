@@ -75,7 +75,9 @@ async function onPath(name: string, pathList: string, delimiter: string): Promis
 }
 
 function ensureToken(deps: LinkageDeps): void {
-  if (deps.settings.get().hooks.token) return;
+  // settings.json could not be read: the real token is unknown and a new one would make the
+  // installed hooks look like someone else's (the store keeps it empty for this run)
+  if (deps.settings.get().hooks.token || deps.settings.unreadable) return;
   deps.settings.update({ hooks: { token: randomBytes(18).toString('base64url') } });
 }
 

@@ -18,10 +18,12 @@
  * - installing with the other transport replaces our entries in the same (atomic) write
  * - token (`^[A-Za-z0-9_-]{16,64}$`) and port (1024-65535) are validated before anything is
  *   built (the command goes through a shell)
- * - rewritten in the file's own style (indentation of the first indented line, EOL, final
- *   newline or not, BOM; 2 spaces + newline for a new file), atomically (temp file + rename),
- *   after a backup `settings.json.agent-office.bak.<timestamp>`; nothing is written when
- *   nothing changes (idempotent)
+ * - edited in place (`editSettingsText`, jsonEdit.ts): only the text of the entries we add,
+ *   change or remove is touched; everything else stays byte for byte (spacing, blank lines,
+ *   inline arrays, key order). New entries follow the file's own style (indentation of the
+ *   first indented line, EOL; 2 spaces + newline for a new file). Written atomically (temp
+ *   file + rename) after a backup `settings.json.agent-office.bak.<timestamp>`; nothing is
+ *   written when nothing changes (idempotent)
  * - invalid JSON (or a non-object root / malformed `hooks`) → error, no write
  * - an existing `allowedHttpHookUrls` list gets our URL pattern on an http install (removed on
  *   uninstall and on a command install); the list is never created or deleted by us
@@ -32,6 +34,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { HookTransport, HooksPreview } from '@shared/types';
+import { editJsonText, jsonEqual } from './jsonEdit';
 
 export const OFFICE_HOOK_EVENTS = [
   'SessionStart',
@@ -216,6 +219,41 @@ function ourHookInfo(h: unknown, token: string): { transport: HookTransport; por
   return null;
 }
 
+/**
+ * A handler of exactly the shape we write (http URL or curl command, any port), with any token
+ * that looks like ours. Only used while our own token is unknown (status without a token).
+ */
+function isOurShapedHook(h: unknown): boolean {
+  if (!isObj(h)) return false;
+  if (h.type === 'http' && typeof h.url === 'string') {
+    try {
+      const u = new URL(h.url);
+      const m = /^\/hooks\/([^/]+)$/.exec(u.pathname);
+      return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && !!m && TOKEN_RE.test(m[1] as string);
+    } catch {
+      return false;
+    }
+  }
+  if (h.type === 'command' && typeof h.command === 'string') {
+    if (!h.command.startsWith(CMD_HEAD) || !h.command.endsWith(CMD_TAIL)) return false;
+    const m = /^(\d{1,5})\/hooks\/([^/]+)$/.exec(h.command.slice(CMD_HEAD.length, h.command.length - CMD_TAIL.length));
+    return !!m && TOKEN_RE.test(m[2] as string);
+  }
+  return false;
+}
+
+/** Does `settings` hold any handler of our shape (whatever its token)? */
+function hasOurShapedHooks(settings: JsonObject): boolean {
+  if (!isObj(settings.hooks)) return false;
+  for (const groups of Object.values(settings.hooks)) {
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      if (isObj(g) && Array.isArray(g.hooks) && g.hooks.some(isOurShapedHook)) return true;
+    }
+  }
+  return false;
+}
+
 function desiredGroup(event: string, handler: JsonObject): JsonObject {
   return {
     ...(TOOL_MATCHER_EVENTS.has(event) ? { matcher: '*' } : {}),
@@ -271,6 +309,16 @@ export function stringifySettings(settings: JsonObject, style: JsonStyle = DEFAU
   let out = JSON.stringify(settings, null, style.indent);
   if (style.eol === '\r\n') out = out.replace(/\n/g, '\r\n');
   return (style.bom ? '\uFEFF' : '') + out + (style.finalNewline ? style.eol : '');
+}
+
+/**
+ * The new text of a settings file: `text` (parsed: `before`) with only the parts that differ in
+ * `after` edited; a missing / blank file is written whole in `style`.
+ */
+export function editSettingsText(text: string, exists: boolean, before: JsonObject, after: JsonObject, style: JsonStyle): string {
+  const whole = (): string => stringifySettings(after, style);
+  if (!exists || !text.replace(/^\uFEFF/, '').trim()) return whole();
+  return editJsonText(text, before, after, style, whole);
 }
 
 function groupsOf(hooks: JsonObject, event: string): unknown[] {
@@ -432,6 +480,13 @@ export interface InstallerStatus {
   error?: string;
 }
 
+/**
+ * status() without a token: the office's settings file could not be read this run, so it cannot
+ * tell whether entries of its shape are the current install or leftovers.
+ */
+export const HOOKS_TOKEN_UNKNOWN =
+  "HOOKS_TOKEN_UNKNOWN: the office's settings file could not be read, so it cannot tell whether the hooks in settings.json are its current ones. Restart the app once the file can be read.";
+
 export interface WriteOutcome {
   changed: boolean;
   settingsPath: string;
@@ -460,7 +515,8 @@ export class HooksInstaller {
     const { text, exists } = await this.read();
     const target = await this.target();
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
-    const after = stringifySettings(applyInstall(parseSettingsText(text), target), style);
+    const before = parseSettingsText(text);
+    const after = editSettingsText(text, exists, before, applyInstall(before, target), style);
     return { settingsPath: this.settingsPath, before: exists ? text : '', after, creates: !exists, transport: target.transport };
   }
 
@@ -484,7 +540,13 @@ export class HooksInstaller {
       const { text, exists } = await this.read();
       if (!exists) return { installed: false, partial: false, settingsPath, ports: [] };
       const token = this.deps.token();
-      if (!token) return { installed: false, partial: false, settingsPath, ports: [] };
+      if (!token) {
+        // the app's own settings could not be read, so the token our entries carry is unknown:
+        // entries of our shape can be neither "installed" nor someone else's. Without any, "not
+        // installed" is certain; with some, they are reported as present, with the reason.
+        const ours = hasOurShapedHooks(parseSettingsText(text));
+        return { installed: false, partial: ours, settingsPath, ports: [], ...(ours ? { error: HOOKS_TOKEN_UNKNOWN } : {}) };
+      }
       const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
       const transport = info.transports.length === 1 ? info.transports[0] : undefined;
       const installed = info.exact.length === OFFICE_HOOK_EVENTS.length && transport !== undefined;
@@ -540,12 +602,11 @@ export class HooksInstaller {
     if (!exists && !createIfMissing) return { changed: false, settingsPath };
     const before = parseSettingsText(text); // throws → no write
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
-    const afterText = stringifySettings(transform(before), style);
+    const next = transform(before);
+    // semantically unchanged: leave the user's file alone (an existing blank file stays blank)
+    if (exists && jsonEqual(before, next)) return { changed: false, settingsPath };
+    const afterText = editSettingsText(text, exists, before, next, style);
     if (exists && afterText === text) return { changed: false, settingsPath };
-    if (exists && afterText === stringifySettings(before, style) && text.trim() !== '') {
-      // semantically unchanged (only formatting would differ): leave the user's file alone
-      return { changed: false, settingsPath };
-    }
 
     const dir = dirname(settingsPath);
     await fsp.mkdir(dir, { recursive: true });

@@ -1,6 +1,6 @@
 /** (WP8) acks.json: first run, restore after restart, 48 h pruning, corrupt files. */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACK_RETENTION_MS, ACKS_FILE, AckStore, parseAcksFile } from '../../../src/main/core/acks';
 import { FakeClock, tempDir } from './helpers';
@@ -114,6 +114,54 @@ describe('AckStore', () => {
       await store.flush();
       expect(read(p)).toEqual({ version: 1, firstRunAt: T0, acks: {} });
     }
+  });
+
+  it('a file that exists but cannot be read is never written over: in memory for this run', async () => {
+    const p = file();
+    // s0 is older than 48 h: pruning it would normally schedule a write
+    const original = JSON.stringify({ version: 1, firstRunAt: T0 - 60 * HOUR, acks: { s0: T0 - 50 * HOUR, s1: T0 - HOUR }, ended: { s2: T0 - 2 * HOUR } });
+    writeFileSync(p, original);
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      let reads = 0;
+      const locked = async (): Promise<string> => {
+        reads++;
+        throw Object.assign(new Error(`${code}: resource busy or locked`), { code });
+      };
+      const logs: string[] = [];
+      const store = await AckStore.open({ filePath: p, now: () => T0, debounceMs: 1, readFile: locked, retryDelaysMs: [1, 1], log: (m) => logs.push(m) });
+      expect(reads).toBe(3); // tried again before giving up
+      expect(store.unavailable).toBe(true);
+      expect(store.loadError).toBe(code);
+      expect(logs.join('\n')).not.toContain(dirname(p)); // the code only, never the path
+      // works for this run: earlier turns count as seen, acknowledgements are remembered
+      expect(store.isAcked('s9', T0 - 1)).toBe(true);
+      store.record('s9', T0 + 5);
+      store.recordEnded('s8', T0 + 6);
+      expect(store.isAcked('s9', T0 + 5)).toBe(true);
+      expect(store.endedAt('s8')).toBe(T0 + 6);
+      await new Promise((r) => setTimeout(r, 20));
+      await store.flush();
+      await store.dispose();
+      expect(readFileSync(p, 'utf8')).toBe(original);
+      expect(readdirSync(dirname(p))).toEqual([ACKS_FILE]);
+    }
+  });
+
+  it('a read that fails once and then works loads the file as usual', async () => {
+    const p = file();
+    writeFileSync(p, JSON.stringify({ version: 1, firstRunAt: T0 - HOUR, acks: { s1: T0 - 1000 }, ended: { s2: T0 - 500 } }));
+    let reads = 0;
+    const flaky = async (path: string): Promise<string> => {
+      if (reads++ === 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      return readFileSync(path, 'utf8');
+    };
+    const store = await AckStore.open({ filePath: p, now: () => T0, readFile: flaky, retryDelaysMs: [1], log: () => {} });
+    expect(reads).toBe(2);
+    expect(store.unavailable).toBe(false);
+    expect(store.loadError).toBeUndefined();
+    expect(store.firstRun).toBe(false);
+    expect(store.ackAt('s1')).toBe(T0 - 1000);
+    expect(store.endedAt('s2')).toBe(T0 - 500);
   });
 
   it('parseAcksFile keeps only valid entries', () => {

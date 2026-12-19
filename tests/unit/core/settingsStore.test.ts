@@ -104,6 +104,60 @@ describe('settingsStore', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).hooks.token).toBe(s.get().hooks.token);
   });
 
+  it('a settings.json that exists but cannot be read is never written over; the token stays unknown', async () => {
+    const d = dir();
+    const file = join(d, 'settings.json');
+    const original = JSON.stringify({ locale: 'zh-CN', sound: true, hooks: { enabled: true, token: 'the-real-token-of-the-hooks' } });
+    writeFileSync(file, original);
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      let reads = 0;
+      const busy = async (): Promise<string> => {
+        reads++;
+        throw Object.assign(new Error(`${code}: resource busy or locked`), { code });
+      };
+      const logs: string[] = [];
+      const s = await createSettingsStore({
+        filePath: file,
+        systemLocale: () => 'en',
+        debounceMs: 1,
+        log: (m) => logs.push(m),
+        readFile: busy,
+        retryDelaysMs: [1, 1, 1],
+        generateToken: () => 'a-made-up-token-000000'
+      });
+      expect(reads).toBe(4); // tried again before giving up
+      expect(logs.some((l) => l.includes(code))).toBe(true);
+      expect(s.unreadable).toBe(true);
+      expect(s.filePath).toBe(file); // the other stores next to it still find their folder
+      expect(s.get().locale).toBe(defaultSettings().locale);
+      // no token is made up: the hooks status must not judge the installed entries by it
+      expect(s.get().hooks.token).toBe('');
+      s.update({ sound: true, doneHoldSeconds: 42 });
+      expect(s.get().hooks.token).toBe('');
+      expect(s.get().doneHoldSeconds).toBe(42); // works in memory for this run
+      await new Promise((r) => setTimeout(r, 30));
+      await s.flush();
+      expect(readFileSync(file, 'utf8')).toBe(original);
+      expect(readdirSync(d)).toEqual(['settings.json']);
+    }
+  });
+
+  it('a read that fails once and then works loads the file as usual', async () => {
+    const d = dir();
+    const file = join(d, 'settings.json');
+    writeFileSync(file, JSON.stringify({ doneHoldSeconds: 42, hooks: { token: 'the-real-token-of-the-hooks' } }));
+    let reads = 0;
+    const flaky = async (p: string): Promise<string> => {
+      if (reads++ === 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      return readFileSync(p, 'utf8');
+    };
+    const s = await createSettingsStore({ filePath: file, systemLocale: () => 'en', log: noLog, readFile: flaky, retryDelaysMs: [1] });
+    expect(reads).toBe(2);
+    expect(s.unreadable).toBe(false);
+    expect(s.get().doneHoldSeconds).toBe(42);
+    expect(s.get().hooks.token).toBe('the-real-token-of-the-hooks');
+  });
+
   it('keeps unknown/partial files usable (merged over defaults)', async () => {
     const d = dir();
     const file = join(d, 'settings.json');

@@ -533,3 +533,127 @@ describe('renameReplacing (Windows: a scanner may hold the file for a moment)', 
     expect(calls).toBe(2);
   });
 });
+
+describe('status without a token (the office\'s own settings could not be read this run)', () => {
+  const unknown = (): HooksInstaller =>
+    new HooksInstaller({ configDir: () => dir, port: () => port, token: () => '', transport: () => transport, log: () => {} });
+
+  it('entries of our shape are not reported as "not installed": present, with the reason', async () => {
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+      await installer.install(); // the current install, whose token the office cannot read now
+      const st = await unknown().status();
+      expect(st).toMatchObject({ installed: false, partial: true, ports: [] });
+      expect(st.error).toMatch(/^HOOKS_TOKEN_UNKNOWN:/);
+      // the same file with the token known: installed
+      expect(await installer.status()).toMatchObject({ installed: true });
+    }
+  });
+
+  it('without any entry of our shape, "not installed" is certain', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    const st = await unknown().status();
+    expect(st).toMatchObject({ installed: false, partial: false });
+    expect(st.error).toBeUndefined();
+  });
+
+  it('never installs or uninstalls with a token it does not have, and writes nothing', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await expect(unknown().install()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    await expect(unknown().uninstall()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(JSON.stringify(USER_SETTINGS));
+    expect(backups()).toEqual([]);
+  });
+});
+
+describe('settings.json that exists but cannot be read', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('install, uninstall and status fail without writing anything (no backup, no new file)', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await installer.install();
+    const installed = readFileSync(settingsFile(), 'utf8');
+    const before = readdirSync(dir).sort();
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      const real = fsPromises.readFile.bind(fsPromises);
+      const spy = vi.spyOn(fsPromises, 'readFile').mockImplementation((async (p: unknown, o?: unknown) => {
+        if (String(p) === settingsFile()) throw Object.assign(new Error(`${code}: resource busy or locked`), { code });
+        return real(p as string, o as BufferEncoding);
+      }) as typeof fsPromises.readFile);
+      port = 47900; // a port change would otherwise rewrite our entries
+      await expect(installer.install()).rejects.toThrow(code);
+      await expect(installer.uninstall()).rejects.toThrow(code);
+      await expect(installer.preview()).rejects.toThrow(code);
+      const st = await installer.status();
+      expect(st).toMatchObject({ installed: false, partial: false });
+      expect(st.error).toContain(code);
+      spy.mockRestore();
+      port = 47821;
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(installed);
+      expect(readdirSync(dir).sort()).toEqual(before);
+    }
+  });
+});
+
+/** Lines of `before` that a line diff (longest common subsequence) reports as removed. */
+function removedLines(before: string, after: string): string[] {
+  const a = before.split(/\r?\n/);
+  const b = after.split(/\r?\n/);
+  const L: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i]![j] = a[i] === b[j] ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length) {
+    if (j < b.length && a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (j < b.length && L[i]![j + 1]! >= L[i + 1]![j]!) j++;
+    else out.push(a[i++] as string);
+  }
+  return out;
+}
+
+describe('settings.json edited in place (only our entries change)', () => {
+  // hand-written: tabs and spaces mixed, blank lines, inline arrays, escapes, CRLF, no final newline
+  const ODD =
+    '{\r\n\t"model":"opus" ,\r\n\r\n\t"permissions": { "allow": ["Bash(npm test)", "Read(~/x\\u00e9)"], "deny": [] },\r\n' +
+    '\t"hooks": {\r\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "say \\"done\\"" } ] } ],\r\n\r\n' +
+    '\t\t"PreToolUse": [\r\n\t\t\t{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}\r\n\t\t]\r\n\t},\r\n' +
+    '\t"zzz": [1,2,  3]\r\n}';
+
+  it('install only adds lines; uninstall gives the original bytes back (http and command)', async () => {
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      writeFileSync(settingsFile(), ODD);
+      const preview = await installer.preview();
+      expect(preview.before).toBe(ODD);
+      await installer.install();
+      const installed = readFileSync(settingsFile(), 'utf8');
+      expect(installed).toBe(preview.after);
+      // the preview diff: only the two lines that gain something at their end change (the inline
+      // Stop array gets our group appended, the last PreToolUse group a ","); all else is added
+      expect(removedLines(ODD, installed).map((l) => l.trim())).toEqual([
+        '"Stop": [ { "hooks": [ { "type": "command", "command": "say \\"done\\"" } ] } ],',
+        '{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}'
+      ]);
+      expect(installed).toContain('\r\n\t"zzz": [1,2,  3]\r\n}');
+      expect(read().hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say "done"' }] });
+      await installer.uninstall();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(ODD);
+    }
+  });
+
+  it('a port change rewrites only the port inside our entries', async () => {
+    writeFileSync(settingsFile(), ODD);
+    await installer.install();
+    const first = readFileSync(settingsFile(), 'utf8');
+    port = 47900;
+    await installer.install();
+    const second = readFileSync(settingsFile(), 'utf8');
+    expect(second).toBe(first.replaceAll(':47821/', ':47900/'));
+  });
+});
