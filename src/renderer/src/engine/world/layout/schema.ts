@@ -78,7 +78,7 @@ export interface LayoutTeam {
 }
 
 /**
- * A ceiling light pool (night). `spots`: lit only while one of these is occupied (null: always);
+ * A ceiling light pool (night). `spots`: full only while someone there really works (null: always);
  * `team`: shorthand for the desks and helper seats of that team.
  */
 export interface LayoutLight {
@@ -88,7 +88,7 @@ export interface LayoutLight {
   a: number;
   spots?: readonly string[] | null;
   team?: number;
-  /** brightness factor while none of the spots is occupied (default 0: off) */
+  /** brightness factor otherwise (default 0: off) */
   idle?: number;
   /** on only while the meeting room's lights are on */
   meeting?: boolean;

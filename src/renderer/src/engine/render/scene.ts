@@ -15,7 +15,7 @@ import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
 import { isWalkPose, type Pose } from '../sim/director';
 import type { Actor } from '../sim/sim';
-import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
+import { TILE, tileAt, type CeilingLightDef, type Facing, type WorldDef } from '../world/types';
 import { animFor, CHAR_AX, CHAR_AY, frameIndex, frameRemaining, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
 import { LightPool, type AreaView, type Drawable, type FrameInfo } from './frame';
 import { DELIVERY_BOX, DELIVERY_SLOT } from './deskItems';
@@ -505,6 +505,21 @@ function bakeWidgetStatic(L: SceneLayout): HTMLCanvasElement {
   return c;
 }
 
+/**
+ * How bright a ceiling light pool is (0 … 1, before the hour's ceiling level): the meeting room's
+ * only during a meeting; a group's (v0.3.0) full only over real work — someone there working,
+ * waiting for the user or stuck (their desk lamp is on) — otherwise its dim `idle` glow.
+ */
+export function ceilingFactor(c: CeilingLightDef, f: Pick<FrameInfo, 'occ' | 'meetingLights'>): number {
+  if (c.meeting) return f.meetingLights ? 1 : 0;
+  if (!c.spots) return 1;
+  for (let i = 0; i < c.spots.length; i++) {
+    const a = f.occ.get(c.spots[i]!);
+    if (a && a.beh.lamp !== 'off') return 1;
+  }
+  return c.idle ?? 0;
+}
+
 // ------------------------------------------------------------------ renderer
 
 /** (WP11) ground halo under a person who needs the user (banded pixel ellipse) */
@@ -876,17 +891,7 @@ export class SceneRenderer {
     // the widget gets no ceiling pools: overall ambient + small desk-lamp halos only
     if (L.ceiling > 0.01 && !this.widget) {
       for (const c of this.built.ceiling) {
-        let k = 1;
-        if (c.meeting) k = f.meetingLights ? 1 : 0;
-        else if (c.spots) {
-          k = c.idle ?? 0;
-          for (let i = 0; i < c.spots.length; i++) {
-            if (f.occ.has(c.spots[i]!)) {
-              k = 1;
-              break;
-            }
-          }
-        }
+        const k = ceilingFactor(c, f);
         if (k > 0) pool.add(c.x, c.y, c.r, '#ffd9a0', c.a * L.ceiling * k);
       }
     }

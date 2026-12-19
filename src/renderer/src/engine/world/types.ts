@@ -151,9 +151,9 @@ export interface CeilingLightDef {
   y: number;
   r: number;
   a: number;
-  /** lit only while one of these spots is occupied (null = always) */
+  /** full only while someone at one of these spots really works (their desk lamp is on); null = always */
   spots: readonly string[] | null;
-  /** brightness factor while none of `spots` is occupied (default 0: off) */
+  /** brightness factor otherwise (default 0: off) */
   idle?: number;
   /** the meeting room's light: on only with `FrameInfo.meetingLights` */
   meeting?: boolean;
