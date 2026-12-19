@@ -302,6 +302,21 @@ test('"automatic" picked in Settings moves the board off a saved primary display
   await expect.poll(async () => (await settingsOf(main)).board?.display?.id).toBe(601);
   await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display · 1180×820');
   await expect.poll(async () => (await boardWindow(electronApp))?.bounds).toEqual(second.workArea);
+  // the select names where the board is now
+  await expect(main.locator('#set-board-display')).toHaveValue('601');
+
+  // off with the primary display saved: the select names the saved display, not "automatic", and
+  // picking "automatic" then flipping the switch takes the second display
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
+  await expect(main.locator('#set-board-display')).toHaveValue(String(primary.id));
+  await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setBoard!(false));
+  await expect(main.getByTestId('board-status')).toHaveText('未开启');
+  await expect(main.locator('#set-board-display')).toHaveValue(String(primary.id));
+  await main.locator('#set-board-display').selectOption('auto');
+  await main.getByTestId('board-settings').getByRole('switch').click();
+  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display · 1180×820');
+  await expect(main.locator('#set-board-display')).toHaveValue('601');
+  await expect.poll(async () => (await settingsOf(main)).board?.display?.id).toBe(601);
 
   await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoBoardFakeDisplays!(null));
 });

@@ -30,6 +30,7 @@ import {
   INITIAL_BOARD_STATE,
   relocateMainForBoard,
   relocateMainPlan,
+  savedDisplayId,
   type BoardEffect,
   type BoardEvent,
   type BoardState,
@@ -128,7 +129,9 @@ export class BoardController {
 
   options(): BoardDisplayOption[] {
     const current = this.state.phase === 'off' ? undefined : this.state.target?.id;
-    return this.displays().map((d) => ({
+    const displays = this.displays();
+    const saved = savedDisplayId(this.state, displays);
+    return displays.map((d) => ({
       id: d.id,
       label: d.label,
       width: d.bounds.width,
@@ -136,7 +139,8 @@ export class BoardController {
       scaleFactor: d.scaleFactor,
       primary: d.primary,
       internal: d.internal,
-      current: d.id === current
+      current: d.id === current,
+      ...(d.id === saved ? { saved: true } : {})
     }));
   }
 

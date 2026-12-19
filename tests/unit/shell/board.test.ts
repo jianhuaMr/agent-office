@@ -17,6 +17,7 @@ import {
   matchDisplay,
   relocateMainForBoard,
   relocateMainPlan,
+  savedDisplayId,
   widgetDropPlan,
   widgetHiddenByBoard,
   type BoardEffect,
@@ -433,5 +434,23 @@ describe('boardClosedByUser (only a user close turns board mode off)', () => {
   });
   it('closed by the controller itself (turned off, display gone): never counted', () => {
     expect(boardClosedByUser({ closedByApp: true, quitting: false, disposed: false })).toBe(false);
+  });
+});
+
+describe('savedDisplayId (the display a plain "turn on" uses while off, for the Settings select)', () => {
+  it('is the saved display as matched among the connected ones, also the primary one', () => {
+    expect(savedDisplayId({ phase: 'off', target: ref(PRIMARY) }, [PRIMARY, SMALL])).toBe(PRIMARY.id);
+    expect(savedDisplayId({ phase: 'off', target: ref(SMALL) }, [PRIMARY, SMALL, LARGE])).toBe(SMALL.id);
+    // found again by label + size under a new id
+    expect(savedDisplayId({ phase: 'off', target: ref(SMALL) }, [PRIMARY, { ...SMALL, id: 70 }])).toBe(70);
+    // and it is the display turning on really uses
+    expect(chooseBoardDisplay([PRIMARY, SMALL], ref(PRIMARY))?.id).toBe(PRIMARY.id);
+  });
+
+  it('is undefined with nothing saved, the saved display away, or the board on', () => {
+    expect(savedDisplayId(INITIAL_BOARD_STATE, [PRIMARY, SMALL])).toBeUndefined();
+    expect(savedDisplayId({ phase: 'off', target: ref(LARGE) }, [PRIMARY, SMALL])).toBeUndefined();
+    expect(savedDisplayId({ phase: 'shown', target: ref(SMALL) }, [PRIMARY, SMALL])).toBeUndefined();
+    expect(savedDisplayId({ phase: 'waiting', target: ref(LARGE) }, [PRIMARY, SMALL])).toBeUndefined();
   });
 });

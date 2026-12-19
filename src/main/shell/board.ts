@@ -313,6 +313,16 @@ export function boardStatusOf(s: BoardState, reason?: 'no-display'): BoardStatus
   return { phase: s.phase, ...(s.target && s.phase !== 'off' ? { display: s.target } : {}), ...(reason ? { reason } : {}) };
 }
 
+/**
+ * (v0.3.0) The connected display a plain "turn on" would use while the board is off: the saved
+ * display as matchDisplay finds it. Undefined when on, when none is saved or when it is not
+ * connected (turning on then takes the best second display, the same as "automatic").
+ */
+export function savedDisplayId(s: Pick<BoardState, 'phase' | 'target'>, displays: readonly DisplayInfo[]): number | undefined {
+  if (s.phase !== 'off' || !s.target) return undefined;
+  return matchDisplay(s.target, displays)?.display.id;
+}
+
 /** Whether turning the board on now would find a display (the tray item is disabled otherwise). */
 export function canEnterBoard(displays: readonly DisplayInfo[], saved: BoardDisplayRef | undefined): boolean {
   return chooseBoardDisplay(displays, saved) !== null;

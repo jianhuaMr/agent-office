@@ -495,6 +495,9 @@ export interface BoardDisplayOption extends BoardDisplayRef {
   internal: boolean;
   /** the board is shown on / waiting for this display */
   current: boolean;
+  /** (v0.3.0) the board is off and turning it on would put it here: the saved display, matched
+   *  among the connected ones (absent: none saved, or it is not connected) */
+  saved?: boolean;
 }
 
 export interface Settings {

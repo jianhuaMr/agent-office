@@ -11,8 +11,7 @@ import { SettingRow, SwitchRow } from '../components/common';
 import { Icon } from '../components/Icon';
 import { useT } from '../hooks';
 import { localizeError } from '../lib/errors';
-
-type Choice = number | 'auto';
+import { boardSelectMissing, boardSelectValue, type BoardChoice } from './select';
 
 export function displayName(d: Pick<BoardDisplayRef, 'id' | 'label' | 'width' | 'height'>, t: TFunction): string {
   return t('board.display.option', { label: d.label || t('board.display.unnamed', { id: d.id }), w: d.width, h: d.height });
@@ -32,9 +31,9 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
   const supported = typeof api.setBoard === 'function' && typeof api.boardDisplays === 'function';
   const [status, setStatus] = useState<BoardStatus | null>(null);
   const [displays, setDisplays] = useState<BoardDisplayOption[]>([]);
-  const [choice, setChoice] = useState<Choice>('auto');
-  // "automatic" was picked in the select (not just its initial value): the best second display
-  const [autoPicked, setAutoPicked] = useState(false);
+  // picked in the select while the board is off; applied when the switch turns it on. Every
+  // status change clears it: the select then shows where the board is / would go (./select.ts)
+  const [pick, setPick] = useState<BoardChoice | null>(null);
 
   const fail = useCallback((err: unknown) => officeActions().pushToast({ level: 'error', text: localizeError(err, locale) }), [locale]);
   const refresh = useCallback((): void => {
@@ -45,15 +44,14 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
     if (!supported) return;
     let live = true;
     api.boardStatus?.().then((s) => {
-      if (!live) return;
-      setStatus(s);
-      if (s.phase !== 'off' && s.display) setChoice(s.display.id);
+      if (live) setStatus(s);
     }, () => undefined);
     refresh();
     // displays come and go while the dialog is open: look again when the window regains focus
     window.addEventListener('focus', refresh);
     const off = api.onBoardStatus?.((s) => {
       setStatus(s);
+      setPick(null);
       refresh();
     });
     return () => {
@@ -65,34 +63,44 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
 
   if (!supported) return null;
 
-  // `picked`: "automatic" chosen in the select: the best second display, not the saved one (the
-  // switch alone, with the select untouched, turns it on where it was last, like the tray)
-  const set = (on: boolean, c: Choice, picked = false): void => {
-    const p = c === 'auto' ? (picked ? api.setBoard?.(on, undefined, { auto: true }) : api.setBoard?.(on)) : api.setBoard?.(on, c);
-    p?.then(setStatus, fail);
+  // `c`: null = the switch alone, with nothing picked: where it was last (the saved display), like
+  // the tray; 'auto' picked in the select: the best second display, not the saved one
+  const set = (on: boolean, c: BoardChoice | null): void => {
+    const p = !on || c === null ? api.setBoard?.(on) : c === 'auto' ? api.setBoard?.(true, undefined, { auto: true }) : api.setBoard?.(true, c);
+    p?.then((s) => {
+      setStatus(s);
+      setPick(null);
+      refresh();
+    }, fail);
   };
   const on = status !== null && status.phase !== 'off';
-  const known = choice === 'auto' || displays.some((d) => d.id === choice);
+  const value = boardSelectValue({ status, displays, pick });
+  // waiting for a display that is not connected: name it instead of falling back to "automatic"
+  const missing = boardSelectMissing(value, displays) && status?.display?.id === value ? status.display : undefined;
   return (
     <section className="ao-settings-group" data-testid="board-settings">
       <h3>{t('board.title')}</h3>
       <div className="ao-settings-rows">
-        <SwitchRow label={t('board.enable')} description={t('board.enable.desc')} checked={on} onChange={(v) => set(v, choice, autoPicked)} />
+        <SwitchRow label={t('board.enable')} description={t('board.enable.desc')} checked={on} onChange={(v) => set(v, pick !== null && pick === value ? pick : null)} />
         <SettingRow label={t('board.display')} description={t('board.display.desc')} htmlFor="set-board-display">
           <div className="ao-select-wrap">
             <Icon name="widget" size={14} />
             <select
               id="set-board-display"
               className="ao-select"
-              value={known ? String(choice) : 'auto'}
+              value={missing || !boardSelectMissing(value, displays) ? String(value) : 'auto'}
               onChange={(e) => {
-                const v: Choice = e.target.value === 'auto' ? 'auto' : Number(e.target.value);
-                setChoice(v);
-                setAutoPicked(v === 'auto');
-                if (on) set(true, v, v === 'auto');
+                const v: BoardChoice = e.target.value === 'auto' ? 'auto' : Number(e.target.value);
+                if (on) set(true, v);
+                else setPick(v);
               }}
             >
               <option value="auto">{t('board.display.auto')}</option>
+              {missing && (
+                <option value={String(missing.id)} disabled>
+                  {displayName(missing, t)}
+                </option>
+              )}
               {displays.map((d) => (
                 <option key={d.id} value={String(d.id)}>
                   {displayName(d, t)}
