@@ -37,8 +37,7 @@ export default defineConfig({
    * Main process. package.json has "type": "module", so electron-vite emits ESM
    * (out/main/index.js). Dependencies listed in package.json "dependencies" are
    * externalized (build.externalizeDeps defaults to true) and loaded from node_modules
-   * at runtime — this is how the ESM-only `@anthropic-ai/claude-agent-sdk` is consumed
-   * (see src/main/sdk.ts, which `await import()`s it lazily).
+   * at runtime (electron-updater).
    */
   main: {
     resolve: { alias }
