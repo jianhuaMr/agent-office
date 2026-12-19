@@ -4,7 +4,8 @@ import { ActivityTracker, newActivity, type ScanOptions } from '../../../../src/
 import { FrameScheduler, type FrameTier } from '../../../../src/renderer/src/engine/loop/scheduler';
 import {
   isLongWait,
-  LONG_WAIT_STEP_MS,
+  isNapping,
+  SLOW_STEP_MS,
   markerBob,
   newVisual,
   PULSE_AFTER_MS,
@@ -17,10 +18,10 @@ import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMa
 import { WIDGET_WORLD } from '../../../../src/renderer/src/engine/world/widgetMap';
 
 /*
- * (v0.3.0) A long wait (needing the user for 2 minutes or more) can last all day. Its pulse ring,
- * sprite, "!" bob and sweat step on one slow clock, so a room where only long waits move costs at
- * most 4 frames per second in the office and 2 in the widget — not the 12 / 8 fps of continuous
- * in-place animation. Reduced motion: the indicator is drawn still and no frames are painted for it.
+ * (v0.3.0) A long wait (needing the user for 2 minutes or more) and a nap can last all day. Their
+ * pulse ring, sprite, "!" bob, sweat and "zZ" step on one slow clock, so a room where only these
+ * move costs at most 4 frames per second in the office and 2 in the widget — not the 12 / 8 fps
+ * of continuous in-place animation. Reduced motion: drawn still, no frames are painted for them.
  */
 
 const NOW = 1_765_000_000_000;
@@ -56,6 +57,8 @@ function snap(id: string, patch: Partial<AgentSnapshot> = {}): AgentSnapshot {
 
 const waiting = (id: string): AgentSnapshot => snap(id, { status: 'waiting', activity: 'none', statusSince: NOW - 30_000, waiting: { reason: 'permission', certain: true } });
 const maybe = (id: string): AgentSnapshot => snap(id, { status: 'waiting', activity: 'none', statusSince: NOW - 30_000, waiting: { reason: 'question', certain: false } });
+/** resting for long (z1 and z2 have the napping habit: asleep on the sofa) */
+const resting = (id: string): AgentSnapshot => snap(id, { status: 'resting', activity: 'none', statusSince: NOW - 3_600_000, lastActivityAt: NOW - 3_600_000 });
 const failed = (id: string): AgentSnapshot => snap(id, { status: 'error', activity: 'none', statusSince: NOW - 30_000 });
 
 interface LoopResult {
@@ -138,9 +141,9 @@ describe('long wait: the slow clock', () => {
       for (let t = 0; t < 4000; t += 10) s.add(pulsePhase(t, step, reduced));
       return s;
     };
-    expect([...phases(LONG_WAIT_STEP_MS.office, false)].sort()).toEqual([0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]);
-    expect([...phases(LONG_WAIT_STEP_MS.widget, false)].sort()).toEqual([0, 0.25, 0.5, 0.75]);
-    expect([...phases(LONG_WAIT_STEP_MS.office, true)]).toEqual([0.35]);
+    expect([...phases(SLOW_STEP_MS.office, false)].sort()).toEqual([0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]);
+    expect([...phases(SLOW_STEP_MS.widget, false)].sort()).toEqual([0, 0.25, 0.5, 0.75]);
+    expect([...phases(SLOW_STEP_MS.office, true)]).toEqual([0.35]);
     // constant between two steps
     expect(pulsePhase(1000, 250, false)).toBe(pulsePhase(1249, 250, false));
     expect(pulsePhase(1250, 250, false)).not.toBe(pulsePhase(1249, 250, false));
@@ -150,7 +153,7 @@ describe('long wait: the slow clock', () => {
     const l = longWaitLoop(false, false, [waiting('w'), failed('e')]);
     const v = newVisual();
     for (const a of l.sim.list) {
-      const step = LONG_WAIT_STEP_MS.office;
+      const step = SLOW_STEP_MS.office;
       const base = Math.ceil(l.sim.time / step) * step + 1;
       const at = (dt: number): string => {
         // the actor's own clock runs with the sim clock
@@ -202,6 +205,34 @@ describe('long wait: frames', () => {
       const r = l.run(20_000);
       expect(r.fps).toBe(0);
     }
+  });
+
+  it('a nap: the "zZ" rises on the slow clock — at most 4 fps in the office, 2 in the widget, none in reduced motion', () => {
+    for (const [widget, cap] of [
+      [false, 4.05],
+      [true, 2.05]
+    ] as const) {
+      const l = new Loop(widget, false, [resting('z1'), resting('z2')]);
+      l.run(30_000);
+      expect(l.sim.list.length).toBe(2);
+      for (const a of l.sim.list) expect(isNapping(a)).toBe(true);
+      const r = l.run(20_000);
+      expect(r.ambientFrames).toBe(0);
+      expect(r.fps).toBeLessThanOrEqual(cap);
+      expect(r.fps).toBeGreaterThanOrEqual(cap - 0.6);
+      const q = new Loop(widget, true, [resting('z1'), resting('z2')]);
+      q.run(30_000);
+      expect(q.run(20_000).fps).toBe(0);
+    }
+  });
+
+  it('long waits and naps together share the clock', () => {
+    const l = new Loop(false, false, [waiting('w'), failed('e'), resting('z1')]);
+    l.run(PULSE_AFTER_MS + 10_000);
+    expect(l.sim.list.filter((a) => isNapping(a)).length).toBe(1);
+    expect(l.sim.list.filter((a) => isLongWait(a, l.sim.time)).length).toBe(2);
+    const r = l.run(20_000);
+    expect(r.fps).toBeLessThanOrEqual(4.05);
   });
 
   it('someone walking in still gets the motion tier', () => {

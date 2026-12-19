@@ -45,21 +45,32 @@ export const PULSE_AFTER_MS = 120_000;
 /** (v0.3.0) one breath of the pulse ring outwards */
 export const PULSE_PERIOD_MS = 2000;
 /**
- * (v0.3.0) A long wait (needing the user for PULSE_AFTER_MS or more) can last all day, so its
- * whole look — the pulse ring, the sprite, the "!" / "?" bob, the sweat drops — steps on one
- * slow clock shared by everyone in the scene: one step every 250 ms in the office (8 steps per
- * ring), every 500 ms in the widget (4 steps). A room where only long waits move then costs at
- * most 4 / 2 frames per second, however many people wait (docs/DESIGN.md §5.6).
+ * (v0.3.0) The slow clock. Two states can last all day: a long wait (needing the user for
+ * PULSE_AFTER_MS or more) and a nap (a resting person asleep with a "zZ"). Their whole look —
+ * the pulse ring, the sprite, the "!" / "?" bob, the sweat drops, the rising "zZ" — steps on
+ * one clock shared by everyone in the scene: one step every 250 ms in the office (8 steps per
+ * 2 s ring), every 500 ms in the widget (4 steps). A room where only these move then costs at
+ * most 4 / 2 frames per second, however many people wait or sleep (docs/DESIGN.md §5.6).
  */
-export const LONG_WAIT_STEP_MS = { office: 250, widget: 500 } as const;
+export const SLOW_STEP_MS = { office: 250, widget: 500 } as const;
 
 /** whether `a` is in a long wait at sim time `t` (its pulse ring shows) */
 export function isLongWait(a: Actor, t: number): boolean {
   return needsMe(a.level) && a.atSpot && !a.leaving && t - a.levelSince >= PULSE_AFTER_MS;
 }
 
-export function longWaitStep(widget: boolean): number {
-  return widget ? LONG_WAIT_STEP_MS.widget : LONG_WAIT_STEP_MS.office;
+/** whether `a` naps at their place (the "zZ" rises) */
+export function isNapping(a: Actor): boolean {
+  return a.beh.headIcon === 'zz' && a.atSpot;
+}
+
+/** whether everything about `a` steps on the slow clock at sim time `t` (a long wait or a nap) */
+export function onSlowClock(a: Actor, t: number): boolean {
+  return isNapping(a) || isLongWait(a, t);
+}
+
+export function slowStep(widget: boolean): number {
+  return widget ? SLOW_STEP_MS.widget : SLOW_STEP_MS.office;
 }
 
 /** a "!" / "?" marker (and the widget's needs-me text bubble) bobs one pixel on this period */
@@ -69,13 +80,13 @@ export const SWEAT_PERIOD_MS = 140;
 
 /** whether the "!" / "?" (or the widget's needs-me bubble) of `a` is raised a pixel (1) or not (0) */
 export function markerBob(a: Actor, simT: number, widget: boolean): number {
-  if (isLongWait(a, simT)) return Math.floor(simT / longWaitStep(widget)) % 2;
+  if (onSlowClock(a, simT)) return Math.floor(simT / slowStep(widget)) % 2;
   return Math.floor(a.t / BOB_PERIOD_MS) % 2;
 }
 
 /** which of the 6 steps of its fall a sweat drop of `a` is at (5: none shown) */
 export function sweatStep(a: Actor, simT: number, widget: boolean): number {
-  if (isLongWait(a, simT)) return Math.floor(simT / longWaitStep(widget)) % 6;
+  if (onSlowClock(a, simT)) return Math.floor(simT / slowStep(widget)) % 6;
   return Math.floor(a.t / SWEAT_PERIOD_MS) % 6;
 }
 
@@ -116,7 +127,7 @@ export interface ActorVisual {
 /**
  * `focus`: focus mode — typing slows to a 2-frame loop and every other pose of an agent that does
  * not need the user holds still. `widget`: the widget's light 2-frame typing (WIDGET.md §3).
- * `simT`: sim time now; given, a long wait's sprite steps on the slow clock (`LONG_WAIT_STEP_MS`).
+ * `simT`: sim time now; given, the sprite of a long wait or a nap steps on the slow clock (`SLOW_STEP_MS`).
  */
 export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focus = false, widget = false, simT?: number): ActorVisual {
   const seated = a.atSpot && a.seat !== 'stand';
@@ -136,9 +147,9 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
   if (still) {
     out.fi = 0;
     out.untilNext = Infinity;
-  } else if (simT !== undefined && isLongWait(a, simT)) {
+  } else if (simT !== undefined && onSlowClock(a, simT)) {
     // the actor's clock as it was at the slow clock's last step: it changes only on a step
-    const step = longWaitStep(widget);
+    const step = slowStep(widget);
     const last = slowTick(simT, step);
     out.fi = frameIndex(anim, Math.max(0, a.t - (simT - last)));
     out.untilNext = last + step - simT;
@@ -797,7 +808,7 @@ export class SceneRenderer {
       // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash;
       // it steps on the slow clock (8 / 4 steps a breath), so a wait all day stays cheap
       const color = a.level === 'error' ? LEGEND_COLOR.error : a.level === 'maybeWaiting' ? LEGEND_COLOR.maybeWaiting : LEGEND_COLOR.waiting;
-      const ph = pulsePhase(f.t, longWaitStep(this.widget), f.reduced);
+      const ph = pulsePhase(f.t, slowStep(this.widget), f.reduced);
       const rx = 10 + Math.round(ph * 4);
       const ry = 9 + Math.round(ph * 3);
       g.globalAlpha = f.reduced ? 0.4 : 0.55 * (1 - ph);
@@ -811,8 +822,10 @@ export class SceneRenderer {
         const [big, small] = zCanvases();
         if (f.reduced) g.drawImage(big, cx + 3, top - 8);
         else {
+          // rising on the slow clock (a nap can last all day)
+          const zt = slowTick(f.t, slowStep(this.widget));
           for (let k = 0; k < 2; k++) {
-            const ph = ((t + k * 1000) % 2000) / 2000;
+            const ph = ((zt + k * 1000) % 2000) / 2000;
             g.globalAlpha = 1 - ph * 0.85;
             g.drawImage(k ? small : big, cx + 2 + Math.round(ph * 5), top - 4 - Math.round(ph * 10));
           }

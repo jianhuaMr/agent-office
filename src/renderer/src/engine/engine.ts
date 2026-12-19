@@ -57,10 +57,10 @@ const DRAG_THRESHOLD = 4;
 /**
  * (v0.3.0) On-demand frames (loop/scheduler.ts, docs/DESIGN.md §5.6). Frame caps: while someone
  * walks — `maxFps` (default 30 office / 15 widget, 20 / 10 in reduced motion); for in-place
- * animation only (typing, screens, the room's decor while someone works, a sleeper's "zZ") —
+ * animation only (typing, screens, the room's decor while someone works, a fading bubble) —
  * the ambient cap below. At rest nothing is painted until something changes or a declared
  * moment arrives (the next blink, a caption rotation, the next minute's daylight, the next step
- * of a long wait's slow clock — 4 / 2 fps, render/scene.ts LONG_WAIT_STEP_MS).
+ * of the slow clock of a long wait or a nap — 4 / 2 fps, render/scene.ts SLOW_STEP_MS).
  */
 export const AMBIENT_FPS = { office: 12, widget: 8 } as const;
 /** at rest the simulation is still advanced (without painting) at least this often */

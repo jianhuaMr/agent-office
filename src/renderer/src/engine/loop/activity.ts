@@ -7,7 +7,7 @@
  * in step: an effect drawn from a clock must either be `ambient` here or declare its next change.
  */
 import { needsMe } from '../../../../shared/attention';
-import { BOB_PERIOD_MS, isLongWait, longWaitStep, newVisual, PULSE_AFTER_MS, resolveVisual, slowTick, SWEAT_PERIOD_MS } from '../render/scene';
+import { BOB_PERIOD_MS, onSlowClock, slowStep, newVisual, PULSE_AFTER_MS, resolveVisual, slowTick, SWEAT_PERIOD_MS } from '../render/scene';
 import type { Actor } from '../sim/sim';
 import { FRAME_SLACK_MS, nextBoundary } from './scheduler';
 
@@ -15,11 +15,11 @@ export { BOB_PERIOD_MS, SWEAT_PERIOD_MS };
 /** "…" dots on a thinking head (scene.ts drawIcons) */
 export const DOTS_PERIOD_MS = 420;
 /**
- * A step of the long-wait clock is declared this much late: the simulation advances in whole
+ * A step of the slow clock (scene.ts SLOW_STEP_MS) is declared this much late: the simulation advances in whole
  * 1/30 s steps and a wake may come a little early, so a frame planned at the exact step could
  * still show the previous one (and need a second frame right after).
  */
-export const LONG_WAIT_LAG_MS = Math.ceil(1000 / 30) + FRAME_SLACK_MS + 2;
+export const SLOW_STEP_LAG_MS = Math.ceil(1000 / 30) + FRAME_SLACK_MS + 2;
 /** an office speech bubble fades out over its last 400 ms (engine.ts drawOverlay) */
 export const BUBBLE_FADE_MS = 400;
 
@@ -34,19 +34,19 @@ export interface ScanOptions {
 export interface SceneActivity {
   /** someone visible is at work (status working, not unconfirmed): the room's own animations run */
   working: boolean;
-  /** a continuous effect is on screen (a sleeper's "zZ", confetti, a fading bubble) */
+  /** a continuous effect is on screen (confetti, a fading bubble) */
   ambient: boolean;
   /**
-   * someone visible is in a long wait: their pulse ring, sprite and markers step on the slow
-   * clock (scene.ts LONG_WAIT_STEP_MS); `nextIn` includes the next step
+   * someone visible is in a long wait or naps: their look steps on the slow clock (scene.ts
+   * SLOW_STEP_MS, at most 4 / 2 fps); `nextIn` includes the next step
    */
-  longWait: boolean;
+  slow: boolean;
   /** ms of sim time until the next discrete change of a person (Infinity: none) */
   nextIn: number;
 }
 
 export function newActivity(): SceneActivity {
-  return { working: false, ambient: false, longWait: false, nextIn: Infinity };
+  return { working: false, ambient: false, slow: false, nextIn: Infinity };
 }
 
 function shown(a: Actor): boolean {
@@ -93,23 +93,23 @@ export class ActivityTracker {
   scan(list: readonly Actor[], o: ScanOptions, out: SceneActivity): SceneActivity {
     out.working = false;
     out.ambient = false;
-    out.longWait = false;
+    out.slow = false;
     let next = Infinity;
     const v = this.vis;
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
       if (!shown(a)) continue;
       if (a.snap.status === 'working' && a.level !== 'unconfirmed') out.working = true;
-      // a long wait: the pulse ring, the sprite, the bob and the sweat all step on the slow clock
-      // (not in reduced motion: there the ring is drawn still and nothing else moves)
-      const long = !o.reduced && isLongWait(a, o.time);
-      // the sprite: its next frame (breathing, a blink, typing …; a long wait: the next step)
+      // a long wait or a nap: the ring, the sprite, the bob, the sweat, the "zZ" all step on the
+      // slow clock (not in reduced motion: there the ring and the "zZ" are drawn still)
+      const slow = !o.reduced && onSlowClock(a, o.time);
+      // the sprite: its next frame (breathing, a blink, typing …; the slow clock: the next step)
       resolveVisual(a, o.reduced, v, o.focus, o.widget, o.time);
-      const spriteIn = long ? v.untilNext + LONG_WAIT_LAG_MS : v.untilNext;
+      const spriteIn = slow ? v.untilNext + SLOW_STEP_LAG_MS : v.untilNext;
       if (spriteIn < next) next = spriteIn;
       if (a.alpha < 0.5) continue;
       const b = a.beh;
-      if (long) out.longWait = true;
+      if (slow) out.slow = true;
       // the pulse ring starts PULSE_AFTER_MS into the level (then it steps with the sprite, above)
       if (needsMe(a.level) && a.atSpot && !a.leaving) {
         const left = a.levelSince + PULSE_AFTER_MS - o.time;
@@ -118,15 +118,15 @@ export class ActivityTracker {
       if (!o.reduced) {
         if (a.textBubble && b.headIcon !== 'zz') {
           // the widget's text bubble bobs like the "!" it replaces (engine.ts drawHud)
-          if (o.widget && a.level !== 'working' && !long) next = Math.min(next, nextBoundary(a.t, BOB_PERIOD_MS) - a.t);
+          if (o.widget && a.level !== 'working' && !slow) next = Math.min(next, nextBoundary(a.t, BOB_PERIOD_MS) - a.t);
         } else if (b.headIcon === 'zz') {
-          if (a.atSpot) out.ambient = true;
+          // a nap's "zZ" rises on the slow clock (the sprite's deadline above)
         } else if (b.headIcon === 'dots') {
           if (a.atSpot) next = Math.min(next, nextBoundary(a.t, DOTS_PERIOD_MS) - a.t);
-        } else if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !long) {
+        } else if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !slow) {
           next = Math.min(next, nextBoundary(a.t, BOB_PERIOD_MS) - a.t);
         }
-        if (b.sweat && !long) next = Math.min(next, nextBoundary(a.t, SWEAT_PERIOD_MS) - a.t);
+        if (b.sweat && !slow) next = Math.min(next, nextBoundary(a.t, SWEAT_PERIOD_MS) - a.t);
         if (v.pose === 'celebrate' && b.headIcon === 'check') out.ambient = true;
       }
       // an office speech bubble: shown until bubbleUntil, fading over its last 400 ms
@@ -156,8 +156,8 @@ export class ActivityTracker {
       s[n++] = a.hidden;
       if (a.hidden) continue;
       resolveVisual(a, o.reduced, v, o.focus, o.widget, o.time);
-      // a long wait's ring, bob and sweat: the slow clock's step
-      s[n++] = !o.reduced && isLongWait(a, o.time) ? slowTick(o.time, longWaitStep(o.widget)) : -1;
+      // a long wait's ring, bob and sweat, a nap's "zZ": the slow clock's step
+      s[n++] = !o.reduced && onSlowClock(a, o.time) ? slowTick(o.time, slowStep(o.widget)) : -1;
       s[n++] = Math.round(a.x);
       s[n++] = Math.round(a.y);
       s[n++] = Math.round(a.alpha * 255);

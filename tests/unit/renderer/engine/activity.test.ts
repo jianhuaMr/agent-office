@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
-import { ActivityTracker, BOB_PERIOD_MS, LONG_WAIT_LAG_MS, newActivity, type ScanOptions } from '../../../../src/renderer/src/engine/loop/activity';
+import { ActivityTracker, BOB_PERIOD_MS, SLOW_STEP_LAG_MS, newActivity, type ScanOptions } from '../../../../src/renderer/src/engine/loop/activity';
 import { frameRemaining, type AnimDef } from '../../../../src/renderer/src/engine/render/characters';
-import { LONG_WAIT_STEP_MS, PULSE_AFTER_MS } from '../../../../src/renderer/src/engine/render/scene';
+import { SLOW_STEP_MS, PULSE_AFTER_MS } from '../../../../src/renderer/src/engine/render/scene';
 import { OfficeSim } from '../../../../src/renderer/src/engine/sim/sim';
 import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMap';
 import { WIDGET_WORLD } from '../../../../src/renderer/src/engine/world/widgetMap';
@@ -63,7 +63,7 @@ describe('ActivityTracker', () => {
     const sim = new OfficeSim(OFFICE_WORLD, { seed: 1, scene: 'office' });
     const tr = new ActivityTracker();
     const act = tr.scan(sim.list, opts(sim), newActivity());
-    expect(act).toEqual({ working: false, ambient: false, longWait: false, nextIn: Infinity });
+    expect(act).toEqual({ working: false, ambient: false, slow: false, nextIn: Infinity });
     expect(tr.differs(sim.list, opts(sim), [sim.doorOpen])).toBe(true);
     tr.commit();
     run(sim, 3000);
@@ -126,7 +126,7 @@ describe('ActivityTracker', () => {
     run(sim, 500);
     const tr = new ActivityTracker();
     const act = tr.scan(sim.list, opts(sim, true), newActivity());
-    expect(act).toEqual({ working: false, ambient: false, longWait: false, nextIn: Infinity });
+    expect(act).toEqual({ working: false, ambient: false, slow: false, nextIn: Infinity });
   });
 
   it('a wait declares when its pulse ring starts, then steps on the slow long-wait clock (not in reduced motion)', () => {
@@ -146,17 +146,17 @@ describe('ActivityTracker', () => {
     // the ring is no continuous effect: everything about the long wait waits for the next step
     const long = tr.scan(sim.list, opts(sim), newActivity());
     expect(long.ambient).toBe(false);
-    expect(long.longWait).toBe(true);
+    expect(long.slow).toBe(true);
     expect(long.nextIn).toBeGreaterThan(0);
-    expect(long.nextIn).toBeLessThanOrEqual(LONG_WAIT_STEP_MS.office + LONG_WAIT_LAG_MS);
+    expect(long.nextIn).toBeLessThanOrEqual(SLOW_STEP_MS.office + SLOW_STEP_LAG_MS);
     // the widget's slow clock is slower still
     const w = tr.scan(sim.list, opts(sim, false, true), newActivity());
     expect(w.ambient).toBe(false);
-    expect(w.nextIn).toBeLessThanOrEqual(LONG_WAIT_STEP_MS.widget + LONG_WAIT_LAG_MS);
+    expect(w.nextIn).toBeLessThanOrEqual(SLOW_STEP_MS.widget + SLOW_STEP_LAG_MS);
     // reduced motion: the ring and the bob are still
     const r = tr.scan(sim.list, opts(sim, true), newActivity());
     expect(r.ambient).toBe(false);
-    expect(r.longWait).toBe(false);
+    expect(r.slow).toBe(false);
     expect(r.nextIn).toBe(Infinity);
   });
 
