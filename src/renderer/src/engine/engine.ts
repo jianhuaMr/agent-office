@@ -70,6 +70,11 @@ const MAX_CATCHUP_MS = 5000;
 /** a wake due within this many ms is taken on the next animation frame instead of a timer */
 const RAF_LEAD_MS = 17;
 /**
+ * (v0.3.0) the wake for a new minute is planned this long after it: more than a frame's slack
+ * (FRAME_SLACK_MS), a timer that fires early and an animation frame's timestamp before its callback
+ */
+const MINUTE_LAG_MS = 50;
+/**
  * (v0.3.0) a frame that threw is tried again after this pause, doubled on every throw in a row up
  * to FRAME_RETRY_MAX_MS; changes that come in meanwhile do not make it try sooner
  */
@@ -1211,8 +1216,10 @@ export class Engine implements OfficeEngine {
     let nextIn = act.nextIn;
     if (this.scene === 'widget') nextIn = Math.min(nextIn, this.caption.nextAt - this.sim.time);
     const wall = this.now();
-    // the next minute: daylight, the city lights, "N 分钟" texts
-    nextIn = Math.min(nextIn, (Math.floor(wall / 60_000) + 1) * 60_000 - wall, this.textAt - wall);
+    // the next minute: daylight, the city lights, "N 分钟" texts. Aimed a little past it: a wake
+    // counts as due a few ms early, and a frame painted just before the minute would show the old
+    // one and leave the new one to a second frame (the minute is in the scene signature)
+    nextIn = Math.min(nextIn, (Math.floor(wall / 60_000) + 1) * 60_000 + MINUTE_LAG_MS - wall, this.textAt - wall);
     d.nextAt = ts + Math.max(0, nextIn);
     return d;
   }

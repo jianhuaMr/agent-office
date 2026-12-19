@@ -15,13 +15,14 @@ let loop: FakeLoop;
 let engine: Engine | null = null;
 
 afterEach(() => {
+  RAF_LATE_MS = 12;
   engine?.destroy();
   engine = null;
   loop?.restore();
 });
 
-/** an animation frame lands this long after it was asked for */
-const RAF_LATE_MS = 12;
+/** an animation frame lands this long after it was asked for (the next vsync) */
+let RAF_LATE_MS = 12;
 
 /** run the loop until loop time `until`: timers fire on time, animation frames RAF_LATE_MS late */
 async function runUntil(until: number): Promise<void> {
@@ -39,7 +40,10 @@ async function runUntil(until: number): Promise<void> {
 
 
 describe('frame loop', () => {
-  it('an empty office at rest paints the new minute (daylight, "N 分钟") even when the wake lands past it', async () => {
+  // a timer wakes the loop a few ms early and the animation frame follows up to a vsync later: a
+  // wake lands just before or just after the planned moment
+  it.each([0, 2, 12, 16])('an empty office at rest paints each new minute (daylight, "N 分钟") exactly once (animation frames %i ms late)', async (late) => {
+    RAF_LATE_MS = late;
     loop = installFakeDom();
     // the wall clock: the next minute begins 30 s into the run
     const minute0 = Date.UTC(2026, 0, 15, 17, 40);
@@ -54,7 +58,7 @@ describe('frame loop', () => {
     await runUntil(30_000 + 2_000);
     const d = new Date(wall());
     expect(Math.floor(engine.debugState().hour * 60 + 1e-6) % 60).toBe(d.getMinutes());
-    expect(engine.debugState().frames).toBeGreaterThan(startFrames);
+    expect(engine.debugState().frames).toBe(startFrames + 1);
     // and nothing more until the minute after (a static scene paints nothing in between)
     const f1 = engine.debugState().frames;
     await runUntil(30_000 + 50_000);
