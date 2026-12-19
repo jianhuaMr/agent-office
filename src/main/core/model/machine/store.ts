@@ -26,6 +26,8 @@ import { DEFAULT_THRESHOLDS, type AgentRegistryOptions, type DeliveryAcks, type 
 import { clipLine, localMidnight, nextLocalMidnight, zeroUsage } from '../helpers';
 import type { DeliveryVerifier, StaffHooks } from '../identity';
 import { feedText, presenceOf, snapshotOf, statsOf } from '../view';
+import { CLAUDE_CODE_DIALECT } from '../../sources/claudeCodeDialect';
+import type { SourceDialect } from '../../sources/sessionSource';
 import type { AgentPresence } from '../identity';
 
 export class RegistryStore {
@@ -37,6 +39,8 @@ export class RegistryStore {
   protected readonly acks?: DeliveryAcks;
   protected readonly staff?: StaffHooks;
   protected readonly verifier?: DeliveryVerifier;
+  /** what the session source's tool names and permission modes mean */
+  protected readonly dialect: SourceDialect;
 
   protected locale: Locale;
   protected thresholds: RegistryThresholds;
@@ -79,6 +83,7 @@ export class RegistryStore {
   constructor(opts: AgentRegistryOptions = {}) {
     this.clock = opts.now ?? (() => Date.now());
     this.platform = opts.platform ?? 'linux';
+    this.dialect = opts.dialect ?? CLAUDE_CODE_DIALECT;
     this.updateIntervalMs = opts.updateIntervalMs ?? 100;
     this.timers = opts.timers ?? {
       setTimeout: (fn, ms) => setTimeout(fn, ms),

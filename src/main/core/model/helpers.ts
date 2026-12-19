@@ -5,8 +5,6 @@
 import type { ProjectInfo, TokenUsage } from '@shared/types';
 import { DELIVERY_SUMMARY_MAX } from './config';
 
-export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
-export const DELEGATION_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task']);
 export const TODO_STATUSES: ReadonlySet<string> = new Set(['pending', 'in_progress', 'completed']);
 
 export function clip(s: string, n: number): string {
@@ -24,9 +22,9 @@ export function baseName(p: string): string {
   return parts[parts.length - 1] ?? p;
 }
 
-/** File a writing tool touches (Edit / Write / MultiEdit: file_path, NotebookEdit: notebook_path). */
-export function editedFile(name: string, input: unknown): string | undefined {
-  if (!EDIT_TOOLS.has(name) || !input || typeof input !== 'object') return undefined;
+/** Basename of the file an edit call touches (`file_path`, `notebook_path` or `path` of its input). */
+export function editedFile(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
   const r = input as Record<string, unknown>;
   const p = str(r.file_path) ?? str(r.notebook_path) ?? str(r.path);
   return p ? baseName(p.trim()) : undefined;

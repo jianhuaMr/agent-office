@@ -8,7 +8,7 @@ import { classifyTool, isInterruptedToolResult, summarizeToolInput } from '@shar
 import type { TodoItem, ToolCall } from '@shared/types';
 import type { AgentState, Delegation, EarlyEnd, Live } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
-import { addUsage, clip, DELEGATION_TOOLS, str, TODO_STATUSES } from '../helpers';
+import { addUsage, clip, str, TODO_STATUSES } from '../helpers';
 import { holdsWindow, isStale, ofPreviousTurn, sameCall } from '../intake';
 import { WaitLayer } from './waits';
 
@@ -56,7 +56,7 @@ export class ToolLayer extends WaitLayer {
     const activity = tool.activity;
     this.noteDelegation(a, id, name, e);
 
-    if (name === 'AskUserQuestion') {
+    if (this.dialect.isQuestionTool(name)) {
       // the CLI shows the question and blocks until the user answers
       this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name, id);
     } else if (a.status !== 'waiting') {
@@ -73,9 +73,9 @@ export class ToolLayer extends WaitLayer {
     if (live && revived) this.feedArrived(a, e.at, true);
   }
 
-  /** an Agent / Task call: remember it to link the subagent it starts */
+  /** a delegation call (dialect): remember it to link the subagent it starts */
   protected noteDelegation(a: AgentState, id: string, name: string, e: Extract<NormalizedEvent, { type: 'tool.start' }>): void {
-    if (!DELEGATION_TOOLS.has(name)) return;
+    if (!this.dialect.isDelegationTool(name)) return;
     const input = (e.input && typeof e.input === 'object' ? e.input : {}) as Record<string, unknown>;
     const d: Delegation = { toolUseId: id, at: e.at };
     const desc = str(input.description);

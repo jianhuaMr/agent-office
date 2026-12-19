@@ -205,7 +205,7 @@ export class WorkLayer extends StatusLayer {
 
   /** (WP8) Count a tool call into its unit of work (and the parent's, for a subagent). */
   protected addToolToWork(a: AgentState, name: string, activity: AgentActivity, input: unknown, at: number, work: TurnWork | undefined): void {
-    const file = editedFile(name, input);
+    const file = this.dialect.isEditTool(name) ? editedFile(input) : undefined;
     // (WP10) delivery candidates: the target of a write tool, document paths of a command
     const target = writeToolPath(name, input);
     const command =

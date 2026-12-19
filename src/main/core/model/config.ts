@@ -6,6 +6,7 @@
 import type { Locale } from '@shared/types';
 import { DELIVERY_KEEP_HOURS } from '@shared/types';
 import type { DeliveryVerifier, StaffHooks } from './identity';
+import type { SourceDialect } from '../sources/sessionSource';
 
 export interface RegistryThresholds {
   /** done -> idle */
@@ -105,6 +106,11 @@ export interface AgentRegistryOptions {
    * renderer simulations) deliveries carry no items. Not used for demo agents.
    */
   verifyDelivery?: DeliveryVerifier;
+  /**
+   * (v0.3.0) What the session source's tool names and permission modes mean (docs/DESIGN.md
+   * §5.4, `SessionSource`). Default: the Claude Code dialect.
+   */
+  dialect?: SourceDialect;
 }
 
 /** (WP8) What the registry needs from the acknowledgement store (see core/acks.ts). */

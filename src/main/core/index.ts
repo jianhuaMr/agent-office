@@ -1,5 +1,7 @@
 /**
- * Data core (WP1): settings -> config dirs -> TranscriptSource + DemoSource -> AgentRegistry.
+ * Data core (WP1): settings -> session source (Claude Code: config dirs, transcripts) + DemoSource
+ * -> AgentRegistry. The registry consumes normalized events only; what is specific to Claude Code
+ * sits behind `SessionSource` (./sources).
  *
  * IPC owned here: office:getInitialState, agents:timeline, agents:rename, agents:acknowledge,
  * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit,
@@ -16,10 +18,9 @@ import type { AgentId, Settings } from '@shared/types';
 import type { CoreDeps, CoreHandle, EventSink, RegistryView } from '../contracts';
 import { combineDisposers, handle } from '../ipc';
 import { ACKS_FILE, AckStore } from './acks';
-import { resolveConfigDirs, watchesHomeDir, type ConfigDirEntry } from './configDirs';
 import { DemoSource } from './demoSource';
 import { AgentRegistry } from './model/registry';
-import { TranscriptSource } from './transcript/source';
+import { ClaudeCodeSource } from './sources/claudeCode';
 import { openDelivery } from './delivery/open';
 import { verifyCandidatesDetailed } from './delivery/verify';
 import { STAFF_FILE } from './staff/file';
@@ -113,8 +114,7 @@ function validateSettingsPatch(patch: unknown): DeepPartial<Settings> {
 
 export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const { settings } = deps;
-  // replaced (never mutated) when the login shell reports another CLAUDE_CONFIG_DIR
-  let env = deps.env ?? process.env;
+  const env = deps.env ?? process.env;
   const now = deps.now ?? (() => Date.now());
   const s0 = settings.get();
 
@@ -146,8 +146,24 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     onRecovered: () => clearStartupIssue('staff')
   });
 
+  const sink: EventSink = {
+    emit: (e: NormalizedEvent) => registry.ingest(e),
+    emitMany: (es: NormalizedEvent[]) => registry.ingestMany(es)
+  };
+  // (v0.3.0) the sessions the office mirrors: Claude Code (the only source; see ./sources)
+  const source = new ClaudeCodeSource({
+    sink,
+    env,
+    homeDir: deps.homeDir,
+    extraConfigDirs: s0.extraConfigDirs,
+    historyHours: s0.historyHours,
+    activeWindowMinutes: s0.activeWindowMinutes,
+    now
+  });
+
   const registry = new AgentRegistry({
     now,
+    dialect: source.dialect,
     locale: settings.locale(),
     thresholds: {
       doneHoldSeconds: s0.doneHoldSeconds,
@@ -172,21 +188,6 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   staff.attach(registry);
   const offStaffReconcile = registry.onUpdate(() => staff.reconcile());
 
-  const sink: EventSink = {
-    emit: (e: NormalizedEvent) => registry.ingest(e),
-    emitMany: (es: NormalizedEvent[]) => registry.ingestMany(es)
-  };
-
-  const includeHome = watchesHomeDir(env);
-  if (!includeHome) console.log('[core] E2E mode: not watching ~/.claude (only $CLAUDE_CONFIG_DIR and extra dirs)');
-  let dirs: ConfigDirEntry[] = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: s0.extraConfigDirs, includeHome });
-  const source = new TranscriptSource({
-    configDirs: dirs.map((d) => d.path),
-    sink,
-    historyHours: s0.historyHours,
-    activeWindowMinutes: s0.activeWindowMinutes,
-    now
-  });
 
   const demo = new DemoSource({
     emit: (es) => registry.ingestMany(es),
@@ -260,15 +261,13 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       staff.setLocale();
     }
     if (next.demoMode !== prev.demoMode) demo.setMode(next.demoMode);
-    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) void applyConfigDirs();
+    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) void applyConfigDirs({ extraConfigDirs: next.extraConfigDirs });
   });
 
   /** resolve the config dirs again (env / settings changed) and watch the new list */
-  function applyConfigDirs(): Promise<void> {
-    dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: settings.get().extraConfigDirs, includeHome });
-    const paths = dirs.map((d) => d.path);
+  function applyConfigDirs(change: { claudeConfigDir?: string; extraConfigDirs?: readonly string[] }): Promise<void> {
     dirsChain = dirsChain
-      .then(() => source.setConfigDirs(paths))
+      .then(() => source.reconfigure(change))
       .then(({ removed }) => {
         if (removed.length) registry.removeWhere((a) => !!a.configDir && removed.includes(a.configDir));
       })
@@ -347,19 +346,12 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     },
     configDirs: () => source.configDirs(),
     setClaudeConfigDir: (dir: string) => {
-      if (disposed || env.CLAUDE_CONFIG_DIR === dir) return Promise.resolve();
+      if (disposed || source.claudeConfigDir === dir) return Promise.resolve();
       console.log('[core] CLAUDE_CONFIG_DIR from the login shell: watching it too');
-      env = { ...env, CLAUDE_CONFIG_DIR: dir };
-      return applyConfigDirs();
+      return applyConfigDirs({ claudeConfigDir: dir });
     },
-    configDirStats: () => {
-      const stats = source.stats();
-      return dirs.map((d) => {
-        const st = stats.find((x) => x.path === d.path);
-        return { path: d.path, exists: st ? st.exists || d.exists : d.exists, sessionCount: st?.sessionCount ?? 0 };
-      });
-    },
-    configDirEntries: () => dirs.map((d) => ({ path: d.path, exists: d.exists, origin: d.origin })),
+    configDirStats: () => source.configDirStats(),
+    configDirEntries: () => source.configDirEntries(),
     flushSync() {
       acks.flushSync();
       staff.flushSync();

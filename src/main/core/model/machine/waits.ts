@@ -5,11 +5,10 @@
  * progress). PURE TS.
  */
 import type { NormalizedEvent } from '@shared/events';
-import { mayNeedPermission } from '@shared/tools';
 import type { ToolCall, WaitingInfo, WaitingReason } from '@shared/types';
 import type { AgentState, Live } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
-import { clip, clipLine, EDIT_TOOLS, str } from '../helpers';
+import { clip, clipLine, str } from '../helpers';
 import { guessTool, holdsWindow, isStale, recentlyEnded, sameCall } from '../intake';
 import { WorkLayer } from './work';
 
@@ -164,7 +163,7 @@ export class WaitLayer extends WorkLayer {
   /** (v0.3.0) the most recent open tool that may be waiting for permission */
   protected permissionCandidate(a: AgentState): ToolCall | undefined {
     let candidate: ToolCall | undefined;
-    for (const t of a.open.values()) if (mayNeedPermission(t.name) || t.name === 'ExitPlanMode') candidate = t;
+    for (const t of a.open.values()) if (this.dialect.mayAskPermission(t.name)) candidate = t;
     return candidate;
   }
 
@@ -176,12 +175,12 @@ export class WaitLayer extends WorkLayer {
   protected applyPermissionHeuristic(a: AgentState, now: number, live: Live): void {
     if (a.lastSemantic !== 'tool.start' || a.open.size === 0) return;
     if (this.hooksActive(a, now)) return;
-    const mode = this.permissionModeOf(a);
-    if (mode === 'bypassPermissions' || mode === 'dontAsk') return;
+    const policy = this.dialect.permissionPolicy(this.permissionModeOf(a));
+    if (policy === 'never') return;
     let candidate: ToolCall | undefined;
     for (const t of a.open.values()) {
-      if (!(mayNeedPermission(t.name) || t.name === 'ExitPlanMode')) continue;
-      if (mode === 'acceptEdits' && EDIT_TOOLS.has(t.name)) continue;
+      if (!this.dialect.mayAskPermission(t.name)) continue;
+      if (policy === 'notEdits' && this.dialect.isEditTool(t.name)) continue;
       candidate = t;
     }
     if (!candidate) return;
@@ -189,7 +188,7 @@ export class WaitLayer extends WorkLayer {
     // hook event, so a long silence is a long tool (see "unconfirmed"), not a hidden prompt
     const hookAt = this.hookSeen.get(a.ref.sessionId);
     if (hookAt !== undefined && hookAt >= candidate.startedAt - REGISTRY_TIMING.hookSuppressMs) return;
-    const threshold = mode === 'auto' ? REGISTRY_TIMING.autoModePermissionWaitMs : REGISTRY_TIMING.permissionWaitMs;
+    const threshold = policy === 'slow' ? REGISTRY_TIMING.autoModePermissionWaitMs : REGISTRY_TIMING.permissionWaitMs;
     if (now - a.lastActivityAt < threshold) return;
     const message = candidate.summary && candidate.summary !== candidate.name ? `${candidate.name}: ${candidate.summary}` : candidate.name;
     const crossing = a.lastActivityAt + threshold;
