@@ -327,8 +327,9 @@ export interface HooksStatus {
   updateAvailable?: boolean;
   /**
    * (v0.3.0) entries the office wrote with an earlier token (settings reset, another build), in
-   * any of the settings files it checks. They do not deliver anything; "彻底移除" deletes them
-   * after a preview. Absent when 0.
+   * any of the settings files it checks. Claude Code still runs them, the office refuses their
+   * events (an http one is answered 404, which Claude Code reports as a hook error); "彻底移除"
+   * deletes them after a preview. Absent when 0.
    */
   leftoverEntries?: number;
 }

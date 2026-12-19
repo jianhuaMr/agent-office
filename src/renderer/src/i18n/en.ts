@@ -342,7 +342,8 @@ export const en: Record<MessageKey, string> = {
   'hooks.removeAll.open': 'Remove completely…',
   'hooks.removeAll.note': 'Deletes every hook entry this app ever wrote: current ones, older formats, and those left by an earlier token, in every file listed below. Your own hooks and all other settings stay byte for byte; a backup is made first.',
   'hooks.removedToast': 'Precise mode entries removed completely',
-  'hooks.leftovers': 'settings.json still holds {n} entries this app wrote earlier (the token has changed since; they deliver nothing). “Remove completely…” deletes them too.',
+  'hooks.leftovers':
+    'Claude Code’s settings files still hold {n} entries this app wrote earlier with an old token. The office no longer takes their events, but Claude Code still runs them on every event, and the HTTP ones make it report a hook error. “Remove completely…” deletes them too.',
   'hooks.switch.title': 'Transport change pending',
   'hooks.switch.body': 'The installed hooks use {from}; the setting asks for {to}. Reinstall once to switch (this app’s entries are replaced in a single write).',
 

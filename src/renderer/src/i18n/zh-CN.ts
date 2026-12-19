@@ -343,7 +343,8 @@ export const zhCN = {
   'hooks.removeAll.open': '彻底移除…',
   'hooks.removeAll.note': '会删掉本应用写过的所有 hook 条目：现在的、旧版本格式的、以前的令牌留下的，包括下面列出的每个文件。你自己的 hooks 和其他设置一个字节都不动，写入前先备份。',
   'hooks.removedToast': '已彻底移除精准模式的条目',
-  'hooks.leftovers': 'settings.json 里还有 {n} 条本应用以前写下的条目（令牌已经换过，它们收不到也发不出任何东西）。“彻底移除…”会一并删掉。',
+  'hooks.leftovers':
+    'Claude Code 的设置文件里还有 {n} 条本应用以前用旧令牌写下的条目。办公室不再收它们的事件，但 Claude Code 每次仍会执行它们，HTTP 方式的还会让 Claude Code 提示 hook 出错。“彻底移除…”会一并删掉。',
   'hooks.switch.title': '传输方式待切换',
   'hooks.switch.body': '已安装的是{from}，设置里选的是{to}。重新安装一次即可切换（在同一次写入里替换本应用的条目）。',
 
