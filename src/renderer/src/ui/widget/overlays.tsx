@@ -15,6 +15,7 @@ import { DeliveryFiles } from '../components/DeliveryFiles';
 import { KindIcon } from '../components/KindIcon';
 import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
+import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import {
   activityWithElapsed,
   deliveryFacts,
@@ -122,7 +123,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: 
           {time ? <span className="ao-wline-time"> · {time}</span> : null}
         </p>
         {detail ? <p className="ao-wline ao-wcode">{detail}</p> : null}
-        <p className="ao-wline is-muted">{t('wdg.q.cliHint')}</p>
+        <p className="ao-wline is-muted">{t(handleWhereKey(a))}</p>
         {entry.level === 'maybeWaiting' ? <PreciseHint precise={p.precise} t={t} /> : null}
       </>
     );
@@ -255,7 +256,7 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
         <button type="button" className="ao-wbtn" disabled={!hasDelivery || p.acked} onClick={() => actions.acknowledge(a.id, (p.delivery ?? a.delivery)?.at)} data-testid="widget-quick-ack">
           {p.acked ? t('wdg.q.acked') : t('wdg.q.ack')}
         </button>
-        {a.origin !== 'demo' ? (
+        {canResumeInTerminal(a) ? (
           <button
             type="button"
             className="ao-wbtn"

@@ -16,6 +16,7 @@ import { openAgentDelivery, openRecordDelivery } from '../lib/deliveries';
 import { KindIcon } from './KindIcon';
 import { localizeError } from '../lib/errors';
 import { resumeCommand } from '../lib/platform';
+import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import { AgentAvatar, Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
 import { useStaffReadOnly } from './TeamPanel';
@@ -336,7 +337,9 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
       </button>
     );
   }
-  if (real && isMain && a.origin === 'cli') {
+  // (v0.3.0) only a session that runs in a terminal is continued in one
+  const resumable = canResumeInTerminal(a);
+  if (resumable) {
     buttons.push(
       <button key="term" type="button" className="ao-btn sm" title={t('detail.resumeNote')} onClick={() => void resumeTerminal()} disabled={busy === 'resume'}>
         <Icon name="terminal" size={14} />
@@ -345,7 +348,6 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
     );
   }
   if (buttons.length === 0) return null;
-  const resumable = real && isMain && a.origin === 'cli';
   return (
     <>
       <div className="ao-detail-actions">{buttons}</div>
@@ -512,7 +514,7 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
       {w?.message ? <ClippedText text={w.message} lines={4} className="ao-waiting-msg" /> : null}
       <p className="ao-hint">
         <Icon name="info" size={14} />
-        {w && !w.certain ? t('detail.uncertain') : t('detail.waitingCli')}
+        {w && !w.certain ? `${t('detail.uncertain')} ${t(handleWhereKey(a))}` : t(handleWhereKey(a))}
       </p>
       {w && !w.certain ? <PreciseHint /> : null}
     </Card>

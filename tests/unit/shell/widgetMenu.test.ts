@@ -62,13 +62,18 @@ describe('widget context menu', () => {
   });
 
   it('agent items come first; mark-seen needs a delivery; demo agents cannot be resumed', () => {
-    const plain = buildWidgetMenuModel({ ...base, agent: agent() });
+    const plain = buildWidgetMenuModel({ ...base, agent: agent({ entrypoint: 'cli' }) });
     expect(outlineWidgetMenu(plain).slice(0, 6)).toEqual(['小橙', '打开详情', '(标记已阅)', '复制恢复命令', '在终端继续', '---']);
+    // (v0.3.0) "continue in terminal" only for a session that runs in one
+    for (const entrypoint of ['claude-desktop', 'claude-vscode', undefined]) {
+      const other = buildWidgetMenuModel({ ...base, agent: agent(entrypoint ? { entrypoint } : {}) });
+      expect(outlineWidgetMenu(other).slice(0, 5), String(entrypoint)).toEqual(['小橙', '打开详情', '(标记已阅)', '复制恢复命令', '---']);
+    }
     const delivered = buildWidgetMenuModel({
       ...base,
       locale: 'en',
       deliveries: { a1: NOW },
-      agent: agent({ displayName: 'R&D', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 0 } })
+      agent: agent({ displayName: 'R&D', entrypoint: 'cli', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 0 } })
     });
     expect(outlineWidgetMenu(delivered).slice(0, 5)).toEqual(['R&&D', 'Open Details', 'Mark as Seen', 'Copy Resume Command', 'Continue in Terminal']);
     expect(outlineWidgetMenu(delivered)).toContain('Mark All as Seen');
@@ -80,9 +85,9 @@ describe('widget context menu', () => {
     };
     expect(actionOf('Mark as Seen')).toEqual({ type: 'agentAck', agentId: 'a1', at: NOW });
     expect(actionOf('Mark All as Seen')).toEqual({ type: 'ackAll', seen: { a1: NOW } });
-    const demo = buildWidgetMenuModel({ ...base, agent: agent({ origin: 'demo' }) });
+    const demo = buildWidgetMenuModel({ ...base, agent: agent({ origin: 'demo', entrypoint: 'cli' }) });
     // (v0.3.0) the header says the person is a demo
-    expect(outlineWidgetMenu(demo).slice(0, 5)).toEqual(['小橙（演示）', '打开详情', '(标记已阅)', '(复制恢复命令)', '(在终端继续)']);
+    expect(outlineWidgetMenu(demo).slice(0, 5)).toEqual(['小橙（演示）', '打开详情', '(标记已阅)', '(复制恢复命令)', '---']);
     const first = demo[1];
     expect(first?.kind === 'item' && first.action).toEqual({ type: 'agentDetail', agentId: 'a1' });
   });

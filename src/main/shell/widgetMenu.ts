@@ -4,6 +4,7 @@
  * Focus ▸, Size ▸, Always on top, Click-through, Hide widget, Quit. Electron-free (unit-tested);
  * windows.ts / index.ts turn it into a `Menu`.
  */
+import { sourceOf } from '@shared/sources';
 import type { AgentSnapshot, Locale, WidgetForm } from '@shared/types';
 import { t } from './i18n';
 
@@ -85,7 +86,10 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
       { kind: 'item', label: t(locale, 'wmenu.agentDetail'), action: { type: 'agentDetail', agentId: a.id } },
       { kind: 'item', label: t(locale, 'wmenu.agentAck'), action: { type: 'agentAck', agentId: a.id, ...(a.delivery ? { at: a.delivery.at } : {}) }, enabled: !!a.delivery },
       { kind: 'item', label: t(locale, 'wmenu.agentCopyResume'), action: { type: 'agentCopyResume', agentId: a.id }, enabled: resumable },
-      { kind: 'item', label: t(locale, 'wmenu.agentResume'), action: { type: 'agentResume', agentId: a.id }, enabled: resumable },
+      // (v0.3.0) only a session that runs in a terminal is continued in one
+      ...(resumable && sourceOf(a) === 'terminal'
+        ? [{ kind: 'item' as const, label: t(locale, 'wmenu.agentResume'), action: { type: 'agentResume' as const, agentId: a.id } }]
+        : []),
       { kind: 'separator' }
     );
   }
