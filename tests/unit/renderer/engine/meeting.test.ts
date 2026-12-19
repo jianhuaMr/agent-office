@@ -31,7 +31,7 @@ function snap(id: string, patch: Partial<AgentSnapshot> = {}): AgentSnapshot {
 }
 
 const intern = (id: string, parentId: string, title: string, patch: Partial<AgentSnapshot> = {}): AgentSnapshot =>
-  snap(id, { kind: 'subagent', parentId, title, displayName: `实习生${id}`, statusSince: NOW - 1000, ...patch });
+  snap(id, { kind: 'subagent', parentId, title, displayName: `帮手${id}`, statusSince: NOW - 1000, ...patch });
 
 function run(sim: OfficeSim, ms: number, each?: () => void): void {
   for (let t = 0; t < ms; t += STEP) {
@@ -86,7 +86,7 @@ describe('collaboratingTeams / MeetingWatch', () => {
 });
 
 describe('the whiteboard text', () => {
-  const rows = (states: MeetingRow['state'][], chair = true): MeetingRow[] => states.map((state, i) => ({ id: `i${i}`, name: `实习生${i}`, desc: `任务${i}`, state, chair }));
+  const rows = (states: MeetingRow['state'][], chair = true): MeetingRow[] => states.map((state, i) => ({ id: `i${i}`, name: `帮手${i}`, desc: `任务${i}`, state, chair }));
 
   it('title, participants, one row per intern, the phase', () => {
     const v = meetingBoard('整理季度对账', rows(['returned', 'returned', 'working']), 'zh-CN');
@@ -502,7 +502,7 @@ describe('the table shows as many sheets as the board counts handed in', () => {
 });
 
 describe('the whiteboard never overprints (small fitted scales)', () => {
-  const many = (n: number): MeetingRow[] => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, name: `实习生${i}`, desc: `任务${i}`, state: 'working' as const, chair: true }));
+  const many = (n: number): MeetingRow[] => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, name: `帮手${i}`, desc: `任务${i}`, state: 'working' as const, chair: true }));
   it('lines fit the board at the minimum font, else rows fold or go', () => {
     for (const n of [1, 2, 3, 4, 6, 9]) {
       const v = meetingBoard('标题', many(n), 'zh-CN');
@@ -520,9 +520,9 @@ describe('the whiteboard never overprints (small fitted scales)', () => {
 
   it('a raised hand wins over the title and "+N 在工位" (small fitted scales: K/dpr 1.0 to 1.15)', () => {
     const team: MeetingRow[] = [
-      { id: 'i1', name: '实习生1', desc: '核对银行流水', state: 'waiting', chair: true },
-      { id: 'i2', name: '实习生2', desc: '汇总发票', state: 'working', chair: true },
-      { id: 'i3', name: '实习生3', desc: '检查报销单', state: 'working', chair: false }
+      { id: 'i1', name: '帮手1', desc: '核对银行流水', state: 'waiting', chair: true },
+      { id: 'i2', name: '帮手2', desc: '汇总发票', state: 'working', chair: true },
+      { id: 'i3', name: '帮手3', desc: '检查报销单', state: 'working', chair: false }
     ];
     const v = meetingBoard('整理季度对账', team, 'zh-CN');
     expect(v.away).toBe('+1 在工位');

@@ -68,7 +68,7 @@ const EN: Record<string, string> = {
   更新截图: 'Update screenshots',
   // timeline
   '先看一下现有的结构，再决定怎么拆分。': 'Let me look at the current structure before deciding how to split it.',
-  '叫来了实习生 豆芽：找出所有使用 useOffice 的组件': 'Brought in intern Sprout: find every component that uses useOffice',
+  '叫来了帮手 豆芽：找出所有使用 useOffice 的组件': 'Brought in helper Sprout: find every component that uses useOffice',
   // simulation prompts
   '顺手把 README 里的截图也更新一下': 'Also refresh the screenshots in the README',
   再检查一遍边界情况: 'Double-check the edge cases',

@@ -78,7 +78,7 @@ describe('themes and titles', () => {
   });
   it('titles follow the theme; interns show their type', () => {
     expect(autoTitle('docs', 'staff', undefined, 'zh-CN')).toBe('文档助理');
-    expect(autoTitle('docs', 'intern', 'Explore', 'zh-CN')).toBe('实习生（Explore）');
-    expect(autoTitle('general', 'intern', 'general-purpose', 'en')).toBe('Intern');
+    expect(autoTitle('docs', 'intern', 'Explore', 'zh-CN')).toBe('帮手（Explore）');
+    expect(autoTitle('general', 'intern', 'general-purpose', 'en')).toBe('Helper');
   });
 });

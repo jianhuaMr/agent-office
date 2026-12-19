@@ -167,7 +167,7 @@ const T = {
     { en: 'Grep shows two call sites — both need the new argument', 'zh-CN': '搜到两处调用，都要补上新参数' }
   ],
   leadThoughts: [
-    { en: 'Split this into model, API and form; delegate the code survey', 'zh-CN': '拆成数据模型、接口、表单三块，代码调研交给实习生' },
+    { en: 'Split this into model, API and form; delegate the code survey', 'zh-CN': '拆成数据模型、接口、表单三块，代码调研交给帮手' },
     { en: 'The report says catalog data comes from src/api/catalog.ts — cache there', 'zh-CN': '报告说商品目录来自 src/api/catalog.ts，就在那里加缓存' },
     { en: 'Pickup slots need a capacity check before saving', 'zh-CN': '自提时间段保存前要先检查名额' },
     { en: 'Update the todo list, then write the form', 'zh-CN': '先更新待办，再写表单' }

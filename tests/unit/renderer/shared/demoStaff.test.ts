@@ -120,7 +120,7 @@ describe('demo directory', () => {
     expect(s1.presentAgentId).toBe('a1');
     const intern = directory.staff.find((s) => s.id === byAgent['a1/s1']!.staffId)!;
     expect(intern.kind).toBe('intern');
-    expect(intern.title).toBe('实习生（Explore）');
+    expect(intern.title).toBe('帮手（Explore）');
   });
 
   it('adds absent veterans with unique names and records the current delivery', () => {

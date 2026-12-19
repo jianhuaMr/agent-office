@@ -490,7 +490,7 @@ export function buildTimeline(a: AgentSnapshot, now: number): TimelineEntry[] {
     if (err) push({ at: step(dur + 200), kind: 'error', text: 'Command failed with exit code 2' });
   }
   if (a.id === 'sess-orange') {
-    push({ at: step(2000), kind: 'subagent', text: '叫来了实习生 豆芽：找出所有使用 useOffice 的组件' });
+    push({ at: step(2000), kind: 'subagent', text: '叫来了帮手 豆芽：找出所有使用 useOffice 的组件' });
   }
   if (a.status === 'waiting' && a.waiting?.certain && a.currentTool) {
     push({ at: a.statusSince, kind: 'status', text: `waiting (${a.waiting.reason}): ${a.waiting.message ?? a.currentTool.name}`, status: 'waiting' });

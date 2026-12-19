@@ -495,7 +495,7 @@ describe('StaffService with the registry', () => {
     await bound(b, 'p/k1');
     const intern = b.reg.get('p/k1')!;
     const info = b.staff.directory().staff.find((s) => s.id === intern.staffId)!;
-    expect(info).toMatchObject({ kind: 'intern', internType: 'Explore', slot: 0, title: '实习生（Explore）', tasksDone: 1, recent: [] });
+    expect(info).toMatchObject({ kind: 'intern', internType: 'Explore', slot: 0, title: '帮手（Explore）', tasksDone: 1, recent: [] });
     expect(intern.delivery).toBeUndefined();
   });
 

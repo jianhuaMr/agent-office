@@ -5,7 +5,7 @@
  *   [coin] 财务部 · 左上                         [部门设置]
  *     (avatar) 小午  财务助理   ● 在岗 · 已交付     12 项任务
  *     (avatar) 小周  财务助理   ○ 今天没来            3 项任务
- *     实习生 · 2  ▸
+ *     帮手 · 2  ▸
  */
 import { useState } from 'react';
 import { PERMANENT_AREAS } from '@shared/staff';

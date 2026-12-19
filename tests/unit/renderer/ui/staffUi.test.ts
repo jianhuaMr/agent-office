@@ -131,7 +131,7 @@ describe('demo directory', () => {
     const fin = teamGroups(directory, { a: lead, k: kid }, NOW).find((g) => g.department.cwd === FIN);
     expect(fin?.interns.length).toBeGreaterThan(0);
     expect(fin?.present).toBe(fin?.staff.filter((m) => m.presence === 'onDuty' || m.presence === 'resting').length);
-    expect(translate('zh-CN', 'team.subInterns', { n: 2 })).toBe('2 位实习生');
+    expect(translate('zh-CN', 'team.subInterns', { n: 2 })).toBe('2 位帮手');
   });
 });
 

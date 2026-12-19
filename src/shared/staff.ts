@@ -289,8 +289,8 @@ const TITLES: Record<DepartmentTheme, { 'zh-CN': string; en: string }> = {
 export function autoTitle(theme: DepartmentTheme, kind: 'staff' | 'intern', internType: string | undefined, locale: Locale): string {
   if (kind === 'intern') {
     const type = internType && internType !== 'general-purpose' ? internType : '';
-    if (locale === 'zh-CN') return type ? `实习生（${type}）` : '实习生';
-    return type ? `Intern (${type})` : 'Intern';
+    if (locale === 'zh-CN') return type ? `帮手（${type}）` : '帮手';
+    return type ? `Helper (${type})` : 'Helper';
   }
   return TITLES[theme][locale];
 }

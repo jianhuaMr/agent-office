@@ -214,7 +214,7 @@ function showcase(): AgentSnapshot[] {
   list.push(
     mk({
       id: 'sc-intern',
-      name: '实习生 · Explore',
+      name: '帮手 · Explore',
       project: WORKING.indexOf('delegating') % 4,
       status: 'working',
       activity: 'reading',
@@ -246,7 +246,7 @@ function crowd(): AgentSnapshot[] {
     list.push(mk({ id: `cr-${i}`, name: NAMES[i % NAMES.length], project: Math.floor(rnd() * 5), status, activity, age: status === 'idle' ? (rnd() < 0.5 ? 10 : 120) : 30 }));
   }
   // two interns
-  list.push(mk({ id: 'cr-i1', name: '实习生', project: list[0]!.project.cwd === PROJECTS[0].cwd ? 0 : 1, status: 'working', activity: 'searching', extra: { kind: 'subagent', parentId: list[0]!.id } }));
+  list.push(mk({ id: 'cr-i1', name: '帮手', project: list[0]!.project.cwd === PROJECTS[0].cwd ? 0 : 1, status: 'working', activity: 'searching', extra: { kind: 'subagent', parentId: list[0]!.id } }));
   list[list.length - 1]!.project = list[0]!.project;
   return list;
 }
@@ -471,9 +471,9 @@ function storySteps(): StoryStep[] {
     {
       at: 20,
       run: () => {
-        upd(H, { activity: 'delegating', lastText: '派个实习生去查资料' });
+        upd(H, { activity: 'delegating', lastText: '派个帮手去查资料' });
         const hero = agents.find((a) => a.id === H)!;
-        agents.push(mk({ id: I, name: '实习生 · Explore', project: 0, status: 'working', activity: 'searching', age: 0, extra: { kind: 'subagent', parentId: H, sessionId: hero.sessionId } }));
+        agents.push(mk({ id: I, name: '帮手 · Explore', project: 0, status: 'working', activity: 'searching', age: 0, extra: { kind: 'subagent', parentId: H, sessionId: hero.sessionId } }));
         push();
       }
     },
@@ -689,7 +689,7 @@ function buildPanel(): HTMLElement {
       button('subagent', () => {
         const t = target();
         if (!t) return;
-        agents.push(mk({ name: '实习生', status: 'working', activity: 'searching', age: 0, project: PROJECTS.findIndex((p) => p.cwd === t.project.cwd), extra: { kind: 'subagent', parentId: t.id, sessionId: t.sessionId } }));
+        agents.push(mk({ name: '帮手', status: 'working', activity: 'searching', age: 0, project: PROJECTS.findIndex((p) => p.cwd === t.project.cwd), extra: { kind: 'subagent', parentId: t.id, sessionId: t.sessionId } }));
         push();
       })
     ]),
@@ -793,7 +793,7 @@ function bootAvatars(): void {
     const kind = i % 6 === 5 ? 'subagent' : 'main';
     const s = hashSeed(`avatar-${i}`);
     const img = el('img', { src: renderAvatarDataUrl(s, { kind, scale: 5 }), alt: '' });
-    grid.append(el('figure', {}, [img, el('figcaption', { textContent: `${NAMES[i]}${kind === 'subagent' ? ' · 实习生' : ''}` })]));
+    grid.append(el('figure', {}, [img, el('figcaption', { textContent: `${NAMES[i]}${kind === 'subagent' ? ' · 帮手' : ''}` })]));
   }
   root.append(grid);
   requestAnimationFrame(() => (window.__playgroundReady = true));
