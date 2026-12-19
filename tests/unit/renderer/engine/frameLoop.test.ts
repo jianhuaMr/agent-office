@@ -202,10 +202,14 @@ describe('frame loop', () => {
     engine.resize();
     await runUntil(4_000);
     expect(engine.debugState().frames).toBe(f0);
-    // a new size clears the canvas: painted at once
+    // a new size clears the canvas: painted at once, and only once (the loop's next wake owes no
+    // second frame for it)
     (canvas as unknown as { clientWidth: number }).clientWidth = 900;
     engine.resize();
     expect(engine.debugState().frames).toBe(f0 + 1);
     expect(canvas.width).toBe(900);
+    await runUntil(8_000);
+    expect(engine.debugState().frames).toBe(f0 + 1);
+    expect(engine.debugState().wakes.resize).toBeGreaterThan(0);
   });
 });

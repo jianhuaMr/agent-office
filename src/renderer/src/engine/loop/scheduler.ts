@@ -139,6 +139,17 @@ export class FrameScheduler {
     this.pending |= BIT[reason];
   }
 
+  /**
+   * (v0.3.0) the engine painted a frame outside `decide` (a resize, a drag or zoom following the
+   * pointer): it is counted, and whatever was owed is on screen with it
+   */
+  paintedOutside(now: number, reason: WakeReason): void {
+    this.pending = 0;
+    this.lastPaint = now;
+    this.counters.frames++;
+    this.counters.byReason[reason]++;
+  }
+
   /** a frame is owed: the loop must wake now (not at its planned time) */
   get dirty(): boolean {
     return this.pending !== 0;

@@ -175,3 +175,17 @@ describe('nextBoundary', () => {
     expect(nextBoundary(Number.NaN, 300)).toBe(Infinity);
   });
 });
+
+describe('a frame painted outside the loop (resize, drag, zoom)', () => {
+  it('is counted with its reason and leaves nothing owed: the next wake paints nothing', () => {
+    const s = new FrameScheduler(RATES);
+    const still: FrameDemand = { motion: false, ambient: false, nextAt: Infinity };
+    s.decide(0, still, false); // the start frame
+    s.invalidate('state');
+    s.paintedOutside(1_000, 'resize');
+    expect(s.dirty).toBe(false);
+    expect(s.counters.byReason.resize).toBe(1);
+    expect(s.counters.frames).toBe(2);
+    expect(s.decide(1_040, still, false).paint).toBe(false);
+  });
+});

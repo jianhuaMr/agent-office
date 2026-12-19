@@ -1047,9 +1047,13 @@ export class Engine implements OfficeEngine {
   /** (v0.3.0) paint right now, outside the loop (a resize clears the canvas, a drag / zoom follows the pointer) */
   private paintNow(reason: WakeReason): void {
     if (!this.running) return;
-    this.sched.invalidate(reason);
     this.renderFrame();
     this.perf.frames++;
+    // (v0.3.0) that frame is on screen: the loop's next wake owes none for it (before, it painted
+    // the same picture a second time)
+    this.sched.paintedOutside(performance.now(), reason);
+    this.tracker.differs(this.sim.list, this.scanOpts(), this.signatureExtra());
+    this.tracker.commit();
     this.requestWake(0);
   }
 
