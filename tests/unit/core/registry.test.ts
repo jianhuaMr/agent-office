@@ -218,6 +218,26 @@ describe('AgentRegistry: waiting', () => {
     expect(h.reg.timeline('s1').filter((t) => t.status !== 'waiting').every((t) => t.uncertain === undefined)).toBe(true);
   });
 
+  it('a PermissionRequest guess is a "?" wait without a notification; the dialog notice makes it certain; a late guess never downgrades it', () => {
+    const s = setup();
+    s.reg.finishInitialLoad();
+    s.send({ type: 'user.prompt', text: 'x' });
+    s.send({ type: 'tool.start', toolUseId: 'tp', name: 'Bash', input: { command: 'npm test' } }, { source: 'hook' });
+    // another hook allows it without a dialog: only a guess, and the tool's end clears it
+    s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
+    expect(s.get()).toMatchObject({ status: 'waiting', waiting: { reason: 'permission', certain: false } });
+    expect(s.feed.at(-1)).toMatchObject({ kind: 'waiting', params: { certain: 0 } });
+    s.send({ type: 'tool.end', toolUseId: 'tp', isError: false }, { source: 'hook' });
+    expect(s.get().status).toBe('working');
+
+    // the dialog shows: Notification(permission_prompt) confirms; the guess arriving after it
+    // (async hooks race) keeps the confirmed wait
+    s.send({ type: 'tool.start', toolUseId: 'tq', name: 'Bash', input: { command: 'rm -rf build' } }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm' }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
+    expect(s.get().waiting).toMatchObject({ reason: 'permission', certain: true, message: 'Bash: rm' });
+  });
+
   it('applies the per-mode rules', () => {
     expect(permissionCase(undefined, 'Write', 8 * SEC).get().status).toBe('waiting');
     expect(permissionCase('plan', 'mcp__github__create_issue', 8 * SEC).get().status).toBe('waiting');

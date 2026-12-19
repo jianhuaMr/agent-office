@@ -438,9 +438,10 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     ]);
   });
 
-  it('PermissionRequest → a certain permission wait; PermissionDenied → a refused (not failed) tool', () => {
+  it('PermissionRequest → a guessed permission wait (no dialog is certain yet); PermissionDenied → a refused (not failed) tool', () => {
+    // another PermissionRequest hook or a rule may allow the call without any dialog
     expect(map({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm test' } })).toEqual([
-      { ...base, type: 'waiting', reason: 'permission', certain: true }
+      { ...base, type: 'waiting', reason: 'permission', certain: false }
     ]);
     expect(map({ hook_event_name: 'PermissionDenied', tool_name: 'Bash', tool_input: {}, tool_use_id: 'toolu_9', reason: 'denied' })).toEqual([
       { ...base, type: 'tool.end', toolUseId: 'toolu_9', isError: true, denied: true }

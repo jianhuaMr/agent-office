@@ -61,8 +61,9 @@ export const BASE_HOOK_EVENTS = [
  * transcript cannot always give in time:
  * - StopFailure       the turn ended because of an error (rate limit, API error) → "出错"
  * - PermissionDenied  a tool call was refused → "没同意", not an error
- * - PermissionRequest the permission dialog is shown → a certain "等你授权", even where no
- *                     Notification is sent. Only installed as an async command (`hookEventsFor`):
+ * - PermissionRequest a permission decision is needed → a guessed "可能在等你授权" (another hook
+ *                     or rule may still allow it without a dialog; Notification `permission_prompt`
+ *                     makes it certain). Only installed as an async command (`hookEventsFor`):
  *                     Claude Code does not wait for it and nothing it prints is read. Never as an
  *                     http hook, which is synchronous and whose answer is parsed as a decision.
  * Already-installed users get them only through an explicit, previewed update

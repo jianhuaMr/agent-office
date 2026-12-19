@@ -211,7 +211,7 @@ src/
 
 ## 7. 非目标（v1 不做）
 
-- 代替终端审批 CLI 会话的权限请求。PermissionRequest hook 只以异步命令方式安装（Claude Code 不等它、不读它的输出，只用来知道“授权框弹出来了”）；HTTP 方式是同步的，不装。
+- 代替终端审批 CLI 会话的权限请求。PermissionRequest hook 只以异步命令方式安装（Claude Code 不等它、不读它的输出，只用来知道“需要一个授权决定了”：别的 hook 或规则可能直接放行而不弹框，所以只算猜测（“?”），弹框时由 Notification `permission_prompt` 确认）；HTTP 方式是同步的，不装。
 - 启动、操作或回答任何会话（0.3.0 起，办公室只看不碰）。
 - 云端同步、多人共享办公室。
 - 编辑 Claude Code 的其他配置。

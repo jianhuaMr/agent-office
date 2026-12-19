@@ -1860,6 +1860,9 @@ export class AgentRegistry {
     if (live && revived) this.feedArrived(a, e.at, true);
     // (v0.3.0) a request for permission or an answer means a turn is running
     this.openTurnIfClosed(a, e.at);
+    // a guess never downgrades a confirmed wait (async hooks can arrive in any order: the
+    // PermissionRequest guess may land after the Notification that confirmed the dialog)
+    if (!e.certain && a.status === 'waiting' && a.waiting?.certain) return;
     const info: WaitingInfo = { reason, certain: !!e.certain };
     if (str(e.message)) info.message = clip(e.message as string, 300);
     this.setWaiting(a, info, e.at, live, a.currentTool?.name);

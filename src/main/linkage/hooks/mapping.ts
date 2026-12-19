@@ -11,7 +11,9 @@
  *   PostToolUse         → tool.end
  *   PostToolUseFailure  → tool.end { isError: true, denied when the text says it was refused,
  *                         interrupted when `is_interrupt` (or the text) says the person stopped it }
- *   PermissionRequest   → waiting { reason: 'permission', certain: true }
+ *   PermissionRequest   → waiting { reason: 'permission', certain: false } (a decision is needed;
+ *                         another hook or rule may grant it without a dialog, so only a guess
+ *                         until Notification `permission_prompt` confirms it)
  *   Notification        → waiting (permission / input / question: certain; a type we do not
  *                         know: a guess)
  *   PermissionDenied    → tool.end { isError: true, denied: true } (refused: not an error)
@@ -183,12 +185,15 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       break;
     }
     case 'PermissionRequest': {
-      // shown to the person before they decide; carries no tool_use_id (the registry pairs it
-      // with the open tool)
+      // installed only as an async command: observed, never answered. It fires whenever a
+      // permission decision is needed, also when another PermissionRequest hook or a rule then
+      // allows the call without any dialog: a guess, cleared by the next tool event and made
+      // certain by Notification `permission_prompt` once the dialog shows. It carries no
+      // tool_use_id (the registry pairs it with the open tool).
       const name = str(input.tool_name);
       const summary = name ? summarizeToolInput(name, input.tool_input) : undefined;
       const message = name ? (summary && summary !== name ? `${name}: ${summary}` : name) : undefined;
-      push({ type: 'waiting', reason: 'permission', certain: true, ...(message ? { message: clip(message, 300) } : {}) });
+      push({ type: 'waiting', reason: 'permission', certain: false, ...(message ? { message: clip(message, 300) } : {}) });
       break;
     }
     case 'Notification': {
