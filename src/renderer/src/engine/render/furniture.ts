@@ -1149,37 +1149,37 @@ function tvItem(fd: FurnitureDef): WallItem {
       g.drawImage(frame, x, y);
       const sx = x + 3;
       const sy = y + 3;
-      g.fillStyle = '#1b2547';
-      g.fillRect(sx, sy, 40, 22);
-      const st = f.stats;
-      const u = st?.today.usage;
-      const tokens = u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0;
-      // coin icon + tokens
-      g.fillStyle = PAL.yellow;
-      g.fillRect(sx + 2, sy + 3, 3, 5);
-      g.fillRect(sx + 1, sy + 4, 5, 3);
-      g.fillStyle = PAL.orange0;
-      g.fillRect(sx + 3, sy + 4, 1, 3);
-      drawPixelText(g, st ? compactNumber(tokens) : '--', sx + 8, sy + 3, PAL.yellow1);
-      drawPixelText(g, 'TOK', sx + 40 - textWidth('TOK') - 1, sy + 3, '#76abe0');
-      g.fillStyle = '#2e3a66';
-      g.fillRect(sx + 1, sy + 10, 38, 1);
-      drawPixelText(g, st ? String(st.today.sessions) : '-', sx + 2, sy + 13, PAL.teal3);
-      drawPixelText(g, st ? compactNumber(st.today.toolCalls) : '-', sx + 22, sy + 13, PAL.pink);
-      // tiny labels: session person / tool gear
-      g.fillStyle = PAL.teal2;
-      g.fillRect(sx + 2, sy + 19, 3, 1);
-      g.fillRect(sx + 3, sy + 18, 1, 1);
-      g.fillStyle = PAL.pink;
-      g.fillRect(sx + 22, sy + 19, 3, 1);
-      g.fillRect(sx + 23, sy + 18, 1, 1);
-      if (Math.floor(f.t / 800) % 2 === 0) {
-        g.fillStyle = PAL.red;
-        g.fillRect(sx + 37, sy + 19, 2, 2);
+      // no counters on the meeting room's screen: a neutral slide while a meeting runs, otherwise
+      // a dark standby screen
+      if (f.meetingLights) {
+        g.fillStyle = '#e9edf3';
+        g.fillRect(sx, sy, 40, 22);
+        g.fillStyle = '#6f8fc0';
+        g.fillRect(sx, sy, 40, 4);
+        g.fillStyle = '#9aa4b8';
+        g.fillRect(sx + 3, sy + 7, 16, 1);
+        g.fillRect(sx + 3, sy + 10, 13, 1);
+        g.fillRect(sx + 3, sy + 13, 15, 1);
+        g.fillRect(sx + 3, sy + 16, 10, 1);
+        // a picture placeholder: a hill under a pale sky
+        g.fillStyle = '#c9dbe9';
+        g.fillRect(sx + 23, sy + 7, 14, 11);
+        g.fillStyle = '#86b086';
+        g.fillRect(sx + 23, sy + 14, 14, 4);
+        g.fillRect(sx + 26, sy + 12, 6, 2);
+        g.fillStyle = PAL.white;
+        g.fillRect(sx + 33, sy + 9, 2, 2);
+      } else {
+        g.fillStyle = '#20263a';
+        g.fillRect(sx, sy, 40, 22);
+        g.fillStyle = '#2a3148';
+        g.fillRect(sx + 2, sy + 2, 14, 1);
+        g.fillStyle = '#5f7fae';
+        g.fillRect(sx + 38, sy + 20, 1, 1);
       }
     },
-    lights(l) {
-      l.add(x + 23, y + 18, 40, LIGHT_COLORS.tv, 0.9);
+    lights(l, f) {
+      if (f.meetingLights) l.add(x + 23, y + 18, 40, LIGHT_COLORS.tv, 0.9);
     }
   };
 }

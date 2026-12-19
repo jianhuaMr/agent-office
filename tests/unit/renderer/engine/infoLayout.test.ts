@@ -33,10 +33,13 @@ describe('info screen count line', () => {
   it('errors are their own red segment, shown only when there are some; 等你 never includes them', () => {
     const S = spaceStrings('zh-CN');
     const none = infoSegments(info({ waiting: 0, error: 0, working: 3, today: 2 }), S);
-    expect(none.map((s) => s.text)).toEqual(['等你 0', '工作中 3', '今日交付 2']);
+    expect(none.map((s) => s.text)).toEqual(['等你 0', '工作中 3']);
     expect(none[0]!.color).not.toBe(LEGEND_COLOR.waiting);
     const some = infoSegments(info({ waiting: 0, error: 2, maybe: 1, working: 3, today: 2 }), S);
-    expect(some.map((s) => s.text)).toEqual(['等你 0', '出错 2', '可能 1', '工作中 3', '今日交付 2']);
+    expect(some.map((s) => s.text)).toEqual(['等你 0', '出错 2', '可能 1', '工作中 3']);
+    // no running total on the wall: only counts of right now
+    for (const segs of [none, some]) expect(segs.some((s) => s.text.includes('今日'))).toBe(false);
+    expect(infoSegments(info({ today: 27 }), spaceStrings('en')).some((s) => s.text.includes('27'))).toBe(false);
     expect(some[1]!.color).toBe(LEGEND_COLOR.error);
     expect(some[0]!.color).not.toBe(LEGEND_COLOR.waiting);
     expect(infoSegments(info({ waiting: 1 }), S)[0]!.color).toBe(LEGEND_COLOR.waiting);
@@ -79,7 +82,7 @@ describe('info screen count line', () => {
           expect(shown).toEqual(texts.filter((t) => shown.includes(t)));
           expect(shown[0]).toBe(texts[0]);
           // the screen holds every segment; only a crowded English line on the smallest
-          // screen leaves out "Delivered today"
+          // screen may leave out "Working"
           if (locale === 'en' && K < 1.6) {
             expect(L.dropped).toBeLessThanOrEqual(1);
             expect(shown).toEqual(texts.slice(0, texts.length - L.dropped));
@@ -92,14 +95,14 @@ describe('info screen count line', () => {
     }
   }
 
-  it('on a tiny screen it leaves out today, then working, before it would cut a number', () => {
+  it('on a tiny screen it leaves out working before it would cut a number', () => {
     const S = spaceStrings('en');
     const segs = infoSegments(info({ waiting: 12, error: 3, working: 15, today: 27 }), S);
     const L = layoutInfoCounts(segs, { w: 70, h: 9 }, 8, 8, measure);
     const shown = L.lines.flatMap((l) => l.items.map((i) => i.text)).filter((t) => t !== ' · ');
     expect(L.dropped).toBeGreaterThan(0);
     expect(shown[0]).toBe('Waiting 12');
-    expect(shown).not.toContain('Delivered today 27');
+    expect(shown).not.toContain('Working 15');
     for (const l of L.lines) expect(l.width).toBeLessThanOrEqual(70);
   });
 
