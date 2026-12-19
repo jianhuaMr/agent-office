@@ -178,6 +178,10 @@ export interface RunningScript {
   colleague: AgentId;
   /** a question: the notebook instead of the document */
   notebook: boolean;
+  /** (v0.3.0) its end state only: walks are not walked, timed holds take no time (a moment not acted out) */
+  instant?: boolean;
+  /** (v0.3.0) the delivery it is about (`OfficeBeat.at`): only that one's copy goes to the user's desk */
+  at?: number;
   /** the state changed to one the beat was not written for: cut on the next step */
   cut: boolean;
 }
@@ -187,6 +191,9 @@ function carryOf(rs: RunningScript, c: Carry | undefined): Carry | null {
   if (!c) return null;
   return c === 'doc' && rs.notebook ? 'notebook' : c;
 }
+
+/** (v0.3.0) beats kept in `Simulation.beatLog` */
+const BEAT_LOG_MAX = 64;
 
 /** a visiting spot (beside the user's desk, beside a colleague's desk) */
 export function isVisitSpot(s: SpotDef | null | undefined): boolean {
@@ -818,6 +825,7 @@ export class OfficeSim {
       if (!away) this.placeAtTarget(me);
     }
     me.beh = away ? ME_AWAY : ME_LOOK;
+    if (!away) this.settlePending();
   }
 
   /** the user's figure, when there is one in the office (present or not) */
@@ -1536,6 +1544,29 @@ export class OfficeSim {
    */
   play(m: BeatMoment): boolean {
     if (this.widget) return false;
+    this.pendingSettle.delete(m.agentId);
+    const ok = this.startBeat(m, !m.live);
+    this.beatLog.push({ kind: m.kind, agentId: m.agentId, live: m.live, played: m.live && ok, settled: !m.live && ok });
+    if (this.beatLog.length > BEAT_LOG_MAX) this.beatLog.splice(0, this.beatLog.length - BEAT_LOG_MAX);
+    return m.live && ok;
+  }
+
+  /**
+   * (v0.3.0) The beats asked for, oldest first (bounded; the engine's debug state): whether each
+   * was acted out (`played`) or only its end state drawn (`settled`).
+   */
+  readonly beatLog: { kind: BeatMoment['kind']; agentId: AgentId; live: boolean; played: boolean; settled: boolean }[] = [];
+
+  /** (v0.3.0) end states waiting for the user's figure (a request still open: it is brought to their desk) */
+  private readonly pendingSettle = new Map<AgentId, BeatMoment>();
+
+  /**
+   * Start a moment's beat — or, `instant`, only draw its end state: walks are not walked (the
+   * person is at the destination at once) and timed holds take no time, so nothing is acted out
+   * (a moment that is not live: history, a reload, after a gap). A request still open that cannot
+   * be brought to the user's desk because their figure is not there yet waits for it.
+   */
+  private startBeat(m: BeatMoment, instant: boolean): boolean {
     const def = SCRIPTS[m.kind];
     const col = this.actors.get(m.agentId);
     if (!col || col.leaving || col.presence !== 'bound') return false;
@@ -1544,18 +1575,33 @@ export class OfficeSim {
     const actor = def.actor === 'me' ? me : col;
     if (!actor) return false;
     const level = def.actor === 'me' ? 'calm' : col.level;
-    if (!mayStart(def, { live: m.live, level, meThere, atMeSide: col.atSpot && isVisitSpot(col.spot) && !!col.script })) return false;
+    const atMeSide = col.atSpot && isVisitSpot(col.spot) && !!col.script;
+    if (!mayStart(def, { live: instant || m.live, level, meThere, atMeSide })) {
+      const lasting = def.steps.some((st) => 'hold' in st && st.hold === 'state');
+      if (instant && lasting && !meThere && mayStart(def, { live: true, level, meThere: true, atMeSide })) this.pendingSettle.set(col.id, m);
+      return false;
+    }
+    // already showing it (the same request drawn again): nothing to do
+    if (instant && col.script?.def === def && !col.script.cut) return true;
     // the notebook of a question carries over to what follows it
     const notebook = def.bringsAsked ? m.reason === 'question' : (col.script?.notebook ?? false);
-    this.startScript(actor, def, col.id, notebook);
+    this.startScript(actor, def, col.id, notebook, instant, m.at);
     return true;
   }
 
-  private startScript(a: Actor, def: ScriptDef, colleague: AgentId, notebook: boolean): void {
+  /** the user's figure is there now: the requests still open are brought to their desk */
+  private settlePending(): void {
+    if (this.pendingSettle.size === 0) return;
+    const list = [...this.pendingSettle.values()];
+    this.pendingSettle.clear();
+    for (const m of list) this.startBeat(m, true);
+  }
+
+  private startScript(a: Actor, def: ScriptDef, colleague: AgentId, notebook: boolean, instant = false, at?: number): void {
     // a beat that ends at the user's desk keeps its visiting spot for the one that continues it
     const keep = a.script && isVisitSpot(a.spot) ? a.spot!.id : null;
     if (!keep) this.releaseVisit(a.id);
-    a.script = { def, i: 0, until: 0, target: null, colleague, notebook, cut: false };
+    a.script = { def, i: 0, until: 0, target: null, colleague, notebook, cut: false, instant, ...(at !== undefined ? { at } : {}) };
     a.gesture = 'none';
     a.micro = 'none';
     a.wanderUntil = 0;
@@ -1582,7 +1628,7 @@ export class OfficeSim {
       if ('drop' in st) {
         // a copy of the result stays on the user's desk
         const at = a.snap.delivery?.at ?? 0;
-        if (at) {
+        if (at && (rs.at === undefined || rs.at === at)) {
           this.meDesk = { agentId: a.id, at };
           this.events.push({ type: 'placed', id: a.id });
         }
@@ -1591,7 +1637,7 @@ export class OfficeSim {
       }
       if ('hold' in st) {
         a.carry = carryOf(rs, st.carry);
-        if (rs.until === 0) rs.until = st.hold === 'state' ? Infinity : this.time + st.hold;
+        if (rs.until === 0) rs.until = st.hold === 'state' ? Infinity : rs.instant ? this.time : this.time + st.hold;
         a.visitWait = st.hold === 'state' && a.atSpot;
         if (this.time < rs.until) return;
         rs.i++;
@@ -1600,6 +1646,12 @@ export class OfficeSim {
         continue;
       }
       a.carry = carryOf(rs, st.carry);
+      // (v0.3.0) an end state only moves someone who must end up there (a request held at my
+      // desk) or who stands at a visiting place now: no jump to a place they would only pass
+      if (rs.instant && !rs.target && !isVisitSpot(a.spot) && !rs.def.steps.slice(rs.i + 1).some((x) => 'hold' in x && x.hold === 'state')) {
+        rs.i++;
+        continue;
+      }
       if (!rs.target) {
         const t = this.placeOf(a, st.walk, rs);
         if (!t) {
@@ -1609,7 +1661,7 @@ export class OfficeSim {
         }
         rs.target = t;
         if (!(a.atSpot && a.spot?.id === t.id)) {
-          if (this.reduced) this.teleport(a, t);
+          if (this.reduced || rs.instant) this.teleport(a, t);
           else this.walkTo(a, t);
         }
       }
@@ -1677,6 +1729,19 @@ export class OfficeSim {
    */
   private visitSpot(a: Actor, desk: SpotDef, key: string): SpotDef | null {
     for (const [id, who] of this.visits) if (who === a.id && id.startsWith(`visit:${key}:`)) return this.visitDefs.get(id) ?? null;
+    // (v0.3.0) at the user's desk: the places the floor plan sets aside for it (world.visitSpots)
+    if (key === 'me' && this.world.visitSpots?.length) {
+      for (const v of this.world.visitSpots) {
+        const tx = Math.floor(v.x / TILE);
+        const ty = Math.floor(v.y / TILE);
+        if (!isWalkable(this.grid, tx, ty)) continue;
+        const def = this.visitDef(key, tx, ty, v.x, v.y, desk);
+        const who = this.visits.get(def.id);
+        if (who && who !== a.id) continue;
+        this.visits.set(def.id, a.id);
+        return def;
+      }
+    }
     const cand: [number, number][] = [
       [desk.tx + 1, desk.ty],
       [desk.tx - 1, desk.ty],
@@ -1695,14 +1760,7 @@ export class OfficeSim {
       const id = `visit:${key}:${tx},${ty}`;
       const who = this.visits.get(id);
       if (who && who !== a.id) continue;
-      let def = this.visitDefs.get(id);
-      if (!def) {
-        const x = tx * TILE + 8;
-        const y = ty * TILE + 10;
-        const facing: Facing = Math.abs(desk.x - x) >= Math.abs(desk.y - y) ? (desk.x < x ? 'left' : 'right') : desk.y < y ? 'up' : 'down';
-        def = { id, kind: 'stand', tx, ty, x, y, facing, seat: 'stand' };
-        this.visitDefs.set(id, def);
-      }
+      const def = this.visitDef(key, tx, ty, tx * TILE + 8, ty * TILE + 10, desk);
       this.visits.set(id, a.id);
       return def;
     }
@@ -1710,6 +1768,18 @@ export class OfficeSim {
   }
 
   private readonly visitDefs = new Map<string, SpotDef>();
+
+  /** a standing place at world px (x, y), facing `desk` (one per tile, made once) */
+  private visitDef(key: string, tx: number, ty: number, x: number, y: number, desk: SpotDef): SpotDef {
+    const id = `visit:${key}:${tx},${ty}`;
+    let def = this.visitDefs.get(id);
+    if (!def) {
+      const facing: Facing = Math.abs(desk.x - x) >= Math.abs(desk.y - y) ? (desk.x < x ? 'left' : 'right') : desk.y < y ? 'up' : 'down';
+      def = { id, kind: 'stand', tx, ty, x, y, facing, seat: 'stand' };
+      this.visitDefs.set(id, def);
+    }
+    return def;
+  }
 
   private releaseVisit(id: AgentId): void {
     for (const [k, who] of this.visits) if (who === id) this.visits.delete(k);

@@ -409,16 +409,105 @@ describe('beats', () => {
     expect(sim.actors.get('s1')!.script).toBe(null);
   });
 
-  it('replay never animates: a moment that is not live starts nothing and moves nobody', () => {
-    const { sim, a } = withColleague();
+  it('replay never animates: a moment that is not live starts nothing that walks', () => {
+    // a colleague who is working: no moment of the record leaves anything to draw for them
+    const { sim, a } = withColleague({}, bound('s1', 'p0'));
     const at = { x: a.x, y: a.y, spot: a.spot!.id };
-    for (const kind of ['asksMe', 'approved', 'notApproved', 'requestGone', 'delivery', 'handover'] as const) {
+    const me = sim.me!;
+    const mine = { x: me.x, y: me.y, spot: me.spot!.id };
+    for (const kind of ['asksMe', 'approved', 'notApproved', 'requestGone', 'longRun', 'delivery', 'handover'] as const) {
       expect(sim.play({ kind, agentId: 's1', live: false })).toBe(false);
+      // nobody is ever on the way anywhere
+      expect(a.atSpot && me.atSpot).toBe(true);
     }
     run(sim, 2000);
     expect(a.script).toBe(null);
-    expect(sim.me!.script).toBe(null);
+    expect(me.script).toBe(null);
     expect({ x: a.x, y: a.y, spot: a.spot!.id }).toEqual(at);
+    expect({ x: me.x, y: me.y, spot: me.spot!.id }).toEqual(mine);
+    expect(sim.beatLog.map((b) => b.played)).toEqual(Array(7).fill(false));
+  });
+
+  it('a request still open that is not acted out: the colleague is at my desk with it at once (no walk)', () => {
+    const { sim, a } = withColleague();
+    expect(sim.play({ kind: 'asksMe', agentId: 's1', live: false, reason: 'question' })).toBe(false);
+    // there already, holding the notebook, waiting on the slow clock
+    expect(a.atSpot && isVisitSpot(a.spot)).toBe(true);
+    expect(a.path.length).toBe(0);
+    run(sim, 200);
+    expect(a.script!.def.kind).toBe('asksMe');
+    expect(a.carry).toBe('notebook');
+    expect(isVisitWait(a)).toBe(true);
+    expect(sim.beatLog.at(-1)).toMatchObject({ kind: 'asksMe', live: false, played: false, settled: true });
+    // the same request drawn again changes nothing; then the answer is acted out from there
+    const spot = a.spot!.id;
+    sim.play({ kind: 'asksMe', agentId: 's1', live: false, reason: 'question' });
+    expect(a.spot!.id).toBe(spot);
+    feed(sim, [bound('s1', 'p0', { statusSince: NOW + 1000 })], NOW + 1000);
+    expect(sim.play({ kind: 'approved', agentId: 's1', live: true })).toBe(true);
+  });
+
+  it("a request still open waits for my figure: it is brought to my desk once I am there", () => {
+    const { sim, a } = withColleague({ me: false });
+    expect(sim.play({ kind: 'asksMe', agentId: 's1', live: false })).toBe(false);
+    expect(a.script).toBe(null);
+    sim.setMe({ name: '我', seed: 1, present: false });
+    expect(a.script).toBe(null);
+    sim.setMe({ name: '我', seed: 1, present: true });
+    expect(a.script!.def.kind).toBe('asksMe');
+    expect(a.atSpot && isVisitSpot(a.spot)).toBe(true);
+    // not when the request ended meanwhile
+    const b = withColleague({ me: false });
+    b.sim.play({ kind: 'asksMe', agentId: 's1', live: false });
+    feed(b.sim, [bound('s1', 'p0', { statusSince: NOW + 1000 })], NOW + 1000);
+    b.sim.setMe({ name: '我', seed: 1, present: true });
+    expect(b.a.script).toBe(null);
+  });
+
+  it('a delivery that is not acted out: its copy lies on my desk, nobody walks', () => {
+    const at = NOW - 60_000;
+    const delivered = bound('s1', 'p0', { status: 'idle', activity: 'none', delivery: { at, kind: 'doc', items: [{ path: '/work/fin/a.md', name: 'a.md', kind: 'doc' }] } as AgentSnapshot['delivery'] });
+    const { sim, a } = withColleague({}, delivered);
+    const home = a.spot!.id;
+    // an older delivery of the same colleague leaves nothing
+    sim.play({ kind: 'delivery', agentId: 's1', live: false, at: at - 1 });
+    expect(sim.meDesk).toBe(null);
+    sim.play({ kind: 'delivery', agentId: 's1', live: false, at });
+    expect(sim.meDesk).toEqual({ agentId: 's1', at });
+    // where they were, and nothing of the beat left running
+    expect(a.atSpot).toBe(true);
+    expect(a.spot!.id).toBe(home);
+    sim.update(STEP);
+    expect(a.script).toBe(null);
+  });
+
+  it('no answer for a minute (maybe running): back to the own desk with the "?" document', () => {
+    const { sim, a } = withColleague();
+    sim.play({ kind: 'asksMe', agentId: 's1', live: true, reason: 'permission' });
+    runUntil(sim, () => a.atSpot && isVisitSpot(a.spot));
+    // the state first: working, unconfirmed
+    feed(sim, [bound('s1', 'p0', { statusSince: NOW + 1000, unconfirmedSince: NOW + 1000 })], NOW + 1000);
+    expect(a.level).toBe('unconfirmed');
+    expect(sim.play({ kind: 'longRun', agentId: 's1', live: true })).toBe(true);
+    sim.update(STEP);
+    expect(a.script!.def.kind).toBe('longRun');
+    expect(a.carry).toBe('docMaybe');
+    expect(a.atSpot).toBe(false);
+    runUntil(sim, () => !a.script);
+    expect(a.spot!.id).toBe(ownDesk(sim, 'p0'));
+    expect(a.carry).toBe(null);
+  });
+
+  it("visitors at my desk stand where the floor plan says (world.visitSpots)", () => {
+    expect(WORLD.visitSpots?.length).toBeGreaterThan(0);
+    const { sim, a } = withColleague();
+    sim.play({ kind: 'asksMe', agentId: 's1', live: true, reason: 'permission' });
+    runUntil(sim, () => a.atSpot && isVisitSpot(a.spot));
+    const v = WORLD.visitSpots![0]!;
+    expect({ x: a.spot!.x, y: a.spot!.y }).toEqual(v);
+    // facing my desk
+    const desk = meSeatOf(WORLD)!;
+    expect(a.spot!.facing).toBe(desk.x < v.x ? 'left' : 'right');
   });
 
   it('a guessed wait is never acted out', () => {

@@ -45,9 +45,44 @@ export const COLLAB_KINDS: readonly CollabKind[] = [
 
 /**
  * The kinds the office acts out as a beat (engine/api.ts `OfficeBeat`). The others are not
- * beats: longRun and workingWith are drawn as states, awaySummary is the widget's card.
+ * beats: workingWith is drawn as a state (the wall screen, a note on the desk), awaySummary is the
+ * widget's card and the wall screen's line. (v0.3.0) longRun is a beat too: the colleague walks
+ * back from the person's desk with the request, which is now only "maybe running"
+ * (docs/STATE-TABLE.md row wait.long).
  */
-export type CollabBeatKind = Exclude<CollabKind, 'longRun' | 'workingWith' | 'awaySummary'>;
+export type CollabBeatKind = Exclude<CollabKind, 'workingWith' | 'awaySummary'>;
+
+const BEAT_KINDS: ReadonlySet<CollabKind> = new Set<CollabKind>(['handover', 'asksMe', 'approved', 'longRun', 'notApproved', 'requestGone', 'delivery']);
+
+/** A moment of a colleague the office acts out as a beat (`OfficeBeat`). */
+export function isBeatMoment(m: CollabMoment): m is CollabMoment & { kind: CollabBeatKind; agentId: AgentId } {
+  return m.agentId !== null && BEAT_KINDS.has(m.kind);
+}
+
+/**
+ * A beat moment that leaves something to draw when it is not acted out (history, a reload, after
+ * a gap): a request still open (the colleague stands at the person's desk with it) and a delivery
+ * (its copy lies on the person's desk while it is unseen). Every other beat ends where the state
+ * alone puts the colleague.
+ */
+export function leavesEndState(m: CollabMoment): boolean {
+  return (m.kind === 'asksMe' && m.endAt === undefined) || m.kind === 'delivery';
+}
+
+/**
+ * The colleagues the person works with right now, most recent first (`CollabView.workingWith`
+ * is oldest first).
+ */
+export function workingWithLatest(view: CollabView): AgentId[] {
+  return view.ongoing
+    .filter((m) => m.kind === 'workingWith' && m.agentId)
+    .sort((x, y) => latestExchange(y) - latestExchange(x))
+    .map((m) => m.agentId as AgentId);
+}
+
+function latestExchange(m: CollabMoment): number {
+  return m.evidence.reduce((t, e) => Math.max(t, e.at), m.startAt);
+}
 
 /** 'likely' is drawn as a guess (longRun: "maybe running"); everything else rests on evidence */
 export type CollabCertainty = 'certain' | 'likely';

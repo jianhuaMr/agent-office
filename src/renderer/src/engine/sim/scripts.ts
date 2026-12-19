@@ -42,7 +42,7 @@ export type Place = 'home' | 'meSide' | 'colleagueSide';
  * What a person carries: a document (a permission), a notebook (a question), the document with
  * a ✓ (approved), a grey document (the request is gone), the result of a finished turn.
  */
-export type Carry = 'doc' | 'notebook' | 'docOk' | 'docGrey' | 'result';
+export type Carry = 'doc' | 'notebook' | 'docOk' | 'docGrey' | 'docMaybe' | 'result';
 
 export type Step =
   /** walk there (with reduced motion: appear there) */
@@ -82,6 +82,9 @@ const TABLE: Readonly<Record<ScriptKind, Omit<ScriptDef, 'kind'>>> = {
   notApproved: { actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ walk: 'home' }] },
   // the request is gone (session ended, interrupted): the grey document goes back alone
   requestGone: { actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ walk: 'home', carry: 'docGrey' }] },
+  // no answer for a minute, and the call may be running: back to the desk, the document marked "?"
+  // (the state is unconfirmed now: the grey "?" over the head, never amber)
+  longRun: { actor: 'colleague', under: ['work'], fromMeSide: true, steps: [{ walk: 'home', carry: 'docMaybe' }] },
   // ④ a finished turn with verified files: the result to the user's desk, a copy stays there; the
   // person's own copy is put down at their desk afterwards (the end-of-turn ritual, sim.ts)
   delivery: {

@@ -481,7 +481,9 @@ export class Engine implements OfficeEngine {
     if (this.destroyed) return false;
     this.syncClock();
     const ok = this.sim.play(moment);
-    if (ok) this.invalidate('state');
+    // a moment not acted out may still have moved someone (its end state) or left a copy on a desk
+    if (!moment.live) this.refreshSpace();
+    this.invalidate('state');
     return ok;
   }
 
@@ -714,6 +716,10 @@ export class Engine implements OfficeEngine {
     people: { id: AgentId; presence: string; staffId: string | null; home: string | null; spot: string | null; atSpot: boolean; leaving: boolean; hidden: boolean; script: string | null; carry: string | null }[];
     /** (v0.3.0) my figure: the name tag, seated or not, the do-not-disturb headphones it wears; null: none */
     me: { name: string; seated: boolean; headphones: boolean; dnd: boolean } | null;
+    /** (v0.3.0) the beats asked for, oldest first: acted out (`played`) or only their end state drawn (`settled`) */
+    beats: { kind: string; agentId: AgentId; live: boolean; played: boolean; settled: boolean }[];
+    /** (v0.3.0) the copy of a delivery lying on the user's desk */
+    meDesk: { agentId: AgentId; at: number } | null;
   } {
     return {
       scene: this.scene,
@@ -753,7 +759,9 @@ export class Engine implements OfficeEngine {
         const a = this.sim.me;
         if (!a || !this.meView) return null;
         return { name: a.snap.displayName, seated: !a.hidden, headphones: a.app.accessory === 'headphones', dnd: this.meView.dnd === true };
-      })()
+      })(),
+      beats: this.sim.beatLog.map((b) => ({ ...b })),
+      meDesk: this.sim.meDesk ? { ...this.sim.meDesk } : null
     };
   }
 

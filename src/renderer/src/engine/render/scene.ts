@@ -995,6 +995,11 @@ function carrySprite(c: Carry): HTMLCanvasElement {
         p.px(1, 3, '#3f9a5a').px(2, 4, '#3f9a5a').px(3, 3, '#3f9a5a').px(3, 2, '#3f9a5a');
       }),
       docGrey: paper('#c9c6d2', '#8f8c9e'),
+      // a request that may be running now: the document with a grey "?" (never amber)
+      docMaybe: bake(5, 7, (p) => {
+        p.box(0, 0, 5, 7, '#fbf6ea', O);
+        p.hl(1, 1, 3, '#7d7a8c').px(3, 2, '#7d7a8c').px(2, 3, '#7d7a8c').px(2, 5, '#7d7a8c');
+      }),
       result: bake(5, 6, (p) => {
         p.box(0, 0, 5, 6, '#fbf6ea', O);
         p.r(1, 1, 3, 1, LEGEND_COLOR.delivered).hl(1, 3, 3, '#9b98ad');

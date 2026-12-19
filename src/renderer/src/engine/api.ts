@@ -105,6 +105,9 @@ export interface OfficeEngine {
    * (v0.3.0) Act out a moment of the collaboration record (docs/OFFICE.md §8.3). A moment that
    * is not live never animates; a beat that does not fit the agent's state, or needs the user's
    * figure that is not there, is not played (the state alone is shown). Returns whether it plays.
+   * A moment that is not live still leaves its end state, drawn at once without any walk (a
+   * request still open: the colleague stands at the user's desk with it; a delivery: its copy
+   * lies on the user's desk) — when the user's figure is not there yet, as soon as it is.
    */
   beat?(moment: OfficeBeat): boolean;
   /** current scale in CSS px per world px, the unit `setOptions({ scale })` accepts (also after
@@ -143,6 +146,8 @@ export interface MeView {
  * - approved    — allowed and run: the document gets its ✓ and the colleague carries it back
  * - notApproved — not run (never said whether denied or blocked): back empty-handed
  * - requestGone — the request is gone (session ended, interrupted): the grey document goes back
+ * - longRun     — the request had no answer for a minute and may be running: back to the own
+ *                 desk with the document marked "?" (docs/STATE-TABLE.md row wait.long)
  * - delivery    — a finished turn with verified files: the result goes to the user's desk (a copy
  *                 stays there), the colleague's own copy is put down at their desk
  */
@@ -155,6 +160,8 @@ export interface OfficeBeat {
   live: boolean;
   /** asksMe: what is asked */
   reason?: 'permission' | 'question';
+  /** (v0.3.0) delivery: the delivery's time (`Delivery.at`): only that delivery's copy goes to the user's desk */
+  at?: number;
 }
 
 /**
