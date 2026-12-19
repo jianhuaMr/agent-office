@@ -724,8 +724,8 @@ const INTERN_BACK_STRAPS: PixMap = [0, []];
 
 export class CharacterSprites {
   private readonly col: Record<string, number>;
-  private readonly cache = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
-  private readonly cacheFlip = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
+  private readonly cache = new Map<AnimDef, (CanvasImageSource | undefined)[]>();
+  private readonly cacheFlip = new Map<AnimDef, (CanvasImageSource | undefined)[]>();
 
   constructor(
     readonly app: Appearance,
@@ -734,40 +734,40 @@ export class CharacterSprites {
     this.col = characterColors(app, accent);
   }
 
-  frame(a: AnimDef, i: number, flip: boolean): HTMLCanvasElement {
+  frame(a: AnimDef, i: number, flip: boolean): CanvasImageSource {
     const map = flip ? this.cacheFlip : this.cache;
     let arr = map.get(a);
     if (!arr) {
-      arr = new Array<HTMLCanvasElement | undefined>(a.frames.length);
+      arr = new Array<CanvasImageSource | undefined>(a.frames.length);
       map.set(a, arr);
     }
     let c = arr[i];
     if (!c) {
-      c = composeFrame(this.app, a.frames[i]!, flip, this.col).toCanvas();
+      c = composeFrame(this.app, a.frames[i]!, flip, this.col).toBitmap();
       arr[i] = c;
     }
     return c;
   }
 
-  private readonly framedCache = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
-  private readonly framedFlip = new Map<AnimDef, (HTMLCanvasElement | undefined)[]>();
+  private readonly framedCache = new Map<AnimDef, (CanvasImageSource | undefined)[]>();
+  private readonly framedFlip = new Map<AnimDef, (CanvasImageSource | undefined)[]>();
 
   /**
    * (WP11, docs/OFFICE.md §3.1) The frame with a 1px selective dark outline around the
    * silhouette — firm on the sides and below, light on top, none along a desk cut — so people
    * separate from the room. FRAMED_W × FRAMED_H, the character at (1, 1).
    */
-  framed(a: AnimDef, i: number, flip: boolean): HTMLCanvasElement {
+  framed(a: AnimDef, i: number, flip: boolean): CanvasImageSource {
     const map = flip ? this.framedFlip : this.framedCache;
     let arr = map.get(a);
     if (!arr) {
-      arr = new Array<HTMLCanvasElement | undefined>(a.frames.length);
+      arr = new Array<CanvasImageSource | undefined>(a.frames.length);
       map.set(a, arr);
     }
     let c = arr[i];
     if (!c) {
       const f = a.frames[i]!;
-      c = outlined(composeFrame(this.app, f, flip, this.col), Math.min(f.clip, CHAR_H)).toCanvas();
+      c = outlined(composeFrame(this.app, f, flip, this.col), Math.min(f.clip, CHAR_H)).toBitmap();
       arr[i] = c;
     }
     return c;
@@ -800,20 +800,38 @@ export function outlined(src: PixBuf, clip: number): PixBuf {
   return out;
 }
 
+/**
+ * (v0.3.0) Sprite sets of the looks drawn most recently, least recently drawn first. A set's frames
+ * are baked lazily, so its memory grows with the poses it was drawn in. People come and go all day
+ * (every session and subagent has its own look), so the cache is bounded by recent use: more than
+ * the office can ever show at once (73 places), and a look that left is dropped once this many
+ * others were drawn after it. Drawing a dropped look again just bakes its frames anew.
+ */
+export const SPRITE_SETS_MAX = 128;
 const spriteCache = new Map<string, CharacterSprites>();
 
 export function spritesFor(app: Appearance, accent: number): CharacterSprites {
   const key = `${appearanceKey(app)}|${accent}`;
   let s = spriteCache.get(key);
-  if (!s) {
-    s = new CharacterSprites(app, accent);
+  if (s) {
+    // most recently drawn last (a Map keeps insertion order)
+    spriteCache.delete(key);
     spriteCache.set(key, s);
-    if (spriteCache.size > 400) {
-      const first = spriteCache.keys().next().value;
-      if (first !== undefined) spriteCache.delete(first);
-    }
+    return s;
+  }
+  s = new CharacterSprites(app, accent);
+  spriteCache.set(key, s);
+  while (spriteCache.size > SPRITE_SETS_MAX) {
+    const first = spriteCache.keys().next().value;
+    if (first === undefined) break;
+    spriteCache.delete(first);
   }
   return s;
+}
+
+/** (v0.3.0) number of cached sprite sets (tests, diagnostics) */
+export function spriteSetCount(): number {
+  return spriteCache.size;
 }
 
 /** head-and-shoulders portrait (front, idle) into a pixel buffer — used by avatars */
