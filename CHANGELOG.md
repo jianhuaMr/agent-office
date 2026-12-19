@@ -304,6 +304,14 @@
   - 为什么：尺寸没变的通知也会触发重画。
 - `a941345` [v0.3.0] Count a frame painted outside the loop instead of painting it twice
   - 为什么：缩放、拖动时立即画的一帧之后，循环又把同样的画面再画一遍。
+- `58f8956` [v0.3.0] CHANGELOG: record the fixes from the foundation review
+  - 为什么：开发记录要覆盖每个提交。
+- `b8cf3e5` [v0.3.0] Split the state core into intake, state machine and view model layers
+  - 为什么：判断状态的核心文件有两千多行，所有逻辑挤在一起，难读难改；拆成信号进门、状态机、画面数据三层，行为不变，现有测试一个不改全部通过。
+- `dd72b34` [v0.3.0] Put Claude Code specifics behind a SessionSource interface
+  - 为什么：把 Claude Code 特有的路径、工具名和来源字段从核心里解开，为以后接其他工具留出接缝；只改结构，界面上不出现新工具的名字。
+- `c2c4cdd` [v0.3.0] Add the collaboration record: one source of collaboration moments
+  - 为什么：办公室要显示你和同事之间真实发生的协作（交代、来找你、点头、送成果等）；这些时刻只在一个地方按证据生成，所有窗口读同一份，回放历史和迟到的信号一律不演。
 
 ## v0.2.1 — 2026-12-18
 
