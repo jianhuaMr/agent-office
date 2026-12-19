@@ -309,8 +309,9 @@ describe('AgentRegistry: waiting', () => {
     const s = setup();
     s.reg.finishInitialLoad();
     s.send({ type: 'user.prompt', text: 'x' }, { source: 'hook' });
-    s.send({ type: 'tool.start', toolUseId: 'b1', name: 'Bash', input: { command: 'rm -rf build' } }, { source: 'hook' });
-    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm -rf build' }, { source: 'hook' });
+    // (a quick call: a command would be "maybe running" after a minute, see below)
+    s.send({ type: 'tool.start', toolUseId: 'b1', name: 'Edit', input: { file_path: '/w/a.txt', old_string: 'x', new_string: 'y' } }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Edit: a.txt' }, { source: 'hook' });
     s.tick(30 * MIN);
     expect(s.get().status).toBe('waiting');
     s.tick(89 * MIN);
@@ -318,6 +319,20 @@ describe('AgentRegistry: waiting', () => {
     s.tick(1 * MIN);
     expect(s.get()).toMatchObject({ status: 'offline', statusSince: T0 + 120 * MIN });
     expect(s.kinds().at(-1)).toBe('left');
+
+    // (v0.3.0) a command's request "maybe running" after a minute (docs/STATE-TABLE.md row
+    // wait.long) keeps the seat as long: the dialog may still be open
+    const r = setup();
+    r.reg.finishInitialLoad();
+    r.send({ type: 'user.prompt', text: 'x' }, { source: 'hook' });
+    r.send({ type: 'tool.start', toolUseId: 'b1', name: 'Bash', input: { command: 'rm -rf build' } }, { source: 'hook' });
+    r.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm -rf build' }, { source: 'hook' });
+    r.tick(2 * MIN);
+    expect(r.get()).toMatchObject({ status: 'working', unconfirmedSince: T0 + 1 * MIN });
+    r.tick(117 * MIN);
+    expect(r.get().status).toBe('working');
+    r.tick(1 * MIN);
+    expect(r.get()).toMatchObject({ status: 'offline', statusSince: T0 + 120 * MIN });
 
     // a longer active window scales it (4 × 60 min)
     const l = setup();

@@ -12,7 +12,7 @@ import { clip } from '../helpers';
 import { RegistryStore } from './store';
 
 /** (WP9) activities whose tools may run for many minutes without any transcript growth */
-const LONG_ACTIVITIES: ReadonlySet<AgentActivity> = new Set(['running', 'browsing', 'delegating']);
+export const LONG_ACTIVITIES: ReadonlySet<AgentActivity> = new Set(['running', 'browsing', 'delegating']);
 
 export class StatusLayer extends RegistryStore {
   /** newest evidence of an agent: its own, or any present subagent's */
@@ -39,6 +39,8 @@ export class StatusLayer extends RegistryStore {
       const evidence = this.evidenceAt(a);
       const limit = this.staleAfterMs(a);
       if (now - evidence >= limit) next = evidence + limit;
+      // (v0.3.0) an unanswered request that may be running now: unconfirmed whatever else arrives
+      if (a.longRun && (next === undefined || a.longRun.since < next)) next = a.longRun.since;
     }
     if (next !== a.unconfirmedSince) {
       a.unconfirmedSince = next;
@@ -48,6 +50,7 @@ export class StatusLayer extends RegistryStore {
 
   protected clearUnconfirmedIfFresh(a: AgentState): void {
     if (a.unconfirmedSince === undefined) return;
+    if (a.status === 'working' && a.longRun) return;
     if (a.status !== 'working' || this.evidenceAt(a) + this.staleAfterMs(a) > a.unconfirmedSince) {
       a.unconfirmedSince = undefined;
       this.markDirty(a);
@@ -108,7 +111,10 @@ export class StatusLayer extends RegistryStore {
     if (a.status === status) return;
     a.status = status;
     a.statusSince = at;
-    if (status !== 'working') a.unconfirmedSince = undefined;
+    if (status !== 'working') {
+      a.unconfirmedSince = undefined;
+      a.longRun = undefined;
+    }
     if (status !== 'working' && status !== 'waiting') a.activity = 'none';
     // the error is history once the agent does something again (going offline keeps it)
     if (status !== 'error' && status !== 'offline') a.lastError = undefined;

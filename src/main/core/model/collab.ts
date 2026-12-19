@@ -2,12 +2,13 @@
  * Layer (c) of the state core — the collaboration record (docs/COLLAB.md). The ONLY place a
  * `CollabMoment` is made. The state machine reports its transitions here (a prompt the person
  * typed, a certain wait starting, the asked call's outcome, a wait that went away, a verified
- * delivery); the record turns them into moments, and the timers into "maybe running" and the
- * fading of a back-and-forth. Guesses never become moments.
+ * delivery, a wait that became "maybe running"); the record turns them into moments, and time
+ * into the fading of a back-and-forth. Guesses never become moments ("maybe running" is the one
+ * moment marked as a guess).
  *
  * PURE TS: no Node/Electron imports; time comes from the registry's clock.
  */
-import type { AgentActivity, AgentId, AgentKind, AgentOrigin } from '@shared/types';
+import type { AgentId, AgentKind, AgentOrigin } from '@shared/types';
 import {
   COLLAB_TIMING,
   type AwayDigestIds,
@@ -32,13 +33,13 @@ export type AskOutcome = 'ran' | 'answered' | 'notRun' | 'stopped';
 /** why a wait went away without its call's result */
 export type GoneWhy = 'turn.ended' | 'turn.interrupted' | 'prompt.replaced' | 'session.ended' | 'went.offline';
 
-/** activities whose calls may legitimately run for minutes once allowed */
-const LONG_ACTIVITIES: ReadonlySet<AgentActivity> = new Set(['running', 'browsing', 'delegating']);
-
 interface OpenAsk {
   moment: CollabMoment;
-  /** the person was (or may have been) at the computer at some time while it was open */
-  sawPresent: boolean;
+  /**
+   * the first time the person was (or may have been) at the computer while it was open: from then
+   * on the call may have been allowed. Undefined: away the whole time
+   */
+  presentAt?: number;
 }
 
 interface PerAgent {
@@ -82,7 +83,7 @@ export class CollabRecorder {
     if (cur && cur.moment.reason === reason) return; // the same wait, reported again
     if (cur) this.close(p, at);
     const m = this.add(a, 'asksMe', at, undefined, 'certain', [{ signal: reason === 'question' ? 'question' : 'permission.dialog', source, at }], live, { reason });
-    p.ask = { moment: m, sawPresent: this.presence !== 'away' };
+    p.ask = { moment: m, ...(this.presence !== 'away' ? { presentAt: at } : {}) };
   }
 
   /** the call the wait was about ended: allowed and ran, answered, did not run, or was stopped */
@@ -97,7 +98,7 @@ export class CollabRecorder {
       case 'ran':
       case 'answered':
         // a ✓ only for the person's own decision: never while they were away the whole time
-        if (open.sawPresent) {
+        if (open.presentAt !== undefined) {
           this.add(a, 'approved', at, at, 'certain', [{ signal: outcome === 'ran' ? 'tool.ran' : 'tool.answered', source, at }], live, extra);
           // answering a question is talking to the colleague; allowing a call is not
           if (outcome === 'answered') this.exchange(a, at, live);
@@ -152,25 +153,33 @@ export class CollabRecorder {
   }
 
   /**
-   * Time passes: an allowed long call becomes "maybe running"; a back-and-forth fades.
-   * `askedActivity` = the activity of the call an agent's wait is about, when known. `live`: the
-   * replay is over (crossings during it, or long ago, are not acted out).
+   * Since when the person may have allowed the open permission request of `id` (the first time
+   * they were, or may have been, at the computer while it was open); undefined when there is no
+   * such request or they were away the whole time. The state machine decides from it when a
+   * certain wait becomes "maybe running" (docs/STATE-TABLE.md row wait.long).
    */
-  tick(now: number, live: boolean, askedActivity: (id: AgentId) => AgentActivity | undefined): void {
-    for (const [id, p] of this.agents) {
-      const ask = p.ask;
-      if (ask && ask.moment.reason === 'permission' && ask.sawPresent) {
-        const crossing = ask.moment.startAt + COLLAB_TIMING.longRunMs;
-        const activity = askedActivity(id);
-        if (now >= crossing && activity !== undefined && LONG_ACTIVITIES.has(activity)) {
-          ask.moment.endAt = crossing;
-          p.ask = undefined;
-          const m = this.addRaw(id, ask.moment.demo === true, 'longRun', crossing, undefined, 'likely', [{ signal: 'wait.long', at: crossing }], this.isLive(live, crossing), {
-            reason: 'permission'
-          });
-          p.longRun = { moment: m, sawPresent: true };
-        }
-      }
+  allowableSince(id: AgentId): number | undefined {
+    const ask = this.agents.get(id)?.ask;
+    return ask && ask.moment.reason === 'permission' ? ask.presentAt : undefined;
+  }
+
+  /**
+   * The state machine moved a certain wait to "maybe running" at `at` (row wait.long): the request
+   * ends, a `longRun` moment (a guess: `likely`) stands until the call's own result or the turn's end.
+   */
+  longRun(a: CollabAgent, at: number, live: boolean): void {
+    const p = this.agents.get(a.id);
+    const ask = p?.ask;
+    if (!p || !ask) return;
+    ask.moment.endAt = Math.max(at, ask.moment.startAt);
+    p.ask = undefined;
+    const m = this.add(a, 'longRun', at, undefined, 'likely', [{ signal: 'wait.long', at }], live, { reason: 'permission' });
+    p.longRun = { moment: m, ...(ask.presentAt !== undefined ? { presentAt: ask.presentAt } : {}) };
+  }
+
+  /** Time passes: a back-and-forth fades. */
+  tick(now: number): void {
+    for (const p of this.agents.values()) {
       if (p.working && p.lastExchangeAt !== undefined && now >= p.lastExchangeAt + COLLAB_TIMING.workingWithFadeMs) {
         this.endWorking(p, p.lastExchangeAt + COLLAB_TIMING.workingWithFadeMs);
       }
@@ -195,8 +204,8 @@ export class CollabRecorder {
       this.awaySince = at;
     } else {
       for (const p of this.agents.values()) {
-        if (p.ask) p.ask.sawPresent = true;
-        if (p.longRun) p.longRun.sawPresent = true;
+        if (p.ask && p.ask.presentAt === undefined) p.ask.presentAt = at;
+        if (p.longRun && p.longRun.presentAt === undefined) p.longRun.presentAt = at;
       }
       const since = this.awaySince;
       this.awaySince = undefined;

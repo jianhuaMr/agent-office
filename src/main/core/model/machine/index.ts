@@ -150,8 +150,9 @@ export class SessionMachine extends LifecycleLayer {
 
       // offline without activity (a certain wait keeps its seat longer: the user may be away;
       // so does an unseen delivery, until it expires)
+      // (v0.3.0) so does a request now "maybe running" (row wait.long): the dialog may still be open
       const offlineMs =
-        a.status === 'waiting' && a.waiting?.certain ? Math.max(REGISTRY_TIMING.certainWaitOfflineMinMs, activeMs * 4) : activeMs;
+        (a.status === 'waiting' && a.waiting?.certain) || a.longRun ? Math.max(REGISTRY_TIMING.certainWaitOfflineMinMs, activeMs * 4) : activeMs;
       // (v0.3.0) signals we cannot read keep a live session present (but never "working")
       let offlineAt = Math.max(a.lastActivityAt, a.lastSeenAt) + offlineMs;
       if (keepUntil !== undefined) offlineAt = Math.max(offlineAt, keepUntil);
@@ -188,12 +189,11 @@ export class SessionMachine extends LifecycleLayer {
         this.markDirty(a);
       }
       if (a.status === 'working') this.applyPermissionHeuristic(a, now, live);
+      // (v0.3.0) a certain wait unanswered for a minute on a call that may run long: maybe running
+      else if (a.status === 'waiting') this.applyLongRun(a, now, live);
       this.refreshUnconfirmed(a, now);
     }
-    // (v0.3.0) layer (c): "maybe running" after an allowed long call, fading back-and-forth
-    this.collab.tick(now, live, (id) => {
-      const a = this.agents.get(id);
-      return a?.waiting && a.waitToolId !== undefined ? a.tools.get(a.waitToolId)?.activity : undefined;
-    });
+    // (v0.3.0) layer (c): a back-and-forth fades
+    this.collab.tick(now);
   }
 }

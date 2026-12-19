@@ -132,6 +132,13 @@ export interface AgentState {
   /** (v0.3.0) the tool a certain wait is about (its end resolves the wait), when known */
   waitToolId?: string;
   /**
+   * (v0.3.0, docs/STATE-TABLE.md row wait.long) a certain permission wait for a call that may run
+   * long stood unanswered for a minute while the person was (or may have been) here: it is no
+   * longer drawn as "waiting for you" but as "maybe running" (working, unconfirmed since `since`)
+   * until that call's own result, the end of the turn, a new prompt or a new wait.
+   */
+  longRun?: { toolId: string; since: number };
+  /**
    * (v0.3.0) newest signal of any kind, including ones we cannot read: keeps the agent present,
    * while only `lastActivityAt` (understood evidence) says it is working
    */

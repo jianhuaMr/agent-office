@@ -77,26 +77,30 @@ function office(heard: Heard[] = []): AgentSnapshot[] {
     }
   };
 
-  for (const sid of ['s-working', 's-waiting', 's-guess', 's-done', 's-error', 's-ended', 's-parent', 's-quiet', 's-seen']) prompt(sid);
+  for (const sid of ['s-working', 's-waiting', 's-guess', 's-done', 's-error', 's-ended', 's-parent', 's-quiet', 's-seen', 's-longrun']) prompt(sid);
   reply('s-working', 'w1', [{ type: 'tool_use', id: 't1', name: 'Grep', input: { pattern: 'x' } }]);
   reply('s-quiet', 'q1', [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/w/s-quiet/a.txt' } }]);
   reply('s-guess', 'g1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make' } }]);
-  hook('s-waiting', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'b1', tool_input: { command: 'make' } });
-  hook('s-waiting', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+  // (a quick call: still waiting after minutes; a command asked for minutes ago is "maybe running",
+  // docs/STATE-TABLE.md row wait.long)
+  hook('s-waiting', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_use_id: 'b1', tool_input: { file_path: '/w/s-waiting/a.txt', old_string: 'x', new_string: 'y' } });
+  hook('s-waiting', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Edit' });
+  hook('s-longrun', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'l1', tool_input: { command: 'make' } });
+  hook('s-longrun', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
   reply('s-done', 'd1', [{ type: 'text', text: 'Placeholder summary.' }], 'end_turn');
   reply('s-seen', 'n1', [{ type: 'text', text: 'Placeholder summary.' }], 'end_turn');
   reg.acknowledge('s-seen');
   hook('s-error', { hook_event_name: 'StopFailure', error: 'Placeholder API error' });
   hook('s-ended', { hook_event_name: 'SessionEnd', reason: 'other' });
   reply('s-parent', 'p1', [{ type: 'tool_use', id: 'task1', name: 'Task', input: { description: 'Placeholder', prompt: 'Placeholder subtask' } }]);
-  hook('s-parent', { hook_event_name: 'PreToolUse', agent_id: 'sub1', tool_name: 'Bash', tool_use_id: 'sb1', tool_input: { command: 'make' } });
-  hook('s-parent', { hook_event_name: 'Notification', agent_id: 'sub1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+  hook('s-parent', { hook_event_name: 'PreToolUse', agent_id: 'sub1', tool_name: 'Edit', tool_use_id: 'sb1', tool_input: { file_path: '/w/s-parent/a.txt', old_string: 'x', new_string: 'y' } });
+  hook('s-parent', { hook_event_name: 'Notification', agent_id: 'sub1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Edit' });
   tick(10 * S);
   // keep the working ones fresh; let the quiet one go unconfirmed
   reply('s-working', 'w2', [{ type: 'text', text: 'Placeholder progress.' }]);
   tick(3.5 * 60 * S);
   reply('s-working', 'w3', [{ type: 'text', text: 'Placeholder progress.' }]);
-  hook('s-parent', { hook_event_name: 'Notification', agent_id: 'sub1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+  hook('s-parent', { hook_event_name: 'Notification', agent_id: 'sub1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Edit' });
   return reg.list();
 }
 
@@ -114,6 +118,8 @@ describe('every surface reads the same derived state', () => {
     const parent = roster.find((e) => e.agent.id === 's-parent');
     expect(parent?.level).toBe('waiting');
     expect(parent?.urgentChild?.subagentId).toBe('sub1');
+    // a command asked for minutes ago is "maybe running" for every surface, never "waiting"
+    expect(attentionOf(byId['s-longrun']!)).toBe('unconfirmed');
   });
 
   it('main window: the office legend tone is the attention level', async () => {

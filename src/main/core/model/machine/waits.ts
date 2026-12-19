@@ -5,11 +5,13 @@
  * progress). PURE TS.
  */
 import type { NormalizedEvent, SourceKind } from '@shared/events';
+import { COLLAB_TIMING } from '@shared/collab';
 import type { ToolCall, WaitingInfo, WaitingReason } from '@shared/types';
 import type { AgentState, Live } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
 import { clip, clipLine, str } from '../helpers';
 import { guessTool, holdsWindow, isStale, recentlyEnded, sameCall } from '../intake';
+import { LONG_ACTIVITIES } from './status';
 import { WorkLayer } from './work';
 
 export class WaitLayer extends WorkLayer {
@@ -39,6 +41,9 @@ export class WaitLayer extends WorkLayer {
     // a guess never downgrades a confirmed wait (async hooks can arrive in any order: the
     // PermissionRequest guess may land after the Notification that confirmed the dialog)
     if (!e.certain && a.status === 'waiting' && a.waiting?.certain) return;
+    // (v0.3.0, row wait.long) the dialog of a request already drawn as "maybe running", reported
+    // again: the same request (no new call asks), not a new wait and not a second notification
+    if (a.longRun && reason === 'permission' && a.status === 'working' && this.permissionCandidate(a)?.id === a.longRun.toolId) return;
     const info: WaitingInfo = { reason, certain: !!e.certain };
     if (str(e.message)) info.message = clip(e.message as string, 300);
     if (hookGuess) {
@@ -175,6 +180,36 @@ export class WaitLayer extends WorkLayer {
   protected hooksActive(a: AgentState, now: number): boolean {
     const t = this.hookSeen.get(a.ref.sessionId);
     return t !== undefined && now - t <= REGISTRY_TIMING.hookSuppressMs;
+  }
+
+  /**
+   * (v0.3.0, docs/STATE-TABLE.md row wait.long, docs/COLLAB.md longRun) A certain permission wait
+   * for a call that may legitimately run for minutes (a command, browsing, a helper) that has had
+   * no answer a minute after the person could first have allowed it: they may have allowed it and
+   * the call is running. It is no longer "waiting for you" on any surface but "maybe running"
+   * (working, unconfirmed); the call's own result settles it later. Not while the person was away
+   * the whole time (nobody can have allowed it), not for a question or a quick call (an edit
+   * would be done already: it still waits). The notification already sent is not repeated.
+   */
+  protected applyLongRun(a: AgentState, now: number, live: Live): void {
+    const w = a.waiting;
+    if (a.status !== 'waiting' || !w?.certain || w.reason !== 'permission' || a.waitToolId === undefined) return;
+    const tool = a.tools.get(a.waitToolId);
+    if (!tool || tool.endedAt !== undefined || !LONG_ACTIVITIES.has(tool.activity)) return;
+    const from = this.collab.allowableSince(a.id);
+    if (from === undefined) return;
+    const crossing = Math.max(from, a.waitingSince) + COLLAB_TIMING.longRunMs;
+    if (now < crossing) return;
+    const toolId = a.waitToolId;
+    this.collab.longRun(a, crossing, live);
+    a.waiting = undefined;
+    a.waitToolId = undefined;
+    a.guessFeed = undefined;
+    this.setStatus(a, 'working', crossing, false);
+    this.syncActivityFromOpenTools(a);
+    a.longRun = { toolId, since: crossing };
+    a.unconfirmedSince = crossing;
+    this.markDirty(a);
   }
 
   protected applyPermissionHeuristic(a: AgentState, now: number, live: Live): void {

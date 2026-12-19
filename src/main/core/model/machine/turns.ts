@@ -27,6 +27,7 @@ export class TurnLayer extends ToolLayer {
     this.collab.handover(a, e.at, e.source, live);
     this.clearWaiting(a, e, 'always');
     this.closeOpenTools(a);
+    a.longRun = undefined;
     // (v0.3.0) the replaced unit of work: its end / late reply may still arrive (STATE-TABLE §5)
     if (a.work && a.kind === 'main') {
       a.prev = { work: a.work, startedAt: a.turnStartedAt ?? a.work.startAt, replacedAt: e.at, open: a.turnOpen, endedBy: new Map(a.turnEndedBy) };

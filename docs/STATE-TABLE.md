@@ -46,6 +46,7 @@
 | `alive` | 有动静但没有内容 | 转录增长了，但只是已知的无内容记录或非人类提示（来源认不出的提示除外）；hook 报告的非人类提示 |
 | `progress` | 会话在往前走，但没有可显示的内容 | API 重试提示、上下文压缩、`PreCompact`、正在运行的工具写出的进度记录（钩子的进度记录除外：钩子可能在权限提示之前运行） |
 | `unknown` | 看不懂的信号 | 无法解析的行、不认识的记录类型、不认识的 hook 事件、来源认不出的提示（见 §4） |
+| `wait.long` | 一分钟过去，没有新信号：授权框弹出 1 分钟还没有结果，等的又是可能跑很久的调用（命令、浏览、交给帮手） | 计时（`COLLAB_TIMING.longRunMs`，从你可能在电脑前的那一刻算起） |
 
 ## 3. 决策表
 
@@ -73,6 +74,7 @@
 | `alive` | working · working | waiting · waiting | waiting · maybeWaiting | done · delivered | idle · calm | working · working | error · error | ended · offline |
 | `progress` | working · working | waiting · waiting | working · working | done · delivered | idle · calm | working · working | error · error | ended · offline |
 | `unknown` | working · working | waiting · waiting | waiting · maybeWaiting | done · delivered | idle · calm | working · unconfirmed | error · error | ended · offline |
+| `wait.long` | waiting · maybeWaiting | working · unconfirmed | waiting · maybeWaiting | idle · delivered | idle · calm | working · unconfirmed | error · error | ended · offline |
 <!-- state-table:end -->
 
 补充说明（表里放不下的细节，测试同样覆盖）：
@@ -81,6 +83,7 @@
 - `permission` 和 `permission.guess` 在一轮已结束的列里会重新打开这一轮：授权请求本身就说明会话正在一轮里。
 - `permission.guess` 画成“可能在等你”（琥珀色 `?`），不发系统通知；它在动态里只在一个乱序窗口后仍未被确认、也未被清掉时出现一次（也是推测的样子）。随后的 `permission`（`Notification` `permission_prompt`）把它变成确定的等待。它不会把一个确定的等待降成推测：`waiting` 列保持确定，晚到的 `PermissionRequest`（异步 hook 可能互相超车）也一样。它等的那个工具结束 / 失败 / 被拒绝（就是放行或拒绝了）随时清掉它；别的工具开始或结束、模型输出、进展和确定的等待一样，要在一个乱序窗口之后才清掉它（§5）；这一轮结束随时清掉它。`PermissionRequest` 到达时它说的那个工具已经在一个窗口内结束了（它的 `PostToolUse` 超车了），这个推测不出现。
 - `notify.other` 的等待画成“可能在等你”；它不会把一个确定的等待降成推测。`notify.idle` 和 `notify.other` 在一轮已结束时都不算等待（scenario 11）。
+- `wait.long`：授权框弹出、你也在电脑前（或不知道在不在）已经 1 分钟，等的那个调用是命令、浏览或交给帮手这类可能跑很久的调用：你可能已经点了允许、它正在跑。从这一刻起它在**所有**界面上都不再是“等你”，而是“可能已在运行”（`working`，注意力等级 `unconfirmed`，灰色 `?`，不是琥珀色），同事从你桌旁走回自己的位子，手里的文件带着 `?`（`docs/COLLAB.md` 的 `longRun`）。已经发过的“等你”通知不再重发；同一个授权框再报一次也不会变回“等你”。那个调用自己的结果（成功 / 失败 / 拒绝 / 打断）、这一轮结束、你的新提示、新的等待都会结束这个状态。你整段时间都不在电脑前（不可能是你批准的）、问你问题、或者写文件这类瞬间完成的调用：仍然是“等你”。其他列是同样一分钟安静本来的结果：没有 hook 的命令一分钟没动静就是推测的等待（`maybeWaiting`），一轮结束 20 秒后从 `done` 变成 `idle`（交付仍在桌上）。
 - `interrupt` 和 `stop.error` 不产生交付、不发“完成”动态；`interrupt` 也不发“出错”动态。
 - `prompt.other` 之后模型的输出照常让员工回到“工作中”（这是自动继续的一轮），但它不算你交代的任务：不计入轮数，不发“接到新任务”，不清掉桌上的交付。
 - `ended` 列：结束以后只有你输入的新提示（晚于结束时刻至少一个乱序窗口）和会话重新开始（`SessionStart`）能让员工回来；其他迟到的信号只补记用量、工具结局和时间线。

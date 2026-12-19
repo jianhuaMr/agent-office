@@ -298,6 +298,8 @@ const CASES: Case[] = [
       h.tick(COLLAB_TIMING.longRunMs + 2 * S);
       expect(h.moments().map((m) => m.kind)).toEqual(['handover', 'asksMe', 'longRun']);
       expect(collabView(h.reg.collabState(), h.clock.t).asking[SID]?.kind).toBe('longRun');
+      // the state says the same (docs/STATE-TABLE.md row wait.long): maybe running, not waiting
+      expect(h.reg.get(SID)).toMatchObject({ status: 'working', unconfirmedSince: h.moments().at(-1)!.startAt });
       h.tick(30 * S);
       h.toolResult('t1', 'ok');
     },

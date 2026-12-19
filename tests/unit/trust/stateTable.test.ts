@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import type { NormalizedEvent } from '@shared/events';
 import type { AgentSnapshot } from '@shared/types';
 import { attentionOf, type AttentionLevel } from '@shared/attention';
+import { COLLAB_TIMING } from '@shared/collab';
 import { AgentRegistry } from '../../../src/main/core/model/registry';
 import { createParseContext, growthSignal, lineCounts, parseLine } from '../../../src/main/core/transcript/parser';
 import { mapHookInput } from '../../../src/main/linkage/hooks/mapping';
@@ -254,6 +255,11 @@ const SIGNALS: Record<string, Record<string, (h: H) => void>> = {
     'transcript tool progress record': (h) => h.tx({ type: 'progress', data: { type: 'bash_progress', elapsedTimeSeconds: 3 }, toolUseID: 't1' }),
     'hook compaction': (h) => h.hook({ hook_event_name: 'PreCompact', trigger: 'auto' })
   },
+  // (v0.3.0) a minute passes without a signal: a certain wait for a call that may run long
+  // becomes "maybe running" (the person is not known to be away: unknown counts as present)
+  'wait.long': {
+    'one minute passes': (h) => h.tick(COLLAB_TIMING.longRunMs + SEC)
+  },
   unknown: {
     'transcript unreadable line': (h) => h.raw('{"type":"assistant","message":'),
     'transcript unknown record': (h) => h.tx({ type: 'brand-new-record-type', payload: 1 }),
@@ -401,5 +407,100 @@ describe('docs/STATE-TABLE.md decision table', () => {
     }
     expect(observed(h.get())).toEqual({ status: 'working', level: 'unconfirmed' });
     expect(h.get().lastActivityAt).toBe(T0);
+  });
+});
+
+// the details §3 lists for wait.long: who becomes "maybe running" and who still waits; what ends it
+describe('wait.long (a certain wait unanswered for a minute) afterwards', () => {
+  const LONG = COLLAB_TIMING.longRunMs;
+  const ask = (h: H, name: string, input: Record<string, unknown>): void => {
+    h.user('Placeholder task');
+    h.tick(SEC);
+    h.toolUse('m1', 't1', name, input);
+    h.hook({ hook_event_name: 'PreToolUse', tool_name: name, tool_use_id: 't1', tool_input: input });
+    h.tick(SEC);
+    h.hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: `Claude needs your permission to use ${name}` });
+  };
+
+  it('is still waiting just before the minute, maybe running from it on (every surface reads the level)', () => {
+    const h = harness();
+    ask(h, 'Bash', { command: 'make deploy' });
+    h.tick(LONG - SEC);
+    expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+    h.tick(SEC);
+    expect(observed(h.get())).toEqual({ status: 'working', level: 'unconfirmed' });
+    expect(h.get().waiting).toBeUndefined();
+  });
+
+  it('browsing may run long too', () => {
+    const h = harness();
+    ask(h, 'WebFetch', { url: 'https://example.invalid/' });
+    h.tick(LONG + SEC);
+    expect(observed(h.get())).toEqual({ status: 'working', level: 'unconfirmed' });
+  });
+
+  it('a quick call (an edit) still waits: it would be done already', () => {
+    const h = harness();
+    ask(h, 'Edit', { file_path: '/w/demo/a.txt', old_string: 'x', new_string: 'y' });
+    h.tick(3 * LONG);
+    expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+  });
+
+  it('a question still waits', () => {
+    const h = harness();
+    h.user('Placeholder task');
+    SIGNALS['tool.ask']!.hook!(h);
+    h.tick(3 * LONG);
+    expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+  });
+
+  it('away the whole time: still waiting (nobody can have allowed it); a minute after the return: maybe running', () => {
+    const h = harness();
+    h.reg.setMePresent(false, T0);
+    ask(h, 'Bash', { command: 'make deploy' });
+    h.tick(5 * LONG);
+    expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+    h.reg.setMePresent(true, h.reg.get(SID)!.statusSince + 5 * LONG);
+    h.tick(LONG - 2 * SEC);
+    expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+    h.tick(3 * SEC);
+    expect(observed(h.get())).toEqual({ status: 'working', level: 'unconfirmed' });
+  });
+
+  it('the notification is not repeated, and the same dialog reported again does not make it wait again', () => {
+    const h = harness();
+    const feed: string[] = [];
+    h.reg.onFeed((item) => feed.push(item.kind));
+    ask(h, 'Bash', { command: 'make deploy' });
+    h.tick(LONG + SEC);
+    h.hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    h.tick(SEC);
+    expect(observed(h.get())).toEqual({ status: 'working', level: 'unconfirmed' });
+    expect(feed.filter((k) => k === 'waiting')).toHaveLength(1);
+  });
+
+  it('stays maybe running while other signals arrive; the call\u2019s own result ends it', () => {
+    const h = harness();
+    ask(h, 'Bash', { command: 'make deploy' });
+    h.tick(LONG + SEC);
+    SIGNALS.progress!['transcript tool progress record']!(h);
+    h.text('m5', 'Placeholder reply text.');
+    expect(observed(h.get())).toEqual({ status: 'working', level: 'unconfirmed' });
+    h.tick(30 * SEC);
+    SIGNALS['tool.end']!.hook!(h);
+    expect(observed(h.get())).toEqual({ status: 'working', level: 'working' });
+  });
+
+  it.each([
+    ['stop', 'hook', { status: 'done', level: 'calm' }],
+    ['interrupt', 'transcript', { status: 'idle', level: 'calm' }],
+    ['prompt.human', 'hook', { status: 'working', level: 'working' }],
+    ['session.end', 'hook', { status: 'ended', level: 'offline' }]
+  ] as const)('%s (%s) ends it', (row, variant, cell) => {
+    const h = harness();
+    ask(h, 'Bash', { command: 'make deploy' });
+    h.tick(LONG + SEC);
+    SIGNALS[row]![variant]!(h);
+    expect(observed(h.get())).toEqual(cell);
   });
 });

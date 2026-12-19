@@ -223,8 +223,13 @@ export class ToolLayer extends WaitLayer {
       const outcome = denied ? 'notRun' : interrupted ? 'stopped' : a.waiting.reason === 'question' ? 'answered' : 'ran';
       this.collab.resolved(a, outcome, Math.max(e.at, a.waitingSince), e.source, live);
       this.clearWaiting(a, { ...e, at: Math.max(e.at, a.waitingSince) }, 'always');
-    }
-    else this.clearWaiting(a, e, 'movedOn');
+    } else if (a.longRun && t.id === a.longRun.toolId) {
+      // (v0.3.0, row wait.long) the call of a "maybe running" request ended: now it is known
+      const outcome = denied ? 'notRun' : interrupted ? 'stopped' : 'ran';
+      this.collab.resolved(a, outcome, Math.max(e.at, a.longRun.since), e.source, live);
+      a.longRun = undefined;
+      this.clearWaiting(a, e, 'movedOn');
+    } else this.clearWaiting(a, e, 'movedOn');
     if (a.currentTool?.id === t.id) a.currentTool = undefined;
     if (a.turnOpen && (a.status === 'working' || a.status === 'waiting')) {
       if (a.status !== 'waiting') this.setStatus(a, 'working', e.at, false);
