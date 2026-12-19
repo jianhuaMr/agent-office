@@ -340,6 +340,40 @@
   - 为什么：人多时加出的站立工位按平面图规定的那一排摆放，不再用写死的位置。
 - `8c6c1f2` [v0.3.0] Never hand the floor plan's mySeat to anyone but the user
   - 为什么：我的位子任何时候都不会分给同事，即使我的人物还没显示出来、或者办公室坐满了。
+- `f1a3979` [v0.3.0] CHANGELOG: record the new office floor, presence and glue
+  - 为什么：开发记录要覆盖每个提交。
+- `dcef688` [v0.3.0] Turn "finished a turn" notifications off by default
+  - 为什么：整天开着也不该被打扰；完成一轮不是需要你的事，默认不提醒，已经明确设置过的保留原样。
+- `e760a6b` [v0.3.0] Notify only certain needs-me; hold notifications during do-not-disturb
+  - 为什么：通知只在确定需要你的时候发；勿扰期间先压住，结束时给一条汇总。
+- `5dcb9b3` [v0.3.0] Call an unseen delivery "已交付" instead of "交付待看" on every surface
+  - 为什么：没看过的交付不是待办，不该显示成要你处理的样子。
+- `ea32609` [v0.3.0] Replace the empty-office card with one quiet line at the top
+  - 为什么：空办公室不再用一张大卡片挡住画面，只在顶部留一行提示。
+- `a32352c` [v0.3.0] Say where to answer by the session's entry point, not "back to the terminal"
+  - 为什么：在桌面应用里干活的人不该被告知回到终端；按会话的入口说清在哪里处理。
+- `eb12b5a` [v0.3.0] Show 【今天】 in the side panel while nobody is selected
+  - 为什么：不用点任何东西也能看到今天你和同事之间发生了什么。
+- `29753da` [v0.3.0] Put coverage and onboarding in everyday words; drop the last dispatch wording
+  - 为什么：用日常的说法描述办公室能看到什么，去掉派活、经营这类已不存在功能的词。
+- `888427e` [v0.3.0] README: describe the v0.3.0 office in plain words
+  - 为什么：说明新办公室：我的位子、同事一直在、协作时刻、今天、勿扰。
+- `5ec85cb` [v0.3.0] E2E: empty strip, no notification for a finished turn, certain wait, do-not-disturb
+  - 为什么：端到端确认整天使用时的提醒规则和勿扰汇总。
+- `af6894e` [v0.3.0] Add "me" and do-not-disturb settings, settings schema 3
+  - 为什么：我的名字、外观和勿扰需要存下来；加一次设置迁移，降级也能读。
+- `cb58a7d` [v0.3.0] Watch whether the computer is in use and keep do-not-disturb in main
+  - 为什么：办公室里我的椅子要在我离开电脑时空出来；只看电脑有没有在用，不看我在做什么。
+- `04857cc` [v0.3.0] Draw me at my desk in the office and on the board, headphones while do-not-disturb
+  - 为什么：我在办公室里有自己的人物；勿扰时戴上耳机，一眼能看出。
+- `c5fe6c3` [v0.3.0] Settings → 我: name tag, outfit, presence switch, do-not-disturb schedule
+  - 为什么：名字、外观、是否显示离开、勿扰时间段都能在设置里改。
+- `302993f` [v0.3.0] Notifier reads the real presence and do-not-disturb state
+  - 为什么：通知和勿扰并行开发，合并时把通知接到真正的状态上。
+- `a6a4dd9` [v0.3.0] Load the tray's do-not-disturb line at run time in the renderer test
+  - 为什么：渲染端的类型检查不收录主进程文件，改成运行时加载。
+- `6f895fb` [v0.3.0] Remove the today's-tokens counter from the top bar
+  - 为什么：办公室里不放累计数字。
 
 ## v0.2.1 — 2026-12-18
 
