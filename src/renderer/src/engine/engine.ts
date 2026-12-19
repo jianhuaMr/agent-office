@@ -1141,11 +1141,16 @@ export class Engine implements OfficeEngine {
 
   private readonly scanOptsObj = { reduced: false, focus: false, widget: false, time: 0 };
 
-  /** scene values outside the people that a frame shows and the simulation can change */
+  /**
+   * scene values outside the people that a frame shows and the simulation can change; (v0.3.0)
+   * with the wall-clock minute (daylight, the city lights, "N 分钟"): the deadline for the next
+   * minute counts as due only within a few ms of it, and a wake that lands just past it plans the
+   * one after, so without the minute here a scene at rest could keep showing an old minute
+   */
   private signatureExtra(): readonly unknown[] {
     const x = this.sigExtra;
     x.length = 0;
-    x.push(this.sim.doorOpen, this.sim.meetingVersion, this.sim.list.length, this.eventCount, this.selected, this.hovered);
+    x.push(this.sim.doorOpen, this.sim.meetingVersion, this.sim.list.length, this.eventCount, this.selected, this.hovered, Math.floor(this.now() / 60_000));
     return x;
   }
 
