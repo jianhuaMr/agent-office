@@ -174,22 +174,37 @@ let quitState: QuitState = 'running';
 /** (v0.3.0) set by powerMonitor 'shutdown' (macOS log out / shut down / restart) */
 let systemShutdown = false;
 
+/**
+ * (v0.3.0) Write what must survive now, synchronously: settings, the staff directory and the
+ * acknowledgements. A system shutdown does not wait for the asynchronous disposal, and a normal
+ * quit's disposal may hit its 5 s limit; either way the last second of changes is on disk first.
+ */
+function flushSync(): void {
+  for (const [name, fn] of [
+    ['settings', () => handles.settings?.flushSync?.()],
+    ['core', () => handles.core?.flushSync?.()]
+  ] as const) {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`[agent-office] ${name} flush failed: ${errorMessage(err)}`);
+    }
+  }
+}
+
 function onBeforeQuit(event: Electron.Event): void {
   const plan = beforeQuitPlan(quitState, systemShutdown);
   if (plan === 'proceed') return;
   if (plan === 'fast') {
-    // never hold the quit: write the settings now, start the rest best-effort
+    // never hold the quit: write what must survive now, start the rest best-effort
     quitState = 'done';
-    try {
-      handles.settings?.flushSync?.();
-    } catch (err) {
-      console.error(`[agent-office] settings flush failed: ${errorMessage(err)}`);
-    }
+    flushSync();
     void disposeAll();
     return;
   }
   event.preventDefault();
   if (plan === 'hold') return;
+  flushSync();
   quitState = 'disposing';
   const timeout = new Promise<void>((r) => setTimeout(r, 5000).unref());
   void Promise.race([disposeAll(), timeout]).finally(() => {

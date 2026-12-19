@@ -356,6 +356,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       });
     },
     configDirEntries: () => dirs.map((d) => ({ path: d.path, exists: d.exists, origin: d.origin })),
+    flushSync() {
+      acks.flushSync();
+      staff.flushSync();
+    },
     async dispose() {
       disposed = true;
       clearInterval(tickTimer);

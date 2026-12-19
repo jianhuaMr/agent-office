@@ -277,6 +277,11 @@ export class StaffService implements StaffHooks {
     return this.store.flush();
   }
 
+  /** (v0.3.0) Write pending changes now, synchronously (quit / system shutdown). */
+  flushSync(): void {
+    this.store.flushSync();
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     if (this.emitTimer) clearTimeout(this.emitTimer);

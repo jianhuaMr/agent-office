@@ -400,3 +400,75 @@ describe('parseStaffFile', () => {
     expect(parseStaffFile(JSON.stringify({ version: 1 }))).toBeUndefined();
   });
 });
+
+describe('StaffStore.flushSync (v0.3.0)', () => {
+  it('writes pending changes at once, before the debounce, atomically (no temp file left)', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const s = await StaffStore.open({ filePath, now: () => T0, debounceMs: 60_000, ...quiet });
+    s.data.recordingSince = T0 - 42;
+    s.changed();
+    expect(existsSync(filePath)).toBe(false); // the debounced write has not run
+    s.flushSync();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 42);
+    expect(readdirSync(d)).toEqual([STAFF_FILE]);
+    // nothing pending: nothing more to do, and dispose has nothing left either
+    s.flushSync();
+    await s.dispose();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 42);
+  });
+
+  it('an asynchronous write still running does not put its older content over the synchronous one', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let renames = 0;
+    const s = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      debounceMs: 60_000,
+      rename: async (from, to) => {
+        renames++;
+        await gate;
+        renameSync(from, to);
+      },
+      ...quiet
+    });
+    s.data.recordingSince = T0 - 1;
+    s.changed();
+    const pending = s.flush(); // its temp file is written, its rename waits
+    await new Promise((r) => setTimeout(r, 20));
+    s.data.recordingSince = T0 - 2;
+    s.changed();
+    s.flushSync();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 2);
+    release();
+    await pending;
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 2);
+    expect(readdirSync(d)).toEqual([STAFF_FILE]);
+    expect(renames).toBeLessThanOrEqual(1);
+  });
+
+  it('read-only and in-memory stores never write', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(filePath, JSON.stringify(emptyStaffFile(T0 - 1000)));
+    const ro = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      readFile: async () => {
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      },
+      retryDelaysMs: [],
+      ...quiet
+    });
+    ro.data.recordingSince = T0;
+    ro.changed();
+    ro.flushSync();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 1000);
+    const mem = await StaffStore.open({ filePath: '', now: () => T0, ...quiet });
+    mem.changed();
+    expect(() => mem.flushSync()).not.toThrow();
+  });
+});

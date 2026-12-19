@@ -1,5 +1,5 @@
 /** (WP8) acks.json: first run, restore after restart, 48 h pruning, corrupt files. */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACK_RETENTION_MS, ACKS_FILE, AckStore, parseAcksFile } from '../../../src/main/core/acks';
@@ -129,5 +129,34 @@ describe('AckStore', () => {
     await store.flush();
     expect(store.isAcked('s1', T0 + 5)).toBe(true);
     expect(existsSync(ACKS_FILE)).toBe(false);
+  });
+});
+
+describe('AckStore.flushSync (v0.3.0)', () => {
+  it('writes pending acknowledgements at once, atomically, and an older asynchronous write does not overwrite them', async () => {
+    const p = file();
+    const store = await AckStore.open({ filePath: p, now: () => T0, debounceMs: 60_000 });
+    await store.flush(); // the first-run file
+    store.record('s1', T0 - 10);
+    const older = store.flush(); // asynchronous, with s1 only
+    store.record('s2', T0 - 5);
+    store.flushSync();
+    expect(read(p)).toMatchObject({ acks: { s1: T0 - 10, s2: T0 - 5 } });
+    await older;
+    expect(read(p)).toMatchObject({ acks: { s1: T0 - 10, s2: T0 - 5 } });
+    const dir = p.slice(0, p.lastIndexOf('/'));
+    expect(readdirSync(dir).filter((n) => n.includes('.tmp-'))).toEqual([]);
+  });
+
+  it('nothing pending: no write; in memory: never', async () => {
+    const p = file();
+    const store = await AckStore.open({ filePath: p, now: () => T0, debounceMs: 60_000 });
+    await store.flush();
+    const before = readFileSync(p, 'utf8');
+    store.flushSync();
+    expect(readFileSync(p, 'utf8')).toBe(before);
+    const mem = await AckStore.open({ filePath: '', now: () => T0 });
+    mem.record('x', T0);
+    expect(() => mem.flushSync()).not.toThrow();
   });
 });

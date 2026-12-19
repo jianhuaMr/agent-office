@@ -12,7 +12,9 @@
  *   `readOnly`), so a real staff.json is never overwritten by one we could not read. The same
  *   when a corrupt file cannot be moved aside. `recover()` tries again later (the service
  *   schedules it); once it succeeds the store holds the file's data and is writable. Never throws.
- * - Save: debounced (1 s), atomic and durable (temp file, fsync, rename), `flush()` on quit. A
+ * - Save: debounced (1 s), atomic and durable (temp file, fsync, rename), `flush()` on quit;
+ *   (v0.3.0) `flushSync()` writes the same way synchronously (quit, system shutdown: the last
+ *   second of changes is not lost while the asynchronous write would still be waiting). A
  *   crash between writing the temp file and the rename leaves staff.json as it was; the orphaned
  *   temp file is removed at the next start. Rolling backups (backups.ts): before staff.json is
  *   replaced, the file on disk — if it validates completely — becomes `staff.json.bak-1` (the
@@ -22,6 +24,7 @@
  *   log file is kept on disk, docs: README "出问题时"; fs messages carry the full path).
  */
 import { randomBytes } from 'node:crypto';
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
@@ -102,6 +105,10 @@ export class StaffStore {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = false;
   private writing: Promise<void> = Promise.resolve();
+  /** (v0.3.0) asynchronous writes started and not finished */
+  private inflight = 0;
+  /** (v0.3.0) bumped by every flushSync: an asynchronous write started before it must not rename its older content over it */
+  private syncWrites = 0;
   private disposed = false;
   /** when the newest backup was made (undefined: not looked up yet) */
   private lastBackupAt: number | undefined;
@@ -255,8 +262,40 @@ export class StaffStore {
     if (!this.pending) return this.writing;
     this.pending = false;
     const text = JSON.stringify(this.data) + '\n';
-    this.writing = this.writing.then(() => this.writeNow(text));
+    const gen = this.syncWrites;
+    this.inflight++;
+    this.writing = this.writing.then(() => this.writeNow(text, gen)).finally(() => {
+      this.inflight--;
+    });
     return this.writing;
+  }
+
+  /**
+   * (v0.3.0) Write pending changes now, synchronously (temp file, fsync, rename), like the
+   * settings' flushSync: called when the app quits, before the asynchronous disposal that a system
+   * shutdown may not wait for. Also writes while an asynchronous write is still running (its
+   * content may be older; that write then leaves staff.json alone). No backup generation here
+   * (that step is asynchronous; the next save makes it). Never throws.
+   */
+  flushSync(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    if (!this.filePath || this.readOnly || this.disposed) return;
+    if (!this.pending && this.inflight === 0) return;
+    this.pending = false;
+    this.syncWrites++;
+    this.rewriteSync();
+  }
+
+  private rewriteSync(): void {
+    try {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      writeAtomicSync(this.filePath, JSON.stringify(this.data) + '\n');
+    } catch (err) {
+      this.log(`cannot write ${basename(this.filePath)} (${errCode(err)})`);
+    }
   }
 
   /** Final flush; later changes are ignored. */
@@ -297,11 +336,20 @@ export class StaffStore {
     }
   }
 
-  private async writeNow(text: string): Promise<void> {
+  private async writeNow(text: string, gen: number): Promise<void> {
     try {
       await mkdir(dirname(this.filePath), { recursive: true });
-      await writeAtomic(this.filePath, text, this.opts.rename ?? rename, () => this.keepBackup());
+      await writeAtomic(this.filePath, text, this.opts.rename ?? rename, async () => {
+        if (this.syncWrites !== gen) throw SUPERSEDED;
+        await this.keepBackup();
+        // a flushSync during the backup step wrote newer content: keep it
+        if (this.syncWrites !== gen) throw SUPERSEDED;
+      });
+      // a flushSync ran while the rename was under way: that rename may have put this older
+      // content over the newer one, so the newest is written again
+      if (this.syncWrites !== gen) this.rewriteSync();
     } catch (err) {
+      if (err === SUPERSEDED) return;
       this.log(`cannot write ${basename(this.filePath)} (${errCode(err)})`);
     }
   }
@@ -351,6 +399,31 @@ async function writeDurable(path: string, text: string): Promise<void> {
     await fh.sync();
   } finally {
     await fh.close();
+  }
+}
+
+/** thrown inside a write that a newer synchronous write replaced (not an error) */
+const SUPERSEDED = new Error('superseded by a synchronous write');
+
+/** (v0.3.0) writeAtomic, synchronously: temp file (fsync'ed), then rename; the temp file is removed on failure */
+function writeAtomicSync(path: string, text: string): void {
+  const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    const fd = openSync(tmp, 'w');
+    try {
+      writeSync(fd, text, null, 'utf8');
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* ignore */
+    }
+    throw err;
   }
 }
 

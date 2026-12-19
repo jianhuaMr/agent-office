@@ -20,8 +20,9 @@
  * No Electron imports.
  */
 import { randomBytes } from 'node:crypto';
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 
 export const ACKS_FILE = 'acks.json';
 export const ACK_RETENTION_MS = 48 * 3_600_000;
@@ -45,9 +46,12 @@ export interface AckStoreOptions {
   log?: (msg: string) => void;
 }
 
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/** the error code only (fs messages carry full paths) */
+function errCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : err instanceof Error ? err.name : 'error';
 }
+
 
 function isTime(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -89,6 +93,10 @@ export class AckStore {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = false;
   private writing: Promise<void> = Promise.resolve();
+  /** (v0.3.0) asynchronous writes started and not finished */
+  private inflight = 0;
+  /** (v0.3.0) bumped by every flushSync (see StaffStore: an older asynchronous write then skips its rename) */
+  private syncWrites = 0;
 
   private constructor(opts: AckStoreOptions, data: AcksFileShape, firstRun: boolean) {
     this.filePath = opts.filePath;
@@ -109,7 +117,7 @@ export class AckStore {
       try {
         text = await readFile(opts.filePath, 'utf8');
       } catch (err) {
-        if ((err as { code?: string }).code !== 'ENOENT') log(`cannot read ${opts.filePath}: ${errMsg(err)}`);
+        if ((err as { code?: string }).code !== 'ENOENT') log(`cannot read ${basename(opts.filePath)}: ${errCode(err)}`);
       }
       if (text !== undefined) {
         data = parseAcksFile(text);
@@ -203,8 +211,54 @@ export class AckStore {
     }
     if (!this.pending) return this.writing;
     this.pending = false;
-    this.writing = this.writing.then(() => this.writeNow());
+    const text = this.text();
+    const gen = this.syncWrites;
+    this.inflight++;
+    this.writing = this.writing.then(() => this.writeNow(text, gen)).finally(() => {
+      this.inflight--;
+    });
     return this.writing;
+  }
+
+  /**
+   * (v0.3.0) Write pending changes now, synchronously and atomically (temp file, fsync, rename):
+   * the app is quitting or the system shutting down, the debounced write would not run.
+   */
+  flushSync(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    if (!this.filePath || (!this.pending && this.inflight === 0)) return;
+    this.pending = false;
+    this.syncWrites++;
+    this.writeNowSync();
+  }
+
+  private writeNowSync(): void {
+    const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+    try {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      const fd = openSync(tmp, 'w');
+      try {
+        writeSync(fd, this.text(), null, 'utf8');
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, this.filePath);
+    } catch (err) {
+      this.log(`cannot write ${basename(this.filePath)}: ${errCode(err)}`);
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  private text(): string {
+    return JSON.stringify(this.toJSON(), null, 2) + '\n';
   }
 
   /** Cancel the debounce timer (pending changes are written by a final `flush()`). */
@@ -223,16 +277,23 @@ export class AckStore {
     this.timer.unref?.();
   }
 
-  private async writeNow(): Promise<void> {
+  /** atomic: temp file, then rename (a crash leaves acks.json as it was) */
+  private async writeNow(text: string, gen: number): Promise<void> {
     if (!this.filePath) return;
-    const text = JSON.stringify(this.toJSON(), null, 2) + '\n';
     const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await mkdir(dirname(this.filePath), { recursive: true });
       await writeFile(tmp, text, 'utf8');
+      // a flushSync wrote newer content meanwhile: keep it
+      if (this.syncWrites !== gen) {
+        await unlink(tmp).catch(() => undefined);
+        return;
+      }
       await rename(tmp, this.filePath);
+      // a flushSync ran while the rename was under way: write the newest again
+      if (this.syncWrites !== gen) this.writeNowSync();
     } catch (err) {
-      this.log(`cannot write ${this.filePath}: ${errMsg(err)}`);
+      this.log(`cannot write ${basename(this.filePath)}: ${errCode(err)}`);
       try {
         await unlink(tmp);
       } catch {

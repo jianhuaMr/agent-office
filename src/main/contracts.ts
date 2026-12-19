@@ -88,6 +88,8 @@ export interface CoreHandle {
   setClaudeConfigDir?(dir: string): Promise<void>;
   /** (v0.3.0) the watched config dirs and where each came from (self-check); optional for test doubles */
   configDirEntries?(): { path: string; exists: boolean; origin: 'env' | 'home' | 'extra' }[];
+  /** (v0.3.0) write the staff directory and the acknowledgements now, synchronously (quit / system shutdown); optional for test doubles */
+  flushSync?(): void;
   dispose(): Promise<void>;
 }
 
