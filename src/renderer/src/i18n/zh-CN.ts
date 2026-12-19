@@ -323,6 +323,10 @@ export const zhCN = {
   'hooks.transport.note.http': 'HTTP 方式：Claude Code 直接把事件 POST 到本地服务（需要 Claude Code ≥ 2.1.63）。办公室没开时，Claude Code 里每次调用工具都可能显示一行 hook 报错；长期不用请卸载。',
   'hooks.via.command': '命令方式',
   'hooks.via.http': 'HTTP 方式',
+  'hooks.update.title': '有更新可用',
+  'hooks.update.body': '新版本的精准模式多收几种事件（请求授权、授权被拒、出错停下），状态能判断得更准。点“预览更新”能看到要加的几行，确认后才会写入。',
+  'hooks.update.preview': '预览更新…',
+  'hooks.update.apply': '更新',
   'hooks.switch.title': '传输方式待切换',
   'hooks.switch.body': '已安装的是{from}，设置里选的是{to}。重新安装一次即可切换（在同一次写入里替换本应用的条目）。',
 

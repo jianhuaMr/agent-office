@@ -318,6 +318,12 @@ export interface HooksStatus {
    * status `partial` and are removed by uninstall; absent when there are none.
    */
   otherSettingsPaths?: string[];
+  /**
+   * (v0.3.0) installed, but an install now would change the office's entries (events added since
+   * the install, or an entry in an older form). Settings shows "有更新可用" with the same preview;
+   * the file is never rewritten without that. Absent when false.
+   */
+  updateAvailable?: boolean;
 }
 
 /**

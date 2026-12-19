@@ -6,8 +6,10 @@ import type { HookTransport } from '../../../src/shared/types';
 import {
   HooksInstaller,
   type HookTarget,
+  BASE_HOOK_EVENTS,
   OFFICE_HOOK_EVENTS,
   allowedUrlPattern,
+  hookEventsFor,
   applyInstall,
   applyUninstall,
   buildHookCommand,
@@ -24,6 +26,7 @@ import {
 } from '../../../src/main/linkage/hooks/installer';
 
 const TOKEN = 'tok_ABCdef123-xyz';
+const TOOL_EVENTS: readonly string[] = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied'];
 
 let dir: string;
 let port: number;
@@ -77,13 +80,15 @@ describe('pure helpers', () => {
     expect(isOurHookUrl(42, TOKEN)).toBe(false);
   });
 
-  it('writes the matcher only for tool events', () => {
+  it('writes the matcher only for tool events; never PermissionRequest over http', () => {
     const out = applyInstall({}, http()) as { hooks: Record<string, any[]> };
-    for (const ev of OFFICE_HOOK_EVENTS) {
+    expect(Object.keys(out.hooks)).toEqual(OFFICE_HOOK_EVENTS.filter((e) => e !== 'PermissionRequest'));
+    expect(hookEventsFor('http')).toEqual(Object.keys(out.hooks));
+    for (const ev of hookEventsFor('http')) {
       expect(out.hooks[ev]).toHaveLength(1);
       const group = out.hooks[ev]![0];
       expect(group.hooks).toEqual([{ type: 'http', url: `http://127.0.0.1:47821/hooks/${TOKEN}`, timeout: 2 }]);
-      if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(ev)) expect(group.matcher).toBe('*');
+      if (TOOL_EVENTS.includes(ev)) expect(group.matcher).toBe('*');
       else expect('matcher' in group).toBe(false);
     }
   });
@@ -99,7 +104,7 @@ describe('pure helpers', () => {
     const s = applyInstall({}, http(5000));
     const info = inspectHooks(s, port, TOKEN);
     expect(info.exact).toEqual([]);
-    expect(info.present).toHaveLength(OFFICE_HOOK_EVENTS.length);
+    expect(info.present).toHaveLength(hookEventsFor('http').length);
     expect(info.ports).toEqual([5000]);
     expect(info.transports).toEqual(['http']);
   });
@@ -119,11 +124,11 @@ describe('HooksInstaller on a temp config dir', () => {
     expect(text).toBe(preview.after);
     expect(text.endsWith('}\n')).toBe(true);
     expect(text).toContain('\n  "hooks": {\n    "SessionStart": [');
-    expect(Object.keys(read().hooks)).toEqual([...OFFICE_HOOK_EVENTS]);
+    expect(Object.keys(read().hooks)).toEqual([...hookEventsFor('http')]);
     expect(backups()).toEqual([]);
 
     const st = await installer.status();
-    expect(st).toMatchObject({ installed: true, partial: false, settingsPath: settingsFile(), ports: [47821] });
+    expect(st).toMatchObject({ installed: true, updateAvailable: false, partial: false, settingsPath: settingsFile(), ports: [47821] });
   });
 
   it('creates the config dir itself when needed', async () => {
@@ -164,7 +169,7 @@ describe('HooksInstaller on a temp config dir', () => {
     expect(backups()).toHaveLength(1);
     // exactly one entry of ours per event
     const s = read();
-    for (const ev of OFFICE_HOOK_EVENTS) {
+    for (const ev of hookEventsFor('http')) {
       const ours = (s.hooks[ev] as any[]).flatMap((g) => g.hooks).filter((h: any) => isOurHookUrl(h.url, TOKEN));
       expect(ours).toHaveLength(1);
     }
@@ -338,11 +343,12 @@ describe('command transport (pure)', () => {
   it('builds the exact async command entry for every event', () => {
     expect(buildHookCommand(47821, TOKEN)).toBe(COMMAND(47821));
     const out = applyInstall({}, cmd()) as { hooks: Record<string, any[]> };
+    expect(Object.keys(out.hooks)).toEqual([...OFFICE_HOOK_EVENTS]);
     for (const ev of OFFICE_HOOK_EVENTS) {
       expect(out.hooks[ev]).toHaveLength(1);
       const group = out.hooks[ev]![0];
       expect(group.hooks).toEqual([{ type: 'command', command: COMMAND(47821), async: true, timeout: 5 }]);
-      if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(ev)) expect(group.matcher).toBe('*');
+      if (TOOL_EVENTS.includes(ev)) expect(group.matcher).toBe('*');
       else expect('matcher' in group).toBe(false);
     }
   });
@@ -675,5 +681,48 @@ describe('settings.json edited in place (only our entries change)', () => {
     await installer.install();
     const second = readFileSync(settingsFile(), 'utf8');
     expect(second).toBe(first.replaceAll(':47821/', ':47900/'));
+  });
+});
+
+describe('update from the 0.2.x event set (never applied by itself)', () => {
+  /** settings.json as 0.2.x left it: our entries for the 11 base events only */
+  const v02 = (target: HookTarget): Record<string, any> => {
+    const s = applyInstall(structuredClone(USER_SETTINGS), target) as Record<string, any>;
+    for (const ev of OFFICE_HOOK_EVENTS) if (!(BASE_HOOK_EVENTS as readonly string[]).includes(ev)) delete s.hooks[ev];
+    return s;
+  };
+
+  for (const t of ['http', 'command'] as const) {
+    it(`${t}: installed with an update available; the preview only adds the new events; status() never writes`, async () => {
+      transport = t;
+      const text = JSON.stringify(v02(t === 'http' ? http() : cmd()), null, 2) + '\n';
+      writeFileSync(settingsFile(), text);
+      const st = await installer.status();
+      expect(st).toMatchObject({ installed: true, updateAvailable: true, partial: false, transport: t });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(text); // a status check is read-only
+      expect(backups()).toEqual([]);
+
+      const preview = await installer.preview();
+      expect(removedLines(text, preview.after)).toEqual([]); // additions only
+      const added = Object.keys(JSON.parse(preview.after).hooks).filter((e) => !(e in JSON.parse(text).hooks));
+      expect(added).toEqual(t === 'http' ? ['StopFailure', 'PermissionDenied'] : ['StopFailure', 'PermissionDenied', 'PermissionRequest']);
+
+      await installer.install();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(preview.after);
+      expect(await installer.status()).toMatchObject({ installed: true, updateAvailable: false, partial: false });
+      await installer.uninstall();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(JSON.stringify(USER_SETTINGS, null, 2) + '\n');
+    });
+  }
+
+  it('switching command → http removes our PermissionRequest entry (http hooks are synchronous)', () => {
+    const viaCmd = applyInstall(structuredClone(USER_SETTINGS), cmd()) as Record<string, any>;
+    expect(viaCmd.hooks.PermissionRequest).toHaveLength(1);
+    const viaHttp = applyInstall(viaCmd, http()) as Record<string, any>;
+    expect('PermissionRequest' in viaHttp.hooks).toBe(false);
+    // a user's own PermissionRequest hook stays
+    const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-approver' }] };
+    viaCmd.hooks.PermissionRequest.unshift(own);
+    expect((applyInstall(viaCmd, http()) as Record<string, any>).hooks.PermissionRequest).toEqual([own]);
   });
 });

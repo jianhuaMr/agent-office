@@ -546,6 +546,20 @@ function HooksTab(): React.JSX.Element {
           <span className="ao-mono-small">{hooks.error}</span>
         </div>
       ) : null}
+      {hooks?.updateAvailable && !portMismatch && !switchPending ? (
+        // one quiet line, only here: the update is written only after its preview is confirmed
+        <div className="ao-callout tone-info" data-testid="hooks-update">
+          <Icon name="info" size={14} />
+          <div>
+            <b>{t('hooks.update.title')}</b>
+            <p>{t('hooks.update.body')}</p>
+            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-update-preview">
+              <Icon name="eye" size={14} />
+              {t('hooks.update.preview')}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="ao-hooks-actions">
         <button type="button" className="ao-btn primary" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-preview">
           <Icon name="eye" size={14} />

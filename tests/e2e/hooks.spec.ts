@@ -214,7 +214,8 @@ test('command transport: the installed command delivers events through /bin/sh; 
   const viaHttp = JSON.parse(readFileSync(settingsPath, 'utf8')) as HooksFile;
   const handlers = Object.values(viaHttp.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks));
   expect(handlers.filter((h) => h.type === 'command').map((h) => h.command)).toEqual(['echo done']);
-  expect(handlers.filter((h) => h.type === 'http')).toHaveLength(11);
+  expect(handlers.filter((h) => h.type === 'http')).toHaveLength(13); // 11 base events + StopFailure, PermissionDenied (no PermissionRequest over http)
+  expect(viaHttp.hooks.PermissionRequest).toBeUndefined();
   const url = viaHttp.hooks.Stop?.[1]?.hooks[0]?.url ?? '';
   const stop = { session_id: sessionId, transcript_path: join(app.claudeConfigDir, 'projects', 'x', `${sessionId}.jsonl`), cwd, hook_event_name: 'Stop' };
   expect((await postJson(url, stop)).status).toBe(200);

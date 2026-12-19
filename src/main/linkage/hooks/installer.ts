@@ -2,7 +2,7 @@
  * Installs / removes Agent Office's hooks in `<primary config dir>/settings.json`
  * (primary = `$CLAUDE_CONFIG_DIR` or `~/.claude`).
  *
- * For each event in `OFFICE_HOOK_EVENTS` we add one matcher group holding one handler, shaped
+ * For each event in `hookEventsFor(transport)` we add one matcher group holding one handler, shaped
  * by the transport (`HookTransport`, shared/types.ts):
  *   http    { "type": "http", "url": "http://127.0.0.1:<port>/hooks/<token>", "timeout": 2 }
  *   command { "type": "command", "command": "<HOOK_COMMAND>", "async": true, "timeout": 5 }
@@ -40,7 +40,8 @@ import { basename, dirname, join } from 'node:path';
 import type { HookTransport, HooksPreview } from '@shared/types';
 import { editJsonText, jsonEqual } from './jsonEdit';
 
-export const OFFICE_HOOK_EVENTS = [
+/** The events 0.2.x installed. All of them present (for the current port) = installed. */
+export const BASE_HOOK_EVENTS = [
   'SessionStart',
   'SessionEnd',
   'UserPromptSubmit',
@@ -54,10 +55,29 @@ export const OFFICE_HOOK_EVENTS = [
   'PreCompact'
 ] as const;
 
+/**
+ * Every event we install. Added in 0.3.0, each a fact the state derivation uses and the
+ * transcript cannot always give in time:
+ * - StopFailure       the turn ended because of an error (rate limit, API error) → "出错"
+ * - PermissionDenied  a tool call was refused → "没同意", not an error
+ * - PermissionRequest the permission dialog is shown → a certain "等你授权", even where no
+ *                     Notification is sent. Only installed as an async command (`hookEventsFor`):
+ *                     Claude Code does not wait for it and nothing it prints is read. Never as an
+ *                     http hook, which is synchronous and whose answer is parsed as a decision.
+ * Already-installed users get them only through an explicit, previewed update
+ * (`InstallerStatus.updateAvailable`).
+ */
+export const OFFICE_HOOK_EVENTS = [...BASE_HOOK_EVENTS, 'StopFailure', 'PermissionDenied', 'PermissionRequest'] as const;
+
 export type OfficeHookEvent = (typeof OFFICE_HOOK_EVENTS)[number];
 
+/** Events an install with `transport` writes (PermissionRequest only as an async command). */
+export function hookEventsFor(transport: HookTransport): readonly OfficeHookEvent[] {
+  return transport === 'command' ? OFFICE_HOOK_EVENTS : OFFICE_HOOK_EVENTS.filter((e) => e !== 'PermissionRequest');
+}
+
 /** Events whose matcher filters by tool name: we match every tool. */
-const TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
+const TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied']);
 
 /** Seconds Claude Code waits for our endpoint (we answer immediately). */
 export const HOOK_TIMEOUT_SECONDS = 2;
@@ -232,6 +252,20 @@ function ourHookInfo(h: unknown, token: string): { transport: HookTransport; por
   return null;
 }
 
+/** Matcher groups without our handlers (a group left empty is dropped; others are kept as they are). */
+function dropOurs(groups: readonly unknown[], token: string): unknown[] {
+  const kept: unknown[] = [];
+  for (const g of groups) {
+    if (isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isOurHook(h, token))) {
+      const rest = g.hooks.filter((h) => !isOurHook(h, token));
+      if (rest.length > 0) kept.push({ ...g, hooks: rest });
+    } else {
+      kept.push(g);
+    }
+  }
+  return kept;
+}
+
 function desiredGroup(event: string, handler: JsonObject): JsonObject {
   return {
     ...(TOOL_MATCHER_EVENTS.has(event) ? { matcher: '*' } : {}),
@@ -315,7 +349,17 @@ export function applyInstall(settings: JsonObject, target: HookTarget): JsonObje
   const handler = buildHookHandler(target);
   const next = clone(settings);
   const hooks: JsonObject = isObj(next.hooks) ? next.hooks : {};
+  const events: readonly string[] = hookEventsFor(target.transport);
+  // an event this transport does not get (PermissionRequest over http): drop our entry there
   for (const event of OFFICE_HOOK_EVENTS) {
+    if (events.includes(event)) continue;
+    const groups = groupsOf(hooks, event);
+    const kept = dropOurs(groups, token);
+    if (kept.length === groups.length && kept.every((g, i) => g === groups[i])) continue; // none of ours there
+    if (kept.length > 0) hooks[event] = kept;
+    else delete hooks[event];
+  }
+  for (const event of events) {
     const groups = groupsOf(hooks, event);
     // Already one group holding only our entry, with the right matcher? Fix it in place.
     const ours = groups.filter((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isOurHook(h, token)));
@@ -335,15 +379,7 @@ export function applyInstall(settings: JsonObject, target: HookTarget): JsonObje
       }
     }
     // Otherwise drop every entry of ours for this event and append a fresh group.
-    const kept: unknown[] = [];
-    for (const g of groups) {
-      if (isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isOurHook(h, token))) {
-        const rest = g.hooks.filter((h) => !isOurHook(h, token));
-        if (rest.length > 0) kept.push({ ...g, hooks: rest });
-      } else {
-        kept.push(g);
-      }
-    }
+    const kept = dropOurs(groups, token);
     kept.push(desiredGroup(event, handler));
     hooks[event] = kept;
   }
@@ -452,8 +488,17 @@ export interface InstallerDeps {
 }
 
 export interface InstallerStatus {
-  /** every event has an entry of ours for the current port, all with the same transport */
+  /**
+   * every event 0.2.x installed (BASE_HOOK_EVENTS) has an entry of ours for the current port,
+   * all with the same transport: precise mode works
+   */
   installed: boolean;
+  /**
+   * installed, but an install now would change our entries: events added since (0.3.0) are
+   * missing, or an entry is in an older form. Never applied by itself: Settings offers the
+   * previewed update.
+   */
+  updateAvailable: boolean;
   partial: boolean;
   settingsPath: string;
   /** ports referenced by our installed entries */
@@ -564,13 +609,18 @@ export class HooksInstaller {
     try {
       const { text, exists } = await this.read(settingsPath);
       if (!exists || !token) {
-        return { installed: false, partial: elsewhere.length > 0, settingsPath, ports: otherPorts, elsewhere };
+        return { installed: false, updateAvailable: false, partial: elsewhere.length > 0, settingsPath, ports: otherPorts, elsewhere };
       }
-      const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
+      const settings = parseSettingsText(text);
+      const info = inspectHooks(settings, this.deps.port(), token);
       const transport = info.transports.length === 1 ? info.transports[0] : undefined;
-      const installed = info.exact.length === OFFICE_HOOK_EVENTS.length && transport !== undefined;
+      const installed = transport !== undefined && BASE_HOOK_EVENTS.every((e) => info.exact.includes(e));
+      // what an install with the same transport and port would still change
+      const updateAvailable =
+        installed && transport !== undefined && !jsonEqual(settings, applyInstall(settings, { transport, port: this.deps.port(), token }));
       return {
         installed,
+        updateAvailable,
         partial: !installed && (info.present.length > 0 || elsewhere.length > 0),
         settingsPath,
         ports: info.ports.length > 0 ? info.ports : otherPorts,
@@ -580,6 +630,7 @@ export class HooksInstaller {
     } catch (err) {
       return {
         installed: false,
+        updateAvailable: false,
         partial: elsewhere.length > 0,
         settingsPath,
         ports: otherPorts,

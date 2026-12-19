@@ -14,6 +14,7 @@
  *   PermissionRequest   → waiting { reason: 'permission', certain: true }
  *   Notification        → waiting (permission / input / question: certain; a type we do not
  *                         know: a guess)
+ *   PermissionDenied    → tool.end { isError: true, denied: true } (refused: not an error)
  *   Stop                → turn.end('stop_hook')
  *   StopFailure         → turn.end('error')
  *   SubagentStart       → subagent.meta (subagent ref)
@@ -196,6 +197,12 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       // a notification of a kind we do not know is drawn as a guess, never as a certain wait
       if (reason === null) push({ type: 'heartbeat', signal: 'alive' });
       else push({ type: 'waiting', reason, certain: reason !== 'unknown', ...(message ? { message: clip(message, 300) } : {}) });
+      break;
+    }
+    case 'PermissionDenied': {
+      const toolUseId = str(input.tool_use_id);
+      if (!toolUseId) push({ type: 'heartbeat', signal: 'unknown' });
+      else push({ type: 'tool.end', toolUseId, isError: true, denied: true });
       break;
     }
     case 'Stop':

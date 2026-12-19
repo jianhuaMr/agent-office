@@ -80,7 +80,7 @@ export function HooksPreviewModal(): React.JSX.Element {
         data-testid="hooks-install"
       >
         <Icon name="plug" size={14} />
-        {t('hooks.install')}
+        {env?.hooks.updateAvailable ? t('hooks.update.apply') : t('hooks.install')}
       </button>
     </>
   );

@@ -321,6 +321,10 @@ export const en: Record<MessageKey, string> = {
   'hooks.transport.note.http': 'HTTP: Claude Code POSTs events straight to the local server (needs Claude Code ≥ 2.1.63). While the office is closed, Claude Code may show a hook error line for every tool call; uninstall when you stop using the office.',
   'hooks.via.command': 'command',
   'hooks.via.http': 'HTTP',
+  'hooks.update.title': 'Update available',
+  'hooks.update.body': 'Precise mode now listens to a few more events (permission requested, permission denied, stopped by an error), so states are judged more accurately. “Preview update” shows the lines to add; nothing is written until you confirm.',
+  'hooks.update.preview': 'Preview update…',
+  'hooks.update.apply': 'Update',
   'hooks.switch.title': 'Transport change pending',
   'hooks.switch.body': 'The installed hooks use {from}; the setting asks for {to}. Reinstall once to switch (this app’s entries are replaced in a single write).',
 

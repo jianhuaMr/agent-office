@@ -438,6 +438,16 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     ]);
   });
 
+  it('PermissionRequest → a certain permission wait; PermissionDenied → a refused (not failed) tool', () => {
+    expect(map({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm test' } })).toEqual([
+      { ...base, type: 'waiting', reason: 'permission', certain: true }
+    ]);
+    expect(map({ hook_event_name: 'PermissionDenied', tool_name: 'Bash', tool_input: {}, tool_use_id: 'toolu_9', reason: 'denied' })).toEqual([
+      { ...base, type: 'tool.end', toolUseId: 'toolu_9', isError: true, denied: true }
+    ]);
+    expect(map({ hook_event_name: 'PermissionDenied', tool_name: 'Bash' })).toEqual([{ ...base, type: 'heartbeat' }]);
+  });
+
   it('SubagentStart / SubagentStop → events for the subagent ref', () => {
     const sub = { ...base, ref: { sessionId: SESSION, subagentId: 'a1b2c3d4e5f6' } };
     expect(map({ hook_event_name: 'SubagentStart', agent_id: 'a1b2c3d4e5f6', agent_type: 'Explore' })).toEqual([
