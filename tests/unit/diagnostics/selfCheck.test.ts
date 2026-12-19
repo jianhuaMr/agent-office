@@ -7,7 +7,7 @@
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { selfCheckLights, type SelfCheck } from '@shared/selfCheck';
+import { selfCheckLights, sessionsScanCutShort, type SelfCheck } from '@shared/selfCheck';
 import { classifyHook, HookCounters } from '../../../src/main/diagnostics/hookCounters';
 import { appFacts, buildSelfCheck, cleanVersion } from '../../../src/main/diagnostics/selfCheck';
 import { readEntrypoint, scanTranscripts } from '../../../src/main/diagnostics/transcriptScan';
@@ -160,6 +160,21 @@ describe('transcript scan', () => {
     const heads = await scanTranscripts([{ path: home, origin: 'home' }], { now: NOW, maxHeads: 1 });
     expect(heads.sessions.truncated).toBe(true);
     expect(heads.sessions.last7d.reduce((n, e) => n + e.main + e.subagent, 0)).toBe(1);
+  });
+
+  it('keeps a cut walk apart from the head cap; the cap inside the last 24 h is told apart too', async () => {
+    const { home } = setup();
+    const dirs = [{ path: home, origin: 'home' as const }];
+    const few = await scanTranscripts(dirs, { now: NOW, maxFiles: 2 });
+    expect(few.sessions).toMatchObject({ truncated: true, walkCut: true });
+    // 6 files of the last 7 days, 5 of them from the last 24 h: a cap of 5 drops only the older one
+    const older = await scanTranscripts(dirs, { now: NOW, maxHeads: 5 });
+    expect(older.sessions).toMatchObject({ truncated: true, walkCut: false, headsCapped: true, headsCappedIn24h: false });
+    expect(older.sessions.last24h).toEqual((await scanTranscripts(dirs, { now: NOW })).sessions.last24h);
+    const today = await scanTranscripts(dirs, { now: NOW, maxHeads: 4 });
+    expect(today.sessions).toMatchObject({ truncated: true, walkCut: false, headsCapped: true, headsCappedIn24h: true });
+    const all = await scanTranscripts(dirs, { now: NOW });
+    expect(all.sessions).toMatchObject({ truncated: false, walkCut: false, headsCapped: false, headsCappedIn24h: false });
   });
 
   /** a config dir with `old` stale projects (3 sessions each, 20 days old) and the given fresh ones */
@@ -333,6 +348,38 @@ describe('self-check facts', () => {
     const noDirSc: SelfCheck = { ...noDir, lights: selfCheckLights(noDir) };
     expect(noDirSc.lights.sessions).toBe('amber');
     expect(lightLine('sessions', noDirSc, tz('zh-CN'), 'zh-CN', NOW)).toBe(translate('zh-CN', 'sc.sessions.amber'));
+  });
+
+  it('lights: only the head cap reached by older files leaves "none today" certain (grey, not amber)', () => {
+    const base = {
+      generatedAt: NOW,
+      app: appFacts({ version: '0.3.0', platform: 'linux', arch: 'x64', packaged: false }),
+      cli: { found: false },
+      dirs: [{ kind: 'home' as const, index: 1, exists: true, readable: true, files24h: 0, files7d: 900 }],
+      precise: {
+        installed: false,
+        partial: false,
+        hookPorts: [],
+        serverRunning: false,
+        sinceStart: { events: {}, rejected: {}, promptSources: {}, waiting: {} },
+        last7d: { events: {}, rejected: {}, promptSources: {}, waiting: {} },
+        waitingEntrances: []
+      }
+    };
+    const sessions = (over: Partial<SelfCheck['sessions']>): SelfCheck['sessions'] => ({
+      last24h: [{ entrypoint: 'cli', main: 0, subagent: 3 }],
+      last7d: [{ entrypoint: 'cli', main: 40, subagent: 760 }],
+      truncated: true,
+      ...over
+    });
+    const capOnly = { ...base, sessions: sessions({ walkCut: false, headsCapped: true, headsCappedIn24h: false }) };
+    expect(sessionsScanCutShort(capOnly)).toBe(false);
+    expect(selfCheckLights(capOnly)).toMatchObject({ sessions: 'grey', entrypoints: 'grey' });
+    // the walk cut short, or the cap inside the last 24 h: uncertain
+    expect(selfCheckLights({ ...base, sessions: sessions({ walkCut: true, headsCapped: true, headsCappedIn24h: false }) })).toMatchObject({ sessions: 'amber', entrypoints: 'amber' });
+    expect(selfCheckLights({ ...base, sessions: sessions({ walkCut: false, headsCapped: true, headsCappedIn24h: true }) })).toMatchObject({ sessions: 'amber', entrypoints: 'amber' });
+    // an older result without the fields: `truncated` as before
+    expect(sessionsScanCutShort({ ...base, sessions: sessions({}) })).toBe(true);
   });
 
   it('app facts keep versions and names short and generic', () => {

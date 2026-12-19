@@ -14,7 +14,8 @@
  * rest on. Inside a dir, project folders are walked newest-modified first (a new session file
  * touches its project folder), and each file's mtime is checked as it is found, so when the bound
  * cuts the walk short it is the OLD projects that go uncounted. Hitting a bound sets `truncated`
- * (the counts are then a lower bound). Dirs are reported by kind and position, never by path.
+ * (the counts are then a lower bound); `walkCut` / `headsCapped` (`headsCappedIn24h`) say which
+ * bound, since only a cut walk (or a head cap inside the last 24 h) can hide today's sessions. Dirs are reported by kind and position, never by path.
  *
  * No Electron imports.
  */
@@ -189,7 +190,7 @@ export async function scanTranscripts(dirs: readonly ScanDirInput[], opts: ScanO
   const headBytes = opts.headBytes ?? 64 * 1024;
   const day = now - DAY_MS;
   const week = now - 7 * DAY_MS;
-  let truncated = false;
+  let walkCut = false;
 
   const outDirs: SelfCheckDir[] = [];
   const recent: Candidate[] = [];
@@ -216,11 +217,14 @@ export async function scanTranscripts(dirs: readonly ScanDirInput[], opts: ScanO
       recent.push(c);
     });
     left -= allow.used;
-    if (allow.cut) truncated = true;
+    if (allow.cut) walkCut = true;
   }
 
   recent.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  if (recent.length > maxHeads) truncated = true;
+  // newest first: the cap drops files of the last 24 h only when more than maxHeads are that new
+  const headsCapped = recent.length > maxHeads;
+  const headsCappedIn24h = headsCapped && recent[maxHeads]!.mtimeMs >= day;
+  const truncated = walkCut || headsCapped;
   const last24h: SelfCheckEntrance[] = [];
   const last7d: SelfCheckEntrance[] = [];
   for (const c of recent.slice(0, maxHeads)) {
@@ -228,5 +232,8 @@ export async function scanTranscripts(dirs: readonly ScanDirInput[], opts: ScanO
     addEntrance(last7d, ep, c.kind);
     if (c.mtimeMs >= day) addEntrance(last24h, ep, c.kind);
   }
-  return { dirs: outDirs, sessions: { last24h: sortEntrances(last24h), last7d: sortEntrances(last7d), truncated } };
+  return {
+    dirs: outDirs,
+    sessions: { last24h: sortEntrances(last24h), last7d: sortEntrances(last7d), truncated, walkCut, headsCapped, headsCappedIn24h }
+  };
 }

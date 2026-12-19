@@ -51,6 +51,14 @@ export interface SelfCheckSessions {
   last7d: SelfCheckEntrance[];
   /** the scan stopped at its file limit: the counts are a lower bound */
   truncated: boolean;
+  /** (v0.3.0) the walk itself was cut short (its file-system operation bound): transcript files,
+   *  also of the last 24 h, may not have been found */
+  walkCut?: boolean;
+  /** (v0.3.0) more files of the last 7 days than heads are read: only the newest were read for
+   *  their entrance. The walk was complete, so the last-24-h result still is, unless ... */
+  headsCapped?: boolean;
+  /** (v0.3.0) ... the cap fell inside the last 24 h (more files from today than heads read) */
+  headsCappedIn24h?: boolean;
 }
 
 /**
@@ -120,10 +128,16 @@ function sum(rec: Record<string, number>): number {
  * The transcript scan stopped at its bound before it found a session of the last 24 h: "none"
  * is then not known, only "none in the part that was scanned". The session and entrance lights
  * show amber (look at this) with that reason, never grey ("no data yet") as if it were certain.
+ * (v0.3.0) Only a bound that can hide files of the last 24 h counts: the walk cut short, or the
+ * head cap reached inside the last 24 h. The cap reached by older files alone leaves "none in the
+ * last 24 h" certain (the heads are read newest first). A result without these fields (an older
+ * shape) falls back to `truncated`.
  */
 export function sessionsScanCutShort(sc: Pick<SelfCheck, 'dirs' | 'sessions'>): boolean {
   const usable = sc.dirs.some((d) => d.exists && d.readable);
-  return usable && sc.sessions.truncated && sc.sessions.last24h.every((e) => e.main === 0);
+  const s = sc.sessions;
+  const may24hMissing = s.walkCut === undefined ? s.truncated : s.walkCut || s.headsCappedIn24h === true;
+  return usable && may24hMissing && s.last24h.every((e) => e.main === 0);
 }
 
 /** The four lights from the facts (pure). */
