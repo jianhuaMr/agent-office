@@ -923,6 +923,27 @@ describe('complete removal ("彻底移除"): every entry we ever wrote, nothing 
     }
   });
 
+  it('the documented exceptions: a "hooks" object or an event array that was empty before the install goes too', async () => {
+    // after an install neither can be told apart from one we created or emptied; a file without a
+    // "hooks" key (the usual case) must come back without one, so the empty object is removed
+    // (README: precise mode, 安全措施)
+    for (const [original, restored] of [
+      ['{\n  "hooks": {},\n  "x": 1\n}\n', '{\n  "x": 1\n}\n'],
+      ['{\n  "hooks": { "Stop": [] },\n  "x": 1\n}\n', '{\n  "x": 1\n}\n'],
+      ['{\n  "x": 1\n}\n', '{\n  "x": 1\n}\n']
+    ] as const) {
+      for (const t of ['http', 'command'] as const) {
+        transport = t;
+        writeFileSync(settingsFile(), original);
+        await installer.install();
+        await installer.uninstall();
+        expect(readFileSync(settingsFile(), 'utf8')).toBe(restored);
+      }
+    }
+    const readme = readFileSync(join(__dirname, '../../../README.md'), 'utf8');
+    expect(readme).toContain('安装前就为空的 `"hooks": {}`');
+  });
+
   it('covers the other settings files too, in one preview, each left byte for byte otherwise', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ao-installer-home-'));
     try {
