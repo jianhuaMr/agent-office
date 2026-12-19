@@ -5,6 +5,8 @@
  * - The board is a frameless window over the chosen display's work area, normal level, shown with
  *   showInactive() (it never takes focus on its own, also when it comes back by itself). Page zoom
  *   is disabled, so a zoom shortcut in another window cannot blur its whole-pixel rendering.
+ *   Background throttling is off while it is shown (an unfocused page must still paint every
+ *   change) and on while it is hidden.
  * - It is destroyed (not hidden) when the board is turned off or its display goes away: no
  *   renderer, engine or timer runs while it is not shown. No polling, no keep-awake.
  * - Timing: `display-removed` is handled at once (the window goes before the OS can move it onto
@@ -271,6 +273,11 @@ export class BoardController {
         nodeIntegration: false,
         sandbox: true,
         spellcheck: false,
+        // shown inactive and never focused, on a display nobody looks at all the time: with
+        // throttling on, Chromium may treat the page as background or hidden (macOS: from the
+        // window's occlusion state) and the on-demand frame loop then never paints its first frame
+        // or a later change. Off while shown; back on while hidden (below)
+        backgroundThrottling: false,
         // whole-pixel rendering depends on devicePixelRatio: no page zoom here, also not the
         // same-origin zoom another window of the app would otherwise share
         zoomMode: 'disabled',
@@ -285,6 +292,15 @@ export class BoardController {
       // wanted now (a move may have come in while the page loaded)
       win.setBounds(this.win === win ? boardRectOnShow(this.state, rect) : rect);
       win.showInactive();
+    });
+    // without throttling the page would stay "visible" while the window is hidden (app.hide(),
+    // Cmd+H) and go on drawing for nobody: hidden, throttling is back on and the page reports
+    // itself hidden (the engine stops); shown again, off (the same as the widget window)
+    win.on('hide', () => {
+      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
+    });
+    win.on('show', () => {
+      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(false);
     });
     // Esc leaves (the page asks too; whichever comes first)
     win.webContents.on('before-input-event', (_e, input) => {

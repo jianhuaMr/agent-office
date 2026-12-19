@@ -132,12 +132,28 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
     .poll(() => board.evaluate(() => (globalThis as unknown as { __aoBoardEngine?: { debugState(): { K: number } } }).__aoBoardEngine?.debugState().K ?? 0))
     .toBe(k);
   // (v0.3.0) the same on-demand frame loop as the office and the widget, under the board's 20 fps cap
-  type BoardFrames = { frames: number; tier: string; wakes: { start: number } };
+  type BoardFrames = { frames: number; ticks: number; tier: string; paused: boolean; wakes: { start: number } };
   const frames = (): Promise<BoardFrames | null> =>
     board.evaluate(() => (globalThis as unknown as { __aoBoardEngine?: { debugState(): BoardFrames } }).__aoBoardEngine?.debugState() ?? null);
+  // shown inactive and never focused, it still paints its first frame by itself, and exactly one
+  // for 'start' (on a failure the whole state is printed: 'hidden' / paused means the page took
+  // itself for hidden, ticks 0 while not hidden means no animation frame came)
+  await expect
+    .poll(frames, { timeout: 5000, message: 'the unfocused board paints its first frame' })
+    .toEqual(expect.objectContaining({ paused: false, wakes: expect.objectContaining({ start: 1 }) }));
   const b0 = (await frames())!;
-  expect(b0.wakes.start).toBe(1);
+  expect(b0.frames).toBeGreaterThan(0);
   expect(['motion', 'ambient', 'rest']).toContain(b0.tier);
+  // (v0.3.0) no background throttling while shown (an unfocused page must not be treated as a
+  // background one); hidden, it is back on and the engine stops; shown again, off and painting
+  const boardThrottling = (show: boolean | null): Promise<boolean> =>
+    electronApp.evaluate(({ BrowserWindow }, s) => {
+      const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('board.html'))!;
+      if (s === true) w.showInactive();
+      else if (s === false) w.hide();
+      return w.webContents.getBackgroundThrottling();
+    }, show);
+  expect(await boardThrottling(null)).toBe(false);
   const bt0 = Date.now();
   await board.waitForTimeout(2000);
   expect((await frames())!.frames - b0.frames).toBeLessThanOrEqual(Math.ceil(((Date.now() - bt0) / 1000) * 20) + 2);
@@ -156,6 +172,16 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
   // read-only: nothing to click or tab to, the canvas takes no pointer input
   expect(await board.locator('button, a, input, select, textarea, [tabindex]').count()).toBe(0);
   expect(await board.locator('canvas').first().evaluate((c) => (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(c).pointerEvents)).toBe('none');
+
+  await boardThrottling(false);
+  await expect.poll(() => boardThrottling(null)).toBe(true);
+  const hidden = (await frames())!;
+  await boardThrottling(true);
+  await expect.poll(() => boardThrottling(null)).toBe(false);
+  // shown again it goes on painting, without taking focus (that the page reports itself hidden
+  // in between is not observable here: a page Playwright is attached to always reports 'visible')
+  await expect.poll(async () => (await frames())!.frames, { timeout: 5000 }).toBeGreaterThan(hidden.frames);
+  expect(await boardWindow(electronApp).then((w) => w?.focused)).toBe(false);
 
   // Esc leaves: the window is destroyed and the setting saved off
   // (keydown alone: the window is gone before a keyup could reach it)
