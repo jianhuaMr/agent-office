@@ -43,6 +43,27 @@ function send(port: number, opts: { method?: string; path?: string; body?: strin
   });
 }
 
+/**
+ * The status the server answers to a request head that announces a body of `length` bytes. The
+ * body is not written: a refusal is answered from the head alone and the connection is then
+ * closed, so a client still writing a large body can see a reset before it has read the answer
+ * (which of the two happens first depends on the system's timing).
+ */
+function statusForDeclaredBody(port: number, path: string, length: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      { host: '127.0.0.1', port, method: 'POST', path, headers: { 'content-type': 'application/json', 'content-length': length }, agent: false },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+        req.destroy();
+      }
+    );
+    req.on('error', reject);
+    req.flushHeaders();
+  });
+}
+
 let events: NormalizedEvent[];
 let server: HookServer;
 let hooksSeen: string[];
@@ -139,7 +160,7 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     expect(events).toEqual([]);
     expect(logs.filter((l) => l.includes('oversized'))).toHaveLength(1);
     // a wrong token still gets 404 whatever the size
-    expect((await send(port, { body: big, path: '/hooks/wrong' })).status).toBe(404);
+    expect(await statusForDeclaredBody(port, '/hooks/wrong', Buffer.byteLength(big))).toBe(404);
   });
 
   it('cuts the connection for bodies over the 8 MB hard limit', async () => {
