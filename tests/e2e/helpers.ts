@@ -379,6 +379,17 @@ export async function showRoster(page: Page): Promise<Locator> {
 }
 
 /** Close the narrow layout's roster drawer (it and its scrim cover the office canvas); no-op otherwise. */
+/**
+ * On a small display (the macOS CI runner's 1024×768) the side panel is a drawer, closed until
+ * asked for; open it so what lives in the panel (the roster, 【今天】) can be looked at. No-op when
+ * the panel is already showing.
+ */
+export async function openPanelIfDrawer(page: Page): Promise<void> {
+  if ((await page.locator('.ao-panel').count()) > 0) return;
+  await page.getByTestId('toggle-panel').click();
+  await expect(page.locator('.ao-panel')).toHaveCount(1);
+}
+
 export async function closeRosterDrawer(page: Page): Promise<void> {
   const drawer = page.locator('.ao-panel.is-drawer');
   if ((await drawer.count()) === 0) return;

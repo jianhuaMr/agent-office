@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, launchApp, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, launchApp, openPanelIfDrawer, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -85,6 +85,7 @@ test('empty office: one quiet line at the top, no card, nothing to click; 【今
   const g = (el: unknown): string =>
     (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(el).pointerEvents;
   expect(await strip.evaluate(g)).toBe('none');
+  await openPanelIfDrawer(page);
   await expect(page.getByTestId('today-empty')).toBeVisible();
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'empty-office.png') });
   expect(pageErrors).toEqual([]);
@@ -131,6 +132,7 @@ test('a finished turn does not notify by default (it does when switched on); 【
   expect(await notified(app)).toEqual([]);
 
   // 【今天】 (nobody selected) names the handover
+  await openPanelIfDrawer(page);
   const rows = page.getByTestId('today-rows');
   await expect(rows).toContainText('你交代给');
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'today.png') });
