@@ -4,6 +4,7 @@ import {
   escapeCommand,
   evaluate,
   findAddedSkips,
+  findSelfFiles,
   findOverlaps,
   loadPolicy,
   matchGlob,
@@ -214,6 +215,46 @@ describe('evaluate', () => {
     expect(md).toContain('A 类');
     expect(md).toContain('`src/main/core/settingsStore.ts`（用户数据与迁移）');
     expect(md).toContain('不通过');
+  });
+});
+
+describe('changes to the approval check itself', () => {
+  const f = (filename: string, patch = '') => ({ filename, patch });
+
+  it('finds the workflow, the script and the policy file, also under an old name', () => {
+    expect(
+      findSelfFiles([
+        f('.github/workflows/pr-policy.yml'),
+        f('./scripts/pr-policy.mjs'),
+        { filename: 'x.json', previous_filename: '.github/approval-policy.json' },
+        f('.github/workflows/ci.yml'),
+        f('README.md')
+      ])
+    ).toEqual(['.github/approval-policy.json', '.github/workflows/pr-policy.yml', 'scripts/pr-policy.mjs']);
+  });
+
+  it('without the label: fails and says explicitly that the PR changes the check itself', () => {
+    const v = evaluate({ draft: false, labels: [], files: [f('.github/workflows/pr-policy.yml')] }, policy);
+    expect(v.level).toBe('A');
+    expect(v.selfFiles).toEqual(['.github/workflows/pr-policy.yml']);
+    expect(v.errors.some((e) => e.includes('本 PR 修改了审批检查本身') && e.includes(APPROVED))).toBe(true);
+    const md = summaryMarkdown(v, policy);
+    expect(md).toContain('本 PR 修改了审批检查本身');
+    expect(md).toContain('不通过');
+  });
+
+  it('with the label: passes, and still says so in the summary and a warning', () => {
+    const v = evaluate({ draft: false, labels: [APPROVED], files: [f('scripts/pr-policy.mjs')] }, policy);
+    expect(v.errors).toEqual([]);
+    expect(v.warnings.some((w) => w.includes('本 PR 修改了审批检查本身'))).toBe(true);
+    expect(summaryMarkdown(v, policy)).toContain('本 PR 修改了审批检查本身');
+  });
+
+  it('other workflows are class A but not the check itself', () => {
+    const v = evaluate({ draft: false, labels: [], files: [f('.github/workflows/ci.yml')] }, policy);
+    expect(v.selfFiles).toEqual([]);
+    expect(v.errors).toHaveLength(1);
+    expect(v.errors[0]).not.toContain('审批检查本身');
   });
 });
 

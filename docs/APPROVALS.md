@@ -18,8 +18,9 @@
 - 每个 PR 都要通过两类检查：
   - CI（类型检查、单元测试、构建、E2E）；
   - “审批策略”检查（`PR policy / 审批策略`），由 `scripts/pr-policy.mjs` 按 `.github/approval-policy.json` 判定。
-- 审批策略检查用的检查规则、脚本和路径清单永远取自目标分支（`main`），不取自 PR 本身，所以 PR 改不了评判它自己的检查；检查只通过 GitHub 接口读取 PR 的信息，从不运行 PR 里的代码。
-- 这套检查从引入它的那个 PR 合并**之后**的第一个 PR 起生效。引入它的那个 PR 本身没有审批策略检查，由维护者直接审批。
+- 审批策略检查用的脚本（`scripts/pr-policy.mjs`）和路径清单（`.github/approval-policy.json`）取自目标分支（`main`），不取自 PR 本身；检查只通过 GitHub 接口读取 PR 的信息，从不运行 PR 里的代码。
+- 但触发检查的工作流文件（`.github/workflows/pr-policy.yml`）本身取自 PR，所以一个 PR 如果改了它，就可能改变自己这次检查的运行方式。因此，**改动审批检查本身的 PR**（改了这个工作流文件、`scripts/pr-policy.mjs` 或 `.github/approval-policy.json`）**一律要维护者批准**：它们本来就是 A 类，检查会在结果里明确写出“本 PR 修改了审批检查本身”，维护者读过风险卡后才加 `人工已批`。
+- GitHub 另有一种触发方式（`pull_request_target`）能让工作流文件也取自 `main`，但 GitHub 在公开仓库上默认禁止它，要仓库所有者在仓库的 Actions 设置里放开；为了不依赖任何仓库设置，这里不用它。
 - PR 不改 `CHANGELOG.md`，由合并的人在合并时按顺序把“开发记录”追加进去，避免多个 PR 互相冲突。
 
 ## 三、三类改动
@@ -126,5 +127,13 @@ A 类 PR 的描述里必须有这一段（由写代码的人或 AI 填写，用�
 
 以下设置要在 GitHub 仓库设置里手动打开（规则文件不能替代）：
 
-- `main` 和 `release` 的分支保护：必须通过 PR 合并；必须通过的检查包括 CI 的各个任务和 `审批策略`；不允许强制推送和删除。
+- `main` 的分支保护：
+  - 必须通过 PR 合并；
+  - 必须通过的检查：CI 的两个任务 `Typecheck, unit + E2E tests`、`Windows — typecheck, unit tests, build`，以及 `审批策略`；
+  - 不允许任何人绕过（包括管理员）；不允许强制推送和删除；
+  - **不要**打开“Require approvals”（要求评审批准）：PR 作者不能批准自己的 PR，这里的批准就是 `人工已批` 标签。
+- `release` 的分支保护：
+  - **不要求**通过 PR（按 `docs/RELEASING.md`，发版时直接把 `main` 推到 `release`）；
+  - 必须通过的检查：CI 的两个任务 `Typecheck, unit + E2E tests`、`Windows — typecheck, unit tests, build`；
+  - 不允许任何人绕过；不允许强制推送和删除。
 - 仓库里建好两个标签：`人工已批`、`产品改动`。

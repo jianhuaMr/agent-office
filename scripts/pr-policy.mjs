@@ -12,11 +12,16 @@
  *   - the PR changes a class-A path and does not carry the label `人工已批`;
  *   - it carries the label, but commits made after the label was (last) added touch class-A paths
  *     that no commit before the label touched: those need the label again.
+ * A PR that changes the approval check itself (POLICY_SELF_FILES) is class A anyway; the summary and
+ * the error say so explicitly, because under `pull_request` the workflow file that runs this check
+ * comes from the PR.
  * A class-C (shared) path that another open PR also changes is a warning only.
  * The result is written to the job summary ($GITHUB_STEP_SUMMARY) in Chinese.
  *
- * Runs under pull_request_target from the base branch: nothing from the PR is checked out, imported
- * or executed. The PR (files, patches, commits, labels) is only read as data through the REST API.
+ * Runs under `pull_request` with only the base commit checked out: this script and the policy file
+ * come from the base branch, and nothing from the PR is imported or executed by it. The PR (files,
+ * patches, commits, labels) is only read as data through the REST API. The workflow file itself
+ * comes from the PR, which is why changes to the check are called out (POLICY_SELF_FILES).
  *
  * Everything that decides is a pure, exported function (unit-tested in
  * tests/unit/scripts/prPolicy.test.ts); only main() does I/O. Node built-ins only.
@@ -27,6 +32,12 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const POLICY_FILE = join(root, '.github', 'approval-policy.json');
+
+/**
+ * The files that make up the approval check. Fixed here rather than in the policy file, so that the
+ * rule does not depend on anything the PR can change in the workflow.
+ */
+export const POLICY_SELF_FILES = ['.github/workflows/pr-policy.yml', 'scripts/pr-policy.mjs', '.github/approval-policy.json'];
 
 /**
  * @typedef {{ group: string, paths: string[] }} PathGroup
@@ -51,6 +62,7 @@ export const POLICY_FILE = join(root, '.github', 'approval-policy.json');
  *   approved: boolean,
  *   product: boolean,
  *   reapprove: string[],
+ *   selfFiles: string[],
  *   skips: AddedSkip[],
  *   overlaps: Overlap[],
  *   errors: string[],
@@ -183,6 +195,24 @@ export function findAddedSkips(files) {
 }
 
 /**
+ * The changed files (old or new name) that belong to the approval check itself.
+ * @param {Array<string | PrFile>} files
+ * @returns {string[]}  sorted, without duplicates
+ */
+export function findSelfFiles(files) {
+  /** @type {Set<string>} */
+  const out = new Set();
+  for (const f of files) {
+    const names = typeof f === 'string' ? [f] : [f.filename, f.previous_filename ?? ''];
+    for (const name of names) {
+      const n = name.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (POLICY_SELF_FILES.includes(n)) out.add(n);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
  * The class-C files of this PR that other open PRs also change.
  * @param {string[]} cFiles
  * @param {OtherPr[]} others
@@ -209,6 +239,7 @@ export function evaluate(pr, policy) {
   const approved = pr.labels.includes(policy.labels.approved);
   const product = pr.labels.includes(policy.labels.product);
   const skips = findAddedSkips(pr.files);
+  const selfFiles = findSelfFiles(pr.files);
   const overlaps = findOverlaps(cFiles, pr.otherPrs ?? []);
   /** @type {string[]} */
   const errors = [];
@@ -226,6 +257,14 @@ export function evaluate(pr, policy) {
   if (aFiles.length && !approved) {
     errors.push(`改动了必须人工审批的路径（A 类），需要维护者读过风险卡后加标签「${policy.labels.approved}」：${aFiles.join('、')}`);
   }
+  if (selfFiles.length && !approved) {
+    errors.push(
+      `本 PR 修改了审批检查本身（${selfFiles.join('、')}）。这次运行的工作流文件取自 PR，检查结果不能单独作为依据，必须由维护者读过风险卡后加标签「${policy.labels.approved}」。`
+    );
+  }
+  if (selfFiles.length && approved) {
+    warnings.push(`本 PR 修改了审批检查本身（${selfFiles.join('、')}），已由维护者加标签「${policy.labels.approved}」批准。`);
+  }
   if (aFiles.length && approved && pr.labelTime) {
     const current = new Set(aFiles);
     reapprove = reapproval(pr.commits ?? [], pr.labelTime, policy).filter((f) => current.has(f));
@@ -238,7 +277,7 @@ export function evaluate(pr, policy) {
   for (const o of overlaps) {
     warnings.push(`共享路径 ${o.file} 也在其他进行中的 PR 里改动：${o.prs.map((n) => `#${n}`).join('、')}。按 docs/APPROVALS.md 排队合并。`);
   }
-  return { level: aFiles.length ? 'A' : 'B', aFiles, cFiles, approved, product, reapprove, skips, overlaps, errors, warnings };
+  return { level: aFiles.length || selfFiles.length ? 'A' : 'B', aFiles, cFiles, approved, product, reapprove, selfFiles, skips, overlaps, errors, warnings };
 }
 
 /**
@@ -255,6 +294,7 @@ export function summaryMarkdown(v, policy) {
     '',
     `**级别**：${v.level === 'A' ? 'A 类（必须人工审批）' : 'B 类（检查全绿即可合并）'}`,
     `**标签**：${v.approved ? `已有「${policy.labels.approved}」` : `没有「${policy.labels.approved}」`}${v.product ? `，「${policy.labels.product}」` : ''}`,
+    ...(v.selfFiles.length ? ['', `**本 PR 修改了审批检查本身**：${v.selfFiles.map((f) => `\`${f}\``).join('、')}`] : []),
     '',
     '### A 类文件',
     list(v.aFiles, (f) => `（${groupsOf(policy.a, f).join('、')}）`),
