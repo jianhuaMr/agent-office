@@ -10,11 +10,12 @@
  *     interval after the previous frame (a burst of updates is coalesced, never dropped);
  *   - `motion`: someone walks / fades, the door swings, the camera glides → up to `motionFps`;
  *   - `ambient`: a continuous in-place effect is on screen (the room's own animations while
- *     someone works, a sleeper's "zZ", a long wait's pulse ring) → up to `ambientFps`;
+ *     someone works, a sleeper's "zZ") → up to `ambientFps`;
  *   - `change`: advancing the simulation changed what a frame would show (a sprite frame, a
  *     gesture, a bubble) — the engine compares a signature of the scene;
  *   - `deadline`: a declared moment arrived (the next blink / breath frame, a bubble's fade, a
- *     caption rotation, a "3 分钟" that becomes "4 分钟", the next minute's daylight).
+ *     caption rotation, a "3 分钟" that becomes "4 分钟", the next minute's daylight, the next
+ *     step of a long wait's slow clock: its pulse ring, sprite and markers, render/scene.ts).
  *
  * With none of these the loop sleeps: a static visible scene paints nothing. It still wakes at
  * least every `probeMs` to advance the simulation without painting (people decide on their own

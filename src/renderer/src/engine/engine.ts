@@ -41,7 +41,7 @@ import {
 import { BUBBLE_H } from './render/icons';
 import { ActivityTracker, newActivity } from './loop/activity';
 import { FrameScheduler, type FrameDemand, type FrameTier, type WakeReason, WAKE_REASONS } from './loop/scheduler';
-import { actorBox, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
+import { actorBox, markerBob, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
 import { CaptionRotator, foldedChip, pickBubbles, type BubbleCandidate, type CaptionCandidate, type ChipHeat } from './sim/hud';
 import { OfficeSim, type Actor } from './sim/sim';
 import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine, levelLineChangesAt } from './text';
@@ -59,7 +59,8 @@ const DRAG_THRESHOLD = 4;
  * walks — `maxFps` (default 30 office / 15 widget, 20 / 10 in reduced motion); for in-place
  * animation only (typing, screens, the room's decor while someone works, a sleeper's "zZ") —
  * the ambient cap below. At rest nothing is painted until something changes or a declared
- * moment arrives (the next blink, a caption rotation, the next minute's daylight).
+ * moment arrives (the next blink, a caption rotation, the next minute's daylight, the next step
+ * of a long wait's slow clock — 4 / 2 fps, render/scene.ts LONG_WAIT_STEP_MS).
  */
 export const AMBIENT_FPS = { office: 12, widget: 8 } as const;
 /** at rest the simulation is still advanced (without painting) at least this often */
@@ -523,7 +524,7 @@ export class Engine implements OfficeEngine {
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null {
     const a = this.sim.actors.get(id);
     if (!a || a.hidden || a.alpha <= 0.01) return null;
-    const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, this.scene === 'widget');
+    const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, this.scene === 'widget', this.sim.time);
     const b = actorBox(a, v, this.box);
     const { ox, oy } = this.renderer.layout;
     const K = this.K;
@@ -962,7 +963,7 @@ export class Engine implements OfficeEngine {
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
       if (a.hidden || a.alpha < 0.3) continue;
-      const b = actorBox(a, resolveVisual(a, this.reduced, this.vis, this.focusMode, this.scene === 'widget'), this.box);
+      const b = actorBox(a, resolveVisual(a, this.reduced, this.vis, this.focusMode, this.scene === 'widget', this.sim.time), this.box);
       if (wx >= b[0]! && wx < b[2]! && wy >= b[1]! && wy < b[3]!) {
         if (!best || a.y > best.y) best = a;
       }
@@ -1581,7 +1582,7 @@ export class Engine implements OfficeEngine {
       const showTag = this.scene === 'office' && (this.tagsAlways || a.id === this.selected || a.id === this.hovered);
       const bubble = this.scene === 'office' ? a.bubble : null;
       if (!showTag && !bubble) continue;
-      resolveVisual(a, this.reduced, v, this.focusMode, false);
+      resolveVisual(a, this.reduced, v, this.focusMode, false, this.sim.time);
       const cx = this.sx(Math.round(a.x));
       let top = this.sy(v.headTop - 2 - (a.beh.headIcon && a.beh.headIcon !== 'zz' ? 12 : 0));
       if (cx < -300 * d || cx > this.cw + 300 * d || top < -200 * d || top > this.ch + 200 * d) continue;
@@ -1826,7 +1827,7 @@ export class Engine implements OfficeEngine {
     out.length = 0;
     for (const a of this.sim.list) {
       if (a.hidden || a.textBubble || a.alpha < 0.5 || !(needsMe(a.level) || a.level === 'unconfirmed') || !a.beh.headIcon) continue;
-      const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true);
+      const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true, this.sim.time);
       out.push(this.sx(Math.round(a.x) - 6), this.sy(v.headTop - BUBBLE_H - 4), this.sx(Math.round(a.x) + 6), this.sy(v.headTop));
     }
     const door = WIDGET_WORLD.furniture.find((fd) => fd.kind === 'miniDoor');
@@ -1857,7 +1858,7 @@ export class Engine implements OfficeEngine {
     const maxW = 176 * d;
     for (let i = 0; i < n; i++) {
       const a = this.hudBubbles[i]!;
-      const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true);
+      const v = resolveVisual(a, this.reduced, this.vis, this.focusMode, true, this.sim.time);
       const st = hudStyleOf(a.level);
       styles[i] = st;
       texts[i] = clipUnits(levelLine(a.level, a.levelSnap, now, this.locale), budget);
@@ -1865,7 +1866,7 @@ export class Engine implements OfficeEngine {
       const box = measureHudBubble(ctx, texts[i]!, st, d, maxW, this.boxes[i]!);
       const cx = this.sx(Math.round(a.x));
       // needs-me bubbles bob like the pixel "!" they replace (not in reduced motion)
-      const bob = a.level !== 'working' && !this.reduced && Math.floor(a.t / 300) % 2 === 1 ? d : 0;
+      const bob = a.level !== 'working' && !this.reduced && markerBob(a, this.sim.time, true) === 1 ? d : 0;
       cxs[i] = cx;
       xs[i] = Math.min(this.cw - margin - box.w, Math.max(margin, cx - box.w / 2));
       ys[i] = Math.max(margin, this.sy(v.headTop - 1) - 3 * u - box.h - bob);

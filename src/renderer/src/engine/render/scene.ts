@@ -42,6 +42,53 @@ export const WIDGET_ISLAND = { w: 192, h: 80 } as const;
 export const WIDGET_STRIP = { x: 0, y: 89, w: 192, h: 13 } as const;
 /** (WP8) waiting longer than this gets a faint pulse ring (WIDGET.md §3) */
 export const PULSE_AFTER_MS = 120_000;
+/** (v0.3.0) one breath of the pulse ring outwards */
+export const PULSE_PERIOD_MS = 2000;
+/**
+ * (v0.3.0) A long wait (needing the user for PULSE_AFTER_MS or more) can last all day, so its
+ * whole look — the pulse ring, the sprite, the "!" / "?" bob, the sweat drops — steps on one
+ * slow clock shared by everyone in the scene: one step every 250 ms in the office (8 steps per
+ * ring), every 500 ms in the widget (4 steps). A room where only long waits move then costs at
+ * most 4 / 2 frames per second, however many people wait (docs/DESIGN.md §5.6).
+ */
+export const LONG_WAIT_STEP_MS = { office: 250, widget: 500 } as const;
+
+/** whether `a` is in a long wait at sim time `t` (its pulse ring shows) */
+export function isLongWait(a: Actor, t: number): boolean {
+  return needsMe(a.level) && a.atSpot && !a.leaving && t - a.levelSince >= PULSE_AFTER_MS;
+}
+
+export function longWaitStep(widget: boolean): number {
+  return widget ? LONG_WAIT_STEP_MS.widget : LONG_WAIT_STEP_MS.office;
+}
+
+/** a "!" / "?" marker (and the widget's needs-me text bubble) bobs one pixel on this period */
+export const BOB_PERIOD_MS = 300;
+/** sweat drops fall one pixel per this many ms */
+export const SWEAT_PERIOD_MS = 140;
+
+/** whether the "!" / "?" (or the widget's needs-me bubble) of `a` is raised a pixel (1) or not (0) */
+export function markerBob(a: Actor, simT: number, widget: boolean): number {
+  if (isLongWait(a, simT)) return Math.floor(simT / longWaitStep(widget)) % 2;
+  return Math.floor(a.t / BOB_PERIOD_MS) % 2;
+}
+
+/** which of the 6 steps of its fall a sweat drop of `a` is at (5: none shown) */
+export function sweatStep(a: Actor, simT: number, widget: boolean): number {
+  if (isLongWait(a, simT)) return Math.floor(simT / longWaitStep(widget)) % 6;
+  return Math.floor(a.t / SWEAT_PERIOD_MS) % 6;
+}
+
+/** sim time `t` rounded down to the slow clock's last step */
+export function slowTick(t: number, step: number): number {
+  return Math.floor(t / step) * step;
+}
+
+/** the pulse ring's phase (0 … <1) at sim time `t`: stepped, 0.35 held in reduced motion */
+export function pulsePhase(t: number, step: number, reduced: boolean): number {
+  if (reduced) return 0.35;
+  return (slowTick(t, step) % PULSE_PERIOD_MS) / PULSE_PERIOD_MS;
+}
 
 export function layoutFor(world: WorldDef): SceneLayout {
   // (WP8) native 210×124: the island (110) + the caption strip (14)
@@ -69,8 +116,9 @@ export interface ActorVisual {
 /**
  * `focus`: focus mode — typing slows to a 2-frame loop and every other pose of an agent that does
  * not need the user holds still. `widget`: the widget's light 2-frame typing (WIDGET.md §3).
+ * `simT`: sim time now; given, a long wait's sprite steps on the slow clock (`LONG_WAIT_STEP_MS`).
  */
-export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focus = false, widget = false): ActorVisual {
+export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focus = false, widget = false, simT?: number): ActorVisual {
   const seated = a.atSpot && a.seat !== 'stand';
   const posture = postureOf(a.seat, seated);
   let pose: Pose = a.pose;
@@ -85,8 +133,20 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
   // every other pose (stretch, putDown, book, …) holds its first frame there
   const walking = isWalkPose(pose);
   const still = reduced ? !walking : focus && !typing && !walking && !needsMe(a.level);
-  const fi = still ? 0 : frameIndex(anim, a.t);
-  out.untilNext = still ? Infinity : frameRemaining(anim, a.t);
+  if (still) {
+    out.fi = 0;
+    out.untilNext = Infinity;
+  } else if (simT !== undefined && isLongWait(a, simT)) {
+    // the actor's clock as it was at the slow clock's last step: it changes only on a step
+    const step = longWaitStep(widget);
+    const last = slowTick(simT, step);
+    out.fi = frameIndex(anim, Math.max(0, a.t - (simT - last)));
+    out.untilNext = last + step - simT;
+  } else {
+    out.fi = frameIndex(anim, a.t);
+    out.untilNext = frameRemaining(anim, a.t);
+  }
+  const fi = out.fi;
   const fr = anim.frames[fi] ?? anim.frames[0]!;
   out.anim = anim;
   out.fi = fi;
@@ -677,7 +737,7 @@ export class SceneRenderer {
   }
 
   private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, selected: boolean, hovered: boolean): void {
-    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget, f.t);
     const sp = spritesFor(a.app, a.accent);
     const x = Math.round(a.x);
     const y = Math.round(a.y);
@@ -728,15 +788,16 @@ export class SceneRenderer {
 
   private drawIcons(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo): void {
     if (a.alpha < 0.5) return;
-    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget, f.t);
     const b = a.beh;
     const cx = Math.round(a.x);
     const top = v.headTop;
     const t = a.t;
-    if (needsMe(a.level) && a.atSpot && !a.leaving && f.t - a.levelSince >= PULSE_AFTER_MS) {
-      // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash
+    if (isLongWait(a, f.t)) {
+      // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash;
+      // it steps on the slow clock (8 / 4 steps a breath), so a wait all day stays cheap
       const color = a.level === 'error' ? LEGEND_COLOR.error : a.level === 'maybeWaiting' ? LEGEND_COLOR.maybeWaiting : LEGEND_COLOR.waiting;
-      const ph = f.reduced ? 0.35 : (f.t % 2000) / 2000;
+      const ph = pulsePhase(f.t, longWaitStep(this.widget), f.reduced);
       const rx = 10 + Math.round(ph * 4);
       const ry = 9 + Math.round(ph * 3);
       g.globalAlpha = f.reduced ? 0.4 : 0.55 * (1 - ph);
@@ -767,7 +828,7 @@ export class SceneRenderer {
         by = top - 3;
         bx = this.overPlate(cx + 6, by - 1, cx + 17, by + BUBBLE_H, f) && !this.overPlate(cx - 17, by - 1, cx - 6, by + BUBBLE_H, f) ? cx - 17 : cx + 6;
       }
-      if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !f.reduced) by -= Math.floor(t / 300) % 2;
+      if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !f.reduced) by -= markerBob(a, f.t, this.widget);
       g.drawImage(headIconCanvas(b.headIcon, frame), bx, by);
     }
     // the tool badge for anyone at work, seated or standing (a standing desk, the island's coffee spot)
@@ -775,7 +836,7 @@ export class SceneRenderer {
       g.drawImage(toolBadgeCanvas(b.toolIcon), cx + 5, top - 2);
     }
     if (b.sweat) {
-      const k = f.reduced ? 0 : Math.floor(t / 140) % 6;
+      const k = f.reduced ? 0 : sweatStep(a, f.t, this.widget);
       if (k < 5) g.drawImage(sweatCanvas(), cx - 9, top + 3 + k);
     }
     if (v.pose === 'celebrate' && !f.reduced && b.headIcon === 'check') {
