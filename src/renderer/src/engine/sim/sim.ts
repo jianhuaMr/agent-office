@@ -23,6 +23,8 @@ import { WIDGET_LOUNGE_SPOTS } from '../world/widgetMap';
 import { behaviourFor, IDLE_TO_LOUNGE_S, type Behaviour, type Pose, type Ritual } from './director';
 import { GESTURE_MS, nextGesture, pickBreakSpot, preferredSpots, WALK_POSE, WALK_SPEED_MUL, type Gesture } from './life';
 import { collaborating, collaboratingTeams, leadBusy, MeetingWatch, meetingBoard, REPORT_STACK, rowState, stillAtWork, type MeetingBoardView, type MeetingReport, type MeetingRow } from './meeting';
+import { ME_AWAY, ME_ID, ME_LOOK, meSeatOf, meSnapshot, residentId, residentSnapshot, UNBOUND_LOOK, type MeSpec, type Presence, type ResidentSpec } from './presence';
+import { fits, mayStart, SCRIPTS, type BeatMoment, type Carry, type Place, type ScriptDef, type Step } from './scripts';
 import { Seating } from './seating';
 import { planWidgetSeats, type SeatCandidate, type SeatState } from './widgetSeats';
 
@@ -153,6 +155,42 @@ export interface Actor {
   liveShown: string | undefined;
   /** (WP8) widget: set by the engine each frame when the HUD draws a text bubble for the agent */
   textBubble: boolean;
+  /** (v0.3.0) bound to a session, without one, going home, a helper, or the user (sim/presence.ts) */
+  presence: Presence;
+  /** (v0.3.0) the beat being played (sim/scripts.ts), or null */
+  script: RunningScript | null;
+  /** (v0.3.0) what the person carries in the hands right now (drawn over the walk / pose) */
+  carry: Carry | null;
+  /** (v0.3.0) standing by the user's desk until the state ends: the look steps on the slow clock */
+  visitWait: boolean;
+}
+
+/** (v0.3.0) a beat in progress */
+export interface RunningScript {
+  def: ScriptDef;
+  /** index of the current step */
+  i: number;
+  /** sim time the current hold ends (0: not started; Infinity: until the state ends) */
+  until: number;
+  /** where the current walk goes (null: not chosen yet) */
+  target: SpotDef | null;
+  /** the colleague of the moment (the user's handover goes to their desk) */
+  colleague: AgentId;
+  /** a question: the notebook instead of the document */
+  notebook: boolean;
+  /** the state changed to one the beat was not written for: cut on the next step */
+  cut: boolean;
+}
+
+/** what is shown in the hands for a step: the notebook stands in for the document of a question */
+function carryOf(rs: RunningScript, c: Carry | undefined): Carry | null {
+  if (!c) return null;
+  return c === 'doc' && rs.notebook ? 'notebook' : c;
+}
+
+/** a visiting spot (beside the user's desk, beside a colleague's desk) */
+export function isVisitSpot(s: SpotDef | null | undefined): boolean {
+  return !!s && s.id.startsWith('visit:');
 }
 
 export interface SimOptions {
@@ -275,6 +313,20 @@ export class OfficeSim {
   private readonly doorSpot: SpotDef;
   /** per-tile soft cost: seated people (walkers prefer not to walk through them) */
   private readonly occupiedCost: Float32Array;
+  /** (v0.3.0) the people without a session, by staff id (office; sim/presence.ts) */
+  private readonly residentSpecs = new Map<string, ResidentSpec>();
+  /**
+   * (v0.3.0) people who went home (or were off duty when first fed): they walk back in from the
+   * elevator in the morning; everyone else is simply there (the office opens with its team)
+   */
+  private readonly wentHome = new Set<string>();
+  /** (v0.3.0) the user's desk (office: `world.meSeat`, else none) and the user as last fed */
+  readonly meSeat: SpotDef | null = null;
+  private meSpec: MeSpec | null = null;
+  /** (v0.3.0) the copy of a result left on the user's desk by the delivery beat */
+  meDesk: { agentId: AgentId; at: number } | null = null;
+  /** (v0.3.0) visiting spots held: spot id → who stands (or walks) there */
+  private readonly visits = new Map<string, AgentId>();
 
   constructor(
     readonly world: WorldDef,
@@ -296,6 +348,7 @@ export class OfficeSim {
       const ty = mr.ty + 1;
       if (isWalkable(this.grid, tx, ty)) this.leadSpot = { id: 'meeting:lead', kind: 'stand', tx, ty, x: tx * TILE + 8, y: ty * TILE + 12, facing: 'down', seat: 'stand' };
     }
+    if (opts.scene === 'office') this.meSeat = meSeatOf(world);
   }
 
   /** (WP10) reduced motion: rituals in progress end at once (the deliverables appear) */
@@ -303,6 +356,9 @@ export class OfficeSim {
     this.reduced = on;
     if (!on) return;
     for (const a of this.list) {
+      // (v0.3.0) a beat on its way: there at once
+      const rs = a.script;
+      if (rs?.target && !a.atSpot) this.teleport(a, rs.target);
       if (a.ritual !== 'none') this.place(a);
       // no stretching, no book or phone brought up: gestures end at once
       if (a.gesture !== 'none') {
@@ -368,14 +424,21 @@ export class OfficeSim {
       }
       for (const id of this.dismissedIds) if (!present.has(id)) this.dismissedIds.delete(id);
     }
-    for (const a of this.list) {
+    for (const a of [...this.list]) {
+      // (v0.3.0) people without a session and the user are not agents: never "gone from the list"
+      if (a.presence === 'unbound' || a.presence === 'offDuty' || a.presence === 'me') continue;
       if (!present.has(a.id) && !a.removed) {
+        // a person of the team stays in the office without the session
+        if (this.unbind(a)) continue;
         a.removed = true;
         this.startLeaving(a);
       }
     }
     if (this.widget) this.allocateWidget(true);
-    else this.feedMeeting(list);
+    else {
+      this.feedMeeting(list);
+      this.syncResidents();
+    }
     this.first = false;
   }
 
@@ -436,7 +499,8 @@ export class OfficeSim {
 
   // ------------------------------------------------------------------------------------
 
-  private addActor(snap: AgentSnapshot, nowMs: number, level: AttentionLevel, levelSinceMs: number, levelSnap: AgentSnapshot): Actor {
+  /** `presence` (v0.3.0): a person without a session or the user — the caller seats and places them */
+  private addActor(snap: AgentSnapshot, nowMs: number, level: AttentionLevel, levelSinceMs: number, levelSnap: AgentSnapshot, presence?: Presence): Actor {
     const age = statusAgeMs(snap, nowMs);
     const seedMix = (this.seed ^ hashString(snap.id)) >>> 0;
     const a: Actor = {
@@ -502,13 +566,18 @@ export class OfficeSim {
       wanderUntil: 0,
       nextLifeAt: 0,
       liveShown: snap.liveText?.text,
-      textBubble: false
+      textBubble: false,
+      presence: presence ?? (snap.kind === 'subagent' ? 'helper' : 'bound'),
+      script: null,
+      carry: null,
+      visitWait: false
     };
     a.nextMicroAt = this.time + 2000 + a.rnd() * 6000;
     // stagger the widget's first idle gesture over the first minute
     a.nextLifeAt = this.time + 8000 + a.rnd() * LIFE_MIN_MS;
     this.actors.set(a.id, a);
     this.list.push(a);
+    if (presence) return a;
     // a deliverable that exists when the person is first seen is already on the desk
     this.syncDelivery(a, snap, true);
     const direct = this.first || age > PLACE_DIRECTLY_AFTER_MS;
@@ -518,10 +587,249 @@ export class OfficeSim {
       a.directPlace = direct;
       return a;
     }
+    // (v0.3.0) a known colleague is in the office already: the session gives them a soul, nobody
+    // new steps out of the elevator
+    const res = snap.kind === 'main' ? this.residentOf(a) : undefined;
+    if (res) {
+      this.adopt(a, res, direct);
+      return a;
+    }
     this.seat(a);
     if (direct) this.placeAtTarget(a);
     else this.arriveFromDoor(a);
     return a;
+  }
+
+  // ---------------------------------------------------------------- (v0.3.0) presence
+
+  /** the staff id an agent is bound to (the directory's binding, else the snapshot's) */
+  private staffIdOf(a: Actor): string | undefined {
+    return this.seating.staffOf(a.id)?.id ?? a.snap.staffId;
+  }
+
+  /** the person without a session that a new agent is (in the office, not on the way home) */
+  private residentOf(a: Actor): Actor | undefined {
+    const sid = this.staffIdOf(a);
+    const r = sid ? this.actors.get(residentId(sid)) : undefined;
+    return r && r.presence === 'unbound' && !r.leaving ? r : undefined;
+  }
+
+  /**
+   * A session is attached to a person who is in the office: the agent takes the person's place
+   * (where they stand or sit right now). Live: they put the cup down and walk back to their desk
+   * (the 'bind' script — not while a certain wait asks for them at once: that wins); first seen
+   * long ago, from history or with reduced motion: at the desk at once.
+   */
+  private adopt(a: Actor, res: Actor, direct: boolean): void {
+    const standing = res.atSpot && res.seat === 'stand';
+    const x = res.x;
+    const y = res.y;
+    const facing = res.facing;
+    const alpha = res.alpha;
+    this.dropActor(res);
+    this.seat(a);
+    if (direct || this.reduced) {
+      this.placeAtTarget(a);
+      return;
+    }
+    a.x = x;
+    a.y = y;
+    a.facing = facing;
+    a.alpha = Math.max(alpha, 0.2);
+    a.phase = 'walking';
+    a.atSpot = false;
+    a.spot = null;
+    a.seat = 'stand';
+    a.dirty = true;
+    if (standing && !this.focus && fits(SCRIPTS.bind, a.level)) this.startScript(a, SCRIPTS.bind, a.id, false);
+  }
+
+  /** an actor leaves the scene at once (no walk, no fade): it became someone else */
+  private dropActor(a: Actor): void {
+    const i = this.list.indexOf(a);
+    if (i >= 0) this.list.splice(i, 1);
+    this.actors.delete(a.id);
+    this.seating.release(a.id);
+    this.seating.setResident(a.id, null);
+    this.releaseVisit(a.id);
+  }
+
+  /**
+   * The session of a bound person ended: the person stays in the office (same place, then their
+   * break spot or desk). At night they go home instead (the elevator, as before). Returns false
+   * when this is not a person of the team (the agent leaves as before).
+   */
+  private unbind(a: Actor): boolean {
+    if (this.widget || a.snap.kind !== 'main' || a.presence !== 'bound') return false;
+    const sid = this.staffIdOf(a);
+    const spec = sid ? this.residentSpecs.get(sid) : undefined;
+    if (!spec || spec.presence !== 'unbound' || this.actors.has(residentId(spec.staffId))) return false;
+    const from = { x: a.x, y: a.y, facing: a.facing, alpha: a.alpha, atSpot: a.atSpot, spot: a.spot, seat: a.seat };
+    this.dropActor(a);
+    this.events.push({ type: 'leave', id: a.id });
+    const r = this.addResident(spec, 'direct');
+    if (this.reduced) return true;
+    // where the agent was: the person walks on from there (to a break spot, or stays at the desk)
+    r.x = from.x;
+    r.y = from.y;
+    r.facing = from.facing;
+    r.alpha = from.alpha;
+    if (from.atSpot && from.spot && from.spot.id === this.seating.homeOf(r.id)?.id) {
+      r.spot = from.spot;
+      r.atSpot = true;
+      r.phase = 'at';
+      r.seat = from.seat;
+    } else {
+      r.spot = null;
+      r.atSpot = false;
+      r.phase = 'walking';
+      r.seat = 'stand';
+    }
+    this.seating.releaseTemp(r.id);
+    r.dirty = true;
+    return true;
+  }
+
+  /**
+   * (v0.3.0) The people without a session (office): who of the team is in the office and who has
+   * gone home. Anyone bound to a present agent is that agent. Fed by the engine from the staff
+   * directory (`StaffInfo.presence`) and the clock (sim/presence.ts).
+   */
+  setResidents(specs: readonly ResidentSpec[]): void {
+    if (this.widget) return;
+    this.residentSpecs.clear();
+    for (const sp of specs) this.residentSpecs.set(sp.staffId, sp);
+    this.syncResidents();
+  }
+
+  private syncResidents(): void {
+    if (this.widget) return;
+    const bound = new Set<string>();
+    for (const a of this.list) {
+      if (a.presence !== 'bound' || a.leaving) continue;
+      const sid = this.staffIdOf(a);
+      if (sid) bound.add(sid);
+    }
+    for (const spec of this.residentSpecs.values()) {
+      const r = this.actors.get(residentId(spec.staffId));
+      if (bound.has(spec.staffId)) {
+        // bound to a session already (the agent arrived before the directory said so)
+        if (r) this.dropActor(r);
+        continue;
+      }
+      if (spec.presence === 'unbound') {
+        if (!r) {
+          this.addResident(spec, this.wentHome.has(spec.staffId) && !this.reduced ? 'door' : 'direct');
+          this.wentHome.delete(spec.staffId);
+        } else {
+          if (r.leaving) {
+            // called back on the way out (the morning came early, a setting changed)
+            r.leaving = false;
+            r.presence = 'unbound';
+            if (r.phase === 'exiting' || r.phase === 'leaving') r.phase = 'walking';
+            r.spot = null;
+            r.atSpot = false;
+            r.alpha = Math.max(r.alpha, 0.2);
+            this.seat(r);
+            r.dirty = true;
+          }
+          this.refreshResident(r, spec);
+        }
+      } else if (r && !r.leaving) this.sendHome(r);
+      else if (!r) this.wentHome.add(spec.staffId);
+    }
+    for (const a of this.list) {
+      if (a.presence !== 'unbound' || a.leaving) continue;
+      const sid = a.snap.staffId;
+      if (!sid || !this.residentSpecs.has(sid)) this.sendHome(a);
+    }
+  }
+
+  /** a person without work goes home: out through the elevator (reduced motion: gone at once) */
+  private sendHome(r: Actor): void {
+    r.presence = 'offDuty';
+    if (r.snap.staffId) this.wentHome.add(r.snap.staffId);
+    this.startLeaving(r);
+    if (this.reduced) {
+      r.phase = 'exiting';
+      r.alpha = 0;
+    }
+  }
+
+  private refreshResident(r: Actor, spec: ResidentSpec): void {
+    const s = r.snap;
+    if (s.displayName === spec.name && s.avatarSeed === spec.seed && s.project.key === spec.project.key && s.departmentId === spec.departmentId) return;
+    r.snap = residentSnapshot(spec);
+    r.levelSnap = r.snap;
+    if (s.avatarSeed !== spec.seed) r.app = appearanceFromSeed(spec.seed, 'main');
+    r.accent = hashString(spec.project.key) % ACCENTS.length;
+  }
+
+  /** a person of the team without a session enters the scene: 'door' — walks in (the morning) */
+  private addResident(spec: ResidentSpec, how: 'direct' | 'door'): Actor {
+    const snap = residentSnapshot(spec);
+    const a = this.addActor(snap, 0, 'calm', 0, snap, 'unbound');
+    a.beh = UNBOUND_LOOK;
+    a.lastLive = 'idle';
+    this.seating.setResident(a.id, spec.staffId);
+    this.seat(a);
+    if (how === 'direct') this.placeAtTarget(a);
+    else this.arriveFromDoor(a);
+    return a;
+  }
+
+  /**
+   * (v0.3.0) The user (office, with a desk reserved for them): an ordinary staff figure at an
+   * ordinary desk with a small name tag. Present: sitting there; away from the computer: the chair
+   * is empty (no walk to the elevator). null: no figure for the user.
+   */
+  setMe(spec: MeSpec | null): void {
+    if (this.widget || !this.meSeat) {
+      this.meSpec = spec;
+      return;
+    }
+    const seat = this.meSeat;
+    let me = this.actors.get(ME_ID);
+    this.meSpec = spec;
+    if (!spec) {
+      if (me) this.dropActor(me);
+      this.seating.reserve(null);
+      this.markMoved(this.seating.takeMoves());
+      return;
+    }
+    this.seating.reserve(seat.id);
+    this.markMoved(this.seating.takeMoves());
+    if (!me) {
+      const snap = meSnapshot(spec);
+      me = this.addActor(snap, 0, 'calm', 0, snap, 'me');
+      me.beh = ME_LOOK;
+      this.seating.assignTo(me.id, seat);
+      this.placeAtTarget(me);
+    } else if (me.snap.displayName !== spec.name || me.snap.avatarSeed !== spec.seed) {
+      const snap = meSnapshot(spec);
+      me.snap = snap;
+      me.levelSnap = snap;
+      if (snap.avatarSeed !== me.app.seed) me.app = appearanceFromSeed(snap.avatarSeed, 'main');
+    }
+    const away = !spec.present;
+    if (away && me.script) this.cutScript(me);
+    if (away !== me.hidden) {
+      me.hidden = away;
+      if (!away) this.placeAtTarget(me);
+    }
+    me.beh = away ? ME_AWAY : ME_LOOK;
+  }
+
+  /** the user's figure, when there is one in the office (present or not) */
+  get me(): Actor | undefined {
+    return this.actors.get(ME_ID);
+  }
+
+  private markMoved(ids: readonly AgentId[]): void {
+    for (const id of ids) {
+      const a = this.actors.get(id);
+      if (a) a.dirty = true;
+    }
   }
 
   private seat(a: Actor): SpotDef | null {
@@ -576,6 +884,9 @@ export class OfficeSim {
     if (level !== prevLevel) {
       a.level = level;
       a.dirty = true;
+      // (v0.3.0) the state first: a beat not written for the new state is cut (on the next step,
+      // so a beat that continues it — the ✓ after the wait — can take over in the same update)
+      if (a.script && !fits(a.script.def, level)) a.script.cut = true;
       if (!calmLevel(level)) {
         // life is for idle people only: anything else ends a walk, a gesture or a glance at once
         // (someone waiting for you does not stand sideways without the raised hand)
@@ -620,7 +931,7 @@ export class OfficeSim {
     }
     a.lastText = snap.lastText;
     if (snap.status === 'offline') {
-      if (!a.leaving) this.startLeaving(a);
+      if (!a.leaving && !this.unbind(a)) this.startLeaving(a);
     } else if (a.leaving && !a.removed) {
       // back online: cancel leaving
       a.leaving = false;
@@ -638,6 +949,11 @@ export class OfficeSim {
     a.leaving = true;
     a.dirty = true;
     a.bubble = null;
+    // (v0.3.0) a beat ends with the person leaving
+    a.script = null;
+    a.carry = null;
+    a.visitWait = false;
+    this.releaseVisit(a.id);
     // release desk + reservations so newcomers can use them
     this.seating.release(a.id);
     // (WP11b) gone mid hand-in: the report is on the table all the same
@@ -656,17 +972,12 @@ export class OfficeSim {
   private targetFor(a: Actor): SpotDef | null {
     const snap = a.snap;
     this.refreshTraits(a);
-    const status: AgentStatus = a.leaving ? 'offline' : snap.status;
-    a.beh = behaviourFor({
-      status,
-      activity: snap.activity,
-      kind: snap.kind,
-      statusAge: this.calmAge(a),
-      certain: snap.waiting?.certain,
-      level: a.leaving ? 'offline' : a.level,
-      ritual: a.ritual === 'none' ? undefined : a.ritual,
-      habit: a.traits.restHabit
-    });
+    if (a.presence === 'unbound' && !a.leaving) return this.residentTarget(a);
+    if (a.presence === 'me') {
+      a.beh = a.hidden ? ME_AWAY : ME_LOOK;
+      return this.seating.homeOf(a.id) ?? this.meSeat;
+    }
+    this.refreshBeh(a);
     if (a.leaving) {
       // (WP11b) an intern hands its report over only after a real turn end (not an error, not a cut-off run)
       if (!a.reported && !a.dismissed && snap.kind === 'subagent' && !this.widget && turnEnded(a.lastLive)) {
@@ -732,6 +1043,38 @@ export class OfficeSim {
         a.loungeUntil = 0;
         return home;
     }
+  }
+
+  /** how the person looks in their state (director.ts): pose, icons, screen, lamp */
+  private refreshBeh(a: Actor): void {
+    const snap = a.snap;
+    const status: AgentStatus = a.leaving ? 'offline' : snap.status;
+    a.beh = behaviourFor({
+      status,
+      activity: snap.activity,
+      kind: snap.kind,
+      statusAge: this.calmAge(a),
+      certain: snap.waiting?.certain,
+      level: a.leaving ? 'offline' : a.level,
+      ritual: a.ritual === 'none' ? undefined : a.ritual,
+      habit: a.traits.restHabit
+    });
+  }
+
+  /**
+   * (v0.3.0) A person without a session: a break spot by their preference (the rest area, the
+   * study — the existing break places and looks), kept once taken (no strolling on: the room stays
+   * still); none free, or focus mode: their own desk. Monitor and lamp off.
+   */
+  private residentTarget(a: Actor): SpotDef | null {
+    a.beh = UNBOUND_LOOK;
+    a.loungeUntil = 0;
+    const home = this.seating.homeOf(a.id) ?? this.seat(a);
+    if (this.focus) {
+      this.seating.releaseTemp(a.id);
+      return home;
+    }
+    return this.reserveBreak(a, BREAK_KINDS) ?? home;
   }
 
   /**
@@ -848,13 +1191,24 @@ export class OfficeSim {
       this.fileReport(a.id, a);
       a.dirty = true;
     }
+    // (v0.3.0) a beat holds the person until it ends or is cut (the ritual waits for it); the
+    // state's look (icons, screen) still follows the state
+    if (a.script) {
+      if (a.dirty && a.presence !== 'me') {
+        a.dirty = false;
+        this.refreshTraits(a);
+        this.refreshBeh(a);
+      }
+      this.stepScript(a);
+      if (a.script) return;
+    }
     if (a.ritual !== 'none') this.stepRitual(a);
     if (a.wanderUntil > 0 && this.time >= a.wanderUntil) {
       a.wanderUntil = 0;
       a.dirty = true;
     }
     const st = a.snap.status;
-    if (!a.leaving && (st === 'idle' || st === 'done')) {
+    if (!a.leaving && (st === 'idle' || st === 'done') && a.presence !== 'unbound' && a.presence !== 'me') {
       const lounge = this.calmAge(a) >= IDLE_TO_LOUNGE_S;
       if (lounge !== a.wasLounge) {
         a.wasLounge = lounge;
@@ -999,7 +1353,9 @@ export class OfficeSim {
   private animate(a: Actor): void {
     if (this.widget) this.widgetLife(a);
     // micro behaviours (seeded); the widget runs its own budget (widgetLife), focus mode none
-    else if (this.focus) {
+    else if (this.focus || a.presence === 'unbound' || a.presence === 'me' || a.script) {
+      // (v0.3.0) a person without a session and the user hold their pose (no new behaviour, no
+      // frames); a beat poses the person itself
       a.micro = 'none';
       a.gesture = 'none';
     } else if (a.atSpot && this.time >= a.nextMicroAt && a.ritual === 'none') {
@@ -1097,6 +1453,14 @@ export class OfficeSim {
 
   private poseOf(a: Actor): Pose {
     if (a.phase === 'reporting') return 'handOver';
+    const rs = a.script;
+    if (rs && !rs.cut) {
+      // (v0.3.0) a beat: its hold pose (a question's notebook is held like a tablet), else walking
+      const st = rs.def.steps[rs.i];
+      if (st && 'hold' in st) return st.pose === 'holdFile' && rs.notebook ? 'tablet' : st.pose;
+      if (!a.atSpot) return this.walkPose(a);
+      return 'idle';
+    }
     if (!a.atSpot) return this.walkPose(a);
     if (a.handInUntil > this.time) return 'putDown';
     const b = a.beh;
@@ -1160,6 +1524,195 @@ export class OfficeSim {
     if (a.gesture === 'stretch' && b.pose === 'idle') return 'stretch';
     // (WP12) at the desk a resting person sits idle: the habit (book, phone, stretch) is for breaks
     return a.ritual === 'stretch' ? b.pose : deskRest(b.pose);
+  }
+
+  // ---------------------------------------------------------------- (v0.3.0) beats
+
+  /**
+   * Act out a moment of the collaboration record (sim/scripts.ts). Returns whether its beat
+   * started: never for a moment that is not live, a guess, a state the beat was not written for,
+   * the widget, or a beat to the user's desk when the user has no figure in the office. A beat
+   * that continues one at the user's desk (✓, not run, gone) replaces it on the spot.
+   */
+  play(m: BeatMoment): boolean {
+    if (this.widget) return false;
+    const def = SCRIPTS[m.kind];
+    const col = this.actors.get(m.agentId);
+    if (!col || col.leaving || col.presence !== 'bound') return false;
+    const me = this.me;
+    const meThere = !!me && !me.hidden && !me.leaving && !!this.meSeat;
+    const actor = def.actor === 'me' ? me : col;
+    if (!actor) return false;
+    const level = def.actor === 'me' ? 'calm' : col.level;
+    if (!mayStart(def, { live: m.live, level, meThere, atMeSide: col.atSpot && isVisitSpot(col.spot) && !!col.script })) return false;
+    // the notebook of a question carries over to what follows it
+    const notebook = def.kind === 'asksMe' ? m.reason === 'question' : (col.script?.notebook ?? false);
+    this.startScript(actor, def, col.id, notebook);
+    return true;
+  }
+
+  private startScript(a: Actor, def: ScriptDef, colleague: AgentId, notebook: boolean): void {
+    // a beat that ends at the user's desk keeps its visiting spot for the one that continues it
+    const keep = a.script && isVisitSpot(a.spot) ? a.spot!.id : null;
+    if (!keep) this.releaseVisit(a.id);
+    a.script = { def, i: 0, until: 0, target: null, colleague, notebook, cut: false };
+    a.gesture = 'none';
+    a.micro = 'none';
+    a.wanderUntil = 0;
+    a.visitWait = false;
+    a.bubble = null;
+    this.seating.releaseTemp(a.id);
+    this.stepScript(a);
+  }
+
+  /** play the beat's steps as far as they go right now */
+  private stepScript(a: Actor): void {
+    const rs = a.script;
+    if (!rs) return;
+    if (rs.cut) {
+      this.cutScript(a);
+      return;
+    }
+    for (let guard = 0; guard < 8; guard++) {
+      const st: Step | undefined = rs.def.steps[rs.i];
+      if (!st) {
+        this.endScript(a);
+        return;
+      }
+      if ('drop' in st) {
+        // a copy of the result stays on the user's desk
+        const at = a.snap.delivery?.at ?? 0;
+        if (at) {
+          this.meDesk = { agentId: a.id, at };
+          this.events.push({ type: 'placed', id: a.id });
+        }
+        rs.i++;
+        continue;
+      }
+      if ('hold' in st) {
+        a.carry = carryOf(rs, st.carry);
+        if (rs.until === 0) rs.until = st.hold === 'state' ? Infinity : this.time + st.hold;
+        a.visitWait = st.hold === 'state' && a.atSpot;
+        if (this.time < rs.until) return;
+        rs.i++;
+        rs.until = 0;
+        a.visitWait = false;
+        continue;
+      }
+      a.carry = carryOf(rs, st.carry);
+      if (!rs.target) {
+        const t = this.placeOf(a, st.walk, rs);
+        if (!t) {
+          // nowhere to stand: the state applies
+          this.cutScript(a);
+          return;
+        }
+        rs.target = t;
+        if (!(a.atSpot && a.spot?.id === t.id)) {
+          if (this.reduced) this.teleport(a, t);
+          else this.walkTo(a, t);
+        }
+      }
+      if (a.atSpot && a.spot?.id === rs.target.id) {
+        if (!isVisitSpot(rs.target)) this.releaseVisit(a.id);
+        rs.target = null;
+        rs.i++;
+        continue;
+      }
+      return;
+    }
+  }
+
+  /** the beat is over: normal life again */
+  private endScript(a: Actor): void {
+    a.script = null;
+    a.carry = null;
+    a.visitWait = false;
+    if (!isVisitSpot(a.spot)) this.releaseVisit(a.id);
+    a.dirty = true;
+  }
+
+  /** the state changed under the beat: the person is shown in the state's place and pose at once */
+  private cutScript(a: Actor): void {
+    a.script = null;
+    a.carry = null;
+    a.visitWait = false;
+    this.releaseVisit(a.id);
+    if (a.hidden || a.leaving) {
+      a.dirty = true;
+      return;
+    }
+    this.placeAtTarget(a);
+  }
+
+  /** appear at a spot (reduced motion: no walking) */
+  private teleport(a: Actor, t: SpotDef): void {
+    a.path.length = 0;
+    a.pathI = 0;
+    a.x = t.x;
+    a.y = t.y;
+    a.facing = t.facing;
+    a.spot = t;
+    a.atSpot = true;
+    a.phase = 'at';
+    a.seat = t.seat;
+    a.alpha = 1;
+    this.onArrived(a);
+  }
+
+  /** where a beat's walk goes */
+  private placeOf(a: Actor, p: Place, rs: RunningScript): SpotDef | null {
+    if (p === 'home') return this.seating.homeOf(a.id) ?? null;
+    if (p === 'meSide') {
+      const seat = this.meSeat;
+      return seat ? this.visitSpot(a, seat, 'me') : null;
+    }
+    const home = this.seating.homeOf(rs.colleague);
+    return home ? this.visitSpot(a, home, rs.colleague) : null;
+  }
+
+  /**
+   * A place to stand beside a desk, facing it: the tiles beside the chair (left / right first),
+   * then below and above; one visitor per tile. Kept by the visitor until the beat leaves it.
+   */
+  private visitSpot(a: Actor, desk: SpotDef, key: string): SpotDef | null {
+    for (const [id, who] of this.visits) if (who === a.id && id.startsWith(`visit:${key}:`)) return this.visitDefs.get(id) ?? null;
+    const cand: [number, number][] = [
+      [desk.tx + 1, desk.ty],
+      [desk.tx - 1, desk.ty],
+      [desk.tx, desk.ty + 1],
+      [desk.tx, desk.ty - 1],
+      [desk.tx + 1, desk.ty + 1],
+      [desk.tx - 1, desk.ty + 1]
+    ];
+    const held = new Set<number>();
+    for (const o of this.list) if (o.id !== a.id && o.spot && (o.atSpot || o.spot.id.startsWith('visit:'))) held.add(o.spot.ty * this.world.cols + o.spot.tx);
+    // never on anybody's chair, sofa or stool (in use or not)
+    for (const sp of this.world.spots) held.add(sp.ty * this.world.cols + sp.tx);
+    for (let k = 0; k < cand.length; k++) {
+      const [tx, ty] = cand[k]!;
+      if (!isWalkable(this.grid, tx, ty) || held.has(ty * this.world.cols + tx)) continue;
+      const id = `visit:${key}:${tx},${ty}`;
+      const who = this.visits.get(id);
+      if (who && who !== a.id) continue;
+      let def = this.visitDefs.get(id);
+      if (!def) {
+        const x = tx * TILE + 8;
+        const y = ty * TILE + 10;
+        const facing: Facing = Math.abs(desk.x - x) >= Math.abs(desk.y - y) ? (desk.x < x ? 'left' : 'right') : desk.y < y ? 'up' : 'down';
+        def = { id, kind: 'stand', tx, ty, x, y, facing, seat: 'stand' };
+        this.visitDefs.set(id, def);
+      }
+      this.visits.set(id, a.id);
+      return def;
+    }
+    return null;
+  }
+
+  private readonly visitDefs = new Map<string, SpotDef>();
+
+  private releaseVisit(id: AgentId): void {
+    for (const [k, who] of this.visits) if (who === id) this.visits.delete(k);
   }
 
   // ---------------------------------------------------------------- (WP10) the deliverable

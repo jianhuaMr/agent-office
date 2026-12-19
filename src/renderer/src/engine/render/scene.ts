@@ -14,6 +14,7 @@ import type { AgentId } from '../../../../shared/types';
 import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
 import { isWalkPose, type Pose } from '../sim/director';
+import type { Carry } from '../sim/scripts';
 import type { Actor } from '../sim/sim';
 import { TILE, tileAt, type CeilingLightDef, type Facing, type WorldDef } from '../world/types';
 import { animFor, CHAR_AX, CHAR_AY, frameIndex, frameRemaining, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
@@ -64,9 +65,25 @@ export function isNapping(a: Actor): boolean {
   return a.beh.headIcon === 'zz' && a.atSpot;
 }
 
-/** whether everything about `a` steps on the slow clock at sim time `t` (a long wait or a nap) */
+/**
+ * (v0.3.0) whether `a` stands by the user's desk waiting for them (the asksMe beat): however long
+ * it lasts, it steps on the slow clock from the first moment (docs/OFFICE.md §8.4)
+ */
+export function isVisitWait(a: Actor): boolean {
+  return a.visitWait && a.atSpot;
+}
+
+/** whether everything about `a` steps on the slow clock at sim time `t` (a long wait, a nap, a wait by the user's desk) */
 export function onSlowClock(a: Actor, t: number): boolean {
-  return isNapping(a) || isLongWait(a, t);
+  return isNapping(a) || isLongWait(a, t) || isVisitWait(a);
+}
+
+/**
+ * (v0.3.0) A person without a session, or the user, at their place: the pose is held (no blink,
+ * no breathing) — no new behaviour, and an office where nobody works costs no frames.
+ */
+export function holdsStill(a: Actor): boolean {
+  return (a.presence === 'unbound' || a.presence === 'me') && a.atSpot && !a.script;
 }
 
 export function slowStep(widget: boolean): number {
@@ -143,7 +160,7 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
   // a walk keeps its steps (any walking style: reduced and focus modes only send 'walk' anyway);
   // every other pose (stretch, putDown, book, …) holds its first frame there
   const walking = isWalkPose(pose);
-  const still = reduced ? !walking : focus && !typing && !walking && !needsMe(a.level);
+  const still = reduced ? !walking : (focus && !typing && !walking && !needsMe(a.level)) || holdsStill(a);
   if (still) {
     out.fi = 0;
     out.untilNext = Infinity;
@@ -793,7 +810,8 @@ export class SceneRenderer {
     const s = smallSprites();
     g.globalAlpha = a.alpha;
     if (!v.seated) g.drawImage(this.shadow, x - 7, y - 3);
-    else if (a.seat === 'stool') g.drawImage(s.stool, x - 5, y - 5);
+    // (v0.3.0) a helper sits on the same office chair as everyone (never a small stool)
+    else if (a.seat === 'stool') g.drawImage(s.chairDown, x - 7, y - 17);
     if (selected && (!v.seated || v.posture === 'lap' || v.posture === 'sofa')) {
       const k = f.reduced ? 0 : Math.floor(f.t / 320) % 2;
       g.drawImage(this.rings[k]!, x - 9, y - 4);
@@ -820,6 +838,7 @@ export class SceneRenderer {
     } else {
       g.drawImage(sp.framed(v.anim, v.fi, v.flip), x - CHAR_AX - 1, y - CHAR_AY - 1);
     }
+    if (a.carry) drawCarry(g, a.carry, v, x, y);
     g.globalAlpha = 1;
   }
 
@@ -949,3 +968,57 @@ export class SceneRenderer {
 }
 
 const CONFETTI = ['#ea8296', '#78d3bf', '#76abe0', '#a9d46b', '#fbf0d9'] as const;
+
+/**
+ * (v0.3.0) What a person carries in a beat (sim/scripts.ts): a document, a notebook (a question),
+ * the document with its ✓, the grey document of a request that is gone, the result of a turn.
+ * No amber: that colour is the waiting person's halo alone.
+ */
+let carrySprites: Record<Carry, HTMLCanvasElement> | null = null;
+
+function carrySprite(c: Carry): HTMLCanvasElement {
+  if (!carrySprites) {
+    const O = PAL.ink;
+    const paper = (fill: string, line: string) =>
+      bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, fill, O);
+        p.hl(1, 2, 3, line).hl(1, 3, 2, line);
+      });
+    carrySprites = {
+      doc: paper('#fbf6ea', '#9b98ad'),
+      notebook: bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, '#4f6a9a', O);
+        p.vl(1, 1, 4, '#3a4f78').px(3, 2, '#dfe6f2');
+      }),
+      docOk: bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, '#fbf6ea', O);
+        p.px(1, 3, '#3f9a5a').px(2, 4, '#3f9a5a').px(3, 3, '#3f9a5a').px(3, 2, '#3f9a5a');
+      }),
+      docGrey: paper('#c9c6d2', '#8f8c9e'),
+      result: bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, '#fbf6ea', O);
+        p.r(1, 1, 3, 1, LEGEND_COLOR.delivered).hl(1, 3, 3, '#9b98ad');
+      })
+    };
+  }
+  return carrySprites[c];
+}
+
+/** the ✓ that the held document gets when the user allowed it */
+let checkMark: HTMLCanvasElement | null = null;
+
+function drawCarry(g: CanvasRenderingContext2D, c: Carry, v: ActorVisual, x: number, y: number): void {
+  if (isWalkPose(v.pose)) {
+    // in the hand on the viewer's side (from behind: beside the body)
+    const dx = v.facing === 'left' ? -7 : v.facing === 'right' ? 3 : v.facing === 'up' ? 4 : 2;
+    g.drawImage(carrySprite(c), x + dx, y - 12);
+    return;
+  }
+  // holding the document up: it gets its ✓ (the pose draws the document itself)
+  if (c === 'docOk' && v.pose === 'holdFile') {
+    checkMark ??= bake(5, 4, (p) => {
+      p.px(0, 1, '#3f9a5a').px(1, 2, '#3f9a5a').px(2, 3, '#3f9a5a').px(3, 2, '#3f9a5a').px(4, 1, '#3f9a5a').px(4, 0, '#3f9a5a');
+    });
+    g.drawImage(checkMark, x - 2, v.headTop + 14);
+  }
+}

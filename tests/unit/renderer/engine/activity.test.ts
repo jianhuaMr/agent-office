@@ -185,4 +185,20 @@ describe('ActivityTracker', () => {
     expect(act.working).toBe(true);
     expect(act.nextIn).toBeLessThan(2000);
   });
+
+  it("(v0.3.0) a beat's timed hold declares when it ends", () => {
+    const sim = new OfficeSim(OFFICE_WORLD, { scene: 'office', seed: 1 });
+    sim.setAgents([calm('a')], NOW);
+    run(sim, 500);
+    const a = sim.actors.get('a')!;
+    const tr = new ActivityTracker();
+    const before = tr.scan(sim.list, opts(sim), newActivity()).nextIn;
+    a.script = { def: { kind: 'bind', actor: 'colleague', under: ['idle'], steps: [] }, i: 0, until: sim.time + 40, target: null, colleague: 'a', notebook: false, cut: false };
+    const got = tr.scan(sim.list, opts(sim), newActivity()).nextIn;
+    expect(got).toBeLessThanOrEqual(40);
+    expect(got).toBe(Math.min(before, 40));
+    // a hold for as long as the state lasts declares nothing of its own
+    a.script.until = Infinity;
+    expect(tr.scan(sim.list, opts(sim), newActivity()).nextIn).toBe(before);
+  });
 });

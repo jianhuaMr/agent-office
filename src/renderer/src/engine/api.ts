@@ -94,6 +94,18 @@ export interface OfficeEngine {
   on<E extends keyof EngineEvents>(event: E, cb: EngineEvents[E]): () => void;
   /** reset camera to fit the scene */
   resetView(): void;
+  /**
+   * (v0.3.0) The user's figure (docs/OFFICE.md §8.2): an ordinary staff figure at the desk the
+   * floor plan reserves for "me", with a small name tag. null (default): no figure. Optional:
+   * engines without it draw no figure for the user.
+   */
+  setMe?(me: MeView | null): void;
+  /**
+   * (v0.3.0) Act out a moment of the collaboration record (docs/OFFICE.md §8.3). A moment that
+   * is not live never animates; a beat that does not fit the agent's state, or needs the user's
+   * figure that is not there, is not played (the state alone is shown). Returns whether it plays.
+   */
+  beat?(moment: OfficeBeat): boolean;
   /** current scale in CSS px per world px, the unit `setOptions({ scale })` accepts (also after
    *  an 'auto' fit); any float (snapped as described at `EngineOptions.scale`). The UI zooms by
    *  multiplying it: `setOptions({ scale: getScale() * 1.2 })` (or `/ 1.2`); the engine clamps.
@@ -108,6 +120,38 @@ export interface OfficeEngine {
 }
 
 export type CreateOfficeEngine = (opts: EngineOptions) => OfficeEngine;
+
+/** (v0.3.0) the user's figure in the office (`OfficeEngine.setMe`) */
+export interface MeView {
+  /** the name tag: "我" unless the user chose a name — never the OS user name */
+  name: string;
+  /** look: appearance seed (default: a fixed one) and the wardrobe override */
+  seed?: number;
+  appearance?: AppearanceOverride;
+  /** the computer is in use: the figure sits at the desk; false: the chair is empty */
+  present: boolean;
+}
+
+/**
+ * (v0.3.0) A moment of the collaboration record the office can act out (`OfficeEngine.beat`):
+ * - handover    — the user hands a task over: the user's figure walks to the colleague's desk and back
+ * - asksMe      — a certain wait: the colleague brings the document (a question: the notebook) to
+ *                 the user's desk and waits there
+ * - approved    — allowed and run: the document gets its ✓ and the colleague carries it back
+ * - notApproved — not run (never said whether denied or blocked): back empty-handed
+ * - requestGone — the request is gone (session ended, interrupted): the grey document goes back
+ * - delivery    — a finished turn with verified files: the result goes to the user's desk (a copy
+ *                 stays there), the colleague's own copy is put down at their desk
+ */
+export interface OfficeBeat {
+  kind: 'handover' | 'asksMe' | 'approved' | 'notApproved' | 'requestGone' | 'delivery';
+  /** the colleague: an agent id */
+  agentId: AgentId;
+  /** false: history, a replay, after a gap — never acted out */
+  live: boolean;
+  /** asksMe: what is asked */
+  reason?: 'permission' | 'question';
+}
 
 /**
  * Render an agent's pixel avatar (head + shoulders, facing the viewer) as a PNG data URL,

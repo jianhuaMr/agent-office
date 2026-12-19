@@ -107,6 +107,9 @@ export class ActivityTracker {
       resolveVisual(a, o.reduced, v, o.focus, o.widget, o.time);
       const spriteIn = slow ? v.untilNext + SLOW_STEP_LAG_MS : v.untilNext;
       if (spriteIn < next) next = spriteIn;
+      // (v0.3.0) a beat's timed hold ends then: the walk that follows starts on time
+      const until = a.script?.until ?? 0;
+      if (until > o.time && until !== Infinity) next = Math.min(next, until - o.time);
       if (a.alpha < 0.5) continue;
       const b = a.beh;
       if (slow) out.slow = true;
@@ -180,6 +183,8 @@ export class ActivityTracker {
       s[n++] = a.children;
       s[n++] = a.leaving;
       s[n++] = a.app;
+      // (v0.3.0) what a beat puts in the hands
+      s[n++] = a.carry;
     }
     this.curLen = n;
     if (n !== this.committedLen) return true;

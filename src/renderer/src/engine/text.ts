@@ -40,6 +40,10 @@ interface Strings {
   foldedMaybe: (n: number) => string;
   /** (WP9) "+N" chip: folded agents in error (not "waiting for you") */
   foldedError: (n: number) => string;
+  /** (v0.3.0) the name tag's word for a subagent (docs/OFFICE.md §8.1) */
+  helper: string;
+  /** (v0.3.0) the name tag of a person without a session */
+  unbound: string;
 }
 
 const STRINGS: Record<Locale, Strings> = {
@@ -88,7 +92,9 @@ const STRINGS: Record<Locale, Strings> = {
     empty: '办公室空着',
     foldedNeed: (n) => `${n} 人等你`,
     foldedMaybe: (n) => `${n} 人可能在等你`,
-    foldedError: (n) => `${n} 人出错`
+    foldedError: (n) => `${n} 人出错`,
+    helper: '帮手',
+    unbound: '没有接上任务'
   },
   en: {
     verb: {
@@ -135,7 +141,9 @@ const STRINGS: Record<Locale, Strings> = {
     empty: 'The office is empty',
     foldedNeed: (n) => `${n} need you`,
     foldedMaybe: (n) => `${n} may need you`,
-    foldedError: (n) => (n === 1 ? '1 error' : `${n} errors`)
+    foldedError: (n) => (n === 1 ? '1 error' : `${n} errors`),
+    helper: 'Helper',
+    unbound: 'No session'
   }
 };
 

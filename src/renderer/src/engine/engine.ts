@@ -7,7 +7,7 @@ import { LEGEND_COLOR } from '../../../shared/legend';
 import { deliveryKind, type AgentId, type AgentSnapshot, type Locale, type OfficeStats } from '../../../shared/types';
 import { deskItemsOf, TEMP_AREA, type StaffDirectory, type StaffInfo } from '../../../shared/staff';
 import { activityLabel, statusLabel } from '../../../shared/tools';
-import type { EngineEvents, EngineOptions, OfficeEngine, SceneKind } from './api';
+import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine, SceneKind } from './api';
 import { appearanceFor, overrideKey } from './core/appearance';
 import { lightingAt, localHour } from './core/daynight';
 import { autoFitK, manualK, maxZoomK, minZoomK, wheelZoomFactor, zoomScale } from './core/fit';
@@ -43,6 +43,7 @@ import { ActivityTracker, newActivity } from './loop/activity';
 import { FrameScheduler, type FrameDemand, type FrameTier, type WakeReason, WAKE_REASONS } from './loop/scheduler';
 import { actorBox, markerBob, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
 import { CaptionRotator, foldedChip, pickBubbles, type BubbleCandidate, type CaptionCandidate, type ChipHeat } from './sim/hud';
+import { ME_ID, residentPresence, staffIdOfResident, type ResidentSpec } from './sim/presence';
 import { OfficeSim, type Actor } from './sim/sim';
 import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine, levelLineChangesAt } from './text';
 import { SoundFx } from './sound';
@@ -52,6 +53,13 @@ import { WIDGET_WORLD } from './world/widgetMap';
 
 /** fixed simulation step (ms) */
 export const SIM_STEP = 1000 / 30;
+/** (v0.3.0) the user's look when no seed is given (setMe) */
+const ME_SEED = 0x6d65;
+
+/** (v0.3.0) an id the UI knows: an agent's (not a person without a session, not the user) */
+function agentIdOf(id: AgentId | null): AgentId | null {
+  return id && id !== ME_ID && staffIdOfResident(id) === null ? id : null;
+}
 const MAX_ZOOM = 8;
 const DRAG_THRESHOLD = 4;
 /**
@@ -155,6 +163,22 @@ export function fillNameTag(tag: TagText, s: AgentSnapshot, locale: Locale): Tag
     // (WP9) every level but offline takes its legend colour
     if (level !== 'offline') tag.dot = LEGEND_COLOR[level];
   }
+  // (v0.3.0) a subagent is a helper (帮手), never an intern
+  if (s.kind === 'subagent') tag.detail = `${S.helper} · ${tag.detail}`;
+  return tag;
+}
+
+/** (v0.3.0) grey: the dot and the tag of a person without a session (docs/OFFICE.md §8.1) */
+export const UNBOUND_DOT = '#8a8796';
+
+/** (v0.3.0) the name tag of a person without a session: grey, "没有接上任务", never counted */
+export function fillUnboundTag(tag: TagText, name: string, locale: Locale): TagText {
+  tag.name = name;
+  tag.detail = engineStrings(locale).unbound;
+  tag.status = 'idle';
+  tag.dot = UNBOUND_DOT;
+  tag.muted = true;
+  tag.plain = false;
   return tag;
 }
 
@@ -346,6 +370,7 @@ export class Engine implements OfficeEngine {
     }
     this.sim.setAgents(agents, this.now());
     if (office) this.markMoved(this.sim.seating.takeMoves());
+    if (office) this.syncResidents();
     this.roster = buildRoster(agents);
     this.applyAppearance();
     this.refreshPods();
@@ -374,9 +399,95 @@ export class Engine implements OfficeEngine {
     if (this.scene === 'office') {
       this.markMoved(this.sim.seating.setStaff(dir));
       this.markMoved(this.sim.seating.takeMoves());
+      this.syncResidents();
     }
     this.applyAppearance();
     this.refreshPods();
+    this.refreshSpace();
+    this.invalidate('state');
+  }
+
+  /** (v0.3.0) the hour the presence rules use (debugSetHour), else the local wall clock */
+  private hourOverride: number | null = null;
+  private residentsKey = '';
+
+  /**
+   * (v0.3.0) The team without a session (docs/OFFICE.md §8.1): everyone of a department with a
+   * desk here is in the office, unless it is night (sim/presence.ts). Only when the directory says
+   * where people are (`StaffInfo.presence`); without it nobody is drawn without a session (as before).
+   */
+  private syncResidents(): void {
+    if (this.scene !== 'office') return;
+    const dir = this.staff;
+    const hour = this.hourOverride ?? localHour(this.now());
+    const specs: ResidentSpec[] = [];
+    let key = '';
+    if (dir) {
+      const seat = this.sim.seating;
+      for (const st of dir.staff) {
+        const p = residentPresence(st, !!seat.ownDeskOf(st.id), hour);
+        if (!p) continue;
+        const d = seat.department(st.departmentId);
+        specs.push({
+          staffId: st.id,
+          name: st.name,
+          seed: st.seed,
+          departmentId: st.departmentId,
+          project: { key: d?.projectKey ?? st.departmentId, cwd: d?.cwd ?? '', name: d?.name ?? '' },
+          presence: p
+        });
+        key += `${st.id}|${st.name}|${st.seed}|${p}|${d?.projectKey ?? ''};`;
+      }
+    }
+    // the list is fed again on every agents update: the residents themselves only change with it
+    if (key === this.residentsKey && !this.residentsDirty) return;
+    this.residentsKey = key;
+    this.residentsDirty = false;
+    this.sim.setResidents(specs);
+    this.markMoved(this.sim.seating.takeMoves());
+    this.applyAppearance();
+  }
+
+  private residentsDirty = true;
+
+  /**
+   * (v0.3.0) The user's figure (api.ts `setMe`): at the desk the floor plan reserves, a small name
+   * tag; away from the computer the chair is empty.
+   */
+  setMe(me: MeView | null): void {
+    if (this.destroyed) return;
+    this.syncClock();
+    this.sim.setMe(me ? { name: me.name, seed: me.seed ?? ME_SEED, present: me.present } : null);
+    const a = this.sim.me;
+    if (a && me) {
+      const key = `${me.seed ?? ME_SEED}|me|${overrideKey(me.appearance)}`;
+      if (this.looks.get(a.id) !== key) {
+        a.app = appearanceFor(me.seed ?? ME_SEED, 'main', me.appearance);
+        this.looks.set(a.id, key);
+      }
+    }
+    this.markMoved(this.sim.seating.takeMoves());
+    this.refreshSpace();
+    this.invalidate('state');
+  }
+
+  /** (v0.3.0) act out a moment of the collaboration record (api.ts `beat`) */
+  beat(moment: OfficeBeat): boolean {
+    if (this.destroyed) return false;
+    this.syncClock();
+    const ok = this.sim.play(moment);
+    if (ok) this.invalidate('state');
+    return ok;
+  }
+
+  /**
+   * Not part of the OfficeEngine contract (E2E tests): the local hour the presence rules use
+   * (who of the team is off duty at night); null: the wall clock again.
+   */
+  debugSetHour(hour: number | null): void {
+    this.hourOverride = hour;
+    this.residentsDirty = true;
+    this.syncResidents();
     this.refreshSpace();
     this.invalidate('state');
   }
@@ -412,6 +523,8 @@ export class Engine implements OfficeEngine {
   /** (WP12) the person's wardrobe override (and seed) dresses the character */
   private applyAppearance(): void {
     for (const a of this.sim.list) {
+      // (v0.3.0) the user's look comes with setMe
+      if (a.id === ME_ID) continue;
       const s = a.snap;
       const st = s.staffId ? this.staffById.get(s.staffId) : undefined;
       const ov = st?.appearance;
@@ -589,6 +702,11 @@ export class Engine implements OfficeEngine {
     /** native scene size (world px) that auto-fit fits into the canvas */
     nativeW: number;
     nativeH: number;
+    /**
+     * (v0.3.0) everyone in the scene: presence (sim/presence.ts), the person (staff id), the home
+     * spot, where they stand, the beat they play
+     */
+    people: { id: AgentId; presence: string; staffId: string | null; home: string | null; spot: string | null; atSpot: boolean; leaving: boolean; hidden: boolean; script: string | null; carry: string | null }[];
   } {
     return {
       scene: this.scene,
@@ -611,7 +729,19 @@ export class Engine implements OfficeEngine {
       hour: this.frame.hour,
       darkness: this.frame.light.darkness,
       nativeW: this.renderer.layout.W,
-      nativeH: this.renderer.layout.H
+      nativeH: this.renderer.layout.H,
+      people: this.sim.list.map((a) => ({
+        id: a.id,
+        presence: a.presence,
+        staffId: this.sim.seating.staffOf(a.id)?.id ?? a.snap.staffId ?? null,
+        home: this.sim.seating.homeOf(a.id)?.id ?? null,
+        spot: a.spot?.id ?? null,
+        atSpot: a.atSpot,
+        leaving: a.leaving,
+        hidden: a.hidden,
+        script: a.script?.def.kind ?? null,
+        carry: a.carry
+      }))
     };
   }
 
@@ -749,12 +879,12 @@ export class Engine implements OfficeEngine {
       });
       add('pointerleave', () => this.onLeave());
       add('dblclick', (e) => {
-        const id = this.hitAt(e.clientX, e.clientY);
+        const id = agentIdOf(this.hitAt(e.clientX, e.clientY));
         if (id) this.emit('activate', id);
       });
       add('contextmenu', (e) => {
         e.preventDefault();
-        this.emit('contextMenu', this.hitAt(e.clientX, e.clientY), e.clientX, e.clientY);
+        this.emit('contextMenu', agentIdOf(this.hitAt(e.clientX, e.clientY)), e.clientX, e.clientY);
       });
       if (this.scene === 'office') add('wheel', (e) => this.onWheel(e), { passive: false });
     }
@@ -831,7 +961,14 @@ export class Engine implements OfficeEngine {
       this.emit('openDelivery', del);
       return;
     }
-    const id = this.hitDevice(p.x, p.y);
+    const hit = this.hitDevice(p.x, p.y);
+    // (v0.3.0) a person without a session opens their profile, like their desk does
+    const resident = hit ? staffIdOfResident(hit) : null;
+    if (resident) {
+      this.emit('openStaff', resident);
+      return;
+    }
+    const id = agentIdOf(hit);
     if (!id && this.scene === 'office') {
       const dept = this.plateAt(p.x, p.y);
       if (dept) {
@@ -940,13 +1077,14 @@ export class Engine implements OfficeEngine {
   }
 
   private updateHover(p: { x: number; y: number }): void {
+    // (v0.3.0) `hovered` is whoever is under the pointer (their tag is drawn); the UI hears of agents only
     const id = this.hitDevice(p.x, p.y);
     const space = id === null && !this.down && (this.deliveryAt(p.x, p.y) !== null || (this.scene === 'office' && (this.plateAt(p.x, p.y) !== null || this.absentDeskAt(p.x, p.y) !== null)));
     if (id !== this.hovered || space !== this.spaceHover) {
-      if (id !== this.hovered) this.emit('hover', id);
+      if (agentIdOf(id) !== agentIdOf(this.hovered)) this.emit('hover', agentIdOf(id));
       this.hovered = id;
       this.spaceHover = space;
-      this.canvas.style.cursor = id || space ? 'pointer' : '';
+      this.canvas.style.cursor = (id && id !== ME_ID) || space ? 'pointer' : '';
       this.invalidate('input');
     }
     if (this.scene === 'widget') {
@@ -1328,6 +1466,8 @@ export class Engine implements OfficeEngine {
     const present = this.presentStaff;
     present.clear();
     for (const a of sim.list) {
+      // (v0.3.0) "present" is a session at work for the person: without one, the desk rests
+      if (a.presence === 'unbound' || a.presence === 'offDuty' || a.presence === 'me') continue;
       const st = seat.staffOf(a.id) ?? (a.snap.staffId ? this.staffById.get(a.snap.staffId) : undefined);
       if (st && !a.leaving) present.add(st.id);
     }
@@ -1344,13 +1484,28 @@ export class Engine implements OfficeEngine {
       let v: DeskView | undefined = desks.get(home.id);
       if (!v) {
         const bound = seat.staffOf(a.id) ?? (a.snap.staffId ? this.staffById.get(a.snap.staffId) : undefined);
-        v = { staffId: null, items: [], present: true, accent: bound || this.scene === 'widget' ? null : a.accent, delivery: null };
+        v = { staffId: null, items: [], present: !a.hidden, accent: bound || a.id === ME_ID || this.scene === 'widget' ? null : a.accent, delivery: null };
         if (standing) v.stand = { x: home.x, y: home.y };
         desks.set(home.id, v);
       }
       const d = a.snap.delivery;
       // (WP10) only once the person has put it down (the stretch and put-down come first)
       if (d && a.snap.kind !== 'subagent' && a.placed) v.delivery = { agentId: a.id, kind: deliveryKind(d), count: d.items?.length ?? 0 };
+    }
+    // (v0.3.0) the copy a colleague left on the user's desk (the delivery beat), while it is unseen
+    const md = sim.meDesk;
+    if (md && sim.meSeat) {
+      const owner = sim.actors.get(md.agentId);
+      const d = owner?.snap.delivery;
+      if (!d || d.at !== md.at) sim.meDesk = null;
+      else {
+        let v = desks.get(sim.meSeat.id);
+        if (!v) {
+          v = { staffId: null, items: [], present: false, accent: null, delivery: null };
+          desks.set(sim.meSeat.id, v);
+        }
+        v.delivery = { agentId: md.agentId, kind: deliveryKind(d), count: d.items?.length ?? 0 };
+      }
     }
     // departments in the areas
     const areas = f.areas;
@@ -1473,6 +1628,8 @@ export class Engine implements OfficeEngine {
       if (minute !== this.lastMinute) {
         this.lastMinute = minute;
         f.light = lightingAt(f.hour);
+        // (v0.3.0) the evening sends the team home, the morning brings it back
+        this.syncResidents();
       }
     }
     f.reduced = this.reduced;
@@ -1486,7 +1643,8 @@ export class Engine implements OfficeEngine {
       const a = sim.list[i]!;
       if (a.hidden) continue;
       if (a.atSpot && a.spot) f.occ.set(a.spot.id, a);
-      const home = sim.seating.homeOf(a.id);
+      // (v0.3.0) a desk whose person has no session rests: monitor off while they are away from it
+      const home = a.presence === 'unbound' || a.presence === 'offDuty' ? undefined : sim.seating.homeOf(a.id);
       if (home) f.homes.set(home.id, a);
       if (a.snap.status === 'working' && a.level !== 'unconfirmed') {
         if (a.snap.activity === 'running') running++;
@@ -1589,7 +1747,19 @@ export class Engine implements OfficeEngine {
     }
     if (c.snap !== a.snap || c.locale !== this.locale) {
       const s = a.snap;
-      fillNameTag(c.tag, s, this.locale);
+      if (a.presence === 'me') {
+        // (v0.3.0) the user: a small tag with the name alone ("我")
+        c.tag.name = s.displayName;
+        c.tag.detail = '';
+        c.tag.dot = undefined;
+        c.tag.muted = false;
+        c.tag.plain = true;
+      } else if (a.presence === 'unbound' || a.presence === 'offDuty') fillUnboundTag(c.tag, s.displayName, this.locale);
+      else {
+        c.tag.muted = false;
+        c.tag.plain = false;
+        fillNameTag(c.tag, s, this.locale);
+      }
       c.snap = s;
       c.locale = this.locale;
     }
@@ -1647,7 +1817,8 @@ export class Engine implements OfficeEngine {
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
       if (a.hidden || a.alpha < 0.5) continue;
-      const showTag = this.scene === 'office' && (this.tagsAlways || a.id === this.selected || a.id === this.hovered);
+      // (v0.3.0) the user's small "我" tag is always there
+      const showTag = this.scene === 'office' && (this.tagsAlways || a.id === this.selected || a.id === this.hovered || a.presence === 'me');
       const bubble = this.scene === 'office' ? a.bubble : null;
       if (!showTag && !bubble) continue;
       resolveVisual(a, this.reduced, v, this.focusMode, false, this.sim.time);
@@ -1676,7 +1847,8 @@ export class Engine implements OfficeEngine {
         top = drawSpeech(ctx, cx, top, bubble, d, alpha, { w: this.cw, h: this.ch });
         placed.push(bx0, top, bx0 + m.w, top + bh);
       }
-      if (showTag && this.tagsAlways) this.drawBoardTag(ctx, a, cx, top, d, placed);
+      if (showTag && a.presence === 'me') drawNameTag(ctx, cx, top, this.tagFor(a), d);
+      else if (showTag && this.tagsAlways) this.drawBoardTag(ctx, a, cx, top, d, placed);
       else if (showTag) drawNameTag(ctx, cx, this.clearOfPlates(cx - 90 * d, cx + 90 * d, top, 40 * d), this.tagFor(a), d);
     }
     if (this.scene === 'widget') this.drawHud(ctx);
@@ -1700,6 +1872,7 @@ export class Engine implements OfficeEngine {
     tag.name = src.name;
     tag.status = src.status;
     tag.dot = src.dot;
+    tag.muted = src.muted;
     const m = measureNameTag(ctx, tag, d);
     const x0 = Math.max(0, Math.min(this.cw - m.w, Math.round(cx - m.w / 2)));
     const bh = m.h + 4 * d;
