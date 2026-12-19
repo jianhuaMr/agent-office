@@ -73,7 +73,9 @@ export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'nicknames',
   'onboardingDone',
   'board',
-  'autoUpdate'
+  'autoUpdate',
+  'me',
+  'dnd'
 ]);
 
 /** Shape checks before `sanitizeSettings` (which validates every value). */

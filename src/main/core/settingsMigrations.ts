@@ -12,6 +12,8 @@
  * migrations again, which is why each one only rewrites a value the old default produced.
  */
 
+import { defaultDndSettings, defaultMeSettings } from '@shared/me';
+
 export const SETTINGS_SCHEMA_KEY = 'schemaVersion';
 
 export interface SettingsMigration {
@@ -45,6 +47,17 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
       const { dispatch: _dropped, ...rest } = raw;
       return rest;
     }
+  },
+  {
+    // v0.3.0: "me" (Settings → 我: name tag, look, presence on/off) and do-not-disturb (a timed
+    // one turned on by hand, the daily schedule) are new. The file gets them written out at their
+    // defaults, so every file at this version carries both: a later release can tell "absent
+    // because older" from "removed". Values already there (a file that went down to an older
+    // release and came back keeps nothing of them: older releases drop unknown keys) are kept.
+    // A downgrade still loads the file: 0.2.1 ignores both keys.
+    to: 3,
+    what: 'add me + do-not-disturb settings',
+    apply: (raw) => ({ ...raw, me: raw.me ?? defaultMeSettings(), dnd: raw.dnd ?? defaultDndSettings() })
   }
 ];
 

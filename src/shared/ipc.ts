@@ -28,8 +28,9 @@ import type {
 /** (v0.3.0) 'board': the read-only office on a second display (docs/BOARD.md) */
 export type WindowKind = 'main' | 'widget' | 'playground' | 'board';
 
+/** (v0.3.0) an optional object key (`board?`, `me?`, `dnd?`) is partial too */
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends Array<any> ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K];
+  [K in keyof T]?: NonNullable<T[K]> extends Array<any> ? T[K] : NonNullable<T[K]> extends object ? DeepPartial<NonNullable<T[K]>> : T[K];
 };
 
 export interface InitialState {

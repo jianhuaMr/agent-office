@@ -519,6 +519,10 @@ export interface Settings {
   autoUpdate: boolean;
   /** (v0.3.0) board mode on a second display (docs/BOARD.md); absent = off */
   board?: BoardSettings;
+  /** (v0.3.0) my seat: name tag, look, whether presence is watched (src/shared/me.ts); absent = defaults */
+  me?: import('./me').MeSettings;
+  /** (v0.3.0) do-not-disturb: a timed one turned on by hand, the daily schedule; absent = off */
+  dnd?: import('./me').DndSettings;
 }
 
 /** In-app auto-update state (electron-updater; Windows NSIS installer and Linux AppImage only). */

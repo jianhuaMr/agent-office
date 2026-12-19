@@ -1,6 +1,8 @@
 /**
  * Settings defaults + sanitizer. Owned by the architect.
  */
+import { cleanMeName, defaultDndSettings, defaultMeSettings, hhmmMinutes, type DndSettings, type MeSettings } from './me';
+import { sanitizeAppearance } from './staff';
 import type { BoardDisplayRef, Settings } from './types';
 
 export const DEFAULT_HOOK_PORT = 47821;
@@ -26,7 +28,9 @@ export function defaultSettings(): Settings {
     nicknames: {},
     onboardingDone: false,
     autoUpdate: true,
-    board: { enabled: false }
+    board: { enabled: false },
+    me: defaultMeSettings(),
+    dnd: defaultDndSettings()
   };
 }
 
@@ -49,6 +53,35 @@ export function sanitizeBoardDisplay(v: unknown): BoardDisplayRef | undefined {
   if (typeof r.label !== 'string' || r.label.length > 200) return undefined;
   if (!finite(r.width, 1, 20000) || !finite(r.height, 1, 20000) || !finite(r.scaleFactor, 0.5, 8)) return undefined;
   return { id: r.id, label: r.label, width: Math.round(r.width), height: Math.round(r.height), scaleFactor: r.scaleFactor };
+}
+
+/** (v0.3.0) epoch ms > 0, or undefined (0 / null / anything else clears it) */
+function epochOrNone(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 8.64e15 ? v : undefined;
+}
+
+/** (v0.3.0) Settings → 我: merge a partial into `base` (a key absent from the input keeps the base value). */
+export function sanitizeMeSettings(input: unknown, base: MeSettings = defaultMeSettings()): MeSettings {
+  const m = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const name = 'name' in m ? cleanMeName(m.name) : base.name;
+  // the wardrobe is replaced as a whole (null / {} = as born)
+  const appearance = 'appearance' in m ? sanitizeAppearance(m.appearance) : base.appearance;
+  return { name, ...(appearance ? { appearance } : {}), presence: bool(m.presence, base.presence) };
+}
+
+/** (v0.3.0) do-not-disturb settings: merge a partial into `base`. */
+export function sanitizeDndSettings(input: unknown, base: DndSettings = defaultDndSettings()): DndSettings {
+  const x = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const until = 'until' in x ? epochOrNone(x.until) : base.until;
+  const skipUntil = 'skipUntil' in x ? epochOrNone(x.skipUntil) : base.skipUntil;
+  const sc = (x.schedule && typeof x.schedule === 'object' ? x.schedule : {}) as Record<string, unknown>;
+  const b = base.schedule;
+  const schedule = {
+    enabled: bool(sc.enabled, b.enabled),
+    start: hhmmMinutes(sc.start) !== null ? (sc.start as string) : b.start,
+    end: hhmmMinutes(sc.end) !== null ? (sc.end as string) : b.end
+  };
+  return { ...(until ? { until } : {}), ...(skipUntil ? { skipUntil } : {}), schedule };
 }
 
 /** Merge an untrusted partial object into `base`, validating every field. Never throws. */
@@ -128,6 +161,8 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     nicknames: nick,
     onboardingDone: bool(i.onboardingDone, d.onboardingDone),
     autoUpdate: bool(i.autoUpdate, d.autoUpdate),
-    board: { enabled: bool(b.enabled, d.board?.enabled ?? false), ...(boardDisplay ? { display: boardDisplay } : {}) }
+    board: { enabled: bool(b.enabled, d.board?.enabled ?? false), ...(boardDisplay ? { display: boardDisplay } : {}) },
+    me: sanitizeMeSettings(i.me, d.me ?? defaultMeSettings()),
+    dnd: sanitizeDndSettings(i.dnd, d.dnd ?? defaultDndSettings())
   };
 }

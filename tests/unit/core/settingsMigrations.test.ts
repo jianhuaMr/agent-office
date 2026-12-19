@@ -1,12 +1,14 @@
 /**
  * settings.json schema version + one-time migrations: demo mode 'auto' (the old default) becomes
- * 'off' exactly once, an explicit 'on' is kept, the dispatch settings are dropped, and the file
+ * 'off' exactly once, an explicit 'on' is kept, the dispatch settings are dropped, "me" and
+ * do-not-disturb are written out at their defaults (values already there kept), and the file
  * stays readable by releases that do not know `schemaVersion` (they ignore unknown keys) — checked
  * against the 0.2.1 sanitizer itself (./settings021.ts).
  */
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { defaultDndSettings, defaultMeSettings } from '@shared/me';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import { createSettingsStore } from '../../../src/main/core/settingsStore';
 import {
@@ -33,6 +35,8 @@ function settingsFile(content?: unknown): string {
 }
 const logs: string[] = [];
 const open = (file: string) => createSettingsStore({ filePath: file, systemLocale: () => 'en-US', debounceMs: 5, log: (m) => logs.push(m) });
+/** the migrations up to `to` (each one checked on its own) */
+const upTo = (to: number): SettingsMigration[] => SETTINGS_MIGRATIONS.filter((m) => m.to <= to);
 const onDisk = (file: string): Record<string, unknown> => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
 
 /** a settings.json as 0.2.1 writes it (no schemaVersion), demo mode at its old default */
@@ -62,22 +66,33 @@ describe('settings migrations (pure)', () => {
 
   it("turns a stored 'auto' into 'off' and keeps 'on' / 'off'", () => {
     expect(migrateSettings({ demoMode: 'auto' })).toMatchObject({ value: { demoMode: 'off' }, from: 0, version: SETTINGS_SCHEMA_VERSION });
-    expect(migrateSettings({ demoMode: 'on' }).value).toEqual({ demoMode: 'on' });
-    expect(migrateSettings({ demoMode: 'off' }).value).toEqual({ demoMode: 'off' });
+    expect(migrateSettings({ demoMode: 'on' }, upTo(1)).value).toEqual({ demoMode: 'on' });
+    expect(migrateSettings({ demoMode: 'off' }, upTo(1)).value).toEqual({ demoMode: 'off' });
   });
 
   it('runs a migration only for files older than it', () => {
     const r = migrateSettings({ demoMode: 'auto', [SETTINGS_SCHEMA_KEY]: 1 });
-    expect(r.applied.map((m) => m.to)).toEqual([2]);
+    expect(r.applied.map((m) => m.to)).toEqual([2, 3]);
     expect((r.value as { demoMode: string }).demoMode).toBe('auto');
-    expect(migrateSettings({ demoMode: 'auto', [SETTINGS_SCHEMA_KEY]: 2 }).applied).toEqual([]);
+    expect(migrateSettings({ demoMode: 'auto', [SETTINGS_SCHEMA_KEY]: 2 }).applied.map((m) => m.to)).toEqual([3]);
+    expect(migrateSettings({ demoMode: 'auto', [SETTINGS_SCHEMA_KEY]: 3 }).applied).toEqual([]);
   });
 
   it('drops the dispatch settings and nothing else', () => {
     const raw = { demoMode: 'on', sound: true, dispatch: { model: 'opus' }, [SETTINGS_SCHEMA_KEY]: 1 };
-    expect(migrateSettings(raw).value).toEqual({ demoMode: 'on', sound: true, [SETTINGS_SCHEMA_KEY]: 1 });
+    expect(migrateSettings(raw, upTo(2)).value).toEqual({ demoMode: 'on', sound: true, [SETTINGS_SCHEMA_KEY]: 1 });
     const none = { demoMode: 'on', [SETTINGS_SCHEMA_KEY]: 1 };
-    expect(migrateSettings(none).value).toBe(none);
+    expect(migrateSettings(none, upTo(2)).value).toBe(none);
+  });
+
+  it('writes "me" and do-not-disturb out at their defaults and keeps values already there', () => {
+    const raw = { demoMode: 'on', [SETTINGS_SCHEMA_KEY]: 2 };
+    expect(migrateSettings(raw).value).toEqual({ ...raw, me: defaultMeSettings(), dnd: defaultDndSettings() });
+    const kept = { me: { name: 'Ada', presence: false }, dnd: { schedule: { enabled: true, start: '22:00', end: '07:00' } }, [SETTINGS_SCHEMA_KEY]: 2 };
+    expect(migrateSettings(kept).value).toEqual(kept);
+    // the defaults: the name tag says "我" (''), presence watched, no schedule
+    expect(defaultMeSettings()).toEqual({ name: '', presence: true });
+    expect(defaultDndSettings()).toEqual({ schedule: { enabled: false, start: '12:00', end: '13:30' } });
   });
 
   it('applies migrations in version order and never lowers a newer file version', () => {
@@ -197,5 +212,38 @@ describe('settings store migration', () => {
     // and 0.2.1 writes back what it loaded; this version reads that again without loss
     const back = await open(settingsFile(asOld));
     expect(back.get()).toEqual(s.get());
+  });
+
+  it('downgrade with "me" and do-not-disturb set: 0.2.1 loads the file and drops both; coming back starts them at their defaults', async () => {
+    const file = settingsFile(V021_FILE);
+    const s = await open(file);
+    const until = Date.now() + 3_600_000;
+    s.update({ me: { name: '小明', presence: false, appearance: { shirt: 3 } }, dnd: { until, schedule: { enabled: true, start: '22:00', end: '07:00' } } });
+    await s.flush();
+    expect(onDisk(file)).toMatchObject({ me: { name: '小明', presence: false, appearance: { shirt: 3 } }, dnd: { until }, [SETTINGS_SCHEMA_KEY]: SETTINGS_SCHEMA_VERSION });
+    const asOld = v021.sanitizeSettings(JSON.parse(readFileSync(file, 'utf8')));
+    expect('me' in asOld || 'dnd' in asOld).toBe(false);
+    expect(Object.keys(asOld).sort()).toEqual(Object.keys(v021.defaultSettings()).sort());
+    // 0.2.1 wrote its file (no schemaVersion): this version migrates it again, defaults for both
+    const backFile = settingsFile(asOld);
+    const back = await open(backFile);
+    expect(back.get().me).toEqual(defaultMeSettings());
+    expect(back.get().dnd).toEqual(defaultDndSettings());
+    expect(back.get().sound).toBe(s.get().sound);
+  });
+
+  it('the stored values are sanitized: a long name is cut, a bad time or end dropped', async () => {
+    const file = settingsFile({
+      ...V021_FILE,
+      [SETTINGS_SCHEMA_KEY]: SETTINGS_SCHEMA_VERSION,
+      me: { name: '  一二三四五六七八九十一二三  ', presence: 'yes', appearance: { shirt: 999, hair: 2 } },
+      dnd: { until: 'soon', skipUntil: -4, schedule: { enabled: true, start: '25:00', end: '07:30' } }
+    });
+    const s = await open(file);
+    expect(s.get().me).toEqual({ name: '一二三四五六七八九十一二', presence: true, appearance: { hair: 2 } });
+    expect(s.get().dnd).toEqual({ schedule: { enabled: true, start: '12:00', end: '07:30' } });
+    // the wardrobe is replaced as a whole; null = as born
+    s.update({ me: { appearance: null as never } });
+    expect(s.get().me?.appearance).toBeUndefined();
   });
 });
