@@ -358,6 +358,7 @@ export const zhCN = {
   'hooks.title': '精准模式（Hooks）',
   'hooks.intro': '安装后，Claude Code 会在会话开始和结束、调用工具前后、需要授权时，通过本机 HTTP 通知 Agent Office。状态更实时，“等你授权”也不再靠猜。',
   'hooks.edits': '这会修改 {path}：只增删本应用自己的 hook 条目，写入前自动备份，可以随时一键卸载。',
+  'hooks.alsoFound': '在 {path} 里也找到了本应用的 hook 条目；卸载时会一并从那里删除。',
   'hooks.local': '只监听 127.0.0.1，数据不出本机。',
   'hooks.status': '安装状态',
   'hooks.installed': '已安装',

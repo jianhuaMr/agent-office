@@ -5,7 +5,7 @@ import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { localizeError, MIN_HOOKS_CLI_VERSION } from '../lib/errors';
 import { diffLines, diffStats, hunkHeader, toHunks, type DiffHunk } from '../lib/lineDiff';
-import { prettyPath } from '../lib/platform';
+import { otherHooksPaths, prettyPath } from '../lib/platform';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 
@@ -110,6 +110,14 @@ export function HooksPreviewModal(): React.JSX.Element {
           ) : null}
         </div>
       ) : null}
+      {preview
+        ? otherHooksPaths(env?.hooks).map((o) => (
+            <div key={o.path} className="ao-callout tone-info" data-testid="diff-also-found">
+              <Icon name="info" size={14} />
+              <span title={o.path}>{t('hooks.alsoFound', { path: o.display })}</span>
+            </div>
+          ))
+        : null}
       {preview && versionUnknown ? (
         <div className="ao-callout tone-warning" data-testid="hooks-version-unknown">
           <Icon name="warning" size={14} />

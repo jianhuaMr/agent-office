@@ -5,7 +5,7 @@ import { Markdown } from '../../../../src/renderer/src/ui/components/Markdown';
 import { isKnownCode, localizeError, parseError } from '../../../../src/renderer/src/ui/lib/errors';
 import { diffLines, diffStats, hunkHeader, splitLines, toHunks, unifiedDiff, type DiffOp } from '../../../../src/renderer/src/ui/lib/lineDiff';
 import { inlineText, parseInline, parseMarkdown } from '../../../../src/renderer/src/ui/lib/markdownLite';
-import { installCommands, prettyPath, resumeCommand, shellQuote } from '../../../../src/renderer/src/ui/lib/platform';
+import { installCommands, otherHooksPaths, prettyPath, resumeCommand, shellQuote } from '../../../../src/renderer/src/ui/lib/platform';
 import { latestError } from '../../../../src/renderer/src/ui/lib/timeline';
 import { zhCN } from '../../../../src/renderer/src/i18n/zh-CN';
 
@@ -168,6 +168,20 @@ describe('platform helpers', () => {
     expect(installCommands('win32').native).toContain('install.ps1');
     expect(installCommands('darwin').native).toContain('install.sh');
     expect(installCommands('linux').npm).toBe('npm install -g @anthropic-ai/claude-code');
+  });
+
+  it('otherHooksPaths: the other settings files with office hooks, shortened like settingsPath, once each', () => {
+    expect(otherHooksPaths(undefined)).toEqual([]);
+    expect(otherHooksPaths({ settingsPath: '/Users/mia/.claude-work/settings.json' })).toEqual([]);
+    expect(
+      otherHooksPaths({
+        settingsPath: '/Users/mia/.claude-work/settings.json',
+        otherSettingsPaths: ['/Users/mia/.claude/settings.json', '/Users/mia/.claude/settings.json', '/Users/mia/.claude-work/settings.json', '']
+      })
+    ).toEqual([{ path: '/Users/mia/.claude/settings.json', display: '~/.claude/settings.json' }]);
+    expect(otherHooksPaths({ settingsPath: 'C:\\Users\\mia\\w\\settings.json', otherSettingsPaths: ['C:\\Users\\mia\\.claude\\settings.json'] })[0]!.display).toBe(
+      '~\\.claude\\settings.json'
+    );
   });
 
   it('prettyPath shortens home directories', () => {

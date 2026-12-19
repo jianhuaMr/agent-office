@@ -356,6 +356,7 @@ export const en: Record<MessageKey, string> = {
   'hooks.title': 'Precise mode (hooks)',
   'hooks.intro': 'Once installed, Claude Code notifies Agent Office over local HTTP when sessions start and end, around every tool call and whenever it needs permission. Status is instant and “needs approval” is no longer a guess.',
   'hooks.edits': 'This edits {path}: only this app’s own hook entries are added or removed, a backup is made before writing, and you can uninstall with one click.',
+  'hooks.alsoFound': 'This app’s hook entries were also found in {path}; Uninstall removes them there too.',
   'hooks.local': 'Listens on 127.0.0.1 only — nothing leaves your machine.',
   'hooks.status': 'Installation',
   'hooks.installed': 'Installed',

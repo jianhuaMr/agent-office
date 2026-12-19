@@ -56,3 +56,20 @@ export function resumeCommand(agent: Pick<AgentSnapshot, 'sessionId' | 'project'
 export function prettyPath(p: string): string {
   return p.replace(/^\/(?:Users|home)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 }
+
+/**
+ * (v0.3.0) The other settings.json files that hold office hook entries (`otherSettingsPaths`), for
+ * display: shortened like settingsPath, once each, never the primary file itself. Uninstall
+ * removes the entries there too, so the UI names them.
+ */
+export function otherHooksPaths(hooks: { settingsPath: string; otherSettingsPaths?: readonly string[] } | null | undefined): { path: string; display: string }[] {
+  if (!hooks?.otherSettingsPaths) return [];
+  const seen = new Set<string>([hooks.settingsPath]);
+  const out: { path: string; display: string }[] = [];
+  for (const path of hooks.otherSettingsPaths) {
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    out.push({ path, display: prettyPath(path) });
+  }
+  return out;
+}

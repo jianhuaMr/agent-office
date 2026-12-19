@@ -10,7 +10,7 @@ import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
 import { useDebouncedCallback, useDraft, useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
-import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, prettyPath } from '../lib/platform';
+import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, otherHooksPaths, prettyPath } from '../lib/platform';
 import { Badge, Segmented, SettingRow, SwitchRow } from './common';
 import { Coverage } from './Coverage';
 import { SelfCheck } from './SelfCheck';
@@ -436,6 +436,11 @@ function HooksTab(): React.JSX.Element {
         <Icon name="shield" size={14} />
         <div>
           <p>{t('hooks.edits', { path: hooks?.settingsPath ? prettyPath(hooks.settingsPath) : '~/.claude/settings.json' })}</p>
+          {otherHooksPaths(hooks).map((o) => (
+            <p key={o.path} title={o.path} data-testid="hooks-also-found">
+              {t('hooks.alsoFound', { path: o.display })}
+            </p>
+          ))}
           <p className="ao-dim-small">{t('hooks.local')}</p>
         </div>
       </div>
