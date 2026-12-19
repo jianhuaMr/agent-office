@@ -312,6 +312,34 @@
   - 为什么：把 Claude Code 特有的路径、工具名和来源字段从核心里解开，为以后接其他工具留出接缝；只改结构，界面上不出现新工具的名字。
 - `c2c4cdd` [v0.3.0] Add the collaboration record: one source of collaboration moments
   - 为什么：办公室要显示你和同事之间真实发生的协作（交代、来找你、点头、送成果等）；这些时刻只在一个地方按证据生成，所有窗口读同一份，回放历史和迟到的信号一律不演。
+- `6460a18` [v0.3.0] CHANGELOG: record the core split and the collaboration record
+  - 为什么：开发记录要覆盖每个提交。
+- `25fcf8f` [v0.3.0] Visual baseline of the office: script, pixel diff and the current pictures
+  - 为什么：改办公室画面时要能看出哪里变了、哪里没变；有了基准图，每次改动都逐像素对比，意外的变化不会混进去。
+- `3955575` [v0.3.0] Floor plan as a validated layout table; port the current office unchanged
+  - 为什么：办公室的布局原来散在绘制代码里；改成一张经过校验的布局表，先原样搬过来，画面不变，之后换新平面图只改数据。
+- `cecc93a` [v0.3.0] Wall screen and meeting-room TV show no counts
+  - 为什么：办公室里不放成绩墙和累计数字，墙上屏幕和会议室电视只显示当下的事。
+- `5478061` [v0.3.0] Night ceiling light over a group only while someone there really works
+  - 为什么：夜里灯只照着真正在干活的人，空着的区域不亮，一眼能看出谁还在忙。
+- `85562a0` [v0.3.0] The approved new office floor
+  - 为什么：按确认过的全景稿换成新的办公室平面：我的位子是普通工位之一，每件家具都有用处。
+- `ec7b796` [v0.3.0] Visual baseline of the new office floor
+  - 为什么：新平面图定稿后更新基准图，后续改动以它为准对比。
+- `3f60e98` [v0.3.0] Add StaffInfo.presence and fill it in the staff directory
+  - 为什么：同事要一直在办公室里，即使当前没有会话；画面需要知道每位同事此刻是在位、外出还是下班。
+- `3f2ead3` [v0.3.0] Make presence actor state and add declarative beats with a priority table
+  - 为什么：同事在位、小憩、下班，以及来找你、等你、交付这些动作要有统一的表演规则和优先级，避免几个动作互相打断。
+- `3fb4cf3` [v0.3.0] Add an e2e for bind, work and unbind of a team member
+  - 为什么：端到端确认同事从绑定、干活到解绑，画面上的人始终在场、状态对得上。
+- `d175dc5` [v0.3.0] Type the office's beat kinds with the record's own CollabBeatKind
+  - 为什么：画面能演的协作动作只能来自协作记录本身的类型，画面这边不再自己写一份名单，防止两边对不上。
+- `51b8d7e` [v0.3.0] Read the user's desk from the floor plan's mySeat
+  - 为什么：我的位子以平面图为准，画面不再另外约定一个字段。
+- `ad8cf22` [v0.3.0] Place the first standing desks on the floor plan's standing row
+  - 为什么：人多时加出的站立工位按平面图规定的那一排摆放，不再用写死的位置。
+- `8c6c1f2` [v0.3.0] Never hand the floor plan's mySeat to anyone but the user
+  - 为什么：我的位子任何时候都不会分给同事，即使我的人物还没显示出来、或者办公室坐满了。
 
 ## v0.2.1 — 2026-12-18
 
