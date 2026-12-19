@@ -9,7 +9,7 @@
  *
  * Each module registers its own IPC handlers (see ../shared/ipc.ts for the channel list):
  *   core    : office:getInitialState, agents:*, settings:*
- *   linkage : env:get, hooks:*, diagnostics:selfCheck
+ *   linkage : env:get, hooks:*, diagnostics:selfCheck, office:pastSessions
  *   shell   : shell:*
  * and core's update/feed streams are broadcast to every window by shell.
  */

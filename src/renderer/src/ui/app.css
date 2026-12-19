@@ -2242,6 +2242,50 @@ span.ao-group-icon {
   font-size: 12px;
   white-space: nowrap;
 }
+/* (v0.3.0) sessions an earlier version started from the office: read-only, text only */
+.ao-past-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.ao-past-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  clip-path: var(--notch-2);
+}
+.ao-past-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ao-past-head > .ao-icon {
+  color: #c79a6a;
+}
+.ao-past-head strong {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ao-past-head code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ao-past-cmd {
+  font-size: 12px;
+  word-break: break-all;
+}
 
 .ao-hooks-hero,
 .ao-about-hero {

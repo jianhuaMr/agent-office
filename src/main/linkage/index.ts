@@ -2,7 +2,7 @@
  * Claude linkage: CLI detection, hook server + installer, the self-check. Observe-only: nothing
  * here starts, steers or answers a Claude Code session (the office is read-only).
  *
- * IPC owned here: env:get, hooks:*, diagnostics:selfCheck
+ * IPC owned here: env:get, hooks:*, diagnostics:selfCheck, office:pastSessions (read-only)
  *
  * The hook server runs while precise mode is enabled (`settings.hooks.enabled`) or our
  * hooks are found in settings.json (so installed hooks never point at a dead port).
@@ -27,6 +27,7 @@ import { HookServer } from './hooks/server';
 import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
 import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
 import { scanTranscripts } from '../diagnostics/transcriptScan';
+import { OFFICE_SESSIONS_FILE, readOfficeSessions } from './officeSessions';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const log = (line: string): void => console.log(`[linkage] ${line}`);
@@ -109,6 +110,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   let serverError: string | undefined;
   let firstHookSeen = false;
   // (v0.3.0) self-check counters: hook traffic by name / refusal reason, counts only
+  const pastSessionsFile = settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '';
   const hookCounters = await HookCounters.open({ filePath: settings.filePath ? join(dirname(settings.filePath), HOOK_STATS_FILE) : '', log });
   const server = new HookServer({
     sink: core.sink,
@@ -341,6 +343,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
         counts: hookCounters.snapshot(now)
       });
     }),
+    // (v0.3.0) read-only: the sessions 0.2.1 started from the office (Settings lists them)
+    handle('office:pastSessions', () => readOfficeSessions(pastSessionsFile)),
     handle('hooks:uninstall', async () => {
       await serverOp(async () => {
         await installer.uninstall();

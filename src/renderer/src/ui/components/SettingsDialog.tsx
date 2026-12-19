@@ -3,9 +3,9 @@
  * About. Every change goes through `updateSettings` (text/number inputs debounced).
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import type { DeepPartial } from '@shared/ipc';
+import type { DeepPartial, PastOfficeSession } from '@shared/ipc';
 import type { Locale, LocaleSetting, Settings, UpdateStatus, WidgetForm } from '@shared/types';
-import { formatRelativeTime } from '../../i18n/format';
+import { formatDateTime, formatRelativeTime } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
 import { useDebouncedCallback, useDraft, useNow, useT } from '../hooks';
@@ -363,7 +363,50 @@ function ClaudeTab(): React.JSX.Element {
           </button>
         </div>
       </Group>
+
+      <PastSessions />
     </>
+  );
+}
+
+/**
+ * (v0.3.0) Sessions an earlier version started from the office, read-only: a plain note and the
+ * list, nothing that acts on a session. Shown only when there are any.
+ */
+function PastSessions(): React.JSX.Element | null {
+  const t = useT();
+  const locale = useOffice((st) => st.locale);
+  const [list, setList] = useState<PastOfficeSession[]>([]);
+  useEffect(() => {
+    let live = true;
+    window.office.pastOfficeSessions?.().then(
+      (l) => {
+        if (live) setList(l);
+      },
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (list.length === 0) return null;
+  return (
+    <Group title={t('settings.past.title')}>
+      <p className="ao-group-desc">{t('settings.past.note')}</p>
+      <ul className="ao-past-list" data-testid="past-sessions">
+        {list.map((s) => (
+          <li key={s.sessionId} data-testid="past-session">
+            <div className="ao-past-head">
+              <Icon name="folder" size={14} />
+              <strong>{s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd}</strong>
+              <code title={s.cwd}>{prettyPath(s.cwd)}</code>
+              <span className="ao-dir-meta">{t('settings.past.started', { time: formatDateTime(s.startedAt, locale) })}</span>
+            </div>
+            <code className="ao-past-cmd">claude --resume {s.sessionId}</code>
+          </li>
+        ))}
+      </ul>
+    </Group>
   );
 }
 

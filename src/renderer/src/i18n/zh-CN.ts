@@ -288,6 +288,9 @@ export const zhCN = {
   'settings.configDirs.missing': '目录不存在',
   'settings.configDirs.custom': '自定义',
   'settings.configDirs.add': '添加目录…',
+  'settings.past.title': '以前从办公室启动的会话',
+  'settings.past.note': '办公室现在只显示会话，不再启动或操作会话。下面这些会话是旧版本从办公室启动的，它们就是普通的 Claude Code 会话：要继续，就在 Claude 里打开它，或者在终端里进入对应的文件夹，运行列出的命令。',
+  'settings.past.started': '启动于 {time}',
 
   'hooks.title': '精准模式（Hooks）',
   'hooks.intro': '安装后，Claude Code 会在会话开始和结束、调用工具前后、需要授权时，通过本机 HTTP 通知 Agent Office。状态更实时，“等你授权”也不再靠猜。',

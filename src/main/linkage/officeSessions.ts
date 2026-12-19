@@ -1,100 +1,73 @@
 /**
- * (v0.2.1) A record of the Claude Code sessions dispatched from the office
- * (`<userData>/office-sessions.json`).
+ * (v0.3.0) The Claude Code sessions an earlier version of the office started
+ * (`<userData>/office-sessions.json`, written by 0.2.1 while the office still dispatched).
  *
- * Dispatch is removed in the next major version. Office sessions live in the user's normal
- * Claude Code history, but nothing there says which ones the office started; this file keeps
- * that list so the next version can show them and tell the user how to resume or wrap them up.
+ * Those sessions live in the user's normal Claude Code history, but nothing there says which
+ * ones the office started. Settings lists them, read-only, so the user knows they are ordinary
+ * sessions that can be continued in Claude itself. This module only reads: the file is never
+ * written, changed or deleted here, and nothing in the office acts on these sessions.
  *
- * Only what is needed to find and resume a session is kept: its id, its working directory and
- * when it was dispatched. No prompt or other content. The file never leaves the machine.
- *
- * Writes are serialized and atomic (tmp file + rename). A missing or unreadable file starts a
- * new list; a failure is logged and never blocks dispatching. `filePath: ''` keeps nothing.
+ * The file holds only what is needed to find a session: its id, its working directory and when it
+ * was started. No prompt or other content. A missing or unreadable file is an empty list.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import type { PastOfficeSession } from '@shared/ipc';
 
 export const OFFICE_SESSIONS_FILE = 'office-sessions.json';
-/** the oldest entries are dropped past this many */
+/** at most this many sessions are listed (0.2.1 kept at most 1000) */
 export const OFFICE_SESSIONS_MAX = 1000;
+/** a file larger than this is not read (1000 records are about 150 KB) */
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+/** Claude Code session ids are UUIDs; anything else is not shown (it would end up in a command line) */
+const SESSION_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
+const MAX_CWD = 4096;
 
-export interface OfficeSessionRecord {
+/** one record as 0.2.1 wrote it */
+interface OfficeSessionRecord {
   sessionId: string;
   cwd: string;
-  /** epoch ms of the dispatch */
+  /** epoch ms the session was started from the office */
   dispatchedAt: number;
-}
-
-interface FileShape {
-  version: 1;
-  sessions: OfficeSessionRecord[];
 }
 
 function isRecord(v: unknown): v is OfficeSessionRecord {
   if (!v || typeof v !== 'object') return false;
   const r = v as Record<string, unknown>;
-  return typeof r.sessionId === 'string' && r.sessionId.length > 0 && typeof r.cwd === 'string' && typeof r.dispatchedAt === 'number' && Number.isFinite(r.dispatchedAt);
+  return (
+    typeof r.sessionId === 'string' &&
+    SESSION_ID_RE.test(r.sessionId) &&
+    typeof r.cwd === 'string' &&
+    r.cwd.length > 0 &&
+    r.cwd.length <= MAX_CWD &&
+    typeof r.dispatchedAt === 'number' &&
+    Number.isFinite(r.dispatchedAt) &&
+    r.dispatchedAt > 0
+  );
 }
 
-/** the valid records of a parsed file (anything else: none) */
-export function parseOfficeSessions(raw: unknown): OfficeSessionRecord[] {
+/** The valid sessions of a parsed file, each once (its first record), newest first, capped. */
+export function parseOfficeSessions(raw: unknown, max = OFFICE_SESSIONS_MAX): PastOfficeSession[] {
   if (!raw || typeof raw !== 'object') return [];
   const list = (raw as { sessions?: unknown }).sessions;
-  return Array.isArray(list) ? list.filter(isRecord) : [];
-}
-
-/** the list with `rec` added (a session already listed keeps its first record), capped */
-export function addOfficeSession(list: readonly OfficeSessionRecord[], rec: OfficeSessionRecord, max = OFFICE_SESSIONS_MAX): OfficeSessionRecord[] {
-  if (list.some((r) => r.sessionId === rec.sessionId)) return [...list];
-  const next = [...list, rec];
-  return next.length > max ? next.slice(next.length - max) : next;
-}
-
-export interface OfficeSessionLog {
-  record(rec: OfficeSessionRecord): Promise<void>;
-  list(): Promise<OfficeSessionRecord[]>;
-}
-
-export function openOfficeSessionLog(opts: { filePath: string; log?: (line: string) => void }): OfficeSessionLog {
-  const { filePath } = opts;
-  const log = opts.log ?? (() => {});
-  let chain: Promise<unknown> = Promise.resolve();
-
-  async function read(): Promise<OfficeSessionRecord[]> {
-    if (!filePath) return [];
-    try {
-      return parseOfficeSessions(JSON.parse(await readFile(filePath, 'utf8')));
-    } catch {
-      return [];
-    }
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: PastOfficeSession[] = [];
+  for (const r of list) {
+    if (!isRecord(r) || seen.has(r.sessionId)) continue;
+    seen.add(r.sessionId);
+    out.push({ sessionId: r.sessionId, cwd: r.cwd, startedAt: r.dispatchedAt });
   }
+  return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, max);
+}
 
-  async function write(sessions: OfficeSessionRecord[]): Promise<void> {
-    const body: FileShape = { version: 1, sessions };
-    await mkdir(dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
-    await rename(tmp, filePath);
+/** Reads the file; never rejects (missing, too large or broken: no sessions). `''`: none. */
+export async function readOfficeSessions(filePath: string): Promise<PastOfficeSession[]> {
+  if (!filePath) return [];
+  try {
+    const text = await readFile(filePath, 'utf8');
+    if (text.length > MAX_FILE_BYTES) return [];
+    return parseOfficeSessions(JSON.parse(text));
+  } catch {
+    return [];
   }
-
-  return {
-    record(rec) {
-      const run = chain.then(async () => {
-        if (!filePath) return;
-        try {
-          await write(addOfficeSession(await read(), rec));
-        } catch (err) {
-          log(`office-sessions: could not record ${rec.sessionId}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      });
-      chain = run;
-      return run;
-    },
-    list() {
-      const run = chain.then(read);
-      chain = run;
-      return run;
-    }
-  };
 }

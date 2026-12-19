@@ -72,6 +72,18 @@ export interface DeliveryRef {
  */
 export type DeliveryOpenError = 'delivery:not-allowed' | 'delivery:not-found' | 'delivery:demo' | 'delivery:open-failed';
 
+/**
+ * (v0.3.0) A Claude Code session an earlier version of the office started (0.2.1 kept a list in
+ * `<userData>/office-sessions.json`). Listed read-only in Settings: the office no longer starts
+ * or steers sessions; this is an ordinary session the user can continue in Claude.
+ */
+export interface PastOfficeSession {
+  sessionId: string;
+  cwd: string;
+  /** epoch ms the earlier version started it */
+  startedAt: number;
+}
+
 export interface ResumeResult {
   ok: boolean;
   /** the shell command that resumes the session (also useful for copy-to-clipboard) */
@@ -125,6 +137,8 @@ export interface IpcInvoke {
   'board:status': { args: []; ret: BoardStatus };
   /** (v0.3.0) read-only self-check: what the office can see on this computer (counts only) */
   'diagnostics:selfCheck': { args: []; ret: import('./selfCheck').SelfCheck };
+  /** (v0.3.0) read-only: sessions an earlier version of the office started (newest first) */
+  'office:pastSessions': { args: []; ret: PastOfficeSession[] };
 }
 
 /** renderer -> main, fire-and-forget */
@@ -206,7 +220,8 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'board:displays',
   'board:set',
   'board:status',
-  'diagnostics:selfCheck'
+  'diagnostics:selfCheck',
+  'office:pastSessions'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -279,6 +294,8 @@ export interface OfficeAPI {
   installUpdate(): Promise<void>;
   /** (v0.3.0) 'diagnostics:selfCheck'; optional: absent in the renderer mock */
   selfCheck?(): Promise<import('./selfCheck').SelfCheck>;
+  /** (v0.3.0) 'office:pastSessions'; optional: absent in the renderer mock */
+  pastOfficeSessions?(): Promise<PastOfficeSession[]>;
 
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;

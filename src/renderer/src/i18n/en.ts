@@ -286,6 +286,9 @@ export const en: Record<MessageKey, string> = {
   'settings.configDirs.missing': 'Folder not found',
   'settings.configDirs.custom': 'Custom',
   'settings.configDirs.add': 'Add folder…',
+  'settings.past.title': 'Sessions started from the office earlier',
+  'settings.past.note': 'The office now only shows sessions; it no longer starts or steers them. These sessions were started from the office by an earlier version. They are ordinary Claude Code sessions: to continue one, open it in Claude, or run the listed command in its folder in a terminal.',
+  'settings.past.started': 'Started {time}',
 
   'hooks.title': 'Precise mode (hooks)',
   'hooks.intro': 'Once installed, Claude Code notifies Agent Office over local HTTP when sessions start and end, around every tool call and whenever it needs permission. Status is instant and “needs approval” is no longer a guess.',

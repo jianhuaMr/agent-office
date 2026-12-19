@@ -78,6 +78,7 @@ const api: OfficeAPI = {
   checkForUpdates: () => invoke('update:check'),
   installUpdate: () => invoke('update:install'),
   selfCheck: () => invoke('diagnostics:selfCheck'),
+  pastOfficeSessions: () => invoke('office:pastSessions'),
 
   onAgents: (cb) => subscribe('agents:update', cb),
   onFeed: (cb) => subscribe('feed:item', cb),
