@@ -16,7 +16,7 @@
  * person who was hanging out puts the cup down and walks back to the desk (sim.ts `adopt`); when the
  * session ends they stay in the office (sim.ts `unbind`).
  */
-import type { StaffInfo, StaffPresence } from '../../../../shared/staff';
+import type { AppearanceOverride, StaffInfo, StaffPresence } from '../../../../shared/staff';
 import type { AgentId, AgentSnapshot, ProjectInfo } from '../../../../shared/types';
 import type { SpotDef, WorldDef } from '../world/types';
 import type { Behaviour } from './director';
@@ -107,6 +107,20 @@ export function meSeatOf(world: WorldDef): SpotDef | null {
   const id = world.mySeat;
   if (!id) return null;
   return world.spots.find((s) => s.id === id) ?? null;
+}
+
+/** (v0.3.0) the user's look when no seed is given (`setMe`; the wardrobe in Settings → 我 starts from it) */
+export const ME_SEED = 0x6d65;
+
+/**
+ * (v0.3.0) Do-not-disturb on my figure (docs/OFFICE.md §8.5): headphones in blue
+ * (`ACCESSORY_COLORS[5]`) — small, and never amber (amber means "someone is waiting for you").
+ */
+export const DND_HEADPHONES = { accessory: 'headphones', accColor: 5 } as const satisfies AppearanceOverride;
+
+/** my look: the wardrobe, with the do-not-disturb headphones over its accessory while it is on */
+export function meLook(appearance: AppearanceOverride | undefined, dnd: boolean): AppearanceOverride | undefined {
+  return dnd ? { ...(appearance ?? {}), ...DND_HEADPHONES } : appearance;
 }
 
 /** the user, as the engine is told about them (`OfficeEngine.setMe`) */

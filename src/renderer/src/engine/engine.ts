@@ -43,7 +43,7 @@ import { ActivityTracker, newActivity } from './loop/activity';
 import { FrameScheduler, type FrameDemand, type FrameTier, type WakeReason, WAKE_REASONS } from './loop/scheduler';
 import { actorBox, markerBob, newVisual, resolveVisual, SceneRenderer, WIDGET_ISLAND, WIDGET_STRIP } from './render/scene';
 import { CaptionRotator, foldedChip, pickBubbles, type BubbleCandidate, type CaptionCandidate, type ChipHeat } from './sim/hud';
-import { ME_ID, residentPresence, staffIdOfResident, type ResidentSpec } from './sim/presence';
+import { ME_ID, ME_SEED, meLook, residentPresence, staffIdOfResident, type ResidentSpec } from './sim/presence';
 import { OfficeSim, type Actor } from './sim/sim';
 import { bubbleBudget, clipUnits, engineStrings, lastActivityPhrase, levelLine, levelLineChangesAt } from './text';
 import { SoundFx } from './sound';
@@ -53,8 +53,6 @@ import { WIDGET_WORLD } from './world/widgetMap';
 
 /** fixed simulation step (ms) */
 export const SIM_STEP = 1000 / 30;
-/** (v0.3.0) the user's look when no seed is given (setMe) */
-const ME_SEED = 0x6d65;
 
 /** (v0.3.0) an id the UI knows: an agent's (not a person without a session, not the user) */
 function agentIdOf(id: AgentId | null): AgentId | null {
@@ -457,12 +455,16 @@ export class Engine implements OfficeEngine {
   setMe(me: MeView | null): void {
     if (this.destroyed) return;
     this.syncClock();
+    this.meView = me;
     this.sim.setMe(me ? { name: me.name, seed: me.seed ?? ME_SEED, present: me.present } : null);
     const a = this.sim.me;
     if (a && me) {
-      const key = `${me.seed ?? ME_SEED}|me|${overrideKey(me.appearance)}`;
+      // (v0.3.0) do-not-disturb: headphones over the wardrobe's accessory
+      const look = meLook(me.appearance, me.dnd === true);
+      const key = `${me.seed ?? ME_SEED}|me|${overrideKey(look)}`;
       if (this.looks.get(a.id) !== key) {
-        a.app = appearanceFor(me.seed ?? ME_SEED, 'main', me.appearance);
+        a.app = appearanceFor(me.seed ?? ME_SEED, 'main', look);
+        a.dirty = true;
         this.looks.set(a.id, key);
       }
     }
@@ -470,6 +472,9 @@ export class Engine implements OfficeEngine {
     this.refreshSpace();
     this.invalidate('state');
   }
+
+  /** (v0.3.0) what `setMe` was last given (debug state) */
+  private meView: MeView | null = null;
 
   /** (v0.3.0) act out a moment of the collaboration record (api.ts `beat`) */
   beat(moment: OfficeBeat): boolean {
@@ -707,6 +712,8 @@ export class Engine implements OfficeEngine {
      * spot, where they stand, the beat they play
      */
     people: { id: AgentId; presence: string; staffId: string | null; home: string | null; spot: string | null; atSpot: boolean; leaving: boolean; hidden: boolean; script: string | null; carry: string | null }[];
+    /** (v0.3.0) my figure: the name tag, seated or not, the do-not-disturb headphones it wears; null: none */
+    me: { name: string; seated: boolean; headphones: boolean; dnd: boolean } | null;
   } {
     return {
       scene: this.scene,
@@ -741,7 +748,12 @@ export class Engine implements OfficeEngine {
         hidden: a.hidden,
         script: a.script?.def.kind ?? null,
         carry: a.carry
-      }))
+      })),
+      me: ((): { name: string; seated: boolean; headphones: boolean; dnd: boolean } | null => {
+        const a = this.sim.me;
+        if (!a || !this.meView) return null;
+        return { name: a.snap.displayName, seated: !a.hidden, headphones: a.app.accessory === 'headphones', dnd: this.meView.dnd === true };
+      })()
     };
   }
 

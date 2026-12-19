@@ -267,6 +267,7 @@ export const zhCN = {
   'settings.tab.hooks': '精准模式',
   'settings.tab.widget': '桌面挂件',
   'settings.tab.about': '关于',
+  'me.defaultName': '我',
   'settings.saved': '已保存',
 
   'settings.language': '界面语言',

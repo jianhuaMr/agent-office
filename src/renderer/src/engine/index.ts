@@ -14,6 +14,8 @@ import { drawFigure, FIGURE_H, FIGURE_W } from './render/figure';
 import { ctxOf, makeCanvas } from './render/pixbuf';
 
 export const createOfficeEngine: CreateOfficeEngine = (opts) => new Engine(opts);
+/** (v0.3.0) the seed my figure is drawn from (Settings → 我 previews the wardrobe on it) */
+export { ME_SEED } from './sim/presence';
 
 const avatarCache = new Map<string, string>();
 

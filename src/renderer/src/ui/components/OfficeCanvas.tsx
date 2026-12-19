@@ -13,6 +13,7 @@ import { useT } from '../hooks';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
+import { useMeView } from '../lib/me';
 import { Icon } from './Icon';
 import { Toasts } from './Toasts';
 
@@ -46,6 +47,9 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const ready = useOffice((s) => s.ready);
   const drawerOpen = useOffice((s) => s.ui.drawerOpen);
   const staff = useOffice((s) => s.staff);
+  // (v0.3.0) my figure at my desk: name, look, at the computer or not, do-not-disturb
+  const meSettings = useOffice((s) => s.settings.me);
+  const meView = useMeView({ me: meSettings }, locale);
 
   const agents = useMemo(
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
@@ -144,6 +148,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   useEffect(() => engineRef.current?.select(selectedId), [selectedId]);
   useEffect(() => engineRef.current?.follow(followId), [followId]);
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
+  useEffect(() => engineRef.current?.setMe?.(meView), [meView]);
   useEffect(() => engineRef.current?.setOptions({ sound, reducedMotion }), [sound, reducedMotion]);
   useEffect(() => engineRef.current?.setOptions({ scale: zoom }), [zoom]);
   useEffect(() => {

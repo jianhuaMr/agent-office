@@ -131,6 +131,8 @@ export interface MeView {
   appearance?: AppearanceOverride;
   /** the computer is in use: the figure sits at the desk; false: the chair is empty */
   present: boolean;
+  /** (v0.3.0) do-not-disturb is on: headphones on my figure (blue, never amber); optional */
+  dnd?: boolean;
 }
 
 /**

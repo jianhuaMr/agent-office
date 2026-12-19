@@ -265,6 +265,7 @@ export const en: Record<MessageKey, string> = {
   'settings.tab.hooks': 'Precise mode',
   'settings.tab.widget': 'Desktop widget',
   'settings.tab.about': 'About',
+  'me.defaultName': 'Me',
   'settings.saved': 'Saved',
 
   'settings.language': 'Language',

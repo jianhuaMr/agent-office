@@ -18,6 +18,7 @@ import { connectOffice } from '../../store/bridge';
 import { createOfficeStore, type OfficeStore } from '../../store/store';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { exposeForE2E } from '../lib/e2e';
+import { useMeView } from '../lib/me';
 import { makeT } from '../../i18n';
 import { boardLayout } from './layout';
 import { BoardStrip } from './BoardStrip';
@@ -53,6 +54,8 @@ export function BoardApp(): React.JSX.Element {
   const staff = useBoard((s) => s.staff);
   const feed = useBoard((s) => s.feed);
   const locale = useBoard((s) => s.locale);
+  const meSettings = useBoard((s) => s.settings.me);
+  const meView = useMeView({ me: meSettings }, locale);
   const reducedMotion = useBoard((s) => s.settings.reducedMotion);
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   // invented people present: say so on the board itself, as the top bar and the widget do
@@ -124,6 +127,8 @@ export function BoardApp(): React.JSX.Element {
   useEffect(() => engineRef.current?.setAgents(agents), [agents]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
+  // (v0.3.0) my figure, as in the main window
+  useEffect(() => engineRef.current?.setMe?.(meView), [meView]);
   useEffect(() => engineRef.current?.setOptions({ reducedMotion, maxFps: reducedMotion ? 15 : 20 }), [reducedMotion]);
   // the canvas got its new CSS size from the layout: measure it now
   useLayoutEffect(() => engineRef.current?.resize(), [layout]);
