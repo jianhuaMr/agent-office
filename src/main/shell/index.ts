@@ -7,7 +7,7 @@
  * widget:anchor and ui:returned (away digest) to the widget. (v0.3.0) board:* (board mode on a
  * second display, ./boardController.ts, docs/BOARD.md).
  */
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
@@ -28,6 +28,7 @@ import { AwayWatcher, type AwayReturn } from './away';
 import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
+import { logDir } from '../diagnostics/log';
 import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import type { TrayAction } from './trayMenu';
@@ -494,6 +495,15 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     handle('shell:setWidgetEnabled', (_e, enabled) => {
       if (typeof enabled !== 'boolean') throw new Error('INVALID_ARGS: enabled must be a boolean');
       return setWidgetEnabled(enabled);
+    }),
+    // (v0.3.0) Settings → About → self-check: "open the log folder"
+    handle('diagnostics:openLogFolder', async () => {
+      const dir = logDir();
+      if (!dir) throw new Error('NOT_FOUND: there is no log folder');
+      mkdirSync(dir, { recursive: true });
+      if (E2E_NO_EXTERNAL) return log('E2E mode: would open the log folder');
+      const err = await electronShell.openPath(dir);
+      if (err) throw new Error(err);
     }),
     handle('update:status', () => updater.status()),
     handle('update:check', () => updater.check()),

@@ -139,6 +139,8 @@ export interface IpcInvoke {
   'diagnostics:selfCheck': { args: []; ret: import('./selfCheck').SelfCheck };
   /** (v0.3.0) read-only: sessions an earlier version of the office started (newest first) */
   'office:pastSessions': { args: []; ret: PastOfficeSession[] };
+  /** (v0.3.0) open the folder of the local log file (`<userData>/logs`) in the file manager */
+  'diagnostics:openLogFolder': { args: []; ret: void };
 }
 
 /** renderer -> main, fire-and-forget */
@@ -221,7 +223,8 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'board:set',
   'board:status',
   'diagnostics:selfCheck',
-  'office:pastSessions'
+  'office:pastSessions',
+  'diagnostics:openLogFolder'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -296,6 +299,8 @@ export interface OfficeAPI {
   selfCheck?(): Promise<import('./selfCheck').SelfCheck>;
   /** (v0.3.0) 'office:pastSessions'; optional: absent in the renderer mock */
   pastOfficeSessions?(): Promise<PastOfficeSession[]>;
+  /** (v0.3.0) 'diagnostics:openLogFolder'; optional: absent in the renderer mock */
+  openLogFolder?(): Promise<void>;
 
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;

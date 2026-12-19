@@ -79,6 +79,7 @@ const api: OfficeAPI = {
   installUpdate: () => invoke('update:install'),
   selfCheck: () => invoke('diagnostics:selfCheck'),
   pastOfficeSessions: () => invoke('office:pastSessions'),
+  openLogFolder: () => invoke('diagnostics:openLogFolder'),
 
   onAgents: (cb) => subscribe('agents:update', cb),
   onFeed: (cb) => subscribe('feed:item', cb),

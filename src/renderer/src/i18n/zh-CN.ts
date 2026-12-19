@@ -568,6 +568,8 @@ export const zhCN = {
   'sc.app.dev': '开发版',
   'sc.copy': '复制自检结果',
   'sc.copied': '自检结果已复制',
+  'sc.openLogs': '打开日志文件夹',
+  'sc.logsNote': '出问题时，日志文件夹里的 agent-office.log 记录了时间、出错的环节和错误类型；不含对话内容、提示词、文件内容、用户名和电脑名，路径只留最后一段。',
   'sc.privacy': '复制的内容只有上面这些计数和状态：应用和系统版本、目录是否存在（只写 ~/.claude 这类简称）、按入口的会话数、hook 事件名和次数、端口号。不含任何路径、项目名、文件名、提示词或回复内容、会话 id、用户名和电脑名。',
   'sc.text.header': 'Agent Office 自检结果（只含计数和状态；不含路径、内容、会话 id 和名字）',
   'sc.text.lights': '四灯',

@@ -18,6 +18,8 @@
  *   replaced, the file on disk — if it validates completely — becomes `staff.json.bak-1` (the
  *   older ones shift to bak-2 … bak-N), at most once per STAFF_BACKUP_INTERVAL_MS.
  * - `filePath: ''` keeps everything in memory (tests, no userData).
+ * - (v0.3.0) Log lines name the file by its base name and a failure by its error code only (the
+ *   log file is kept on disk, docs: README "出问题时"; fs messages carry the full path).
  */
 import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
@@ -68,10 +70,6 @@ export interface StaffStoreOptions {
 
 /** 'restored': the file was damaged and a backup was put in its place (like 'loaded' otherwise) */
 export type StaffStoreState = 'loaded' | 'new' | 'restored' | 'reset' | 'unavailable';
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 /** the error code only (fs messages carry full paths) */
 function errCode(err: unknown): string {
@@ -157,7 +155,7 @@ export class StaffStore {
     this.currentData = loaded.data;
     this.currentState = loaded.state;
     if (loaded.dirty) this.changed();
-    this.log(loaded.message ?? `${this.filePath} can be read again; the staff directory is saved from now on`);
+    this.log(loaded.message ?? `${basename(this.filePath)} can be read again; the staff directory is saved from now on`);
     return true;
   }
 
@@ -180,7 +178,7 @@ export class StaffStore {
           return {
             data: emptyStaffFile(now),
             state: 'unavailable',
-            message: `cannot read ${opts.filePath} (${errMsg(err)}); the staff directory runs in memory and is not saved until it can be read`
+            message: `cannot read ${basename(opts.filePath)} (${errCode(err)}); the staff directory runs in memory and is not saved until it can be read`
           };
         }
         await new Promise((r) => setTimeout(r, wait));
@@ -304,7 +302,7 @@ export class StaffStore {
       await mkdir(dirname(this.filePath), { recursive: true });
       await writeAtomic(this.filePath, text, this.opts.rename ?? rename, () => this.keepBackup());
     } catch (err) {
-      this.log(`cannot write ${this.filePath}: ${errMsg(err)}`);
+      this.log(`cannot write ${basename(this.filePath)} (${errCode(err)})`);
     }
   }
 

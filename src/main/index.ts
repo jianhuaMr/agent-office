@@ -12,6 +12,7 @@
  *                                  no external programs (no CLI / login-shell probes)
  *   ELECTRON_DISABLE_SANDBOX=1     (Electron's own) same as --no-sandbox; needed as root on Linux
  */
+import { homedir, hostname, userInfo } from 'node:os';
 import { resolve, join } from 'node:path';
 import { app, dialog, powerMonitor } from 'electron';
 import type { CoreHandle, LinkageHandle, SettingsStore, ShellHandle } from './contracts';
@@ -22,6 +23,7 @@ import { startLinkage } from './linkage';
 import { errorMessage } from './ipc';
 import { e2eClock, installE2EHooks } from './e2e';
 import { beforeQuitPlan, handlesSystemShutdown, type QuitState } from './quitPolicy';
+import { initLog, logEvent, mirrorConsole } from './diagnostics/log';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const DEV = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
@@ -35,6 +37,29 @@ const log = (...args: unknown[]): void => console.log('[agent-office]', ...args)
 if (process.env.AGENT_OFFICE_USER_DATA) {
   app.setPath('userData', resolve(process.env.AGENT_OFFICE_USER_DATA));
 }
+
+/*
+ * (v0.3.0) The local log (<userData>/logs/agent-office.log, diagnostics/log.ts): this app's own
+ * console lines and the events below, redacted (no conversation text, prompts, file contents,
+ * user or computer names; paths shortened). Opened before anything else can fail.
+ */
+function safe<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+}
+initLog({
+  dir: join(app.getPath('userData'), 'logs'),
+  context: { home: safe(homedir), user: safe(() => userInfo().username), host: safe(hostname) }
+});
+mirrorConsole();
+logEvent(
+  'info',
+  'app.start',
+  `version ${app.getVersion()} electron ${process.versions.electron} ${process.platform} ${process.arch} ${app.isPackaged ? 'packaged' : 'dev'}`
+);
 
 /*
  * Chromium sandbox: Electron aborts *before any JS runs* when started as root on Linux

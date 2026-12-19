@@ -100,6 +100,14 @@ export function SelfCheck(): React.JSX.Element {
     }
   };
 
+  const openLogs = async (): Promise<void> => {
+    try {
+      await window.office.openLogFolder?.();
+    } catch (err) {
+      officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
+    }
+  };
+
   const p = data?.precise;
   return (
     <div className="ao-sc" data-testid="selfcheck" data-ready={data ? 'true' : 'false'}>
@@ -217,7 +225,14 @@ export function SelfCheck(): React.JSX.Element {
           <Icon name="copy" size={14} />
           {t('sc.copy')}
         </button>
+        {typeof window.office.openLogFolder === 'function' ? (
+          <button type="button" className="ao-btn sm" onClick={() => void openLogs()} data-testid="selfcheck-open-logs">
+            <Icon name="folder" size={14} />
+            {t('sc.openLogs')}
+          </button>
+        ) : null}
       </div>
+      {typeof window.office.openLogFolder === 'function' ? <p className="ao-dim-small" data-testid="selfcheck-logs-note">{t('sc.logsNote')}</p> : null}
       <p className="ao-dim-small ao-sc-privacy" data-testid="selfcheck-privacy">
         <Icon name="shield" size={12} /> {t('sc.privacy')}
       </p>

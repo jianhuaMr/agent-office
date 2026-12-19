@@ -131,6 +131,28 @@ describe('StaffStore', () => {
     expect(readFileSync(filePath, 'utf8')).toBe(original);
     expect(readdirSync(d)).toEqual([STAFF_FILE]);
     expect(logs.join('\n')).toMatch(/EACCES.*not saved until it can be read/);
+    // (v0.3.0) the log names the file, never its folder (the log file is kept on disk)
+    expect(logs.join('\n')).not.toContain(d);
+  });
+
+  it('(v0.3.0) a failed write is logged with the file name and error code, not the full path', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const logs: string[] = [];
+    const s = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      rename: async () => {
+        throw Object.assign(new Error(`EPERM: operation not permitted, rename '${filePath}.tmp' -> '${filePath}'`), { code: 'EPERM' });
+      },
+      debounceMs: 1,
+      log: (m) => logs.push(m)
+    });
+    s.data.recordingSince = T0;
+    s.changed();
+    await s.dispose();
+    expect(logs.join('\n')).toContain(`cannot write ${STAFF_FILE} (EPERM)`);
+    expect(logs.join('\n')).not.toContain(d);
   });
 
   it('(WP12) recover(): once the file can be read again, its data is loaded and saved from then on', async () => {

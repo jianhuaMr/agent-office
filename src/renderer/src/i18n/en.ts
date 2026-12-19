@@ -566,6 +566,8 @@ export const en: Record<MessageKey, string> = {
   'sc.app.dev': 'development build',
   'sc.copy': 'Copy self-check',
   'sc.copied': 'Self-check copied',
+  'sc.openLogs': 'Open log folder',
+  'sc.logsNote': 'When something goes wrong, agent-office.log in the log folder records the time, the part that failed and the type of error. It holds no conversation text, prompts, file contents, user or computer names; paths keep only their last part.',
   'sc.privacy': 'The copy holds only the counts and states above: app and OS versions, whether folders exist (named only like ~/.claude), sessions per entrance, hook event names and counts, port numbers. No paths, project or file names, prompts or replies, session ids, user or computer names.',
   'sc.text.header': 'Agent Office self-check (counts and states only; no paths, content, session ids or names)',
   'sc.text.lights': 'Lights',
