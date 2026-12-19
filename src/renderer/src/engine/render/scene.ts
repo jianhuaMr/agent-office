@@ -372,7 +372,8 @@ function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (Area
         g.fillRect(x, y, TILE, TILE);
         g.fillStyle = '#a1abbd';
         for (let j = 0; j < TILE; j += 4) for (let i = (j / 4) % 2 ? 2 : 0; i < TILE; i += 4) g.fillRect(x + i, y + j, 2, 2);
-      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h)) {
+      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h && tileAt(world, tx, ty + 1) === 'l')) {
+        // the lounge floor (its glass wall's tiles too, where the lounge lies right below them)
         for (let j = 0; j < 2; j++) {
           for (let i = 0; i < 2; i++) {
             g.fillStyle = (i + j + tx + ty) % 2 ? '#eee2cc' : '#e6d7bd';
@@ -421,41 +422,58 @@ function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (Area
   }
   for (const fd of world.furniture) {
     if (fd.kind === 'rug') drawRug(g, fd.tx * TILE + 3, fd.ty * TILE + 3, fd.w * TILE - 6, fd.h * TILE - 6, fd.variant ?? 0);
+    // the study's rug: a low sage
+    if (fd.kind === 'studyRug') drawRug(g, fd.tx * TILE + 3, fd.ty * TILE + 3, fd.w * TILE - 6, fd.h * TILE - 6, 0, ['#b4c2ae', '#94a48e', '#c9d4c3']);
   }
   // (WP11) a rug per department area in its theme colour; an empty area has none
   for (const area of world.areas) {
     const v = areas[area.index];
     if (!v) continue;
     const r = area.rug;
+    // the long table stands on the bare floor (a rug of no size)
+    if (r.w <= 0 || r.h <= 0) continue;
     drawRug(g, r.tx * TILE + 3, r.ty * TILE + 3, r.w * TILE - 6, r.h * TILE - 6, 0, THEME_RUGS[v.temp ? 'temp' : v.theme]);
   }
-  // vertical glass partition (meeting room, west side) + the posts of its door
+  // vertical glass partition (meeting room, west side): framed panes with a few reflections,
+  // chunky jambs where the doorway opens, and the doorway itself a plain open gap (no leaf)
   const mr = world.meetingRoom;
   if (mr) {
     const gx = mr.tx - 1;
-    for (let ty = mr.ty; ty < mr.ty + mr.h; ty++) {
-      if (tileAt(world, gx, ty) !== 'G') continue;
-      const x = gx * TILE + 6;
-      const y = ty * TILE;
-      g.fillStyle = 'rgba(160,215,235,0.35)';
-      g.fillRect(x - 3, y, 10, TILE);
+    const x = gx * TILE + 6;
+    const bottom = mr.ty + mr.h;
+    const jamb = (y: number): void => {
       g.fillStyle = PAL.ink;
-      g.fillRect(x, y, 1, TILE);
-      g.fillRect(x + 3, y, 1, TILE);
+      g.fillRect(x - 3, y - 2, 9, 5);
       g.fillStyle = PAL.grey3;
-      g.fillRect(x + 1, y, 2, TILE);
-      g.fillStyle = '#ffffff';
-      if (ty % 2 === 0) g.fillRect(x + 1, y + 4, 1, 5);
-    }
-    let doorTop = -1;
-    for (let ty = mr.ty; ty < mr.ty + mr.h; ty++) {
-      if (tileAt(world, gx, ty) !== 'G' && doorTop < 0) doorTop = ty;
-    }
-    if (doorTop > 0) {
+      g.fillRect(x - 2, y - 1, 7, 3);
+    };
+    for (let ty = mr.ty; ty < bottom; ) {
+      if (tileAt(world, gx, ty) !== 'G') {
+        ty++;
+        continue;
+      }
+      let end = ty;
+      while (end < bottom && tileAt(world, gx, end) === 'G') end++;
+      const y0 = ty * TILE;
+      const y1 = end * TILE;
+      g.fillStyle = 'rgba(175,220,238,0.42)';
+      g.fillRect(x - 4, y0, 12, y1 - y0);
       g.fillStyle = PAL.ink;
-      g.fillRect(gx * TILE + 5, doorTop * TILE - 1, 6, 2);
-      g.fillRect(gx * TILE + 5, (mr.ty + mr.h) * TILE - 1, 6, 2);
+      g.fillRect(x - 5, y0, 1, y1 - y0);
+      g.fillRect(x + 8, y0, 1, y1 - y0);
+      for (let y = y0; y <= y1; y += TILE * 2) g.fillRect(x - 5, Math.min(y, y1 - 2), 14, 2);
+      g.fillStyle = 'rgba(255,255,255,0.75)';
+      for (let y = y0 + 4; y < y1 - 8; y += TILE * 2) {
+        for (let i = 0; i < 6; i++) g.fillRect(x - 3 + Math.floor(i / 2), y + 10 - i * 2, 1, 2);
+        for (let i = 0; i < 4; i++) g.fillRect(x + 2 + Math.floor(i / 2), y + 14 - i * 2, 1, 2);
+      }
+      // a jamb on each side of an opening
+      if (ty > mr.ty) jamb(y0);
+      if (end < bottom) jamb(y1);
+      ty = end;
     }
+    // the far jamb of a doorway that runs down to the room's south wall
+    if (tileAt(world, gx, bottom - 1) !== 'G') jamb(bottom * TILE);
   }
   drawBackWall(g, world);
   drawOuterWalls(g, world);

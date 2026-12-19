@@ -52,29 +52,56 @@ describe('office map', () => {
     expect(1440 / (OFFICE_WORLD.cols * TILE) / (1440 / (44 * TILE))).toBeGreaterThanOrEqual(1.12);
   });
 
-  it('has 4 department pods + the temporary group (4 desks each), hot-desk seats and lounge spots', () => {
+  it('has 4 department pods (4 desks each), the shared long table (5 places), bar seats and lounge spots', () => {
     const w = OFFICE_WORLD;
     expect(w.pods).toHaveLength(5);
-    for (const p of w.pods) {
-      expect(p.desks).toHaveLength(4);
+    w.pods.forEach((p, i) => {
+      expect(p.desks, `pod ${i}`).toHaveLength(i === 4 ? 5 : 4);
+      expect(!!p.bench, `pod ${i} is the long table`).toBe(i === 4);
       for (const d of p.desks) expect(w.spots.find((s) => s.id === d)?.kind).toBe('desk');
       expect(p.stools.length).toBeGreaterThanOrEqual(2);
-    }
+    });
     const count = (k: string): number => w.spots.filter((s) => s.kind === k).length;
-    expect(count('desk')).toBe(20);
-    expect(count('laptop')).toBeGreaterThanOrEqual(4);
+    expect(count('desk')).toBe(21);
+    expect(count('laptop')).toBe(3);
     expect(count('sofa')).toBeGreaterThanOrEqual(3);
     expect(count('idle')).toBeGreaterThanOrEqual(4);
     expect(count('meeting')).toBe(6);
   });
 
-  it('defines the 5 areas: desks of their own pod, plate and theme props inside the area, rug around the pod', () => {
+  it('keeps one ordinary desk of the bottom-left group as my seat, in no department slot', () => {
+    const w = OFFICE_WORLD;
+    const mine = w.spots.find((s) => s.id === w.mySeat);
+    expect(mine?.kind).toBe('desk');
+    expect(w.pods[2]!.desks).toContain(w.mySeat);
+    for (const a of w.areas) expect(a.desks).not.toContain(w.mySeat);
+    // the same chair as every other desk: no special furniture marks it
+    const chairs = w.furniture.filter((f) => f.kind === 'chair');
+    const at = (s: { x: number; y: number }): string => `${s.x},${s.y}`;
+    const myChair = chairs.find((f) => f.data === at(mine!));
+    expect(myChair).toBeDefined();
+    const other = chairs.find((f) => f.data === at(w.spots.find((s) => s.id === w.pods[2]!.desks.find((d) => d !== w.mySeat))!));
+    expect({ ...myChair, tx: 0, ty: 0, data: '', variant: 0 }).toEqual({ ...other, tx: 0, ty: 0, data: '', variant: 0 });
+  });
+
+  it('has the approved fittings and none of the removed ones', () => {
+    const kinds = new Set(OFFICE_WORLD.furniture.map((f) => f.kind));
+    for (const k of ['exitDoor', 'evacPlan', 'acUnit', 'fridge', 'extinguisher', 'recycleBins', 'frostedWall', 'printer', 'bookshelf', 'readingChair', 'tv', 'infoScreen']) expect(kinds.has(k), k).toBe(true);
+    expect(OFFICE_WORLD.furniture.some((f) => f.kind === 'counter' && f.data === 'kitchen'), 'tea counter with the microwave').toBe(true);
+    for (const k of ['phoneBooth', 'exitSign', 'serverRack', 'areaProp']) expect(kinds.has(k), k).toBe(false);
+    // no plants along the bottom wall
+    const bottom = OFFICE_WORLD.rows - 2;
+    expect(OFFICE_WORLD.furniture.filter((f) => f.kind.startsWith('plant') && f.ty + f.h - 1 >= bottom)).toEqual([]);
+  });
+
+  it('defines the 5 areas: desks of their own pod (my seat aside), plate inside the area, rug around each pod', () => {
     const w = OFFICE_WORLD;
     expect(w.areas).toHaveLength(5);
     const inside = (r: { tx: number; ty: number; w: number; h: number }, x: number, y: number): boolean => x >= r.tx && x < r.tx + r.w && y >= r.ty && y < r.ty + r.h;
     w.areas.forEach((a, i) => {
       expect(a.index).toBe(i);
-      expect(a.desks).toEqual(w.pods[a.pod]!.desks);
+      expect(a.desks).toEqual(w.pods[a.pod]!.desks.filter((d) => d !== w.mySeat));
+      expect(a.desks.length, `desks of area ${i}`).toBe(i === 2 ? 3 : i === 4 ? 5 : 4);
       for (const d of a.desks) {
         const s = w.spots.find((x) => x.id === d)!;
         expect(inside(a, s.tx, s.ty), `${d} in area ${i}`).toBe(true);
@@ -86,10 +113,16 @@ describe('office map', () => {
         expect(a.outer === 'left' ? p.tx <= a.tx + 1 : p.tx + p.w - 1 >= a.tx + a.w - 2).toBe(true);
       }
       const pod = w.pods[a.pod]!;
-      expect(a.rug.tx).toBeLessThanOrEqual(pod.tx - 1);
-      expect(a.rug.tx + a.rug.w).toBeGreaterThanOrEqual(pod.tx + 5);
+      if (pod.bench) {
+        // the long table stands on the bare floor
+        expect(a.rug.w * a.rug.h).toBe(0);
+      } else {
+        expect(a.rug.tx).toBeLessThanOrEqual(pod.tx - 1);
+        expect(a.rug.tx + a.rug.w).toBeGreaterThanOrEqual(pod.tx + 5);
+      }
     });
-    expect(w.areas.slice(0, 4).every((a) => a.props.length === 3)).toBe(true);
+    // the approved floor: the groups are identical, no theme props in them
+    expect(w.areas.every((a) => a.props.length === 0)).toBe(true);
     // the four permanent areas sit in a 2 × 2 grid: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
     const [a0, a1, a2, a3] = w.areas;
     expect(a0!.tx).toBeLessThan(a1!.tx);

@@ -14,7 +14,8 @@ describe('ceiling lights (night)', () => {
   it('light a group fully only while someone there really works; otherwise a dim glow', () => {
     expect(team0).toBeDefined();
     expect(team0.idle).toBeGreaterThan(0);
-    expect(team0.idle).toBeLessThan(1);
+    // (v0.3.0 floor) an empty or resting group is nearly dark
+    expect(team0.idle).toBeLessThan(0.2);
     // nobody, or someone sitting there without work (desk lamp off): the dim glow
     expect(ceilingFactor(team0, frame([]))).toBe(team0.idle);
     expect(ceilingFactor(team0, frame([[desk, at('off')]]))).toBe(team0.idle);
