@@ -19,11 +19,11 @@ test('settings survive a restart', async () => {
   first = await launchApp({ keepTmp: true });
   const page = await first.mainWindow();
   await waitForUi(page);
-  await expect(page.getByTestId('open-dispatch')).toContainText('派活');
+  await expect(page.getByTestId('open-team')).toContainText('团队');
 
   await page.getByTestId('open-settings').click();
   await page.getByRole('radiogroup', { name: '界面语言' }).getByRole('radio', { name: 'English' }).click();
-  await expect(page.getByTestId('open-dispatch')).toContainText('Dispatch'); // live switch
+  await expect(page.getByTestId('open-team')).toContainText('Team'); // live switch
   await page.getByTestId('settings-tab-office').click();
   await page.getByRole('radiogroup', { name: 'Demo mode' }).getByRole('radio', { name: 'On', exact: true }).click();
   await expect
@@ -44,6 +44,6 @@ test('settings survive a restart', async () => {
   expect(state.settings.locale).toBe('en');
   expect(state.settings.demoMode).toBe('on');
   expect(state.locale).toBe('en');
-  await expect(page2.getByTestId('open-dispatch')).toContainText('Dispatch');
+  await expect(page2.getByTestId('open-team')).toContainText('Team');
   await expect(page2.getByTestId('open-settings')).toBeVisible();
 });

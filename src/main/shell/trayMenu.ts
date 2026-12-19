@@ -5,18 +5,18 @@
  */
 import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import { activityLabel, statusLabel } from '@shared/tools';
-import type { AgentSnapshot, Locale, OfficeStats } from '@shared/types';
+import type { AgentSnapshot, BoardPhase, Locale, OfficeStats } from '@shared/types';
 import { t } from './i18n';
 
-export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'installUpdate' | 'quit';
+export type TrayAction = 'showMain' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit';
 
 export type TrayMenuItem =
   | { kind: 'header'; label: string }
   | { kind: 'agent'; agentId: string; label: string }
   | { kind: 'more'; label: string }
   | { kind: 'separator' }
-  | { kind: 'action'; action: Exclude<TrayAction, 'toggleWidget'>; label: string }
-  | { kind: 'toggle'; action: 'toggleWidget'; label: string; checked: boolean };
+  | { kind: 'action'; action: Exclude<TrayAction, 'toggleWidget' | 'toggleBoard'>; label: string }
+  | { kind: 'toggle'; action: 'toggleWidget' | 'toggleBoard'; label: string; checked: boolean; enabled?: boolean };
 
 export const MAX_TRAY_AGENTS = 10;
 const LABEL_MAX = 60;
@@ -40,7 +40,7 @@ function clip(s: string, n: number): string {
 
 function waitingDetail(a: AgentSnapshot, locale: Locale): string {
   let detail = statusLabel('waiting', locale);
-  const tool = a.waiting?.approval?.toolName ?? a.currentTool?.name;
+  const tool = a.currentTool?.name;
   if (tool) detail += ` · ${tool}`;
   return detail;
 }
@@ -56,7 +56,7 @@ export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pic
       break;
     case 'maybeWaiting': {
       // (WP9) a guess says it is a guess (TRUST.md §2.4)
-      const tool = ref.waiting?.approval?.toolName ?? ref.currentTool?.name;
+      const tool = ref.currentTool?.name;
       detail = t(locale, 'tray.maybeDetail') + (tool ? ` · ${tool}` : '');
       break;
     }
@@ -80,8 +80,10 @@ export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pic
       detail = statusLabel(agent.status === 'resting' || agent.status === 'offline' ? agent.status : 'idle', locale);
   }
   if (entry?.urgentChild) detail = `${entry.urgentChild.displayName}: ${detail}`;
+  // a demo person says so (they are invented, not a session of the user's)
+  const name = agent.origin === 'demo' ? t(locale, 'tray.demoName', { name: agent.displayName }) : agent.displayName;
   // '&' starts a mnemonic in Windows/Linux menus
-  return clip(`${LEVEL_GLYPH[level]} ${agent.displayName} — ${detail}`, LABEL_MAX).replace(/&/g, '&&');
+  return clip(`${LEVEL_GLYPH[level]} ${name} — ${detail}`, LABEL_MAX).replace(/&/g, '&&');
 }
 
 /** Present main agents (subagents rolled up), "needs me" first — the widget's order (`buildRoster`). */
@@ -89,16 +91,38 @@ export function trayAgents(agents: readonly AgentSnapshot[]): RosterEntry[] {
   return buildRoster(agents);
 }
 
-/** "Agent Office · 2 人等你 · 3 份交付" (+ working count when nobody needs the user). */
+/** Demo people among the roster (main agents): the tray says how many are not real. */
+function demoCount(entries: readonly RosterEntry[]): number {
+  return entries.filter((e) => e.agent.origin === 'demo').length;
+}
+
+/** "Agent Office · 2 人等你 · 3 份交付" (+ working count when nobody needs the user; + a demo note). */
 export function trayTooltip(agents: readonly AgentSnapshot[], locale: Locale): string {
-  const c = countAttention(buildRoster(agents));
+  const roster = buildRoster(agents);
+  const c = countAttention(roster);
+  const demo = demoCount(roster);
   // (WP9) certain waits, errors and guessed waits apart: "1 人等你 · 1 人出错 · 1 人可能在等你"
   // (TRUST.md §2.4): an agent that failed is not waiting for anyone. English counts errors as
   // the other surfaces do: "1 error" / "2 errors"
   const errors = c.error > 0 ? t(locale, c.error === 1 ? 'tray.errorTooltipOne' : 'tray.errorTooltip', { n: c.error }) : '';
   const maybe = c.maybeWaiting > 0 ? t(locale, 'tray.maybeTooltip', { n: c.maybeWaiting }) : '';
   const params = { needs: c.waiting, errors, maybe, deliveries: c.delivered, working: c.working };
-  return t(locale, c.needsMe === 0 && c.working > 0 ? 'tray.tooltipWorking' : 'tray.tooltip', params);
+  const base = t(locale, c.needsMe === 0 && c.working > 0 ? 'tray.tooltipWorking' : 'tray.tooltip', params);
+  return demo > 0 ? base + t(locale, 'tray.demoTooltip', { n: demo }) : base;
+}
+
+/**
+ * (v0.3.0) "副屏模式": checked while on; says "display not connected" while it waits for its
+ * display; disabled while off when there is no display to put it on.
+ */
+function boardItem(b: { phase: BoardPhase; available: boolean }, locale: Locale): TrayMenuItem {
+  return {
+    kind: 'toggle',
+    action: 'toggleBoard',
+    label: t(locale, b.phase === 'waiting' ? 'tray.boardWaiting' : 'tray.board'),
+    checked: b.phase !== 'off',
+    enabled: b.phase !== 'off' || b.available
+  };
 }
 
 export function buildTrayMenuModel(input: {
@@ -109,6 +133,11 @@ export function buildTrayMenuModel(input: {
   widgetEnabled: boolean;
   /** version of a downloaded update waiting for a restart */
   updateReadyVersion?: string;
+  /**
+   * (v0.3.0) board mode (docs/BOARD.md): its phase, and whether turning it on would find a display
+   * (no item when absent)
+   */
+  board?: { phase: BoardPhase; available: boolean };
 }): TrayMenuItem[] {
   const { locale } = input;
   const agents = trayAgents(input.agents);
@@ -125,6 +154,8 @@ export function buildTrayMenuModel(input: {
       })
     }
   ];
+  const demo = demoCount(agents);
+  if (demo > 0) items.push({ kind: 'header', label: t(locale, 'tray.demoHeader', { n: demo }) });
   if (agents.length === 0) {
     items.push({ kind: 'header', label: t(locale, 'tray.empty') });
   } else {
@@ -139,7 +170,7 @@ export function buildTrayMenuModel(input: {
     { kind: 'separator' },
     { kind: 'action', action: 'showMain', label: t(locale, 'tray.showOffice') },
     { kind: 'toggle', action: 'toggleWidget', label: t(locale, 'tray.widget'), checked: input.widgetEnabled },
-    { kind: 'action', action: 'dispatch', label: t(locale, 'tray.dispatch') },
+    ...(input.board ? [boardItem(input.board, locale)] : []),
     { kind: 'separator' }
   );
   if (input.updateReadyVersion) {

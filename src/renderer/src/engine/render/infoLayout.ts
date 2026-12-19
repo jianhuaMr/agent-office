@@ -1,5 +1,5 @@
 /**
- * (WP11) Laying out the info screen's count line ("等你 N · 出错 N · 可能 N · 工作中 N · 今日交付 N")
+ * (WP11) Laying out the info screen's count line ("等你 N · 出错 N · 可能 N · 工作中 N")
  * so that it always fits the screen: the font shrinks down to a legible minimum, then the
  * segments wrap onto a second line, and only then the least important ones are left out.
  * A segment is never cut, so a count is never half shown. Pure: the caller measures text.
@@ -119,13 +119,13 @@ const GREY = '#c9c6d8';
 
 /**
  * The count segments in reading order: 等你 (amber when > 0, never left out), 出错 (red, only
- * when > 0), 可能 (only when > 0), 工作中, 今日交付 (left out first).
+ * when > 0), 可能 (only when > 0), 工作中 (left out first). Only counts of right now: (v0.3.0)
+ * the screen keeps no running total (no "delivered today").
  */
 export function infoSegments(info: InfoView, S: SpaceStrings): InfoSeg[] {
   const segs: InfoSeg[] = [{ text: `${S.waiting} ${info.waiting}`, color: info.waiting > 0 ? LEGEND_COLOR.waiting : GREY, drop: 0 }];
   if (info.error > 0) segs.push({ text: `${S.error} ${info.error}`, color: LEGEND_COLOR.error, drop: 1 });
   if (info.maybe > 0) segs.push({ text: `${S.maybe} ${info.maybe}`, color: LEGEND_COLOR.maybeWaiting, drop: 2 });
   segs.push({ text: `${S.working} ${info.working}`, color: GREY, drop: 3 });
-  segs.push({ text: `${S.today} ${info.today ?? '–'}`, color: GREY, drop: 4 });
   return segs;
 }

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 // expected absolute paths in the host's own form (resolveConfigDirs uses node:path of the host)
 const abs = (p: string): string => resolve(p);
 import { afterEach, describe, expect, it } from 'vitest';
-import { dirExists, resolveConfigDirs, watchesHomeDir } from '../../../src/main/core/configDirs';
+import { dirExists, resolveConfigDirs, shellConfigDirOverride, watchesHomeDir } from '../../../src/main/core/configDirs';
 import { tempDir } from './helpers';
 
 const dirs: string[] = [];
@@ -61,5 +61,23 @@ describe('resolveConfigDirs', () => {
     // an explicitly added ~/.claude still counts as an extra dir
     const explicit = resolveConfigDirs({ env, homeDir: '/home/u', extra: ['~/.claude'], includeHome: false, platform: 'linux' });
     expect(explicit.map((d) => d.path)).toEqual([abs('/tmp/e2e/claude'), abs('/home/u/.claude')]);
+  });
+});
+
+describe('shellConfigDirOverride (CLAUDE_CONFIG_DIR from the login shell)', () => {
+  it('macOS: adopted when the app was started without one (Finder / Dock)', () => {
+    expect(shellConfigDirOverride({ platform: 'darwin', processEnv: {}, shellValue: '~/.claude-work' })).toBe('~/.claude-work');
+    expect(shellConfigDirOverride({ platform: 'darwin', processEnv: { CLAUDE_CONFIG_DIR: '  ' }, shellValue: ' /cc ' })).toBe('/cc');
+  });
+
+  it('a value the app was started with wins; nothing to adopt without a shell value', () => {
+    expect(shellConfigDirOverride({ platform: 'darwin', processEnv: { CLAUDE_CONFIG_DIR: '/from-launch' }, shellValue: '/from-shell' })).toBeUndefined();
+    expect(shellConfigDirOverride({ platform: 'darwin', processEnv: {}, shellValue: undefined })).toBeUndefined();
+    expect(shellConfigDirOverride({ platform: 'darwin', processEnv: {}, shellValue: '   ' })).toBeUndefined();
+  });
+
+  it('other platforms keep their behaviour', () => {
+    expect(shellConfigDirOverride({ platform: 'linux', processEnv: {}, shellValue: '/cc' })).toBeUndefined();
+    expect(shellConfigDirOverride({ platform: 'win32', processEnv: {}, shellValue: '/cc' })).toBeUndefined();
   });
 });

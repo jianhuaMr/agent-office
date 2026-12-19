@@ -66,9 +66,10 @@ describe('WP9 contract: sourceOf', () => {
     expect(s('something-new')).toBe('other');
     expect(s(undefined)).toBe('unknown');
     expect(s('  ')).toBe('unknown');
-    // origin wins: office agents run through the SDK (entrypoint sdk-ts) but are the office's own
-    expect(s('sdk-ts', 'office')).toBe('office');
+    // demo wins; sessions an earlier version dispatched (entrypoint sdk-ts) are SDK sessions
+    expect(s('sdk-ts', 'cli')).toBe('sdk');
     expect(s(undefined, 'demo')).toBe('demo');
+    expect(s('cli', 'demo')).toBe('demo');
   });
 
   it('every source kind has a label in both locales; "other" shows the raw value', () => {

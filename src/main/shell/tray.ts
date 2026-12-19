@@ -41,7 +41,7 @@ export function toMenuTemplate(
       case 'separator':
         return { type: 'separator' };
       case 'toggle':
-        return { label: item.label, type: 'checkbox', checked: item.checked, click: () => handlers.onAction(item.action) };
+        return { label: item.label, type: 'checkbox', checked: item.checked, enabled: item.enabled !== false, click: () => handlers.onAction(item.action) };
       case 'action':
         return { label: item.label, click: () => handlers.onAction(item.action) };
     }

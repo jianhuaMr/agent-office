@@ -86,13 +86,13 @@ export function Onboarding(): React.JSX.Element {
           </Step>
           <Step n={3} title={t('onb.step3.title')} body={t('onb.step3.body')}>
             <div className="onb-scene">
-              <span className="onb-note">
-                <Icon name="list" size={21} />
-              </span>
+              <Desk seed={CAST[4] ?? 5} status="waiting" bubble="!" />
               <span className="onb-arrow">
                 <Icon name="arrowRight" size={14} />
               </span>
-              <Desk seed={CAST[4] ?? 5} status="working" bubble="…" />
+              <span className="onb-note">
+                <Icon name="terminal" size={21} />
+              </span>
             </div>
           </Step>
           <li className="ao-onb-step ao-onb-coverage">

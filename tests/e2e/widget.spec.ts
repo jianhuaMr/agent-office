@@ -8,6 +8,8 @@
  *  - clicking an employee with a delivery acknowledges it (demo agents)
  *  - coming back after being away shows the away digest
  */
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { agentsOf, collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
@@ -30,6 +32,18 @@ type MainGlobals = {
   __aoWidgetMenuAction?: (a: unknown) => void;
   __aoSimulateReturn?: (awayMs: number) => void;
 };
+
+const ROSTER_WIDGET = {
+  enabled: true,
+  alwaysOnTop: true,
+  clickThrough: true,
+  scale: 2,
+  form: 'roster',
+  placed: true,
+  placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
+  rosterMax: 12,
+  awayDigest: true
+} as const;
 
 function widgetBounds(electronApp: ElectronApplication): Promise<Bounds | null> {
   return electronApp.evaluate(({ BrowserWindow }) => {
@@ -120,6 +134,8 @@ test('form switch in Settings: form + card room, anchored corner unchanged; the 
   const widgetErrors = collectPageErrors(widget);
   await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', 'roster');
   await expect(widget.getByTestId('widget-card').first()).toBeVisible({ timeout: 15_000 });
+  // (v0.3.0) the demo people are marked as a demo on the widget too
+  await expect(widget.getByTestId('widget-demo-tag')).toHaveText('演示');
 
   // the right-click menu (outline recorded in E2E mode; the native popup is skipped)
   await widget.evaluate(() => (globalThis as unknown as OfficeWindow).office.showWidgetMenu());
@@ -214,4 +230,72 @@ test('clicking an employee with a delivery acknowledges it; the away digest show
   await expect(widget.getByTestId('widget-away')).toContainText('32');
 
   expect(widgetErrors).toEqual([]);
+});
+
+test('the widget cannot be zoomed (its size is computed unzoomed in main), nor by zooming the main window', async () => {
+  app = await launchApp({ settings: { widget: ROSTER_WIDGET } });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const widget = await widgetPage(electronApp);
+  const dpr = (p: Page): Promise<number> => p.evaluate(() => (globalThis as unknown as { devicePixelRatio: number }).devicePixelRatio);
+  const zoom = (which: 'main' | 'widget', level: number): Promise<void> =>
+    electronApp.evaluate(
+      ({ BrowserWindow }, [w, l]) => {
+        const win = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget') === (w === 'widget'));
+        win?.webContents.setZoomLevel(l as number);
+      },
+      [which, level] as const
+    );
+  const mainBefore = await dpr(main);
+  const widgetBefore = await dpr(widget);
+
+  // Zoom In / Ctrl+= reaching the widget (e.g. the default menu while it is the focused window) is ignored
+  await zoom('widget', 2);
+  await main.waitForTimeout(300);
+  expect(await dpr(widget)).toBe(widgetBefore);
+
+  // zooming the main window zooms the main window only
+  await zoom('main', 2);
+  await expect.poll(() => dpr(main)).toBeGreaterThan(mainBefore);
+  await main.waitForTimeout(300);
+  expect(await dpr(widget)).toBe(widgetBefore);
+});
+
+test('a widget window closed outside the app turns the widget setting off (no stale "on")', async () => {
+  app = await launchApp({ settings: { widget: ROSTER_WIDGET } });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  await widgetPage(electronApp);
+  const enabled = (): Promise<boolean> => main.evaluate(async () => (await (globalThis as unknown as OfficeWindow).office.getSettings()).widget.enabled);
+  expect(await enabled()).toBe(true);
+
+  // what Cmd+W / Alt+F4 on the focused widget, or a script, does: a plain close()
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'))?.close();
+  });
+  await expect.poll(enabled).toBe(false);
+  await expect(main.getByTestId('toggle-widget')).toHaveAttribute('aria-pressed', 'false');
+
+  // turning it on again opens a new widget
+  await main.getByTestId('toggle-widget').click();
+  await widgetPage(electronApp);
+  await expect.poll(enabled).toBe(true);
+});
+
+test('quitting with the widget open keeps it on for the next start', async () => {
+  app = await launchApp({ settings: { widget: ROSTER_WIDGET }, keepTmp: true });
+  const { userDataDir, tmpDir } = app;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  await widgetPage(app.electronApp);
+  await app.close();
+  app = undefined;
+  try {
+    const saved = JSON.parse(readFileSync(join(userDataDir, 'settings.json'), 'utf8')) as { widget: { enabled: boolean } };
+    expect(saved.widget.enabled).toBe(true);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

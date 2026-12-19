@@ -7,7 +7,7 @@ import { hash01 } from '../core/rng';
 import { SCREEN_GLOW, type ScreenMode } from '../sim/director';
 import { REPORT_STACK } from '../sim/meeting';
 import type { DepartmentTheme } from '../../../../shared/staff';
-import { TILE, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from '../world/types';
+import { TILE, type CeilingLightDef, type FurnitureDef, type PodDef, type SpotDef, type WorldDef } from '../world/types';
 import { WIDGET_SOFA } from '../world/widgetMap';
 import { compactNumber, drawPixelText, textWidth } from './font';
 import { LIGHT_COLORS, type Drawable, type FrameInfo, type LightPool } from './frame';
@@ -258,16 +258,43 @@ function podBlockSprite(): HTMLCanvasElement {
 /** desks: a calm light oak, a touch less orange than the floor planks */
 const DESK = { top: '#e6c79c', hi: '#f2dcb8', grain: '#dcbb8e', seam: '#c4a074', face: '#a57b55', faceHi: '#bb9068', faceLo: '#7d5a40' } as const;
 
+/** a long table (`PodDef.bench`): one top of `n` 32 px places side by side, the sitters behind it */
+const benchCache = new Map<number, HTMLCanvasElement>();
+function benchSprite(n: number): HTMLCanvasElement {
+  let c = benchCache.get(n);
+  if (c) return c;
+  const W = n * 32;
+  c = bake(W, 24, (p) => {
+    p.r(0, 0, W, 24, O);
+    p.r(1, 1, W - 2, 15, DESK.top);
+    p.hl(1, 1, W - 2, DESK.hi);
+    for (const yy of [6, 11]) p.hl(2, yy, W - 4, DESK.grain);
+    for (let xx = 32; xx < W; xx += 32) p.vl(xx, 1, 15, DESK.grain);
+    p.r(1, 16, W - 2, 7, DESK.face);
+    p.hl(1, 16, W - 2, DESK.faceHi);
+    p.hl(1, 22, W - 2, DESK.faceLo);
+    p.r(3, 18, 8, 3, DESK.faceLo).r(W - 11, 18, 8, 3, DESK.faceLo);
+  });
+  benchCache.set(n, c);
+  return c;
+}
+
+/** where desk `i` of a pod is: left x, surface top y, whether its sitter is behind it */
+function podDeskGeom(pod: PodDef, i: number): { x: number; y: number; top: boolean; outerLeft: boolean } {
+  const X0 = pod.tx * TILE;
+  const Y0 = pod.ty * TILE;
+  if (pod.bench) return { x: X0 + i * 32, y: Y0 - 8, top: true, outerLeft: i % 2 === 0 };
+  const top = i < 2;
+  return { x: X0 + (i % 2) * 32, y: top ? Y0 - 8 : Y0 + 8, top, outerLeft: i % 2 === 0 };
+}
+
 function podDrawables(world: WorldDef, pod: PodDef, out: Drawable[]): void {
   const X0 = pod.tx * TILE;
   const Y0 = pod.ty * TILE;
-  const block = podBlockSprite();
+  const block = pod.bench ? benchSprite(pod.desks.length) : podBlockSprite();
   const desks: DeskGeom[] = pod.desks.map((id, i) => {
     const spot = world.spots.find((s) => s.id === id)!;
-    const top = i < 2;
-    const x = X0 + (i % 2) * 32;
-    const y = top ? Y0 - 8 : Y0 + 8;
-    const outerLeft = i % 2 === 0;
+    const { x, y, top, outerLeft } = podDeskGeom(pod, i);
     return { spot, x, y, top, outerLeft, seed: Math.floor(hash01(pod.index, i) * 1000), slots: deskSlots(x, y, top, outerLeft) };
   });
   out.push({
@@ -293,7 +320,7 @@ function podDrawables(world: WorldDef, pod: PodDef, out: Drawable[]): void {
   const area = world.areas.find((a) => a.pod === pod.index);
   if (!area) return;
   out.push({
-    y: Y0 - 40,
+    y: pod.bench ? Y0 - 12 : Y0 - 40,
     draw(g, f) {
       const v = f.areas[area.index];
       if (!v) return;
@@ -405,6 +432,16 @@ function plantSprites(kind: string): [HTMLCanvasElement, HTMLCanvasElement] {
         p.r(2, 15, 11, 9, O).r(3, 16, 9, 7, PAL.cream1).hl(3, 16, 9, PAL.white).r(3, 21, 9, 2, PAL.cream0).hl(3, 18, 9, PAL.teal2);
       });
     }
+    if (kind === 'planterLow') {
+      // a low trough: a soft divider, never a wall
+      return bake(16, 15, (p) => {
+        p.rbox(1 + sway, 0, 6, 5, PAL.green2, O);
+        p.rbox(7, 1, 8, 5, PAL.green1, O);
+        p.px(3 + sway, 1, PAL.green3).px(10, 2, PAL.green3).px(12, 4, PAL.green0);
+        p.box(0, 5, 16, 10, '#a49a8e', O);
+        p.hl(1, 6, 14, '#bdb4a8').hl(1, 13, 14, '#857c72');
+      });
+    }
     if (kind === 'planter') {
       return bake(16, 22, (p) => {
         p.rbox(0, 2, 16, 10, PAL.green1, O);
@@ -426,7 +463,7 @@ function plantSprites(kind: string): [HTMLCanvasElement, HTMLCanvasElement] {
 }
 
 function plantDrawable(fd: FurnitureDef): Drawable {
-  const [a, b] = plantSprites(fd.kind);
+  const [a, b] = plantSprites(fd.kind === 'planter' && fd.data === 'low' ? 'planterLow' : fd.kind);
   const x = fd.tx * TILE + Math.floor((TILE - a.width) / 2);
   const y = fd.ty * TILE + TILE - a.height + (fd.kind === 'planter' ? 0 : -1);
   const phase = hash01(fd.tx, fd.ty) * 4000;
@@ -526,6 +563,71 @@ function sofa(fd: FurnitureDef): Drawable {
   return { y: fd.ty * TILE + 10, draw: (g) => g.drawImage(img, x, y) };
 }
 
+/**
+ * A three-seat sofa along a side of the sofa corner, seen from above: its back against the
+ * outside, the seats facing the middle. `data` 'e': the back is on the west and it faces east;
+ * 'w': mirrored. 2 × 3 tiles.
+ */
+function sofaSide(fd: FurnitureDef): Drawable {
+  const flip = fd.data === 'w';
+  const W = 28;
+  const img = bake(W, 58, (q) => {
+    // every rectangle is given for the east-facing sofa
+    const X = (x: number, w: number): number => (flip ? W - x - w : x);
+    const body = SOFA.c;
+    // far arm
+    q.rbox(X(2, 24), 0, 24, 9, body, O).hl(X(3, 22), 1, 22, SOFA.l);
+    // back (a tall strip on the outside)
+    q.rbox(X(0, 10), 3, 10, 48, body, O).vl(X(1, 1), 4, 46, SOFA.l).vl(X(8, 1), 5, 44, SOFA.d);
+    // three seat cushions
+    for (let i = 0; i < 3; i++) {
+      const y = 8 + i * 14;
+      q.rbox(X(9, 17), y, 17, 15, body, O);
+      q.hl(X(10, 15), y + 1, 15, SOFA.l);
+      q.vl(X(24, 1), y + 2, 11, SOFA.d);
+    }
+    // near arm with its front face, then the base
+    q.rbox(X(2, 24), 48, 24, 7, body, O).hl(X(3, 22), 49, 22, SOFA.l);
+    q.r(X(2, 24), 54, 24, 3, O).r(X(3, 22), 54, 22, 2, SOFA.d);
+    q.r(X(3, 3), 57, 3, 1, O).r(X(22, 3), 57, 3, 1, O);
+    // a pillow at the far end (dusty rose / dusty blue)
+    q.rbox(X(11, 9), 10, 9, 8, flip ? '#a9b8d8' : '#c99aa6', O).hl(X(12, 6), 11, 6, flip ? '#ccd6ea' : '#e2c0c8');
+  });
+  const x = fd.tx * TILE + 2;
+  const y = fd.ty * TILE - 6;
+  return { y: fd.ty * TILE + 4, draw: (g) => g.drawImage(img, x, y) };
+}
+
+/**
+ * A three-seat sofa seen from behind (it faces away from the viewer, into the sofa corner): the
+ * seats show above its back, and the back covers whoever sits there up to the shoulders. 4 × 1 tiles.
+ */
+function sofaBack(fd: FurnitureDef): Drawable {
+  const img = bake(60, 27, (q) => {
+    const body = SOFA.c;
+    // seat cushions, seen over the back
+    for (let i = 0; i < 3; i++) {
+      q.rbox(6 + i * 16, 0, 16, 9, body, O);
+      q.hl(7 + i * 16, 1, 14, SOFA.l);
+    }
+    // arms
+    q.rbox(0, 1, 7, 22, body, O).hl(1, 2, 5, SOFA.l).vl(5, 3, 18, SOFA.d);
+    q.rbox(53, 1, 7, 22, body, O).hl(54, 2, 5, SOFA.l).vl(58, 3, 18, SOFA.d);
+    // the back: its top edge, then its outer face
+    q.rbox(3, 6, 54, 17, SOFA.d, O);
+    q.r(4, 7, 52, 3, body).hl(4, 7, 52, SOFA.l);
+    q.vl(21, 11, 10, SOFA.dd).vl(39, 11, 10, SOFA.dd);
+    q.hl(4, 21, 52, SOFA.dd);
+    // base
+    q.r(2, 23, 56, 3, O).r(3, 23, 54, 2, SOFA.dd);
+    q.r(4, 26, 3, 1, O).r(53, 26, 3, 1, O);
+  });
+  const x = fd.tx * TILE + 2;
+  const y = fd.ty * TILE - 12;
+  // drawn after the people sitting on it: its back is in front of them
+  return { y: fd.ty * TILE + 15, draw: (g) => g.drawImage(img, x, y) };
+}
+
 function coffeeTable(fd: FurnitureDef): Drawable {
   const img = bake(30, 14, (p) => {
     p.rbox(0, 0, 30, 9, PAL.wood3, O);
@@ -558,8 +660,8 @@ function counter(fd: FurnitureDef, world: WorldDef): Drawable {
     // sink basin + tap
     p.r(14, 2, 12, 4, PAL.grey2).r(15, 3, 10, 2, PAL.grey1);
     p.r(19, 0, 2, 2, PAL.grey1);
-    // fruit bowl
-    p.r(36, 2, 10, 4, O).r(37, 3, 8, 2, PAL.cream2).px(38, 1, '#c46a64').px(40, 1, PAL.green2).px(42, 1, '#c46a64').px(39, 0, PAL.green3).px(41, 0, '#c46a64');
+    // fruit bowl (the tea counter has the microwave there)
+    if (fd.data !== 'kitchen') p.r(36, 2, 10, 4, O).r(37, 3, 8, 2, PAL.cream2).px(38, 1, '#c46a64').px(40, 1, PAL.green2).px(42, 1, '#c46a64').px(39, 0, PAL.green3).px(41, 0, '#c46a64');
   });
   const machine = bake(16, 22, (p) => {
     p.rbox(1, 0, 14, 18, PAL.grey0, O);
@@ -574,10 +676,12 @@ function counter(fd: FurnitureDef, world: WorldDef): Drawable {
   const x = fd.tx * TILE;
   const y = fd.ty * TILE + 16 - 28;
   const mx = x + (world.name === 'office' ? 4 * TILE : 0);
+  const micro = fd.data === 'kitchen' ? microwaveSprite() : null;
   return {
     y: fd.ty * TILE + 15,
     draw(g, f) {
       g.drawImage(img, x, y);
+      if (micro) g.drawImage(micro, x + 36, y - 9);
       g.drawImage(machine, mx, y - 14);
       if (!f.reduced) {
         // steam
@@ -694,6 +798,16 @@ function simpleBake(kind: string): HTMLCanvasElement | null {
       });
     case 'fan':
       return null;
+    case 'umbrellaStand':
+      return umbrellaStandSprite();
+    case 'extinguisher':
+      return extinguisherSprite();
+    case 'fridge':
+      return fridgeSprite();
+    case 'recycleBins':
+      return recycleBinsSprite();
+    case 'sideTable':
+      return sideTableSprite(0);
     case 'beanbag':
       return null;
     case 'barStool':
@@ -777,16 +891,17 @@ function meetingTable(fd: FurnitureDef, world: WorldDef): Drawable[] {
   const Y0 = fd.ty * TILE;
   const img = bake(W, 40, (p) => {
     p.r(0, 0, W, 40, O);
-    p.r(1, 1, W - 2, 31, PAL.wood2);
-    p.hl(1, 1, W - 2, PAL.wood3);
-    for (const yy of [8, 15, 23]) p.hl(2, yy, W - 4, '#9c6238');
-    p.r(1, 32, W - 2, 7, PAL.wood1).hl(1, 32, W - 2, '#8a5634').hl(1, 38, W - 2, PAL.wood0);
-    p.r(3, 33, 3, 6, PAL.wood0).r(W - 6, 33, 3, 6, PAL.wood0);
-    // centre runner + plant
+    // the light oak of the desks (the dark wood was the warmest block of the room)
+    p.r(1, 1, W - 2, 31, DESK.top);
+    p.hl(1, 1, W - 2, DESK.hi);
+    for (const yy of [8, 15, 23]) p.hl(2, yy, W - 4, DESK.grain);
+    p.r(1, 32, W - 2, 7, DESK.face).hl(1, 32, W - 2, DESK.faceHi).hl(1, 38, W - 2, DESK.faceLo);
+    p.r(3, 33, 3, 6, DESK.faceLo).r(W - 6, 33, 3, 6, DESK.faceLo);
+    // centre runner + a small leafy plant in a clay pot
     p.r(W / 2 - 14, 12, 28, 8, PAL.cream1).hl(W / 2 - 14, 19, 28, PAL.cream0);
-    p.rbox(W / 2 - 4, 9, 8, 7, PAL.green2, O);
-    p.px(W / 2 - 2, 10, PAL.green3);
-    p.r(W / 2 - 3, 15, 6, 4, O).r(W / 2 - 2, 16, 4, 2, PAL.teal2);
+    p.rbox(W / 2 - 6, 9, 6, 5, PAL.green1, O).rbox(W / 2, 8, 6, 6, PAL.green2, O).rbox(W / 2 - 3, 6, 6, 5, PAL.green2, O);
+    p.px(W / 2 - 1, 7, PAL.green3).px(W / 2 + 2, 9, PAL.green3).px(W / 2 - 4, 10, PAL.green3);
+    p.r(W / 2 - 3, 14, 6, 5, O).r(W / 2 - 2, 15, 4, 3, '#a88472').hl(W / 2 - 2, 15, 4, '#c4a08e');
   });
   const laptops = world.spots.filter((s) => (s.kind === 'meeting' || s.kind === 'laptop') && s.tx >= fd.tx && s.tx < fd.tx + fd.w && (s.ty === fd.ty - 1 || s.ty === fd.ty + fd.h));
   const s = sprites();
@@ -1149,37 +1264,37 @@ function tvItem(fd: FurnitureDef): WallItem {
       g.drawImage(frame, x, y);
       const sx = x + 3;
       const sy = y + 3;
-      g.fillStyle = '#1b2547';
-      g.fillRect(sx, sy, 40, 22);
-      const st = f.stats;
-      const u = st?.today.usage;
-      const tokens = u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0;
-      // coin icon + tokens
-      g.fillStyle = PAL.yellow;
-      g.fillRect(sx + 2, sy + 3, 3, 5);
-      g.fillRect(sx + 1, sy + 4, 5, 3);
-      g.fillStyle = PAL.orange0;
-      g.fillRect(sx + 3, sy + 4, 1, 3);
-      drawPixelText(g, st ? compactNumber(tokens) : '--', sx + 8, sy + 3, PAL.yellow1);
-      drawPixelText(g, 'TOK', sx + 40 - textWidth('TOK') - 1, sy + 3, '#76abe0');
-      g.fillStyle = '#2e3a66';
-      g.fillRect(sx + 1, sy + 10, 38, 1);
-      drawPixelText(g, st ? String(st.today.sessions) : '-', sx + 2, sy + 13, PAL.teal3);
-      drawPixelText(g, st ? compactNumber(st.today.toolCalls) : '-', sx + 22, sy + 13, PAL.pink);
-      // tiny labels: session person / tool gear
-      g.fillStyle = PAL.teal2;
-      g.fillRect(sx + 2, sy + 19, 3, 1);
-      g.fillRect(sx + 3, sy + 18, 1, 1);
-      g.fillStyle = PAL.pink;
-      g.fillRect(sx + 22, sy + 19, 3, 1);
-      g.fillRect(sx + 23, sy + 18, 1, 1);
-      if (Math.floor(f.t / 800) % 2 === 0) {
-        g.fillStyle = PAL.red;
-        g.fillRect(sx + 37, sy + 19, 2, 2);
+      // no counters on the meeting room's screen: a neutral slide while a meeting runs, otherwise
+      // a dark standby screen
+      if (f.meetingLights) {
+        g.fillStyle = '#e9edf3';
+        g.fillRect(sx, sy, 40, 22);
+        g.fillStyle = '#6f8fc0';
+        g.fillRect(sx, sy, 40, 4);
+        g.fillStyle = '#9aa4b8';
+        g.fillRect(sx + 3, sy + 7, 16, 1);
+        g.fillRect(sx + 3, sy + 10, 13, 1);
+        g.fillRect(sx + 3, sy + 13, 15, 1);
+        g.fillRect(sx + 3, sy + 16, 10, 1);
+        // a picture placeholder: a hill under a pale sky
+        g.fillStyle = '#c9dbe9';
+        g.fillRect(sx + 23, sy + 7, 14, 11);
+        g.fillStyle = '#86b086';
+        g.fillRect(sx + 23, sy + 14, 14, 4);
+        g.fillRect(sx + 26, sy + 12, 6, 2);
+        g.fillStyle = PAL.white;
+        g.fillRect(sx + 33, sy + 9, 2, 2);
+      } else {
+        g.fillStyle = '#20263a';
+        g.fillRect(sx, sy, 40, 22);
+        g.fillStyle = '#2a3148';
+        g.fillRect(sx + 2, sy + 2, 14, 1);
+        g.fillStyle = '#5f7fae';
+        g.fillRect(sx + 38, sy + 20, 1, 1);
       }
     },
-    lights(l) {
-      l.add(x + 23, y + 18, 40, LIGHT_COLORS.tv, 0.9);
+    lights(l, f) {
+      if (f.meetingLights) l.add(x + 23, y + 18, 40, LIGHT_COLORS.tv, 0.9);
     }
   };
 }
@@ -1201,14 +1316,12 @@ function whiteboardItem(fd: FurnitureDef): WallItem {
       g.drawImage(frame, x, y);
       const b = f.board;
       if (!b || b.todos.length === 0) {
-        // doodles: a tiny bar chart and a sun
-        g.fillStyle = PAL.blue;
-        for (let i = 0; i < 5; i++) g.fillRect(x + 8 + i * 4, y + 20 - (3 + ((i * 5) % 9)), 2, 3 + ((i * 5) % 9));
-        g.fillRect(x + 6, y + 21, 22, 1);
-        drawPixelText(g, 'IDEAS', x + 40, y + 6, PAL.red);
-        g.fillStyle = PAL.green1;
-        g.fillRect(x + 40, y + 14, 30, 1);
-        g.fillRect(x + 40, y + 18, 22, 1);
+        // a doodle: a little mind map and a few written lines (no chart)
+        const p = new Painter(g);
+        p.r(x + 14, y + 11, 8, 5, PAL.blue).r(x + 15, y + 12, 6, 3, '#fbfbf4');
+        p.line(x + 13, y + 13, x + 7, y + 8, PAL.blue).line(x + 13, y + 14, x + 6, y + 20, PAL.blue).line(x + 22, y + 12, x + 28, y + 7, PAL.blue).line(x + 22, y + 15, x + 29, y + 20, PAL.blue);
+        p.r(x + 4, y + 6, 4, 3, PAL.green1).r(x + 4, y + 20, 4, 3, '#c08a96').r(x + 28, y + 5, 4, 3, PAL.green1).r(x + 29, y + 20, 4, 3, PAL.blue);
+        p.hl(x + 38, y + 7, 16, PAL.navy).hl(x + 38, y + 11, 12, PAL.grey1).hl(x + 38, y + 15, 14, PAL.grey1).hl(x + 38, y + 19, 9, PAL.grey1);
         return;
       }
       g.fillStyle = PAL.teal1;
@@ -1618,7 +1731,7 @@ function infoScreenItem(fd: FurnitureDef): WallItem {
 }
 
 /** (WP11) the lounge's window corner: a tall window in the east wall */
-function sideWindowItem(fd: FurnitureDef): WallItem {
+function sideWindowItem(fd: FurnitureDef, west = false): WallItem {
   const x = fd.tx * TILE + 2;
   const y = fd.ty * TILE + 2;
   const H = fd.h * TILE - 4;
@@ -1647,25 +1760,15 @@ function sideWindowItem(fd: FurnitureDef): WallItem {
       g.drawImage(frame, x, y);
     },
     lights(l, f) {
-      if (f.light.darkness > 0.3) l.add(x - 6, y + H / 2, 30, LIGHT_COLORS.moon, 0.5);
+      if (f.light.darkness > 0.3) l.add(west ? x + 18 : x - 6, y + H / 2, 30, LIGHT_COLORS.moon, 0.5);
     }
   };
 }
 
 // ------------------------------------------------------------------ public: build everything
 
-export interface CeilingLight {
-  x: number;
-  y: number;
-  r: number;
-  a: number;
-  /** lit only while one of these spots is occupied (null = always) */
-  spots: readonly string[] | null;
-  /** brightness factor while none of `spots` is occupied (default 0: off) */
-  idle?: number;
-  /** the meeting room's light: on only with `FrameInfo.meetingLights` */
-  meeting?: boolean;
-}
+/** a ceiling light pool (night): the layout table's lights (world/types.ts) */
+export type CeilingLight = CeilingLightDef;
 
 export interface BuiltFurniture {
   drawables: Drawable[];
@@ -1694,6 +1797,12 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
         break;
       case 'sofa':
         drawables.push(sofa(fd));
+        break;
+      case 'sofaSide':
+        drawables.push(sofaSide(fd));
+        break;
+      case 'sofaBack':
+        drawables.push(sofaBack(fd));
         break;
       case 'coffeeTable':
         drawables.push(coffeeTable(fd));
@@ -1770,14 +1879,37 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
       case 'picture':
         wall.push(pictureItem(fd));
         break;
+      case 'exitDoor':
+        wall.push(exitDoorItem(fd));
+        break;
+      case 'evacPlan':
+        wall.push(evacPlanItem(fd));
+        break;
+      case 'acUnit':
+        wall.push(acUnitItem(fd));
+        break;
+      case 'sideWindowW':
+        wall.push(sideWindowItem(fd, true));
+        break;
+      case 'corkBoardWall':
+        wall.push(corkBoardWallItem(fd));
+        break;
+      case 'readingChair':
+        drawables.push(...readingChair(fd));
+        break;
+      case 'frostedWall':
+        drawables.push(frostedWall(fd));
+        break;
       case 'rug':
+      case 'studyRug':
       case 'cables':
         break; // static layer
       default: {
         const img = simpleBake(fd.kind);
         if (img) {
-          const x = fd.tx * TILE + Math.floor((fd.w * TILE - img.width) / 2);
-          const y = fd.ty * TILE + TILE - img.height - (fd.kind === 'barStool' ? 0 : 1);
+          // data 'wallE' / 'wallN': the piece stands flush against that wall
+          const x = fd.data === 'wallE' ? fd.tx * TILE + TILE - img.width : fd.tx * TILE + Math.floor((fd.w * TILE - img.width) / 2);
+          const y = fd.data === 'wallN' ? fd.ty * TILE - img.height + 4 : fd.ty * TILE + TILE - img.height - (fd.kind === 'barStool' ? 0 : 1);
           const sortY = fd.kind === 'barStool' ? fd.ty * TILE + 5 : fd.ty * TILE + 13;
           drawables.push(staticDrawable(img, x, y, sortY));
         }
@@ -1788,22 +1920,223 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
     drawables.push(...glassWallH(world), ...halfWall(world));
   }
   void miniDoorItem;
-  const ceiling: CeilingLight[] = [];
-  // (WP11) a ceiling light over each department area: full while someone works there, a dim
-  // glow over an empty one; the lobby, the lounge and the hot desk; the meeting room only while
-  // its lights are on (meetings)
-  for (const pod of world.pods) ceiling.push({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 });
-  if (world.name === 'office') {
-    const hot = world.spots.filter((sp) => sp.kind === 'laptop' && sp.ty === 20).map((sp) => sp.id);
-    ceiling.push(
-      { x: 3.5 * TILE, y: 6 * TILE, r: 46, a: 0.45, spots: null },
-      { x: 5.5 * TILE, y: 19 * TILE, r: 40, a: 0.5, spots: hot, idle: 0 },
-      { x: 31.5 * TILE, y: 16 * TILE, r: 66, a: 0.45, spots: null },
-      { x: 32 * TILE, y: 7 * TILE, r: 72, a: 0.55, spots: null, meeting: true }
-    );
-  }
+  // (WP11) the ceiling lights come from the layout table (office: over each department area,
+  // full while someone works there and a dim glow over an empty one; the lobby, the lounge, the
+  // hot desk; the meeting room only during meetings). Without a table: one per pod (widget).
+  const ceiling: CeilingLight[] = world.ceiling
+    ? world.ceiling.map((c) => ({ ...c }))
+    : world.pods.map((pod) => ({ x: pod.tx * TILE + 32, y: pod.ty * TILE + 8, r: 66, a: 0.55, spots: [...pod.desks, ...pod.stools], idle: 0.3 }));
   drawables.sort((a, b) => a.y - b.y);
   return { drawables, wall, ceiling };
+}
+
+// ------------------------------------------------------------------ v0.3.0 floor: new pieces
+// None of them uses yellow or orange: amber only ever means "someone is waiting for you".
+
+/** the emergency exit: a steel door in the back wall, the green running-man sign above it */
+function exitDoorItem(fd: FurnitureDef): WallItem {
+  const x = fd.tx * TILE + 2;
+  const door = bake(28, 36, (p) => {
+    p.r(0, 0, 28, 36, O);
+    p.r(1, 1, 26, 35, '#b9bccb');
+    p.hl(1, 1, 26, '#d4d6e0');
+    p.r(3, 3, 22, 33, '#8f93a6').vl(3, 3, 33, '#a3a7b8').vl(24, 3, 33, '#7b7f92');
+    // a narrow wired-glass slot and the push bar
+    p.r(8, 7, 12, 8, O).r(9, 8, 10, 6, '#b8cbd8').hl(9, 8, 10, '#d8e6ee').px(11, 10, '#9fb4c4').px(15, 12, '#9fb4c4');
+    p.r(5, 21, 18, 3, O).hl(6, 22, 16, '#d4d6e0');
+    p.r(4, 33, 20, 2, '#6f7386');
+  });
+  const sign = bake(16, 7, (p) => {
+    p.r(0, 0, 16, 7, O).r(1, 1, 14, 5, '#3f9a62');
+    p.px(3, 1, PAL.white).r(3, 2, 2, 2, PAL.white).px(2, 3, PAL.white).px(5, 2, PAL.white).px(3, 4, PAL.white).px(5, 4, PAL.white);
+    p.r(8, 2, 1, 1, PAL.white).r(9, 3, 4, 1, PAL.white).px(12, 2, PAL.white).px(12, 4, PAL.white);
+  });
+  return {
+    draw(g) {
+      g.drawImage(door, x, 12);
+      g.drawImage(sign, x + 6, 4);
+    },
+    lights(l, f) {
+      if (f.light.darkness > 0.3) l.add(x + 14, 7, 12, '#8fe0a8', 0.8);
+    }
+  };
+}
+
+/** the evacuation plan by the elevator: a small framed floor plan with a green way out */
+function evacPlanItem(fd: FurnitureDef): WallItem {
+  const x = fd.tx * TILE + 1;
+  const img = bake(14, 17, (p) => {
+    p.r(0, 0, 14, 17, O).r(1, 1, 12, 15, '#e9ecef');
+    p.hl(2, 2, 10, '#3f9a62');
+    p.r(2, 4, 10, 9, '#b7bcc6').r(3, 5, 8, 7, '#f7f8fa');
+    p.vl(6, 5, 4, '#b7bcc6').hl(3, 9, 4, '#b7bcc6').hl(8, 8, 3, '#b7bcc6');
+    p.hl(4, 11, 5, '#3f9a62').px(4, 10, '#3f9a62').px(3, 11, '#3f9a62');
+    p.px(9, 6, '#c46a64');
+    p.hl(2, 14, 7, '#c3c7cf');
+  });
+  return { draw: (g) => g.drawImage(img, x, 13) };
+}
+
+/** a split air conditioner high on the wall */
+function acUnitItem(fd: FurnitureDef): WallItem {
+  const x = fd.tx * TILE + 1;
+  const img = bake(30, 11, (p) => {
+    p.rbox(0, 0, 30, 10, '#f3f2f6', O);
+    p.hl(1, 1, 28, '#ffffff');
+    p.r(3, 6, 24, 2, '#d3d2dc').hl(3, 6, 24, '#bcbbc8');
+    p.px(25, 3, '#7fc79a');
+    p.hl(2, 10, 26, 'rgba(43,29,43,0.18)');
+  });
+  return { draw: (g) => g.drawImage(img, x, 9) };
+}
+
+/** the cork pin-board on the back wall by the entrance (notes and photos, no numbers) */
+function corkBoardWallItem(fd: FurnitureDef): WallItem {
+  const x = fd.tx * TILE + Math.floor((fd.w * TILE - 22) / 2);
+  const img = bake(22, 18, (p) => {
+    p.r(0, 0, 22, 18, O).r(1, 1, 20, 16, M.woodD).r(2, 2, 18, 14, '#a58d77').hl(2, 2, 18, '#b8a08a');
+    p.dither(3, 3, 16, 12, '#9a826d', 0);
+    p.r(3, 3, 6, 5, PAL.white).r(4, 4, 4, 2, '#a9d0e8').r(4, 6, 4, 1, '#7fae84');
+    p.r(11, 3, 6, 4, '#a9c6ea').hl(12, 4, 4, '#7f9ec8');
+    p.r(11, 9, 7, 5, '#e8b7c3').hl(12, 10, 5, '#c98a9a').hl(12, 12, 3, '#c98a9a');
+    p.r(4, 10, 5, 5, '#b9dcb8').hl(5, 11, 3, '#86b086');
+    p.px(6, 3, '#c46a64').px(14, 3, '#3e64a8').px(14, 9, '#3b7a40').px(6, 10, '#c46a64');
+  });
+  return { draw: (g) => g.drawImage(img, x, 13) };
+}
+
+function umbrellaStandSprite(): HTMLCanvasElement {
+  return bake(9, 15, (p) => {
+    // two furled umbrellas (blue, grey) in a grey bucket
+    p.vl(2, 0, 7, O).vl(3, 1, 6, '#6f8fc0').px(1, 0, O).px(2, 0, '#6f8fc0');
+    p.vl(6, 2, 5, O).vl(5, 3, 4, '#8e8ba0').px(7, 2, O);
+    p.r(0, 6, 9, 9, O).r(1, 7, 7, 7, '#9c99ae').vl(2, 7, 7, '#b3b0c0').hl(1, 7, 7, '#c3c1cf');
+  });
+}
+
+function extinguisherSprite(): HTMLCanvasElement {
+  return bake(7, 14, (p) => {
+    p.r(2, 0, 3, 2, O).px(5, 1, O).px(6, 2, O);
+    p.rbox(0, 2, 7, 12, '#b5544f', O);
+    p.vl(1, 4, 8, '#cf726c').hl(1, 7, 5, '#e9e2df').vl(5, 3, 8, '#93403d');
+  });
+}
+
+function fridgeSprite(): HTMLCanvasElement {
+  return bake(15, 31, (p) => {
+    p.rbox(0, 0, 15, 30, '#e6e8ee', O);
+    p.hl(1, 1, 13, '#f7f8fb').vl(13, 2, 26, '#c9ccd6');
+    p.hl(1, 10, 13, '#b7bac6');
+    p.vl(2, 4, 4, '#9c9fae').vl(2, 13, 7, '#9c9fae');
+    // a couple of magnets (blue, rose, green)
+    p.px(8, 4, '#6f8fc0').px(10, 6, '#c08a96').px(7, 15, '#6f9e78');
+    p.r(1, 30, 13, 1, 'rgba(43,29,43,0.25)');
+  });
+}
+
+function recycleBinsSprite(): HTMLCanvasElement {
+  return bake(16, 12, (p) => {
+    // general waste (grey) + recycling (blue lid, white arrows)
+    p.r(0, 0, 7, 2, O).hl(1, 0, 5, '#8e8ba0').r(1, 2, 5, 10, O).r(2, 2, 3, 9, '#9c99ae').vl(3, 3, 7, '#b3b0c0');
+    p.r(8, 0, 8, 2, O).hl(9, 0, 6, '#6f8fc0').r(9, 2, 6, 10, O).r(10, 2, 4, 9, '#8faed8').vl(11, 3, 7, '#a9c6ea');
+    p.px(11, 5, PAL.white).px(12, 6, PAL.white).px(11, 7, PAL.white);
+  });
+}
+
+function sideTableSprite(v: number): HTMLCanvasElement {
+  return bake(12, 13, (p) => {
+    p.ellipse(6, 4, 5, 3, O);
+    p.ellipse(6, 4, 4, 2, M.woodL);
+    p.vl(5, 7, 5, O).vl(6, 7, 5, M.woodD);
+    p.r(3, 11, 6, 2, O);
+    if (v % 2) p.r(3, 1, 5, 3, O).r(4, 2, 3, 1, '#8faed8');
+    else p.r(4, 0, 4, 4, O).r(5, 1, 2, 2, PAL.white);
+  });
+}
+
+/** a small microwave on the tea counter */
+function microwaveSprite(): HTMLCanvasElement {
+  return bake(16, 10, (p) => {
+    p.rbox(0, 0, 16, 10, '#d4d2de', O);
+    p.r(2, 2, 9, 6, '#4a4f60').hl(2, 2, 9, '#6a7080');
+    p.r(12, 2, 3, 6, '#b3b0c0').px(13, 3, '#7fc79a').px(13, 5, PAL.grey1).px(13, 6, PAL.grey1);
+  });
+}
+
+/** a high-back reading armchair (2 colourways, no yellow) */
+const ARMCHAIR: readonly { c: string; l: string; d: string }[] = [
+  { c: '#8fa39a', l: '#a9bbb2', d: '#72867d' },
+  { c: '#8e9ab3', l: '#a8b2c7', d: '#727e98' }
+];
+
+function readingChair(fd: FurnitureDef): Drawable[] {
+  const k = ARMCHAIR[(fd.variant ?? 0) % ARMCHAIR.length]!;
+  const x = fd.tx * TILE - 1;
+  const y = fd.ty * TILE - 6;
+  if (fd.facing === 'left' || fd.facing === 'right') {
+    // seen from the side, turned towards its side table and the chair across it
+    const side = bake(18, 21, (p) => {
+      // high back (on the far side), seat cushion, the near arm, two legs
+      p.rbox(12, 0, 5, 17, k.c, O).vl(13, 1, 14, k.l).vl(15, 2, 13, k.d);
+      p.box(1, 10, 14, 6, k.d, O).hl(2, 11, 12, k.c);
+      p.rbox(3, 7, 11, 5, k.c, O).hl(4, 8, 9, k.l);
+      p.r(2, 16, 2, 4, O).r(13, 16, 2, 4, O);
+    });
+    const img = fd.facing === 'right' ? flipX(side) : side;
+    return [{ y: fd.ty * TILE + 12, draw: (g) => g.drawImage(img, x, y) }];
+  }
+  const back = bake(18, 21, (p) => {
+    p.rbox(2, 0, 14, 14, k.c, O).hl(3, 1, 12, k.l).vl(14, 2, 10, k.d);
+    p.box(1, 11, 16, 6, k.d, O).hl(2, 12, 14, k.c);
+    p.r(2, 17, 2, 3, O).r(14, 17, 2, 3, O);
+  });
+  const arms = bake(18, 12, (p) => {
+    p.rbox(0, 2, 4, 10, k.c, O).hl(1, 3, 2, k.l);
+    p.rbox(14, 2, 4, 10, k.c, O).hl(15, 3, 2, k.l).vl(16, 4, 6, k.d);
+  });
+  return [
+    { y: fd.ty * TILE + 4, draw: (g) => g.drawImage(back, x, y) },
+    { y: fd.ty * TILE + 13, draw: (g) => g.drawImage(arms, x, y + 6) }
+  ];
+}
+
+function flipX(c: HTMLCanvasElement): HTMLCanvasElement {
+  const o = document.createElement('canvas');
+  o.width = c.width;
+  o.height = c.height;
+  const g = o.getContext('2d')!;
+  g.translate(c.width, 0);
+  g.scale(-1, 1);
+  g.drawImage(c, 0, 0);
+  return o;
+}
+
+/**
+ * The pantry's back: the east part of the meeting room's south wall is frosted glass (the room
+ * keeps its privacy from the tea counter), with a mug rail and the first-aid box on it.
+ */
+function frostedWall(fd: FurnitureDef): Drawable {
+  const W = fd.w * TILE;
+  const X = fd.tx * TILE;
+  const base = fd.ty * TILE + 10;
+  const img = bake(W, 28, (p) => {
+    p.r(0, 0, W, 2, O).hl(0, 1, W, PAL.grey3);
+    p.r(0, 2, W, 22, '#e3ebef');
+    p.dither(0, 2, W, 22, '#d6e0e6', 0);
+    for (let i = 0; i < W; i += 32) p.vl(i, 2, 22, O).vl(i + 1, 2, 22, PAL.grey2);
+    p.vl(W - 1, 2, 22, O);
+    // mug rail
+    p.r(4, 10, 44, 2, O).hl(5, 10, 42, M.woodL);
+    for (let i = 0; i < 5; i++) {
+      const mx = 7 + i * 8;
+      const c = ['#ffffff', '#a9c6ea', '#ffffff', '#c9dcc4', '#e8c4cc'][i]!;
+      p.r(mx, 5, 5, 5, O).r(mx + 1, 6, 3, 3, c).px(mx + 5, 7, O);
+    }
+    // first-aid box (white, green cross)
+    p.rbox(W - 26, 5, 12, 10, '#f7f7f4', O).r(W - 21, 7, 2, 6, '#4f9a6a').r(W - 23, 9, 6, 2, '#4f9a6a');
+    p.r(0, 24, W, 3, O).hl(0, 24, W, PAL.grey2).hl(0, 25, W, PAL.grey1);
+  });
+  return staticDrawable(img, X, base - 26, base + 0.5);
 }
 
 // ------------------------------------------------------------------ widget pieces
@@ -1948,9 +2281,8 @@ export function deskRect(world: WorldDef, spotId: string): [number, number, numb
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
     if (i < 0) continue;
-    const x = pod.tx * TILE + (i % 2) * 32;
-    const top = i < 2;
-    return top ? [x, pod.ty * TILE - 14, 32, 22] : [x, pod.ty * TILE + 2, 32, 22];
+    const d = podDeskGeom(pod, i);
+    return [d.x, d.y - 6, 32, 22];
   }
   const sp = world.spots.find((s) => s.id === spotId);
   if (sp && sp.kind === 'laptop') return [sp.x - 8, (sp.ty - 1) * TILE, 16, 16];
@@ -1965,11 +2297,10 @@ export function deliveryAnchor(world: WorldDef, spotId: string, seated = false, 
   for (const pod of world.pods) {
     const i = pod.desks.indexOf(spotId);
     if (i < 0) continue;
-    const top = i < 2;
-    const x = pod.tx * TILE + (i % 2) * 32;
-    const sl = deskSlots(x, top ? pod.ty * TILE - 8 : pod.ty * TILE + 8, top, i % 2 === 0);
+    const d = podDeskGeom(pod, i);
+    const sl = deskSlots(d.x, d.y, d.top, d.outerLeft);
     // a bottom-row owner sitting in front of it covers it: they are the click target then
-    return !top && seated ? null : sl.delivery;
+    return !d.top && seated ? null : sl.delivery;
   }
   const sp = world.spots.find((s) => s.id === spotId);
   if (!sp) return null;

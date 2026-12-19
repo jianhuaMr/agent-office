@@ -37,8 +37,7 @@ export default defineConfig({
    * Main process. package.json has "type": "module", so electron-vite emits ESM
    * (out/main/index.js). Dependencies listed in package.json "dependencies" are
    * externalized (build.externalizeDeps defaults to true) and loaded from node_modules
-   * at runtime — this is how the ESM-only `@anthropic-ai/claude-agent-sdk` is consumed
-   * (see src/main/sdk.ts, which `await import()`s it lazily).
+   * at runtime (electron-updater).
    */
   main: {
     resolve: { alias }
@@ -57,7 +56,7 @@ export default defineConfig({
       }
     }
   },
-  /** Renderer: multi-page (main window, desktop widget, engine playground). */
+  /** Renderer: multi-page (main window, desktop widget, board on a second display, engine playground, crash fallback). */
   renderer: {
     root: r('./src/renderer'),
     resolve: { alias },
@@ -70,7 +69,10 @@ export default defineConfig({
         input: {
           index: r('./src/renderer/index.html'),
           widget: r('./src/renderer/widget.html'),
-          playground: r('./src/renderer/playground.html')
+          board: r('./src/renderer/board.html'),
+          playground: r('./src/renderer/playground.html'),
+          // (v0.3.0) static page shown in place of a window that keeps crashing (shell/rendererGuard.ts)
+          fallback: r('./src/renderer/fallback.html')
         }
       }
     }

@@ -8,10 +8,12 @@
  *   switching transports in the settings page previews and reinstalls in one write.
  */
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, launchApp, postJson, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -78,6 +80,10 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
 
+  // the top-bar signal light: transcripts only so far
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'estimating');
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('title', /^估算：/);
+
   // preview: a diff, nothing written
   const preview = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksPreview());
   expect(preview.settingsPath).toBe(settingsPath);
@@ -98,7 +104,9 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   expect(installed.hooks.Stop?.[0]).toEqual(USER_SETTINGS.hooks.Stop[0]);
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
   expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${status.port}/hooks/`));
-  expect(readdirSync(app.claudeConfigDir).some((f) => f.startsWith('settings.json.agent-office.bak.'))).toBe(true);
+  // (v0.3.0) the backup goes into the app's data folder, nothing is added next to the user's file
+  expect(readdirSync(join(app.userDataDir, 'hooks-backups')).some((f) => f.startsWith('settings.json.agent-office.bak.'))).toBe(true);
+  expect(readdirSync(app.claudeConfigDir).some((f) => f.includes('.agent-office.'))).toBe(false);
 
   // a Claude Code session reporting through the hooks
   const sessionId = '33333333-3333-4333-8333-333333333333';
@@ -126,10 +134,13 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
       return a ? { status: a.status, certain: a.waiting?.certain, reason: a.waiting?.reason } : undefined;
     })
     .toEqual({ status: 'waiting', certain: true, reason: 'permission' });
-  const row = page.getByTestId('agent-list').locator(`[data-agent-id="${sessionId}"]`);
+  const row = (await showRoster(page)).locator(`[data-agent-id="${sessionId}"]`);
   await expect(row).toHaveClass(/st-waiting/);
   await expect(row.locator('.ao-pill')).toContainText('!');
   await expect(page.getByTestId('count-waiting')).toHaveText('1');
+  // hooks installed and events arriving: the light says so (no popup, no toast)
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'precise');
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('title', /^精准：/);
   expect((await agentsOf(page)).find((x) => x.id === sessionId)?.lastPrompt).toBe('Run the test suite');
 
   // the settings dialog shows precise mode as installed
@@ -141,6 +152,7 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   const after = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksUninstall());
   expect(after.installed).toBe(false);
   expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'estimating');
 
   expect(pageErrors).toEqual([]);
 });
@@ -162,7 +174,7 @@ test('command transport: the installed command delivers events through /bin/sh; 
   await expect(transportGroup.getByRole('radio', { name: '自动' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('hooks-transport-note')).toHaveAttribute('data-transport', 'command');
 
-  // preview (version unknown in scripted E2E → warning) → install
+  // preview (version unknown in E2E → warning) → install
   await page.getByTestId('hooks-preview').click();
   const modal = page.getByTestId('hooks-preview-modal');
   await expect(modal.getByTestId('diff-transport')).toHaveAttribute('data-transport', 'command');
@@ -183,7 +195,7 @@ test('command transport: the installed command delivers events through /bin/sh; 
   const token = /\/hooks\/([A-Za-z0-9_-]+)'/.exec(handler?.command ?? '')?.[1] ?? '';
   expect(handler).toEqual({
     type: 'command',
-    command: `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/hooks/${token}' >/dev/null 2>&1 || true`,
+    command: `curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/hooks/${token}' >/dev/null 2>&1 || true`,
     async: true,
     timeout: 5
   });
@@ -214,14 +226,20 @@ test('command transport: the installed command delivers events through /bin/sh; 
   const viaHttp = JSON.parse(readFileSync(settingsPath, 'utf8')) as HooksFile;
   const handlers = Object.values(viaHttp.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks));
   expect(handlers.filter((h) => h.type === 'command').map((h) => h.command)).toEqual(['echo done']);
-  expect(handlers.filter((h) => h.type === 'http')).toHaveLength(11);
+  expect(handlers.filter((h) => h.type === 'http')).toHaveLength(13); // 11 base events + StopFailure, PermissionDenied (no PermissionRequest over http)
+  expect(viaHttp.hooks.PermissionRequest).toBeUndefined();
   const url = viaHttp.hooks.Stop?.[1]?.hooks[0]?.url ?? '';
   const stop = { session_id: sessionId, transcript_path: join(app.claudeConfigDir, 'projects', 'x', `${sessionId}.jsonl`), cwd, hook_event_name: 'Stop' };
   expect((await postJson(url, stop)).status).toBe(200);
   await expect.poll(async () => (await agentsOf(page)).find((x) => x.id === sessionId)?.status).not.toBe('waiting');
 
-  // uninstall from the settings page: byte-for-byte restore, server stopped
-  await page.getByRole('button', { name: '卸载' }).click();
+  // "彻底移除…" from the settings page: a preview first, then a byte-for-byte restore, server stopped
+  await page.getByRole('button', { name: '彻底移除…' }).click();
+  await expect(modal.getByTestId('hooks-remove-note')).toBeVisible();
+  await expect(modal.getByTestId('diff')).toBeVisible();
+  expect(readFileSync(settingsPath, 'utf8')).not.toBe(original); // the preview wrote nothing
+  await modal.getByTestId('hooks-remove-confirm').click();
+  await expect(modal).toBeHidden();
   await expect(page.getByTestId('hooks-state')).toHaveClass(/is-notInstalled/);
   expect(readFileSync(settingsPath, 'utf8')).toBe(original);
   await expect
@@ -231,5 +249,82 @@ test('command transport: the installed command delivers events through /bin/sh; 
   // the command with the office's server gone: silent, exit 0
   expect(await runHookCommand(command, stop)).toEqual({ code: 0, stdout: '', stderr: '' });
 
+  expect(pageErrors).toEqual([]);
+});
+
+test('port moved: "修复…" previews and points only our entries at the new port', async () => {
+  // something else holds the port the installed hooks point to
+  const blocker = createServer(() => undefined);
+  await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', () => resolve()));
+  const takenPort = (blocker.address() as AddressInfo).port;
+  try {
+    const token = 'e2eRepairToken_0123456789';
+    const url = `http://127.0.0.1:${takenPort}/hooks/${token}`;
+    const groups = (tool: boolean): string =>
+      `[ {${tool ? ' "matcher": "*",' : ''} "hooks": [ { "type": "http", "url": "${url}", "timeout": 2 } ] } ]`;
+    const events = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'SubagentStart', 'SubagentStop', 'PreCompact'];
+    const tool = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
+    // hand-formatted, the way a person might keep it: tabs, blank line, inline arrays
+    const original = `{\n\t"model": "sonnet",\n\n\t"hooks": {\n${events.map((e) => `\t\t"${e}": ${groups(tool.has(e))}`).join(',\n')}\n\t}\n}\n`;
+    app = await launchApp({ settings: { hooks: { enabled: true, port: takenPort, token, transport: 'http' } } });
+    const settingsPath = join(app.claudeConfigDir, 'settings.json');
+    writeFileSync(settingsPath, original);
+
+    const page = await app.mainWindow();
+    const pageErrors = collectPageErrors(page);
+    await waitForUi(page);
+    await page.getByTestId('open-settings').click();
+    await page.getByTestId('settings-tab-hooks').click();
+    // the server waited for the installed port, then moved for this run: one warning with "修复…"
+    await expect(page.getByTestId('hooks-port-mismatch')).toBeVisible({ timeout: 15_000 });
+    const env = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getEnv());
+    const newPort = env.hooks.port ?? 0;
+    expect(newPort).not.toBe(takenPort);
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original); // nothing rewritten by itself
+
+    await page.getByTestId('hooks-repair').click();
+    const modal = page.getByTestId('hooks-preview-modal');
+    await expect(modal.getByTestId('diff')).toBeVisible();
+    await expect(modal.getByTestId('hooks-install')).toHaveCount(0); // a repair, not an install
+    await modal.getByTestId('hooks-repair-confirm').click();
+    await expect(modal).toBeHidden();
+    await expect(page.getByTestId('hooks-port-mismatch')).toHaveCount(0);
+    await expect(page.getByTestId('hooks-state')).toHaveClass(/is-installed/);
+    // only the port inside our entries changed; no event added (that stays an offered update)
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original.replaceAll(`:${takenPort}/`, `:${newPort}/`));
+    await expect(page.getByTestId('hooks-update')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve) => blocker.close(() => resolve()));
+  }
+});
+
+test('"彻底移除…": entries an earlier token left behind are listed, previewed and removed; the rest stays byte for byte', async () => {
+  app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
+  const settingsPath = join(app.claudeConfigDir, 'settings.json');
+  const oldToken = 'an-earlier-token_0123456789';
+  const oldCommand = `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:47821/hooks/${oldToken}' >/dev/null 2>&1 || true`;
+  const userOnly = '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] } ]\n\t}\n}';
+  const withLeftovers =
+    '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] }, ' +
+    `{ "hooks": [ { "type": "command", "command": ${JSON.stringify(oldCommand)}, "async": true, "timeout": 5 } ] } ],\n` +
+    `\t\t"SessionStart": [ { "hooks": [ { "type": "http", "url": "http://localhost:47821/hooks/${oldToken}", "timeout": 2 } ] } ]\n\t}\n}`;
+  writeFileSync(settingsPath, withLeftovers);
+
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-tab-hooks').click();
+  await expect(page.getByTestId('hooks-state')).toHaveClass(/is-notInstalled/); // another token: not "installed"
+  await expect(page.getByTestId('hooks-leftovers')).toContainText('2');
+  await page.getByTestId('hooks-remove').click();
+  const modal = page.getByTestId('hooks-preview-modal');
+  await expect(modal.getByTestId('diff')).toBeVisible();
+  expect(readFileSync(settingsPath, 'utf8')).toBe(withLeftovers);
+  await modal.getByTestId('hooks-remove-confirm').click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByTestId('hooks-leftovers')).toHaveCount(0);
+  expect(readFileSync(settingsPath, 'utf8')).toBe(userOnly);
   expect(pageErrors).toEqual([]);
 });

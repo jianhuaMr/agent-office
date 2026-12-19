@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, mkdirSync, promises as fsPromises } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, mkdirSync, lstatSync, readlinkSync, symlinkSync, promises as fsPromises } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,12 +6,19 @@ import type { HookTransport } from '../../../src/shared/types';
 import {
   HooksInstaller,
   type HookTarget,
+  BASE_HOOK_EVENTS,
   OFFICE_HOOK_EVENTS,
   allowedUrlPattern,
+  applyRemoveAll,
+  applyRepair,
+  isAnyOfOurHooks,
+  ourCommandInfo,
+  hookEventsFor,
   applyInstall,
   applyUninstall,
   buildHookCommand,
   buildHookUrl,
+  chooseHookPort,
   detectJsonStyle,
   hooksVersionError,
   inspectHooks,
@@ -23,6 +30,7 @@ import {
 } from '../../../src/main/linkage/hooks/installer';
 
 const TOKEN = 'tok_ABCdef123-xyz';
+const TOOL_EVENTS: readonly string[] = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied'];
 
 let dir: string;
 let port: number;
@@ -76,13 +84,15 @@ describe('pure helpers', () => {
     expect(isOurHookUrl(42, TOKEN)).toBe(false);
   });
 
-  it('writes the matcher only for tool events', () => {
+  it('writes the matcher only for tool events; never PermissionRequest over http', () => {
     const out = applyInstall({}, http()) as { hooks: Record<string, any[]> };
-    for (const ev of OFFICE_HOOK_EVENTS) {
+    expect(Object.keys(out.hooks)).toEqual(OFFICE_HOOK_EVENTS.filter((e) => e !== 'PermissionRequest'));
+    expect(hookEventsFor('http')).toEqual(Object.keys(out.hooks));
+    for (const ev of hookEventsFor('http')) {
       expect(out.hooks[ev]).toHaveLength(1);
       const group = out.hooks[ev]![0];
       expect(group.hooks).toEqual([{ type: 'http', url: `http://127.0.0.1:47821/hooks/${TOKEN}`, timeout: 2 }]);
-      if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(ev)) expect(group.matcher).toBe('*');
+      if (TOOL_EVENTS.includes(ev)) expect(group.matcher).toBe('*');
       else expect('matcher' in group).toBe(false);
     }
   });
@@ -98,7 +108,7 @@ describe('pure helpers', () => {
     const s = applyInstall({}, http(5000));
     const info = inspectHooks(s, port, TOKEN);
     expect(info.exact).toEqual([]);
-    expect(info.present).toHaveLength(OFFICE_HOOK_EVENTS.length);
+    expect(info.present).toHaveLength(hookEventsFor('http').length);
     expect(info.ports).toEqual([5000]);
     expect(info.transports).toEqual(['http']);
   });
@@ -118,11 +128,11 @@ describe('HooksInstaller on a temp config dir', () => {
     expect(text).toBe(preview.after);
     expect(text.endsWith('}\n')).toBe(true);
     expect(text).toContain('\n  "hooks": {\n    "SessionStart": [');
-    expect(Object.keys(read().hooks)).toEqual([...OFFICE_HOOK_EVENTS]);
+    expect(Object.keys(read().hooks)).toEqual([...hookEventsFor('http')]);
     expect(backups()).toEqual([]);
 
     const st = await installer.status();
-    expect(st).toMatchObject({ installed: true, partial: false, settingsPath: settingsFile(), ports: [47821] });
+    expect(st).toMatchObject({ installed: true, updateAvailable: false, partial: false, settingsPath: settingsFile(), ports: [47821] });
   });
 
   it('creates the config dir itself when needed', async () => {
@@ -163,7 +173,7 @@ describe('HooksInstaller on a temp config dir', () => {
     expect(backups()).toHaveLength(1);
     // exactly one entry of ours per event
     const s = read();
-    for (const ev of OFFICE_HOOK_EVENTS) {
+    for (const ev of hookEventsFor('http')) {
       const ours = (s.hooks[ev] as any[]).flatMap((g) => g.hooks).filter((h: any) => isOurHookUrl(h.url, TOKEN));
       expect(ours).toHaveLength(1);
     }
@@ -329,6 +339,9 @@ describe('HooksInstaller on a temp config dir', () => {
 /* ------------------------------- WP5b: command transport ------------------------------- */
 
 const COMMAND = (p: number): string =>
+  `curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${TOKEN}' >/dev/null 2>&1 || true`;
+/** the command 0.2.x wrote (no connect timeout): still ours */
+const COMMAND_V02 = (p: number): string =>
   `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${TOKEN}' >/dev/null 2>&1 || true`;
 const ourHandlers = (s: Record<string, any>, ev: string): any[] =>
   ((s.hooks?.[ev] ?? []) as any[]).flatMap((g) => g.hooks).filter((h: any) => isOurHookUrl(h.url, TOKEN) || ourCommandPort(h.command, TOKEN) !== null);
@@ -337,11 +350,12 @@ describe('command transport (pure)', () => {
   it('builds the exact async command entry for every event', () => {
     expect(buildHookCommand(47821, TOKEN)).toBe(COMMAND(47821));
     const out = applyInstall({}, cmd()) as { hooks: Record<string, any[]> };
+    expect(Object.keys(out.hooks)).toEqual([...OFFICE_HOOK_EVENTS]);
     for (const ev of OFFICE_HOOK_EVENTS) {
       expect(out.hooks[ev]).toHaveLength(1);
       const group = out.hooks[ev]![0];
       expect(group.hooks).toEqual([{ type: 'command', command: COMMAND(47821), async: true, timeout: 5 }]);
-      if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(ev)) expect(group.matcher).toBe('*');
+      if (TOOL_EVENTS.includes(ev)) expect(group.matcher).toBe('*');
       else expect('matcher' in group).toBe(false);
     }
   });
@@ -531,5 +545,572 @@ describe('renameReplacing (Windows: a scanner may hold the file for a moment)', 
     expect(calls).toBe(1);
     await expect(renameReplacing('/x', '/y', 'win32')).rejects.toThrow(/ENOENT/);
     expect(calls).toBe(2);
+  });
+});
+
+describe('chooseHookPort', () => {
+  it('the port the installed hooks use wins over the settings port (a moved port is never saved)', () => {
+    expect(chooseHookPort([47822], 47821)).toBe(47822);
+    expect(chooseHookPort([0, 47823, 47821], 47821)).toBe(47823);
+    expect(chooseHookPort([], 47821)).toBe(47821);
+    expect(chooseHookPort([70000, -1, 1.5], 47821)).toBe(47821);
+  });
+});
+
+describe('entries left in another config dir (primary dir moved to a login-shell CLAUDE_CONFIG_DIR)', () => {
+  let home: string;
+  let work: string;
+  const homeFile = (): string => join(home, 'settings.json');
+  const make = (others: () => string[] = () => [home]): { before: HooksInstaller; after: HooksInstaller } => {
+    const base = { port: () => port, token: () => TOKEN, transport: () => transport, log: () => {} };
+    return {
+      // what an earlier run wrote into: ~/.claude
+      before: new HooksInstaller({ ...base, configDir: () => home }),
+      // primary is now the login-shell dir; ~/.claude is "other"
+      after: new HooksInstaller({ ...base, configDir: () => work, otherConfigDirs: others })
+    };
+  };
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'ao-installer-home-'));
+    work = mkdtempSync(join(tmpdir(), 'ao-installer-work-'));
+  });
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  it('status finds our entries there (partial, their port); uninstall restores that file exactly and keeps the rest', async () => {
+    // the user's own file, in its own style (tabs, CRLF, no final newline)
+    const original = JSON.stringify(USER_SETTINGS, null, '\t').replace(/\n/g, '\r\n');
+    writeFileSync(homeFile(), original);
+    const { before, after } = make();
+    port = 47830;
+    await before.install();
+    port = 47821;
+    expect(readFileSync(homeFile(), 'utf8')).not.toBe(original);
+
+    const st = await after.status();
+    expect(st).toMatchObject({ installed: false, partial: true, settingsPath: join(work, 'settings.json'), ports: [47830] });
+    expect(st.elsewhere).toEqual([homeFile()]);
+
+    const res = await after.uninstall();
+    expect(res.changed).toBe(true);
+    expect(readFileSync(homeFile(), 'utf8')).toBe(original); // byte for byte
+    expect(existsSync(join(work, 'settings.json'))).toBe(false); // nothing created in the primary dir
+    expect(readdirSync(home).filter((n) => n.startsWith('settings.json.agent-office.bak.')).length).toBeGreaterThan(0);
+    expect(await after.status()).toMatchObject({ installed: false, partial: false, ports: [], elsewhere: [] });
+  });
+
+  it('install writes only the primary file; uninstall then removes ours from both', async () => {
+    writeFileSync(homeFile(), JSON.stringify({ theme: 'dark' }, null, 2) + '\n');
+    const { before, after } = make();
+    await before.install();
+    const homeWithOurs = readFileSync(homeFile(), 'utf8');
+    await after.install();
+    expect(readFileSync(homeFile(), 'utf8')).toBe(homeWithOurs); // install never touches the other dir
+    const st = await after.status();
+    expect(st).toMatchObject({ installed: true, partial: false, ports: [47821] });
+    expect(st.elsewhere).toEqual([homeFile()]);
+    await after.uninstall();
+    expect(JSON.parse(readFileSync(homeFile(), 'utf8'))).toEqual({ theme: 'dark' });
+    expect(JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8'))).toEqual({});
+  });
+
+  it('only entries with our token count as installed; an earlier token\'s entries are leftovers the complete removal deletes', async () => {
+    const leftover = { type: 'http', url: 'http://127.0.0.1:47821/hooks/an-earlier-token-123' };
+    const notOurs = [
+      { type: 'http', url: 'http://127.0.0.1:47821/hooks/short' }, // not a token we would make
+      { type: 'http', url: 'http://example.com:47821/hooks/an-earlier-token-123' },
+      { type: 'http', url: 'http://127.0.0.1:47821/hooks/an-earlier-token-123/x' },
+      { type: 'command', command: 'curl http://127.0.0.1:47821/hooks/an-earlier-token-123' }
+    ];
+    const foreign = { hooks: { Stop: [{ hooks: [leftover, ...notOurs] }] } };
+    writeFileSync(homeFile(), JSON.stringify(foreign));
+    const { after } = make(() => [home, work]);
+    expect(await after.status()).toMatchObject({ installed: false, partial: false, elsewhere: [], leftovers: 1 });
+    expect((await after.uninstall()).changed).toBe(true);
+    expect(JSON.parse(readFileSync(homeFile(), 'utf8'))).toEqual({ hooks: { Stop: [{ hooks: notOurs }] } });
+    expect(await after.status()).toMatchObject({ leftovers: 0 });
+    // an invalid other file does not block anything and is not rewritten
+    writeFileSync(homeFile(), '{ not json');
+    expect(await after.status()).toMatchObject({ partial: false, elsewhere: [] });
+    await expect(after.uninstall()).resolves.toMatchObject({ changed: false });
+    expect(readFileSync(homeFile(), 'utf8')).toBe('{ not json');
+  });
+});
+
+describe('backups in the app\'s data folder; a linked settings.json stays a link (v0.3.0)', () => {
+  let userData: string;
+  let withBackupDir: HooksInstaller;
+  beforeEach(() => {
+    userData = mkdtempSync(join(tmpdir(), 'ao-userdata-'));
+    let tick = 0;
+    withBackupDir = new HooksInstaller({
+      configDir: () => dir,
+      port: () => port,
+      token: () => TOKEN,
+      transport: () => transport,
+      backupDir: () => join(userData, 'hooks-backups'),
+      now: () => new Date(Date.UTC(2026, 11, 15, 1, 2, 3, tick++)),
+      log: () => {}
+    });
+  });
+  afterEach(() => {
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const ourBackups = (): string[] => readdirSync(join(userData, 'hooks-backups')).filter((n) => n.startsWith('settings.json.agent-office.bak.'));
+
+  it('backs up into the backup folder, adds nothing next to the user\'s file, keeps 10 there and leaves older backups alone', async () => {
+    const original = JSON.stringify(USER_SETTINGS, null, 2);
+    writeFileSync(settingsFile(), original);
+    const older = 'settings.json.agent-office.bak.20261201T000000000Z';
+    writeFileSync(join(dir, older), '{"made":"by an earlier version"}');
+    const res = await withBackupDir.install();
+    expect(res.backupPath).toBe(join(userData, 'hooks-backups', ourBackups()[0]!));
+    expect(readFileSync(res.backupPath!, 'utf8')).toBe(original);
+    expect(readdirSync(dir).sort()).toEqual(['settings.json', older]);
+    for (let i = 0; i < 12; i++) {
+      await withBackupDir.uninstall();
+      await withBackupDir.install();
+    }
+    expect(ourBackups()).toHaveLength(10);
+    expect(readdirSync(dir).sort()).toEqual(['settings.json', older]); // the earlier version's backup is still there
+  });
+
+  it('two backups in the same millisecond do not overwrite each other', async () => {
+    const fixed = new HooksInstaller({
+      configDir: () => dir,
+      port: () => port,
+      token: () => TOKEN,
+      transport: () => transport,
+      backupDir: () => join(userData, 'hooks-backups'),
+      now: () => new Date(Date.UTC(2026, 11, 15, 1, 2, 3, 0)),
+      log: () => {}
+    });
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await fixed.install();
+    await fixed.uninstall();
+    expect(ourBackups().sort()).toEqual(['settings.json.agent-office.bak.20261215T010203000Z', 'settings.json.agent-office.bak.20261215T010203000Z-2']);
+  });
+
+  it('a settings.json that is a symbolic link stays a link; the file it points to is updated', async (ctx) => {
+    const dotfiles = mkdtempSync(join(tmpdir(), 'ao-dotfiles-'));
+    try {
+      const real = join(dotfiles, 'claude-settings.json');
+      const original = JSON.stringify(USER_SETTINGS, null, 2);
+      writeFileSync(real, original);
+      try {
+        symlinkSync(real, settingsFile());
+      } catch (err) {
+        // Windows without the privilege to create symbolic links (no Developer Mode)
+        if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') ctx.skip();
+        throw err;
+      }
+      await withBackupDir.install();
+      expect(lstatSync(settingsFile()).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(settingsFile())).toBe(real);
+      expect(JSON.parse(readFileSync(real, 'utf8')).hooks.SessionStart).toBeDefined();
+      expect(readdirSync(dotfiles)).toEqual(['claude-settings.json']); // no temp file left
+      expect(readFileSync(join(userData, 'hooks-backups', ourBackups()[0]!), 'utf8')).toBe(original);
+      expect(await withBackupDir.status()).toMatchObject({ installed: true });
+      await withBackupDir.uninstall();
+      expect(lstatSync(settingsFile()).isSymbolicLink()).toBe(true);
+      expect(readFileSync(real, 'utf8')).toBe(original);
+
+      // a link to a file that does not exist: refused, nothing created
+      rmSync(real);
+      await expect(withBackupDir.install()).rejects.toThrow(/HOOKS_SETTINGS_LINK_BROKEN/);
+      expect(existsSync(real)).toBe(false);
+      expect(lstatSync(settingsFile()).isSymbolicLink()).toBe(true);
+    } finally {
+      rmSync(dotfiles, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('status without a token (the office\'s own settings could not be read this run)', () => {
+  const unknown = (): HooksInstaller =>
+    new HooksInstaller({ configDir: () => dir, port: () => port, token: () => '', transport: () => transport, log: () => {} });
+
+  it('entries of our shape are neither "installed" nor "leftovers": present, with the reason', async () => {
+    await installer.install(); // the current install, whose token the office cannot read now
+    const st = await unknown().status();
+    expect(st).toMatchObject({ installed: false, partial: true, leftovers: 0, ports: [] });
+    expect(st.error).toMatch(/^HOOKS_TOKEN_UNKNOWN:/);
+    // the same file with the token known: installed, nothing left over
+    expect(await installer.status()).toMatchObject({ installed: true, leftovers: 0 });
+  });
+
+  it('without any entry of our shape, "not installed" is certain', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    const st = await unknown().status();
+    expect(st).toMatchObject({ installed: false, partial: false, leftovers: 0 });
+    expect(st.error).toBeUndefined();
+  });
+
+  it('never installs with a token it does not have', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await expect(unknown().install()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    expect(read()).toEqual(USER_SETTINGS);
+  });
+});
+
+/** Lines of `before` that a line diff (longest common subsequence) reports as removed. */
+function removedLines(before: string, after: string): string[] {
+  const a = before.split(/\r?\n/);
+  const b = after.split(/\r?\n/);
+  const L: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i]![j] = a[i] === b[j] ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length) {
+    if (j < b.length && a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (j < b.length && L[i]![j + 1]! >= L[i + 1]![j]!) j++;
+    else out.push(a[i++] as string);
+  }
+  return out;
+}
+
+describe('settings.json edited in place (only our entries change)', () => {
+  // hand-written: tabs and spaces mixed, blank lines, inline arrays, escapes, CRLF, no final newline
+  const ODD =
+    '{\r\n\t"model":"opus" ,\r\n\r\n\t"permissions": { "allow": ["Bash(npm test)", "Read(~/x\\u00e9)"], "deny": [] },\r\n' +
+    '\t"hooks": {\r\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "say \\"done\\"" } ] } ],\r\n\r\n' +
+    '\t\t"PreToolUse": [\r\n\t\t\t{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}\r\n\t\t]\r\n\t},\r\n' +
+    '\t"zzz": [1,2,  3]\r\n}';
+
+  it('install only adds lines; uninstall gives the original bytes back (http and command)', async () => {
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      writeFileSync(settingsFile(), ODD);
+      const preview = await installer.preview();
+      expect(preview.before).toBe(ODD);
+      await installer.install();
+      const installed = readFileSync(settingsFile(), 'utf8');
+      expect(installed).toBe(preview.after);
+      // the preview diff: only the two lines that gain something at their end change (the inline
+      // Stop array gets our group appended, the last PreToolUse group a ","); all else is added
+      expect(removedLines(ODD, installed).map((l) => l.trim())).toEqual([
+        '"Stop": [ { "hooks": [ { "type": "command", "command": "say \\"done\\"" } ] } ],',
+        '{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}'
+      ]);
+      expect(installed).toContain('\r\n\t"zzz": [1,2,  3]\r\n}');
+      expect(read().hooks.Stop[0]).toEqual({ hooks: [{ type: 'command', command: 'say "done"' }] });
+      await installer.uninstall();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(ODD);
+    }
+  });
+
+  it('a port change rewrites only the port inside our entries', async () => {
+    writeFileSync(settingsFile(), ODD);
+    await installer.install();
+    const first = readFileSync(settingsFile(), 'utf8');
+    port = 47900;
+    await installer.install();
+    const second = readFileSync(settingsFile(), 'utf8');
+    expect(second).toBe(first.replaceAll(':47821/', ':47900/'));
+  });
+});
+
+describe('update from the 0.2.x event set (never applied by itself)', () => {
+  /** settings.json as 0.2.x left it: our entries for the 11 base events only, commands in the 0.2.x shape */
+  const v02 = (target: HookTarget): Record<string, any> => {
+    const s = applyInstall(structuredClone(USER_SETTINGS), target) as Record<string, any>;
+    for (const ev of OFFICE_HOOK_EVENTS) if (!(BASE_HOOK_EVENTS as readonly string[]).includes(ev)) delete s.hooks[ev];
+    const current = buildHookCommand(target.port, TOKEN);
+    for (const groups of Object.values(s.hooks) as any[])
+      for (const g of groups) for (const h of g.hooks ?? []) if (h.command === current) h.command = buildHookCommand(target.port, TOKEN, 1);
+    return s;
+  };
+
+  for (const t of ['http', 'command'] as const) {
+    it(`${t}: installed with an update available; the preview shows every changed line; status() never writes`, async () => {
+      transport = t;
+      const text = JSON.stringify(v02(t === 'http' ? http() : cmd()), null, 2) + '\n';
+      if (t === 'command') expect(text).toContain(JSON.stringify(buildHookCommand(port, TOKEN, 1)));
+      writeFileSync(settingsFile(), text);
+      const st = await installer.status();
+      expect(st).toMatchObject({ installed: true, updateAvailable: true, partial: false, transport: t });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(text); // a status check is read-only
+      expect(backups()).toEqual([]);
+
+      const preview = await installer.preview();
+      if (t === 'http') expect(removedLines(text, preview.after)).toEqual([]); // additions only
+      else {
+        // the 11 command lines are rewritten to the shape with a connect timeout (the update text says so)
+        const removed = removedLines(text, preview.after);
+        expect(removed).toHaveLength(BASE_HOOK_EVENTS.length);
+        for (const line of removed) expect(line).toContain(JSON.stringify(buildHookCommand(port, TOKEN, 1)));
+        expect(preview.after).not.toContain(JSON.stringify(buildHookCommand(port, TOKEN, 1)));
+      }
+      const added = Object.keys(JSON.parse(preview.after).hooks).filter((e) => !(e in JSON.parse(text).hooks));
+      expect(added).toEqual(t === 'http' ? ['StopFailure', 'PermissionDenied'] : ['StopFailure', 'PermissionDenied', 'PermissionRequest']);
+
+      await installer.install();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(preview.after);
+      expect(await installer.status()).toMatchObject({ installed: true, updateAvailable: false, partial: false });
+      await installer.uninstall();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(JSON.stringify(USER_SETTINGS, null, 2) + '\n');
+    });
+  }
+
+  it('switching command → http removes our PermissionRequest entry (http hooks are synchronous)', () => {
+    const viaCmd = applyInstall(structuredClone(USER_SETTINGS), cmd()) as Record<string, any>;
+    expect(viaCmd.hooks.PermissionRequest).toHaveLength(1);
+    const viaHttp = applyInstall(viaCmd, http()) as Record<string, any>;
+    expect('PermissionRequest' in viaHttp.hooks).toBe(false);
+    // a user's own PermissionRequest hook stays
+    const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-approver' }] };
+    viaCmd.hooks.PermissionRequest.unshift(own);
+    expect((applyInstall(viaCmd, http()) as Record<string, any>).hooks.PermissionRequest).toEqual([own]);
+  });
+});
+
+describe('port repair (the hook server had to move)', () => {
+  it('applyRepair changes only the port of our entries: no event added, no transport switched', () => {
+    const v02http = applyInstall(structuredClone(USER_SETTINGS), http(47821)) as Record<string, any>;
+    delete v02http.hooks.StopFailure; // an older set stays an older set
+    const foreign = { type: 'http', url: 'http://127.0.0.1:47821/hooks/someone_elses_token_1', timeout: 9 };
+    v02http.hooks.Stop[0].hooks.push(foreign);
+    const out = applyRepair(v02http, 47900, TOKEN) as Record<string, any>;
+    expect(JSON.stringify(out)).toBe(JSON.stringify(v02http).replaceAll(`:47821/hooks/${TOKEN}`, `:47900/hooks/${TOKEN}`));
+    expect(out.hooks.StopFailure).toBeUndefined();
+    expect(out.hooks.Stop[0].hooks).toContainEqual(foreign);
+    const viaCmd = applyInstall({}, cmd(47821));
+    expect(applyRepair(viaCmd, 47900, TOKEN)).toEqual(applyInstall({}, cmd(47900)));
+    expect(() => applyRepair(viaCmd, 80, TOKEN)).toThrow(/HOOKS_TARGET_INVALID/);
+  });
+
+  it('repair(): preview first, then the same text; only the port changes; never creates the file', async () => {
+    expect((await installer.repair()).changed).toBe(false);
+    expect(existsSync(settingsFile())).toBe(false);
+    writeFileSync(settingsFile(), '{\n    "model": "opus",\n    "env": {"A": "1"}\n}\n');
+    await installer.install();
+    const installed = readFileSync(settingsFile(), 'utf8');
+    port = 47822; // the server moved
+    expect(await installer.status()).toMatchObject({ installed: false, partial: true, ports: [47821] });
+    const preview = await installer.preview('repair');
+    expect(preview).toMatchObject({ action: 'repair', before: installed, creates: false, transport: 'http' });
+    expect(preview.after).toBe(installed.replaceAll(':47821/', ':47822/'));
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(installed); // a preview never writes
+    const res = await installer.repair();
+    expect(res.changed).toBe(true);
+    expect(res.backupPath).toBeDefined();
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(preview.after);
+    expect(await installer.status()).toMatchObject({ installed: true, partial: false, ports: [47822] });
+    expect((await installer.repair()).changed).toBe(false); // idempotent
+  });
+});
+
+describe('the 0.2.x command shape', () => {
+  /** settings.json as 0.2.x wrote it with the command transport */
+  const v02 = (p = 47821): Record<string, any> => {
+    const s = applyInstall(structuredClone(USER_SETTINGS), cmd(p)) as Record<string, any>;
+    for (const ev of OFFICE_HOOK_EVENTS) {
+      if (!(BASE_HOOK_EVENTS as readonly string[]).includes(ev)) delete s.hooks[ev];
+      else for (const g of s.hooks[ev]) for (const h of g.hooks) if (h.async) h.command = COMMAND_V02(p);
+    }
+    return s;
+  };
+
+  it('is recognized as ours (port, status), updated to the current shape only by an install', async () => {
+    expect(ourCommandInfo(COMMAND_V02(47999), TOKEN)).toEqual({ port: 47999, format: 1 });
+    expect(ourCommandInfo(COMMAND(47999), TOKEN)).toEqual({ port: 47999, format: 0 });
+    expect(ourCommandInfo(COMMAND_V02(47999).replace(" --noproxy '*'", ''), TOKEN)).toEqual({ port: 47999, format: 2 });
+    transport = 'command';
+    const text = JSON.stringify(v02(), null, 2) + '\n';
+    writeFileSync(settingsFile(), text);
+    expect(await installer.status()).toMatchObject({ installed: true, updateAvailable: true, transport: 'command', ports: [47821] });
+    await installer.install();
+    const after = read();
+    for (const ev of OFFICE_HOOK_EVENTS) expect(after.hooks[ev].flatMap((g: any) => g.hooks).filter((h: any) => h.async)).toEqual([{ type: 'command', command: COMMAND(47821), async: true, timeout: 5 }]);
+    expect(await installer.status()).toMatchObject({ installed: true, updateAvailable: false });
+  });
+
+  it('a repair keeps the shape and changes only the port; uninstall removes it', () => {
+    const s = v02();
+    const repaired = applyRepair(s, 47900, TOKEN);
+    expect(JSON.stringify(repaired)).toBe(JSON.stringify(s).replaceAll(':47821/', ':47900/'));
+    expect(applyUninstall(s, TOKEN)).toEqual(USER_SETTINGS);
+  });
+});
+
+describe('complete removal ("彻底移除"): every entry we ever wrote, nothing else', () => {
+  const OLD_TOKEN = 'Old-token_from_a_reset_42';
+  const v01 = (t: string, p: number): string =>
+    `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${t}' >/dev/null 2>&1 || true`;
+  const v02 = (t: string, p: number): string =>
+    `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${t}' >/dev/null 2>&1 || true`;
+
+  it('recognizes our shapes with any token, and nothing that merely looks similar', () => {
+    for (const h of [
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://localhost:5000/hooks/${TOKEN}`, timeout: 9, extra: true },
+      { type: 'http', url: `http://127.0.0.1:1024/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:65535/hooks/${OLD_TOKEN}` },
+      { type: 'command', command: buildHookCommand(47830, OLD_TOKEN), async: true },
+      { type: 'command', command: v02(OLD_TOKEN, 47821) },
+      { type: 'command', command: v01(TOKEN, 1234) }
+    ]) {
+      expect(isAnyOfOurHooks(h)).toBe(true);
+    }
+    for (const h of [
+      { type: 'http', url: 'http://127.0.0.1:47821/hooks/tooshort' },
+      { type: 'http', url: `http://10.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:47821/api/hooks/${OLD_TOKEN}` },
+      // (v0.3.0) look-alikes of another local tool: only the exact shape we write is ours
+      { type: 'http', url: `https://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://localhost:80/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:1023/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:65536/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:047821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}/` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}?x=1` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}#a` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/./${OLD_TOKEN}` },
+      { type: 'http', url: `http://user@127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `HTTP://LOCALHOST:47821/hooks/${OLD_TOKEN}` },
+      { type: 'command', command: `${v02(OLD_TOKEN, 47821)}; rm -rf ~` },
+      { type: 'command', command: v02('bad token with spaces', 47821) },
+      { type: 'command', command: `curl -X POST http://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http' },
+      'http://127.0.0.1:47821/hooks/' + OLD_TOKEN,
+      null
+    ]) {
+      expect(isAnyOfOurHooks(h)).toBe(false);
+    }
+  });
+
+  it('the complete removal keeps a look-alike hook of another local tool', async () => {
+    const lookAlikes = [
+      { type: 'http', url: `https://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://localhost:80/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}?from=other-tool` }
+    ];
+    const ours = { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}` };
+    writeFileSync(settingsFile(), JSON.stringify({ hooks: { Stop: [{ hooks: [...lookAlikes, ours] }] } }));
+    expect(await installer.status()).toMatchObject({ leftovers: 1 });
+    expect((await installer.uninstall()).changed).toBe(true);
+    expect(read()).toEqual({ hooks: { Stop: [{ hooks: lookAlikes }] } });
+  });
+
+  // hand-formatted user file holding: their own hooks (also in our groups and events), entries of
+  // ours with the current token, an earlier token and every command shape, and allowlist entries
+  const userHooks = `{ "type": "command", "command": "say \\"done\\"" }`;
+  const FILE = [
+    '\uFEFF{',
+    '    "model" : "opus",   "env": {"A":"1"},',
+    '',
+    '    // not JSON: replaced below',
+    '    "allowedHttpHookUrls": ["https://hooks.example.com/*", "http://127.0.0.1:*/hooks/' + OLD_TOKEN + '"],',
+    '    "hooks": {',
+    `        "Stop": [ { "hooks": [ ${userHooks}, { "type": "http", "url": "http://127.0.0.1:47821/hooks/${TOKEN}", "timeout": 2 } ] },`,
+    `                  {"hooks":[{"type":"command","command":${JSON.stringify(v02(OLD_TOKEN, 47821))},"async":true,"timeout":5}]} ],`,
+    `        "PreToolUse": [{"matcher":"*","hooks":[{"type":"command","command":${JSON.stringify(v01(OLD_TOKEN, 47821))},"async":true}]}],`,
+    `        "Notification": [`,
+    `            {"hooks": [{"type": "http", "url": "http://localhost:47821/hooks/${OLD_TOKEN}"}]},`,
+    `            {"matcher": "", "hooks": [{"type": "command", "command": "notify-send hi"}]}`,
+    '        ]',
+    '    },',
+    '    "zzz": [1,2,  3]',
+    '}'
+  ]
+    .join('\r\n')
+    .replace('    // not JSON: replaced below\r\n', '');
+  const EXPECTED = [
+    '\uFEFF{',
+    '    "model" : "opus",   "env": {"A":"1"},',
+    '',
+    '    "allowedHttpHookUrls": ["https://hooks.example.com/*"],',
+    '    "hooks": {',
+    `        "Stop": [ { "hooks": [ ${userHooks} ] } ],`,
+    `        "Notification": [`,
+    `            {"matcher": "", "hooks": [{"type": "command", "command": "notify-send hi"}]}`,
+    '        ]',
+    '    },',
+    '    "zzz": [1,2,  3]',
+    '}'
+  ].join('\r\n');
+
+  it('applyRemoveAll keeps the user content; the file edit keeps every other byte', async () => {
+    const parsed = JSON.parse(FILE.slice(1));
+    expect(applyRemoveAll(parsed)).toEqual(JSON.parse(EXPECTED.slice(1)));
+    writeFileSync(settingsFile(), FILE);
+    expect(await installer.status()).toMatchObject({ partial: true, leftovers: 3 });
+    const preview = await installer.previewRemove();
+    expect(preview).toMatchObject({ action: 'remove', before: FILE, after: EXPECTED, creates: false });
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(FILE); // preview never writes
+    const res = await installer.uninstall();
+    expect(res.changed).toBe(true);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(EXPECTED);
+    expect(readFileSync(res.backupPath as string, 'utf8')).toBe(FILE);
+    expect(await installer.status()).toMatchObject({ installed: false, partial: false, leftovers: 0 });
+    expect((await installer.uninstall()).changed).toBe(false); // nothing left: no write, no backup
+    expect(backups()).toHaveLength(1);
+  });
+
+  it('install then complete removal gives back the exact bytes of an unusual file', async () => {
+    // (an event array that is empty before the install cannot be told apart from one we emptied:
+    // it is removed with our entry, as uninstall always did; hence a user group here)
+    const odd = '{"a":[1, 2 ,3],\n\t\t"hooks" :{ "Stop":[ {"hooks": [ {"type":"command","command":"x"} ]} ] } ,"z": "\\u00e9"}';
+    for (const t of ['http', 'command'] as const) {
+      transport = t;
+      writeFileSync(settingsFile(), odd);
+      await installer.install();
+      expect(readFileSync(settingsFile(), 'utf8')).not.toBe(odd);
+      await installer.uninstall();
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(odd);
+    }
+  });
+
+  it('the documented exceptions: a "hooks" object or an event array that was empty before the install goes too', async () => {
+    // after an install neither can be told apart from one we created or emptied; a file without a
+    // "hooks" key (the usual case) must come back without one, so the empty object is removed
+    // (README: precise mode, 安全措施)
+    for (const [original, restored] of [
+      ['{\n  "hooks": {},\n  "x": 1\n}\n', '{\n  "x": 1\n}\n'],
+      ['{\n  "hooks": { "Stop": [] },\n  "x": 1\n}\n', '{\n  "x": 1\n}\n'],
+      ['{\n  "x": 1\n}\n', '{\n  "x": 1\n}\n']
+    ] as const) {
+      for (const t of ['http', 'command'] as const) {
+        transport = t;
+        writeFileSync(settingsFile(), original);
+        await installer.install();
+        await installer.uninstall();
+        expect(readFileSync(settingsFile(), 'utf8')).toBe(restored);
+      }
+    }
+    const readme = readFileSync(join(__dirname, '../../../README.md'), 'utf8');
+    expect(readme).toContain('安装前就为空的 `"hooks": {}`');
+  });
+
+  it('covers the other settings files too, in one preview, each left byte for byte otherwise', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'ao-installer-home-'));
+    try {
+      const homeOriginal = '{\n  "theme": "dark"\n}\n';
+      const homeWithOurs = `{\n  "theme": "dark",\n  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": ${JSON.stringify(v02(OLD_TOKEN, 47821))}, "async": true, "timeout": 5}]}]}\n}\n`;
+      writeFileSync(join(home, 'settings.json'), homeWithOurs);
+      const two = new HooksInstaller({ configDir: () => dir, otherConfigDirs: () => [home], port: () => port, token: () => TOKEN, transport: () => 'command', log: () => {} });
+      writeFileSync(settingsFile(), FILE);
+      const preview = await two.previewRemove();
+      expect(preview.after).toBe(EXPECTED);
+      expect(preview.others).toEqual([{ settingsPath: join(home, 'settings.json'), before: homeWithOurs, after: homeOriginal }]);
+      await two.uninstall();
+      expect(readFileSync(join(home, 'settings.json'), 'utf8')).toBe(homeOriginal);
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(EXPECTED);
+      expect((await two.previewRemove()).others).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('without any settings file: an empty preview, nothing created', async () => {
+    expect(await installer.previewRemove()).toMatchObject({ before: '', after: '', action: 'remove' });
+    expect((await installer.uninstall()).changed).toBe(false);
+    expect(existsSync(settingsFile())).toBe(false);
   });
 });

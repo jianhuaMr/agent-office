@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
 import { openDelivery, type DeliveryOpenDeps } from '../../../src/main/core/delivery/open';
-import { verifyCandidates } from '../../../src/main/core/delivery/verify';
+import { blockedRoots, verifyCandidates } from '../../../src/main/core/delivery/verify';
 import type { DeliveryVerifier } from '../../../src/main/core/model/identity';
 import { AgentRegistry, DELIVERY_TEXT_MAX, SEEN_DELIVERY_OPEN_MS } from '../../../src/main/core/model/registry';
 import { FakeClock, tempDir, waitFor } from './helpers';
@@ -226,7 +226,11 @@ describe('verified deliveries', () => {
   it('a verification that hangs is cut at the timeout and published with what was verified', async () => {
     const dir = project();
     const ok = file(dir, 'ok.md');
-    const stat = (p: string) => (p.endsWith('hang.xlsx') ? new Promise<never>(() => {}) : import('node:fs/promises').then((m) => m.stat(p)));
+    // hangs until the end of the test (a stat still hanging blocks its folder process-wide, and
+    // the other tests use the same temp folder)
+    let answer: (() => void) | undefined;
+    const hang = new Promise<never>((_, reject) => (answer = () => reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))));
+    const stat = (p: string) => (p.endsWith('hang.xlsx') ? hang : import('node:fs/promises').then((m) => m.stat(p)));
     const s = setup({ verifier: (req) => verifyCandidates(req, { stat, timeoutMs: 40 }) });
     s.send({ type: 'session.meta', cwd: dir });
     s.send({ type: 'user.prompt', text: 'q' });
@@ -234,6 +238,8 @@ describe('verified deliveries', () => {
     s.tool('Write', { file_path: ok });
     s.send({ type: 'turn.end', reason: 'end_turn' });
     expect(await s.settled()).toMatchObject({ kind: 'doc', items: items([ok, 'doc']) });
+    answer?.();
+    await waitFor(() => blockedRoots().length === 0);
   });
 
   it('a new prompt before the verification finished: the old result is not shown', async () => {

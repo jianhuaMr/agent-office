@@ -24,7 +24,6 @@ import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { demoCellBlocked, departmentPatch, isDemoDepartment } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { habitsLine } from '../../../../src/renderer/src/ui/components/ProfilePanel';
-import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore } from '../../../../src/renderer/src/store/store';
 
@@ -194,18 +193,6 @@ describe('save errors (profile, wardrobe)', () => {
   });
 });
 
-describe('dispatch preview', () => {
-  it('re-asks when who is here or their status changes, not on every live update', () => {
-    const a = agent('a', { status: 'working' });
-    const b = agent('b', { status: 'idle' });
-    const key = presenceKey({ a, b });
-    expect(presenceKey({ a: { ...a, lastActivityAt: NOW + 5_000, liveText: { kind: 'thinking', text: 'x', at: NOW } }, b })).toBe(key);
-    expect(presenceKey({ a: { ...a, status: 'idle' }, b })).not.toBe(key);
-    expect(presenceKey({ a })).not.toBe(key);
-    expect(presenceKey({ a, b: { ...b, status: 'offline' } })).toBe(presenceKey({ a }));
-  });
-});
-
 describe('wardrobe', () => {
   it('steps through "as born" first and wraps around', () => {
     expect(choicesOf('beard')).toEqual([undefined, true, false]);
@@ -322,14 +309,6 @@ describe('mock directory (browser mock)', () => {
     const fin = mock.directory().departments.find((x) => x.cwd === FIN)!;
     expect(mock.editDepartment(fin.id, { name: '财'.repeat(40) }).departments.find((x) => x.id === fin.id)?.name).toHaveLength(40);
     expect(() => mock.editDepartment(fin.id, { name: '财'.repeat(41) })).toThrow(/too long/);
-  });
-
-  it('dispatch preview: a free person of the department, or a new hire', () => {
-    const { mock } = make([agent('a', { status: 'working' })]);
-    const p = mock.preview(FIN);
-    expect(p.departmentName).toBeTruthy();
-    expect(p.staffName).toBeTruthy();
-    expect(mock.preview('/work/brand-new').staffName).toBeUndefined();
   });
 });
 

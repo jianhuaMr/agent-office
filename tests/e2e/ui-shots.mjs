@@ -44,15 +44,14 @@ async function openProfile(page, name) {
 
 /** @param {Page} page */
 async function hireSomeone(page) {
-  const { agentId } = await page.evaluate(() =>
-    window.office.dispatch({ prompt: '把 12 月的发票按供应商整理一下', cwd: '/work/finance-reports', model: 'default', permissionMode: 'default' })
-  );
+  // the browser mock only: a new terminal session shows up (the office never starts one)
+  const agentId = await page.evaluate(() => window.office.simulation.arrive('把 12 月的发票按供应商整理一下', '/work/finance-reports'));
   for (let i = 0; i < 50; i++) {
     const name = await page.evaluate(async (id) => (await window.office.getStaff()).staff.find((s) => s.presentAgentId === id)?.name, agentId);
     if (name) return name;
     await page.waitForTimeout(200);
   }
-  throw new Error('the dispatched agent never joined the staff directory');
+  throw new Error('the new session never joined the staff directory');
 }
 
 /** name → [query, action] */
@@ -106,7 +105,7 @@ const SHOTS = [
     '',
     async (p) => {
       // a conversation from the Downloads folder works in the temporary project group
-      await p.evaluate(() => window.office.dispatch({ prompt: '整理一下下载的报价单', cwd: '/home/demo/Downloads', model: 'default', permissionMode: 'default' }));
+      await p.evaluate(() => window.office.simulation.arrive('整理一下下载的报价单', '/home/demo/Downloads'));
       await p.getByTestId('open-team').click();
       const dept = p.locator('[data-testid="team-dept-open"]').last();
       for (let i = 0; i < 50 && (await p.getByTestId('team-dept-open').count()) < 5; i++) await p.waitForTimeout(200);
@@ -141,14 +140,6 @@ const SHOTS = [
       await p.locator('[data-testid="agent-list"] [data-agent-id="sess-noon"]').click();
       await p.getByTestId('detail-rename').and(p.locator(':disabled')).waitFor();
       await p.getByTestId('detail-rename').hover({ force: true });
-    }
-  ],
-  [
-    'dispatch-preview',
-    '',
-    async (p) => {
-      await p.getByTestId('open-dispatch').click();
-      await p.getByTestId('dispatch-preview').filter({ hasText: /接手|招聘/ }).waitFor();
     }
   ],
   [

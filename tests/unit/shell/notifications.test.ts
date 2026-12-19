@@ -71,7 +71,7 @@ const feed = (agentId: string, kind: FeedItem['kind'], params: FeedItem['params'
   params
 });
 
-function harness(opts: { locale?: Locale; focused?: boolean; prefs?: Partial<Settings['notifications']> } = {}) {
+function harness(opts: { locale?: Locale; focused?: boolean; prefs?: Partial<Settings['notifications']>; demo?: string[] } = {}) {
   let now = 1_000_000;
   const shown: ShownNotification[] = [];
   const timers: Array<{ fn: () => void; at: number; cancelled: boolean }> = [];
@@ -81,6 +81,7 @@ function harness(opts: { locale?: Locale; focused?: boolean; prefs?: Partial<Set
     locale: () => opts.locale ?? 'en',
     isMainFocused: () => focused,
     show: (n) => shown.push(n),
+    ...(opts.demo ? { isDemo: (id: string) => opts.demo?.includes(id) ?? false } : {}),
     now: () => now,
     setTimer: (fn, ms) => {
       const t = { fn, at: now + ms, cancelled: false };
@@ -103,6 +104,18 @@ function harness(opts: { locale?: Locale; focused?: boolean; prefs?: Partial<Set
 }
 
 describe('FeedNotifier', () => {
+  it('(v0.3.0) demo people never notify: neither waits nor deliveries', () => {
+    const h = harness({ demo: ['demo-1'] });
+    expect(h.notifier.describe(feed('demo-1', 'waiting', { reason: 'permission', tool: 'Bash', certain: 1 }))).toBeNull();
+    expect(h.notifier.describe(feed('demo-1', 'finished', { durationSec: 300, title: 'Report' }))).toBeNull();
+    h.notifier.handle(feed('demo-1', 'waiting', { reason: 'permission', certain: 1 }));
+    h.advance(60_000);
+    expect(h.shown).toEqual([]);
+    // a real person next to them still notifies
+    h.notifier.handle(feed('real-1', 'waiting', { reason: 'permission', certain: 1 }));
+    expect(h.shown).toHaveLength(1);
+  });
+
   it('waiting: permission with tool, question, input, free message (en + zh-CN)', () => {
     const h = harness();
     expect(h.notifier.describe(feed('a', 'waiting', { reason: 'permission', tool: 'Bash' }, '小橙'))).toMatchObject({
@@ -192,5 +205,17 @@ describe('FeedNotifier', () => {
     expect(h.shown).toHaveLength(2);
     h.notifier.handle(feed('e', 'waiting', { reason: 'input' }, '戊'));
     expect(h.shown).toHaveLength(2);
+  });
+});
+
+describe('notificationFailureLine', () => {
+  it('logs the reason a notification was not shown, on one bounded line', async () => {
+    const { notificationFailureLine } = await import('../../../src/main/shell/notifications');
+    expect(notificationFailureLine('Notifications are not allowed\nfor this application')).toBe(
+      'notification not shown: Notifications are not allowed for this application'
+    );
+    expect(notificationFailureLine(new Error('boom'))).toBe('notification not shown: boom');
+    expect(notificationFailureLine('')).toBe('notification not shown: unknown error');
+    expect(notificationFailureLine('x'.repeat(1000)).length).toBeLessThan(340);
   });
 });

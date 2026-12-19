@@ -1,6 +1,6 @@
 /**
  * A small living office for the browser mock: agents switch tools, finish turns, rest,
- * wait for approvals and get new prompts; feed items flow every few seconds. Driven by a
+ * wait for the user and get new prompts; feed items flow every few seconds. Driven by a
  * seeded PRNG so runs look alike. `freeze` keeps the initial setup and never ticks.
  */
 import type { IpcEvents } from '@shared/ipc';
@@ -8,15 +8,13 @@ import type {
   AgentId,
   AgentSnapshot,
   AgentsUpdate,
-  ApprovalDecision,
-  DispatchSpec,
   FeedItem,
   OfficeStats,
   ProjectInfo,
   TimelineEntry
 } from '@shared/types';
 import { hashSeed, makeFakeAgent } from './fakeAgents';
-import { buildCast, buildFeedBacklog, buildTimeline, deliverySummaryOf, feedItem, NAME_POOL, tool, WORK_STEPS } from './scenario';
+import { buildCast, buildFeedBacklog, buildTimeline, deliverySummaryOf, feedItem, tool, WORK_STEPS } from './scenario';
 import { enText, toEnglish } from './scenarioEn';
 import { deliveryFor, liveTextFor } from './widgetPresets';
 
@@ -65,9 +63,8 @@ export class OfficeSimulation {
   private readonly rnd = mulberry32(20261215);
   private readonly emit: MockEmit;
   private backlog: FeedItem[] = [];
-  private requestCounter = 1;
-  private dispatched = 0;
   private liveCounter = 0;
+  private arrived = 0;
   /** deliveries produced today (`id@at`), kept after they are acknowledged, like main's count */
   private readonly deliveredToday = new Set<string>();
 
@@ -249,8 +246,8 @@ export class OfficeSimulation {
           if (st.ticks >= 10 && this.rnd() < 0.3) this.newPrompt(a, st, now);
           break;
         case 'waiting':
-          // uncertain (heuristic) waits clear on their own after a while
-          if (!a.waiting?.approval && st.ticks >= 14) {
+          // waits clear on their own after a while (the user answered in the terminal)
+          if (st.ticks >= 14) {
             this.patch(a.id, { status: 'working', waiting: undefined, lastActivityAt: now });
             st.ticks = 0;
           }
@@ -262,11 +259,10 @@ export class OfficeSimulation {
           break;
       }
     }
-    this.maybeRequestApproval(now);
   }
 
   private tickWorking(a: AgentSnapshot, st: SimState, now: number): void {
-    if (a.kind === 'main' && st.ticks >= st.workTicks && a.origin !== 'office') {
+    if (a.kind === 'main' && st.ticks >= st.workTicks) {
       this.finish(a, st, now);
       return;
     }
@@ -339,73 +335,26 @@ export class OfficeSimulation {
     if (next) this.feed(next, 'prompt', { text });
   }
 
-  /** office agents that are idle get a new approval request now and then */
-  private maybeRequestApproval(now: number): void {
-    for (const a of this.list()) {
-      if (a.origin !== 'office' || !a.capabilities.canApprove) continue;
-      const st = this.sim.get(a.id);
-      if (!st || a.status !== 'working' || st.ticks < 4 || this.rnd() > 0.25) continue;
-      const requestId = `req-${++this.requestCounter}`;
-      const input = { command: 'npm run lint -- --fix', description: 'Fix lint errors' };
-      const waiting = this.patch(a.id, {
-        status: 'waiting',
-        activity: 'running',
-        currentTool: tool('Bash', input, now),
-        waiting: {
-          reason: 'permission',
-          certain: true,
-          message: this.tx(`Claude 想要运行一条命令：${input.command}`),
-          approval: { requestId, toolName: 'Bash', summary: input.command, input, createdAt: now }
-        }
-      });
-      st.ticks = 0;
-      if (waiting) {
-        this.addTimeline(a.id, { at: now, kind: 'approval', text: this.tx(`Bash 请求执行：${input.command}`) });
-        this.feed(waiting, 'waiting', { reason: 'permission', tool: 'Bash', message: input.command });
-      }
-    }
-  }
-
   /* ------------------------------------------------------------ API operations */
 
-  approve(id: AgentId, requestId: string, decision: ApprovalDecision): void {
-    const a = this.agents.get(id);
-    if (!a) throw new Error(`NOT_FOUND: no agent ${id}`);
-    if (a.origin !== 'office') throw new Error('NOT_OFFICE_AGENT: not an office agent');
-    if (a.waiting?.approval?.requestId !== requestId) throw new Error('NOT_FOUND: approval request expired');
+  /**
+   * (mock only, not part of OfficeAPI) a new terminal session shows up in `cwd` — the screenshot
+   * script uses it to show a fresh hire. The office itself never starts sessions.
+   */
+  arrive(prompt: string, cwd: string): AgentId {
     const now = Date.now();
-    const st = this.sim.get(id);
-    if (st) st.ticks = 0;
-    if (decision.behavior === 'allow') {
-      this.addTimeline(id, { at: now, kind: 'approval', text: this.tx(decision.always ? '已批准（本会话总是允许）' : '已批准') });
-      this.patch(id, { status: 'working', waiting: undefined, lastActivityAt: now, currentTool: a.currentTool ? { ...a.currentTool, startedAt: now } : undefined });
-    } else {
-      this.addTimeline(id, { at: now, kind: 'approval', text: this.tx(decision.message ? `已拒绝：${decision.message}` : '已拒绝') });
-      this.patch(id, { status: 'working', activity: 'thinking', waiting: undefined, currentTool: undefined, lastActivityAt: now });
-    }
-  }
-
-  dispatch(spec: DispatchSpec, cliFound: boolean): AgentId {
-    if (!cliFound) throw new Error('CLI_NOT_FOUND: Claude Code CLI was not found on this machine');
-    if (!spec.cwd || !spec.cwd.startsWith('/')) throw new Error(`CWD_INVALID: ${spec.cwd} is not a directory`);
-    const now = Date.now();
-    const id = `office-${now.toString(36)}-${++this.dispatched}`;
-    const name = spec.name?.trim() || this.tx(NAME_POOL[(this.dispatched - 1) % NAME_POOL.length] ?? 'Nova');
-    const cwd = spec.cwd.replace(/\/+$/, '');
-    const project: ProjectInfo = { key: cwd, cwd, name: cwd.split('/').pop() || cwd };
+    const id = `sess-new-${now.toString(36)}-${++this.arrived}`;
+    const dir = cwd.replace(/\/+$/, '') || cwd;
+    const project: ProjectInfo = { key: dir, cwd: dir, name: dir.split('/').pop() || dir };
     const agent = makeFakeAgent(
       {
         id,
-        displayName: name,
+        displayName: 'Nova',
         avatarSeed: hashSeed(id),
-        origin: 'office',
-        role: spec.roleId,
         project,
-        title: spec.prompt.split('\n')[0]?.slice(0, 40),
-        firstPrompt: spec.prompt,
-        lastPrompt: spec.prompt,
-        model: spec.model && spec.model !== 'default' ? `claude-${spec.model}-4-5` : undefined,
-        permissionMode: spec.permissionMode,
+        title: prompt.split('\n')[0]?.slice(0, 40),
+        firstPrompt: prompt,
+        lastPrompt: prompt,
         status: 'working',
         activity: 'thinking',
         statusSince: now,
@@ -414,63 +363,20 @@ export class OfficeSimulation {
         counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 1 },
         createdAt: now,
         lastActivityAt: now,
-        capabilities: { canMessage: true, canInterrupt: true, canApprove: true },
-        entrypoint: 'sdk-ts'
+        entrypoint: 'cli'
       },
       now
     );
-    this.timelines.set(id, [{ id: `${id}#0`, at: now, kind: 'prompt', text: spec.prompt }]);
+    this.timelines.set(id, [{ id: `${id}#0`, at: now, kind: 'prompt', text: prompt }]);
     this.sim.set(id, { ticks: 0, workTicks: 16, step: 0 });
-    // the HTTP round trip + elevator ride: appear a moment later
-    setTimeout(() => {
-      this.upsert(agent);
-      this.feed(agent, 'arrived', { project: project.name });
-      this.feed(agent, 'prompt', { text: spec.prompt.slice(0, 120) });
-    }, 250);
+    this.upsert(agent);
+    this.feed(agent, 'arrived', { project: project.name });
+    this.feed(agent, 'prompt', { text: prompt.slice(0, 120) });
     return id;
-  }
-
-  send(id: AgentId, text: string): void {
-    const a = this.requireOffice(id);
-    const now = Date.now();
-    this.addTimeline(id, { at: now, kind: 'prompt', text });
-    const st = this.sim.get(id);
-    if (st) st.ticks = 0;
-    const next = this.patch(id, {
-      status: a.status === 'waiting' ? 'waiting' : 'working',
-      activity: a.status === 'waiting' ? a.activity : 'thinking',
-      lastPrompt: text,
-      lastActivityAt: now,
-      delivery: undefined,
-      turnStartedAt: a.status === 'working' || a.status === 'waiting' ? a.turnStartedAt : now
-    });
-    if (next) this.feed(next, 'prompt', { text: text.slice(0, 120) });
-  }
-
-  interrupt(id: AgentId): void {
-    this.requireOffice(id);
-    const now = Date.now();
-    this.addTimeline(id, { at: now, kind: 'status', text: 'interrupted', status: 'idle' });
-    this.patch(id, { status: 'idle', activity: 'none', currentTool: undefined, waiting: undefined, lastActivityAt: now });
-  }
-
-  stopAgent(id: AgentId): void {
-    const a = this.requireOffice(id);
-    const now = Date.now();
-    this.addTimeline(id, { at: now, kind: 'status', text: 'offline', status: 'offline' });
-    const next = this.patch(id, { status: 'offline', activity: 'none', currentTool: undefined, waiting: undefined, capabilities: { canMessage: false, canInterrupt: false, canApprove: false } });
-    this.feed(next ?? a, 'left', { project: a.project.name });
   }
 
   rename(id: AgentId, name: string | null, fallback: string): void {
     if (!this.agents.has(id)) throw new Error(`NOT_FOUND: no agent ${id}`);
     this.patch(id, { displayName: name ?? fallback });
-  }
-
-  private requireOffice(id: AgentId): AgentSnapshot {
-    const a = this.agents.get(id);
-    if (!a) throw new Error(`NOT_FOUND: no agent ${id}`);
-    if (a.origin !== 'office') throw new Error('NOT_OFFICE_AGENT: only office agents accept this');
-    return a;
   }
 }

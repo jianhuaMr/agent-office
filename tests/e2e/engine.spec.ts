@@ -11,11 +11,13 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   FIXTURES,
   agentsOf,
+  closeRosterDrawer,
   collectPageErrors,
   launchApp,
   replay,
   setWindowSize,
   shot,
+  showRoster,
   waitForLog,
   waitForUi,
   type LaunchedApp,
@@ -41,6 +43,11 @@ interface EngineDebug {
   paused: boolean;
   reducedMotion: boolean;
   frames: number;
+  /** (v0.3.0) wakes of the frame loop, painted or not; what it does now; frames per reason */
+  ticks: number;
+  tier: 'hidden' | 'motion' | 'ambient' | 'rest';
+  roomLive: boolean;
+  wakes: Record<'start' | 'state' | 'input' | 'resize' | 'visibility' | 'options' | 'motion' | 'ambient' | 'change' | 'deadline', number>;
   actors: number;
   hour: number;
   darkness: number;
@@ -102,7 +109,8 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await setWindowSize(app, page, 1440, 900);
+  // a small display can give less (macOS keeps a window inside the screen): the size it got counts
+  const size = await setWindowSize(app, page, 1440, 900);
 
   await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   // let the demo agents settle at their desks / sofa
@@ -121,15 +129,18 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const fill = Math.max((st.nativeW * st.scale) / canvas.width, (st.nativeH * st.scale) / canvas.height);
   expect(fill).toBeGreaterThan(0.85);
   expect(fill).toBeLessThanOrEqual(1.002);
-  expect(st.scale).toBeGreaterThan(1.3);
-  await shot(page, 'engine-1440x900.png');
+  // at 1440x900 well above 1:1; a smaller window (small display) still never draws it at 1:1 or less
+  expect(st.scale).toBeGreaterThan(size.width === 1440 && size.height === 900 ? 1.3 : 1);
+  await shot(page, `engine-${size.width}x${size.height}.png`);
 
-  // list → engine
-  const row = (id: string) => page.getByTestId('agent-list').locator(`[data-agent-id="${id}"]`);
+  // list → engine (below 1100px the list is a drawer over the canvas: closed again before the canvas part)
+  const list = await showRoster(page);
+  const row = (id: string) => list.locator(`[data-agent-id="${id}"]`);
   await row('demo-coder').click();
   await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-coder');
+  await closeRosterDrawer(page);
 
-  // canvas → list (the resting agent does not walk around)
+  // canvas → list (the resting agent does not walk around; a narrow window opens the drawer on the row)
   const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
   expect(sleepy).not.toBeNull();
   await page.mouse.move(sleepy.x, sleepy.y);
@@ -142,6 +153,7 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await expect(row('demo-sleepy')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
   await expect(page.getByTestId('delivery-card')).toHaveCount(0);
+  await closeRosterDrawer(page);
 
   // double-click → activate → the camera follows the agent; the delivery is still unseen
   await page.mouse.dblclick(sleepy.x, sleepy.y);
@@ -197,8 +209,12 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await setHidden(true);
   await expect.poll(async () => (await engineState(page))?.paused).toBe(true);
   const f0 = (await engineState(page))!.frames;
+  // (v0.3.0) not even a wake of the loop while hidden
+  const t0 = (await engineState(page))!.ticks;
   await page.waitForTimeout(1500);
   expect((await engineState(page))!.frames).toBe(f0);
+  expect((await engineState(page))!.ticks).toBe(t0);
+  expect((await engineState(page))!.tier).toBe('hidden');
   await setHidden(false);
   await expect.poll(async () => (await engineState(page))?.paused).toBe(false);
   await expect.poll(async () => (await engineState(page))!.frames).toBeGreaterThan(f0 + 5);
@@ -210,9 +226,121 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const onScreen = (id: string) => page.evaluate((x) => (globalThis as unknown as E2EWindow).__aoEngine?.agentScreenRect(x) !== null, id);
   await expect.poll(() => onScreen(LEAD), { timeout: 20_000 }).toBe(true);
   await expect.poll(() => onScreen(SUB), { timeout: 20_000 }).toBe(true);
+  await showRoster(page);
   await row(LEAD).click();
   await expect.poll(async () => (await engineState(page))?.selected).toBe(LEAD);
   await replayed;
+
+  expect(pageErrors).toEqual([]);
+});
+
+/** Simulate the page being hidden / shown (a page Playwright is attached to always reports 'visible'). */
+function setPageHidden(page: Page, hidden: boolean): Promise<void> {
+  return page.evaluate((h) => {
+    const doc = (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document;
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => h });
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+    doc.dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('visibilitychange'));
+  }, hidden);
+}
+
+test('(v0.3.0) on-demand frames: a static office paints nothing, a change is painted at once, walking is capped, hidden sleeps', async () => {
+  // nobody connected: an empty office (no demo)
+  app = await launchApp();
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await setWindowSize(app, page, 1280, 800);
+
+  // a static scene settles to rest within a few seconds …
+  await expect.poll(async () => (await engineState(page))?.tier, { timeout: 10_000 }).toBe('rest');
+  const s0 = (await engineState(page))!;
+  expect(s0.wakes.start).toBe(1);
+  await page.waitForTimeout(4000);
+  const s1 = (await engineState(page))!;
+  // … and then paints ~0 frames per second (one may fall on a new minute's daylight) while the
+  // loop is asleep: about one probe of the simulation per second, not a wake per display frame
+  expect(s1.frames - s0.frames).toBeLessThanOrEqual(1);
+  expect(s1.ticks - s0.ticks).toBeLessThanOrEqual(8);
+  expect(s1.roomLive).toBe(false);
+  expect(s1.tier).toBe('rest');
+
+  // a change from outside is painted on the next frame: zoom in, fit again
+  await page.getByRole('button', { name: '放大' }).click();
+  await expect.poll(async () => (await engineState(page))!.frames, { timeout: 2000 }).toBeGreaterThan(s1.frames);
+  await page.getByRole('button', { name: '适应窗口' }).click();
+  await expect.poll(async () => (await engineState(page))?.auto).toBe(true);
+  // a resize too
+  const f1 = (await engineState(page))!.frames;
+  await setWindowSize(app, page, 1200, 760);
+  await expect.poll(async () => (await engineState(page))!.frames, { timeout: 2000 }).toBeGreaterThan(f1);
+  await expect.poll(async () => (await engineState(page))?.tier, { timeout: 10_000 }).toBe('rest');
+
+  // someone arrives: the arrival is painted, the walk runs at most at the motion cap (30 fps)
+  const before = (await engineState(page))!;
+  const t0 = Date.now();
+  const replayed = replay(app, join(FIXTURES, 'basic-cli.jsonl'), ['--speed', '4', '--max-gap', '1.5']);
+  await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(async () => (await engineState(page))!.wakes.motion, { timeout: 20_000 }).toBeGreaterThan(before.wakes.motion + 5);
+  await replayed;
+  const after = (await engineState(page))!;
+  const seconds = (Date.now() - t0) / 1000;
+  expect(after.wakes.state).toBeGreaterThan(before.wakes.state);
+  expect(after.frames - before.frames).toBeLessThanOrEqual(Math.ceil(seconds * 31) + 5);
+
+  // hidden: no frames and no wakes at all; shown again: painted at once
+  await setPageHidden(page, true);
+  await expect.poll(async () => (await engineState(page))?.tier).toBe('hidden');
+  const h0 = (await engineState(page))!;
+  await page.waitForTimeout(1500);
+  const h1 = (await engineState(page))!;
+  expect(h1.frames).toBe(h0.frames);
+  expect(h1.ticks).toBe(h0.ticks);
+  await setPageHidden(page, false);
+  await expect.poll(async () => (await engineState(page))!.wakes.visibility, { timeout: 2000 }).toBeGreaterThan(h1.wakes.visibility);
+  expect((await engineState(page))!.frames).toBeGreaterThan(h1.frames);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('narrow window (a small display): the roster is a drawer; a click on a person opens it, a double-click follows them', async () => {
+  app = await launchApp({ settings: { demoMode: 'on' } });
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await setWindowSize(app, page, 960, 600); // the minimum window size: below the 1100px side-panel breakpoint
+  await expect(page.getByTestId('app')).toHaveClass(/is-narrow/);
+  await expect(page.getByTestId('side-panel')).toHaveCount(0);
+  await expect(page.getByTestId('toggle-panel')).toHaveAttribute('aria-pressed', 'false');
+
+  await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
+  await expect
+    .poll(async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.status, { timeout: 15_000 })
+    .toBe('resting');
+  await page.waitForTimeout(2500);
+  const drawer = page.locator('.ao-panel.is-drawer');
+
+  // a click on a person selects them and opens the drawer on their row and detail
+  const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
+  expect(sleepy).not.toBeNull();
+  await page.mouse.click(sleepy.x, sleepy.y);
+  await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByTestId('agent-list').locator('[data-agent-id="demo-sleepy"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(drawer.getByTestId('agent-detail')).toBeVisible();
+  await shot(page, 'engine-960x600-drawer.png');
+
+  // a double-click on a person follows them: the drawer does not open over the canvas in between
+  await closeRosterDrawer(page);
+  await page.mouse.dblclick(sleepy.x, sleepy.y);
+  await expect.poll(async () => (await engineState(page))?.followId).toBe('demo-sleepy');
+  await expect(page.locator('.ao-follow-chip')).toBeVisible();
+  await page.waitForTimeout(1000);
+  await expect(drawer).toHaveCount(0);
+
+  // the top bar's toggle opens the whole roster
+  const list = await showRoster(page);
+  await expect.poll(() => list.locator('li.ao-row').count()).toBeGreaterThanOrEqual(5);
 
   expect(pageErrors).toEqual([]);
 });
@@ -247,6 +375,13 @@ test('widget engine: island over transparent corners, click-through follows the 
 
   const st = (await engineState(widget, true))!;
   expect(st).toMatchObject({ scene: 'widget', auto: false, paused: false });
+  // (v0.3.0) the widget runs the same on-demand loop: at most its 15 fps cap, never a frame per display refresh
+  expect(st.wakes.start).toBe(1);
+  expect(['motion', 'ambient', 'rest']).toContain(st.tier);
+  const w0 = Date.now();
+  await widget.waitForTimeout(2000);
+  const st2 = (await engineState(widget, true))!;
+  expect(st2.frames - st.frames).toBeLessThanOrEqual(Math.ceil(((Date.now() - w0) / 1000) * 15) + 2);
   const stats = await canvasStats(widget, 'canvas');
   expect(stats.corners).toEqual([0, 0, 0, 0]);
   expect(stats.centerAlpha).toBe(255);
@@ -264,6 +399,24 @@ test('widget engine: island over transparent corners, click-through follows the 
   // right click on the island → the widget's context menu
   await widget.mouse.click(box.x + box.width / 2, box.y + box.height * 0.55, { button: 'right' });
   await waitForLog(app, /widget menu/);
+
+  // (v0.3.0) it runs without background throttling, which alone would keep its page "visible"
+  // while the window is hidden: hidden, throttling is back on (the page then reports itself hidden
+  // and the engine stops drawing — a page Playwright is attached to always reports 'visible', so
+  // that part is not observable here); shown again, it is off
+  const widgetWindow = (show: boolean | null): Promise<boolean> =>
+    app!.electronApp.evaluate(({ BrowserWindow }, s) => {
+      const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'))!;
+      if (s === true) w.showInactive();
+      else if (s === false) w.hide();
+      return w.webContents.getBackgroundThrottling();
+    }, show);
+  expect(await widgetWindow(null)).toBe(false);
+  await widgetWindow(false);
+  await expect.poll(() => widgetWindow(null)).toBe(true);
+  await widgetWindow(true);
+  await expect.poll(() => widgetWindow(null)).toBe(false);
+  await expect.poll(async () => (await engineState(widget, true))?.paused).toBe(false);
 
   expect(widgetErrors).toEqual([]);
 });

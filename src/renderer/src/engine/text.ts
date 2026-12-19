@@ -26,7 +26,6 @@ interface Strings {
   unconfirmed: string;
   silentFor: (d: string) => string;
   lastAt: (x: string) => string;
-  processRunning: string;
   error: string;
   delivered: string;
   /** (v0.2.0) name tag word for an unseen delivery: the legend's word (wdg.level.delivered) */
@@ -41,6 +40,10 @@ interface Strings {
   foldedMaybe: (n: number) => string;
   /** (WP9) "+N" chip: folded agents in error (not "waiting for you") */
   foldedError: (n: number) => string;
+  /** (v0.3.0) the name tag's word for a subagent (docs/OFFICE.md §8.1) */
+  helper: string;
+  /** (v0.3.0) the name tag of a person without a session */
+  unbound: string;
 }
 
 const STRINGS: Record<Locale, Strings> = {
@@ -81,16 +84,17 @@ const STRINGS: Record<Locale, Strings> = {
     unconfirmed: '暂时无法确认',
     silentFor: (d) => `已 ${d}没有新动静`,
     lastAt: (x) => `（最后在：${x}）`,
-    processRunning: '进程仍在运行',
     error: '出错了',
     delivered: '交付了',
     toReview: '交付待看',
     idle: '空闲',
     calm: '大家都在休息',
-    empty: '办公室空着，等你派活',
+    empty: '办公室空着',
     foldedNeed: (n) => `${n} 人等你`,
     foldedMaybe: (n) => `${n} 人可能在等你`,
-    foldedError: (n) => `${n} 人出错`
+    foldedError: (n) => `${n} 人出错`,
+    helper: '帮手',
+    unbound: '没有接上任务'
   },
   en: {
     verb: {
@@ -129,7 +133,6 @@ const STRINGS: Record<Locale, Strings> = {
     unconfirmed: 'Unconfirmed',
     silentFor: (d) => `no new activity for ${d}`,
     lastAt: (x) => ` (last: ${x})`,
-    processRunning: 'process still running',
     error: 'hit an error',
     delivered: 'delivered',
     toReview: 'To review',
@@ -138,7 +141,9 @@ const STRINGS: Record<Locale, Strings> = {
     empty: 'The office is empty',
     foldedNeed: (n) => `${n} need you`,
     foldedMaybe: (n) => `${n} may need you`,
-    foldedError: (n) => (n === 1 ? '1 error' : `${n} errors`)
+    foldedError: (n) => (n === 1 ? '1 error' : `${n} errors`),
+    helper: 'Helper',
+    unbound: 'No session'
   }
 };
 
@@ -260,7 +265,6 @@ export function unconfirmedLine(a: AgentSnapshot, nowMs: number, locale: Locale,
   let line = `${S.unconfirmed} · ${S.silentFor(S.min(m))}`;
   if (!full) return line;
   line += S.lastAt(lastActivityPhrase(a, locale));
-  if (a.processRunning) line += ` · ${S.processRunning}`;
   return line;
 }
 
@@ -272,7 +276,7 @@ export function workingLine(a: AgentSnapshot, nowMs: number, locale: Locale): st
 
 /** what the agent waits for: waiting.message, else the current tool summary, else '' */
 export function waitingDetail(a: AgentSnapshot): string {
-  return oneLine(a.waiting?.approval?.summary ? `${a.waiting.approval.toolName} ${a.waiting.approval.summary}` : a.waiting?.message || a.currentTool?.summary || '');
+  return oneLine(a.waiting?.message || a.currentTool?.summary || '');
 }
 
 /**
@@ -302,6 +306,27 @@ export function levelLine(level: AttentionLevel, who: AgentSnapshot, nowMs: numb
     default:
       return workingLine(who, nowMs, locale);
   }
+}
+
+/**
+ * (v0.3.0) The wall time (epoch ms) at which `levelLine(level, who, nowMs)` next reads
+ * differently because of the clock alone ("42 秒" → "43 秒", "已 6 分钟" → "已 7 分钟");
+ * Infinity for a line that does not depend on the time. The frame loop repaints then.
+ */
+export function levelLineChangesAt(level: AttentionLevel, who: AgentSnapshot, nowMs: number): number {
+  if (level === 'unconfirmed') {
+    // "已 N 分钟没有新动静", N = max(1, whole minutes)
+    const m = Math.max(1, Math.floor((nowMs - who.lastActivityAt) / 60_000));
+    return who.lastActivityAt + (m + 1) * 60_000;
+  }
+  if (level === 'waiting' || level === 'maybeWaiting' || level === 'error' || level === 'delivered') return Infinity;
+  if (who.liveText?.text && oneLine(who.liveText.text)) return Infinity;
+  // activityLine's duration (shortDuration): whole seconds below a minute, then whole minutes
+  const tool = who.currentTool;
+  const since = tool && who.activity !== 'thinking' ? tool.startedAt : (who.turnStartedAt ?? who.statusSince);
+  const ms = nowMs - since;
+  if (ms < 60_000) return since + (Math.max(0, Math.floor(ms / 1000)) + 1) * 1000;
+  return since + (Math.floor(ms / 60_000) + 1) * 60_000;
 }
 
 /** caption strip text: "阿蓝 等你授权：Bash npm publish" for needs-me levels, "小橙：<live text>" otherwise */

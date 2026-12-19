@@ -77,7 +77,7 @@ describe('connectOffice', () => {
     expect(store.getState().order).toEqual(['x']);
   });
 
-  it('focus-agent selects, focuses and opens the drawer; open-dispatch opens the dialog', async () => {
+  it('focus-agent selects, focuses and opens the drawer', async () => {
     const { api, store, initial } = setup();
     connectOffice(api, store, { isFocused: () => true, now: () => NOW });
     initial.resolve({ agents: upd(1, { full: [agent('a'), agent('b')] }), settings: await api.getSettings(), locale: 'zh-CN', appVersion: '1' });
@@ -89,8 +89,6 @@ describe('connectOffice', () => {
     expect(s.viewCommand).toMatchObject({ kind: 'focus', id: 'b' });
     expect(s.ui.drawerOpen).toBe(true);
     expect(s.ui.panelCollapsed).toBe(false);
-    api.emit('ui:openDispatch', null);
-    expect(store.getState().ui.dialog).toEqual({ kind: 'dispatch' });
   });
 
   it('only fresh feed items pop toasts, and only while focused', async () => {
@@ -128,6 +126,5 @@ describe('connectOffice', () => {
     expect(store.getState().locale).toBe('en');
     await flush();
     expect(store.getState().env).not.toBeNull();
-    expect(store.getState().roles.length).toBeGreaterThan(0);
   });
 });

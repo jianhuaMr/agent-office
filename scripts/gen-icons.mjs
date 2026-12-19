@@ -3,7 +3,11 @@
  * `npm run icons` — regenerate the app + tray icons (original pixel art, pure Node:
  * hand-written PNG encoder over node:zlib, no native deps).
  *
- *   resources/icon.png                 512x512  (32x32 art upscaled x16, nearest neighbour)
+ *   resources/icon.png                 512x512  (32x32 art upscaled x16, nearest neighbour):
+ *                                      window / notification icon, Windows .ico, Linux (512 is
+ *                                      the largest hicolor theme size)
+ *   resources/icon-1024.png            1024x1024 (x32): macOS only (electron-builder.yml
+ *                                      mac.icon), so the .icns gets a sharp 512@2x (ic10)
  *   resources/tray/trayTemplate.png    16x16    macOS template (black on transparent)
  *   resources/tray/trayTemplate@2x.png 32x32
  *   resources/tray/tray.png            16x16    coloured (Windows / Linux)
@@ -250,6 +254,7 @@ function write(rel, img) {
 
 const icon = drawAppIcon();
 write('resources/icon.png', icon.scaled(16));
+write('resources/icon-1024.png', icon.scaled(32));
 const mono = drawTray(true);
 write('resources/tray/trayTemplate.png', mono);
 write('resources/tray/trayTemplate@2x.png', mono.scaled(2));

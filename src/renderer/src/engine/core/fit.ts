@@ -25,12 +25,16 @@ export const BUTTON_ZOOM_FACTOR = 1.2;
 /** the smallest manual zoom never goes below this many CSS px per native px */
 export const MIN_ZOOM_CSS = 0.5;
 
-/** device px per native px for 'auto' (possibly fractional, never below 1) */
-export function autoFitK(cssW: number, cssH: number, W: number, H: number, dpr: number): number {
+/**
+ * device px per native px for 'auto' (possibly fractional, never below 1). `minFill`: the share of
+ * the fit whole device pixels must cover (0 = always whole device pixels: the largest whole number
+ * that fits, the board's choice, docs/BOARD.md).
+ */
+export function autoFitK(cssW: number, cssH: number, W: number, H: number, dpr: number, minFill = AUTO_FIT_MIN_FILL): number {
   const f = Math.min(cssW / W, cssH / H) * dpr;
   if (!(f > 0) || !Number.isFinite(f)) return 1;
   const k = Math.max(1, Math.floor(f + 1e-6));
-  return k / f >= AUTO_FIT_MIN_FILL ? k : f;
+  return k / f >= minFill ? k : f;
 }
 
 /** K snapped to the nearest whole number of device pixels when within ZOOM_SNAP of it */

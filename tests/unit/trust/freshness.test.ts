@@ -96,16 +96,4 @@ describe('evidence freshness', () => {
     s.tick(10 * MIN);
     expect(s.get().unconfirmedSince).toBeUndefined();
   });
-
-  it('office agents report whether their process still runs; its stop is not evidence', () => {
-    const s = setup();
-    s.send({ type: 'session.meta', origin: 'office', sessionStart: true, processRunning: true }, { source: 'sdk' });
-    s.send({ type: 'user.prompt', text: 'go' }, { source: 'sdk' });
-    s.tick(4 * MIN);
-    expect(s.get().processRunning).toBe(true);
-    expect(attentionOf(s.get())).toBe('unconfirmed');
-    s.send({ type: 'session.meta', processRunning: false }, { source: 'sdk' });
-    expect(s.get().processRunning).toBe(false);
-    expect(attentionOf(s.get())).toBe('unconfirmed');
-  });
 });

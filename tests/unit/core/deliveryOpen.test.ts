@@ -103,6 +103,20 @@ describe('openDelivery', () => {
     await expect(openDelivery({ agentId: 'a1' }, '/work/demo-finance/报表.xlsx', 'open', d)).rejects.toThrow(/^delivery:open-failed: No application/);
   });
 
+  it('a check refused by the system (EPERM / EACCES) says "no permission", never "no longer there"', async () => {
+    for (const code of ['EPERM', 'EACCES']) {
+      const denied = async (): Promise<never> => {
+        throw Object.assign(new Error(code), { code });
+      };
+      const { d, fsCalls } = deps({ lstat: denied });
+      await expect(openDelivery({ agentId: 'a1' }, '/work/demo-finance/报表.xlsx', 'open', d)).rejects.toThrow(/^NO_PERMISSION: /);
+      await expect(openDelivery({ agentId: 'a1' }, '/work/demo-finance/报表.xlsx', 'reveal', d)).rejects.toThrow(/^NO_PERMISSION: /);
+      expect(fsCalls()).toEqual([]);
+      const viaReal = deps({ realpath: denied });
+      await expect(openDelivery({ agentId: 'a1' }, '/work/demo-finance/报表.xlsx', 'open', viaReal.d)).rejects.toThrow(/^NO_PERMISSION: /);
+    }
+  });
+
   it('(WP10) network and device paths are never touched', async () => {
     for (const p of ['\\\\files.example.net\\share\\r.pdf', '//files.example.net/share/r.docx', '\\\\?\\C:\\r.pdf', '/net/host/r.pdf']) {
       const { d, calls } = deps({ staffHistory: () => ({ items: [item(p, 'doc')], demo: false }) });

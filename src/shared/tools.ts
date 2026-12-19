@@ -40,12 +40,13 @@ const ACTIVITY_BY_TOOL: Record<string, AgentActivity> = {
 /**
  * (WP9) Does a failed tool_result say the tool was refused (never ran), rather than that it ran
  * and failed? The one place these texts live (docs/TRUST.md §2.1). Texts as written by Claude Code
- * (checked in the CLI bundled with the installed Agent SDK) and by Agent Office's own approvals:
+ * (checked in the CLI bundled with the Agent SDK) and by the in-office approvals of releases up to
+ * 0.2.1 (still found in the transcripts of sessions those releases started):
  *   "The user doesn't want to proceed with this tool use. The tool use was rejected …"
  *   "The user doesn't want to take this action right now."
  *   "Permission to use <Tool> has been denied…" / "Permission for this tool use was denied…"
  *   "Permission for this command / action was denied…", "User rejected tool use"
- *   "The user denied this action in Agent Office." / "The request was cancelled." (sdkRunner)
+ *   "The user denied this action in Agent Office." / "The request was cancelled." (0.2.1 and older)
  * Only meaningful for results flagged `is_error`.
  */
 const DENIED_RESULT = [
@@ -60,6 +61,11 @@ const DENIED_RESULT = [
 export function isDeniedToolResult(text: string): boolean {
   const t = text.trimStart();
   return DENIED_RESULT.some((re) => re.test(t));
+}
+
+/** (v0.3.0) the result text of a call the person stopped while it ran (Esc) */
+export function isInterruptedToolResult(text: string): boolean {
+  return text.trimStart().startsWith('[Request interrupted by user');
 }
 
 export function classifyTool(name: string): AgentActivity {

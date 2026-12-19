@@ -91,3 +91,22 @@ export async function dirExists(p: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * The CLAUDE_CONFIG_DIR to adopt from the user's login shell, or undefined to keep what the app
+ * started with. macOS only: an app started from Finder / the Dock gets launchd's environment,
+ * not the exports of ~/.zshrc / ~/.zprofile, so it would watch (and install precise mode into)
+ * ~/.claude while the user's Claude Code uses another dir. A value the app was started with
+ * (from a terminal: `open -a`, `npm run dev`) wins: it is what that launch asked for. Other
+ * platforms keep today's behaviour. Extra dirs from settings are added as before either way.
+ */
+export function shellConfigDirOverride(opts: {
+  platform: NodeJS.Platform | string;
+  processEnv: NodeJS.ProcessEnv;
+  shellValue: string | undefined;
+}): string | undefined {
+  if (opts.platform !== 'darwin') return undefined;
+  if (opts.processEnv.CLAUDE_CONFIG_DIR?.trim()) return undefined;
+  const v = opts.shellValue?.trim();
+  return v ? v : undefined;
+}

@@ -37,7 +37,6 @@ describe('tray menu model', () => {
       { kind: 'separator' },
       { kind: 'action', action: 'showMain', label: 'Show Office' },
       { kind: 'toggle', action: 'toggleWidget', label: 'Desktop Widget', checked: true },
-      { kind: 'action', action: 'dispatch', label: 'Dispatch Task…' },
       { kind: 'separator' },
       { kind: 'action', action: 'quit', label: 'Quit Agent Office' }
     ]);
@@ -81,7 +80,8 @@ describe('tray menu model', () => {
       kind: 'subagent',
       parentId: parent.id,
       displayName: '豆芽',
-      waiting: { reason: 'permission', since: 0, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: 'ls', input: {}, createdAt: 0 } }
+      waiting: { reason: 'permission', certain: true },
+      currentTool: { id: 't', name: 'Bash', activity: 'running', summary: 'ls', startedAt: 0 }
     } as Partial<AgentSnapshot>);
     const items = buildTrayMenuModel({ agents: [parent, kid], locale: 'en', widgetEnabled: false });
     const agents = items.filter((i) => i.kind === 'agent');
@@ -120,7 +120,8 @@ describe('tray menu model', () => {
 
     const wait = agent('waiting', {
       displayName: 'Bob',
-      waiting: { reason: 'permission', since: 0, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: 'ls', input: { command: 'ls' }, createdAt: 0 } }
+      waiting: { reason: 'permission', certain: true },
+      currentTool: { id: 't', name: 'Bash', activity: 'running', summary: 'ls', startedAt: 0 }
     } as Partial<AgentSnapshot>);
     expect(agentMenuLabel(wait, 'en')).toBe('! Bob — Needs you · Bash');
 
@@ -131,6 +132,23 @@ describe('tray menu model', () => {
     const label = agentMenuLabel(long, 'en');
     expect(label.length).toBe(60);
     expect(label.endsWith('…')).toBe(true);
+  });
+
+  it('(v0.3.0) demo people are named as a demo in the header, labels and tooltip', () => {
+    const demoWait = agent('waiting', { displayName: 'Demo A', origin: 'demo' });
+    const demoWork = agent('working', { displayName: 'Demo B', origin: 'demo' });
+    const real = agent('working', { displayName: 'Real' });
+    const zh = buildTrayMenuModel({ agents: [demoWait, demoWork, real], locale: 'zh-CN', widgetEnabled: false });
+    expect(zh[1]).toEqual({ kind: 'header', label: '演示模式：其中 2 位是演示员工，不是真实会话' });
+    const labels = zh.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label : ''));
+    expect(labels).toEqual([expect.stringMatching(/^! Demo A（演示） — /), expect.stringMatching(/^● Demo B（演示） — /), expect.stringMatching(/^● Real — /)]);
+    expect(trayTooltip([demoWait, real], 'zh-CN')).toBe('Agent Office · 1 人等你 · 0 份交付 · 演示中：1 位是演示员工，不是真实会话');
+    expect(trayTooltip([demoWait], 'en')).toBe('Agent Office · 1 need you · 0 to review · Demo: 1 demo people, not real sessions');
+    expect(agentMenuLabel(demoWork, 'en')).toMatch(/^● Demo B \(demo\) — /);
+    // no demo people: no demo line, unchanged tooltip
+    const plain = buildTrayMenuModel({ agents: [real], locale: 'zh-CN', widgetEnabled: false });
+    expect(plain.some((i) => i.kind === 'header' && i.label.includes('演示'))).toBe(false);
+    expect(trayTooltip([real], 'zh-CN')).not.toContain('演示');
   });
 
   it('tooltip: who needs me and how many deliveries wait', () => {
@@ -177,5 +195,37 @@ describe('tray menu model', () => {
     });
     expect(trayTooltip(two, 'zh-CN')).toBe('Agent Office · 0 人等你 · 2 人出错 · 0 份交付');
     expect(buildTrayMenuModel({ agents: two, locale: 'zh-CN', widgetEnabled: false })[0]).toMatchObject({ label: '等你 0 · 出错 2 · 交付 0 · 工作中 0' });
+  });
+});
+
+describe('tray menu: board mode (v0.3.0)', () => {
+  const toggles = (board?: { phase: 'off' | 'shown' | 'waiting'; available: boolean }, locale: 'en' | 'zh-CN' = 'en') =>
+    buildTrayMenuModel({ agents: [], locale, widgetEnabled: false, ...(board ? { board } : {}) }).filter((i) => i.kind === 'toggle');
+
+  it('no board input: no item (callers that do not know about it)', () => {
+    expect(toggles().map((i) => i.kind === 'toggle' && i.action)).toEqual(['toggleWidget']);
+  });
+
+  it('sits right after the widget toggle; checked while on', () => {
+    expect(toggles({ phase: 'off', available: true })).toEqual([
+      { kind: 'toggle', action: 'toggleWidget', label: 'Desktop Widget', checked: false },
+      { kind: 'toggle', action: 'toggleBoard', label: 'Board on Second Display', checked: false, enabled: true }
+    ]);
+    expect(toggles({ phase: 'shown', available: true })[1]).toMatchObject({ checked: true, enabled: true });
+    expect(toggles({ phase: 'shown', available: true }, 'zh-CN')[1]).toMatchObject({ label: '副屏模式' });
+  });
+
+  it('waiting for its display: says so, stays checked and can be turned off', () => {
+    expect(toggles({ phase: 'waiting', available: false }, 'zh-CN')[1]).toEqual({
+      kind: 'toggle',
+      action: 'toggleBoard',
+      label: '副屏模式（显示器未连接）',
+      checked: true,
+      enabled: true
+    });
+  });
+
+  it('off with no display to put it on: disabled', () => {
+    expect(toggles({ phase: 'off', available: false })[1]).toMatchObject({ checked: false, enabled: false });
   });
 });

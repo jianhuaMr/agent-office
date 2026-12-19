@@ -2,7 +2,7 @@
  * URL params understood by the browser mock (deterministic screenshots / manual testing):
  *   ?mock=1            (implied whenever the mock is active)
  *   &select=<index>    select the n-th agent (display order) after load
- *   &dialog=dispatch | settings:<tab> | onboarding | hooksPreview
+ *   &dialog=settings:<tab> | onboarding | hooksPreview
  *   &locale=en|zh-CN   UI language (default zh-CN)
  *   &empty=1           start with an empty office (demo mode can populate it)
  *   &freeze=1          stop the simulation clock after the initial setup

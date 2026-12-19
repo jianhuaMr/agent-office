@@ -198,7 +198,10 @@ describe('TranscriptSource', () => {
     // a second subagent file in the now known dir; then a meta change
     writeFileSync(join(sdir, 'agent-def456.jsonl'), userLine(SID, 'sub two', Date.now()));
     await s.source.pollFast();
-    expect(ofType(s.take(), 'user.prompt').map((e) => e.ref.subagentId)).toEqual(['def456']);
+    // (v0.3.0) a subagent's task is its first prompt, not a prompt the person typed
+    const second = s.take();
+    expect(ofType(second, 'session.meta').filter((e) => e.firstPrompt).map((e) => e.ref.subagentId)).toEqual(['def456']);
+    expect(ofType(second, 'user.prompt')).toEqual([]);
     writeFileSync(
       join(sdir, 'agent-abc123.meta.json'),
       JSON.stringify({ agentType: 'Explore', description: 'Look around more', toolUseId: 'toolu_parent' })

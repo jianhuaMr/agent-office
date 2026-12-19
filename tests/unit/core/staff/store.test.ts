@@ -2,11 +2,12 @@
  * (WP12) staff.json persistence: atomic writes, debounce, flush, corrupt files kept aside, a
  * missing file = first run. Synthetic temp dirs only.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { emptyStaffFile, parseStaffFile, STAFF_FILE } from '../../../../src/main/core/staff/file';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { emptyStaffFile, parseStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
 import { bindStaff, ensureDepartment } from '../../../../src/main/core/staff/logic';
+import { staleTempFiles } from '../../../../src/main/core/staff/backups';
 import { StaffStore, badFileName } from '../../../../src/main/core/staff/store';
 import { tempDir } from '../helpers';
 
@@ -34,8 +35,8 @@ describe('StaffStore', () => {
     store.changed();
     store.changed();
     expect(existsSync(filePath)).toBe(false); // debounced
-    await new Promise((r) => setTimeout(r, 80));
-    expect(existsSync(filePath)).toBe(true);
+    // the debounced write (temp file, fsync, rename) can take longer than the debounce on a slow disk
+    await vi.waitFor(() => expect(existsSync(filePath)).toBe(true), { timeout: 5_000, interval: 10 });
     expect(readdirSync(d).filter((f) => f.includes('.tmp-'))).toEqual([]);
     const back = parseStaffFile(readFileSync(filePath, 'utf8'));
     expect(back?.staff).toHaveLength(1);
@@ -130,6 +131,28 @@ describe('StaffStore', () => {
     expect(readFileSync(filePath, 'utf8')).toBe(original);
     expect(readdirSync(d)).toEqual([STAFF_FILE]);
     expect(logs.join('\n')).toMatch(/EACCES.*not saved until it can be read/);
+    // (v0.3.0) the log names the file, never its folder (the log file is kept on disk)
+    expect(logs.join('\n')).not.toContain(d);
+  });
+
+  it('(v0.3.0) a failed write is logged with the file name and error code, not the full path', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const logs: string[] = [];
+    const s = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      rename: async () => {
+        throw Object.assign(new Error(`EPERM: operation not permitted, rename '${filePath}.tmp' -> '${filePath}'`), { code: 'EPERM' });
+      },
+      debounceMs: 1,
+      log: (m) => logs.push(m)
+    });
+    s.data.recordingSince = T0;
+    s.changed();
+    await s.dispose();
+    expect(logs.join('\n')).toContain(`cannot write ${STAFF_FILE} (EPERM)`);
+    expect(logs.join('\n')).not.toContain(d);
   });
 
   it('(WP12) recover(): once the file can be read again, its data is loaded and saved from then on', async () => {
@@ -180,11 +203,94 @@ describe('StaffStore', () => {
     expect(readFileSync(filePath, 'utf8')).toBe('{ not json');
   });
 
-  it('(WP12) a .git probe that hangs counts as "no .git" after the timeout', async () => {
-    const s = await StaffStore.open({ filePath: '', statGit: () => new Promise(() => {}), gitProbeTimeoutMs: 20, ...quiet });
+  it('(WP12) a .git probe that hangs gives up after the timeout as "could not be checked", not "no .git"', async () => {
+    let stats = 0;
+    const s = await StaffStore.open({
+      filePath: '',
+      statGit: () => {
+        stats++;
+        return new Promise(() => {});
+      },
+      gitProbeTimeoutMs: 20,
+      ...quiet
+    });
     const t = Date.now();
-    expect(await s.hasGitEntry('/net-mount/slow')).toBe(false);
+    expect(await s.hasGitEntry('/net-mount/slow')).toBe('unknown');
     expect(Date.now() - t).toBeLessThan(1000);
+    // asked again while the first stat still hangs: that stat is reused, no second one is issued
+    expect(await s.hasGitEntry('/net-mount/slow')).toBe('unknown');
+    expect(stats).toBe(1);
+  });
+
+  it('a denied .git probe (EPERM / EACCES) is "could not be checked"; ENOENT / ENOTDIR is "no .git"', async () => {
+    const fail = (code: string) => async (): Promise<never> => {
+      throw Object.assign(new Error(code), { code });
+    };
+    for (const [code, want] of [
+      ['EPERM', 'unknown'],
+      ['EACCES', 'unknown'],
+      ['ENOENT', false],
+      ['ENOTDIR', false]
+    ] as const) {
+      const s = await StaffStore.open({ filePath: '', statGit: fail(code), ...quiet });
+      expect(await s.hasGitEntry('/Users/u/Documents/ledger'), code).toBe(want);
+    }
+    // a stat that settled is not reused: the next call looks again
+    let n = 0;
+    const s = await StaffStore.open({ filePath: '', statGit: async () => (++n === 1 ? Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' })) : {}), ...quiet });
+    expect(await s.hasGitEntry('/Users/u/Documents/ledger')).toBe('unknown');
+    expect(await s.hasGitEntry('/Users/u/Documents/ledger')).toBe(true);
+  });
+
+  it('a crash between writing the temp file and the rename leaves staff.json as it was; the temp file goes at the next start', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const before = JSON.stringify(emptyStaffFile(T0 - 1000));
+    writeFileSync(filePath, before);
+    // the process "dies" right after the temp file is written: the rename never happens
+    let crashed = 0;
+    const s = await StaffStore.open({
+      filePath,
+      rename: async (from, to) => {
+        if (to !== filePath) return renameSync(from, to);
+        crashed++;
+        throw Object.assign(new Error('simulated crash'), { code: 'EIO' });
+      },
+      ...quiet
+    });
+    s.data.recordingSince = T0;
+    s.changed();
+    await s.flush();
+    expect(crashed).toBe(1);
+    expect(readFileSync(filePath, 'utf8')).toBe(before);
+    expect(readFileSync(`${filePath}.bak-1`, 'utf8')).toBe(before); // the backup step ran before the rename
+    // a real crash cannot clean up after itself: leave a half-written temp file behind
+    const orphan = `${STAFF_FILE}.tmp-4242-deadbeef`;
+    writeFileSync(join(d, orphan), '{ "version": 1, "recordingSi');
+    writeFileSync(join(d, `${STAFF_FILE}.bak-1.tmp-4242-deadbeef`), '{');
+    writeFileSync(join(d, 'settings.json.tmp-4242-deadbeef'), '{'); // not ours
+    const again = await StaffStore.open({ filePath, ...quiet });
+    expect(again.state).toBe('loaded');
+    expect(again.data.recordingSince).toBe(T0 - 1000);
+    expect(readdirSync(d).sort()).toEqual(['settings.json.tmp-4242-deadbeef', STAFF_FILE, `${STAFF_FILE}.bak-1`]);
+  });
+
+  it('a temp file left by a crashed first write is removed too (staff.json never existed)', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(join(d, `${STAFF_FILE}.tmp-1-00000000`), '');
+    const s = await StaffStore.open({ filePath, now: () => T0, ...quiet });
+    expect(s.state).toBe('new');
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  it('staleTempFiles: only temp files of this file and of its backups', () => {
+    expect(
+      staleTempFiles(
+        ['staff.json', 'staff.json.tmp-1-ab', 'staff.json.bak-1', 'staff.json.bak-2.tmp-9-cd', 'staff.json.bad-20261217T090005Z', 'staff.jsonXtmp-1', 'settings.json.tmp-1-ab', 'acks.json.tmp-2-ef'],
+        'staff.json'
+      )
+    ).toEqual(['staff.json.tmp-1-ab', 'staff.json.bak-2.tmp-9-cd']);
   });
 
   it('in memory when there is no path', async () => {
@@ -236,9 +342,133 @@ describe('parseStaffFile', () => {
     expect(f.counted).toEqual({ 'sess-a': T0 });
     expect(f.cwdKeys).toEqual({ '/work/a/sub': '/work/a' });
   });
+  it('partial damage: one damaged record never takes the valid ones with it; the damage is counted', () => {
+    const dept = (id: string, key: string) => ({ id, projectKey: key, folderName: key.split('/').pop(), cwd: key, theme: 'docs', themeSource: 'auto', pinned: false, temporary: false, createdAt: T0, lastActiveAt: T0 });
+    const person = (id: string, departmentId: string, slot: number) => ({ id, departmentId, kind: 'staff', slot, names: { 'zh-CN': `测试${slot}`, en: `Tester ${slot}` }, seed: slot, hiredAt: T0, days: [], tasksDone: 0, kindCounts: {}, recent: [] });
+    const raw = {
+      version: 1,
+      recordingSince: T0,
+      departments: [dept('d1', '/work/alpha'), 'garbage', dept('d2', '/work/beta'), dept('d1', '/work/dupe')],
+      staff: [person('s1', 'd1', 0), { id: 's2', departmentId: 'd1', names: 7 }, null, person('s3', 'd2', 1), person('s1', 'd2', 2)],
+      bindings: { a: { staffId: 's1', at: T0 }, b: { staffId: 's2', at: T0 }, c: 'x', d: { staffId: 's3', at: T0 } },
+      counted: { a: T0, b: -1 },
+      cwdKeys: 'not a map'
+    };
+    const rep = parseStaffFileReport(JSON.stringify(raw))!;
+    expect(rep.file.departments.map((d) => d.id)).toEqual(['d1', 'd2']);
+    expect(rep.file.staff.map((s) => [s.id, s.departmentId])).toEqual([
+      ['s1', 'd1'],
+      ['s3', 'd2']
+    ]);
+    expect(rep.file.bindings).toEqual({ a: { staffId: 's1', at: T0 }, d: { staffId: 's3', at: T0 } });
+    expect(rep.file.counted).toEqual({ a: T0 });
+    expect(rep.file.cwdKeys).toEqual({});
+    // departments 2 + staff 3 + bindings 2 + counted 1 + cwdKeys section 1
+    expect(rep.dropped).toBe(9);
+    expect(parseStaffFile(JSON.stringify(raw))).toEqual(rep.file);
+    // a clean file reports nothing
+    expect(parseStaffFileReport(JSON.stringify({ ...raw, departments: [dept('d1', '/work/alpha')], staff: [person('s1', 'd1', 0)], bindings: {}, counted: {}, cwdKeys: {} }))?.dropped).toBe(0);
+  });
+
+  it('partial damage on load: the valid records are kept and one line says how many were not (no content)', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const secret = 'PLACEHOLDER-CONTENT-THAT-MUST-NOT-BE-LOGGED';
+    const raw = {
+      version: 1,
+      recordingSince: T0,
+      departments: [{ id: 'd1', projectKey: '/work/alpha' }],
+      staff: [
+        { id: 's1', departmentId: 'd1', names: { 'zh-CN': '甲', en: 'Alpha' }, slot: 0 },
+        { id: 's2', departmentId: 'd1', names: { 'zh-CN': secret } }
+      ]
+    };
+    writeFileSync(filePath, JSON.stringify(raw));
+    const logs: string[] = [];
+    const s = await StaffStore.open({ filePath, log: (m) => logs.push(m) });
+    expect(s.state).toBe('loaded');
+    expect(s.data.staff.map((p) => p.id)).toEqual(['s1']);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^staff\.json: 1 damaged entries left out/);
+    expect(logs[0]).not.toContain(secret);
+    expect(logs[0]).not.toContain(d);
+  });
+
   it('rejects what is not a staff file', () => {
     expect(parseStaffFile('nope')).toBeUndefined();
     expect(parseStaffFile('[]')).toBeUndefined();
     expect(parseStaffFile(JSON.stringify({ version: 1 }))).toBeUndefined();
+  });
+});
+
+describe('StaffStore.flushSync (v0.3.0)', () => {
+  it('writes pending changes at once, before the debounce, atomically (no temp file left)', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const s = await StaffStore.open({ filePath, now: () => T0, debounceMs: 60_000, ...quiet });
+    s.data.recordingSince = T0 - 42;
+    s.changed();
+    expect(existsSync(filePath)).toBe(false); // the debounced write has not run
+    s.flushSync();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 42);
+    expect(readdirSync(d)).toEqual([STAFF_FILE]);
+    // nothing pending: nothing more to do, and dispose has nothing left either
+    s.flushSync();
+    await s.dispose();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 42);
+  });
+
+  it('an asynchronous write still running does not put its older content over the synchronous one', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let renames = 0;
+    const s = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      debounceMs: 60_000,
+      rename: async (from, to) => {
+        renames++;
+        await gate;
+        renameSync(from, to);
+      },
+      ...quiet
+    });
+    s.data.recordingSince = T0 - 1;
+    s.changed();
+    const pending = s.flush(); // its temp file is written, its rename waits
+    await new Promise((r) => setTimeout(r, 20));
+    s.data.recordingSince = T0 - 2;
+    s.changed();
+    s.flushSync();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 2);
+    release();
+    await pending;
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 2);
+    expect(readdirSync(d)).toEqual([STAFF_FILE]);
+    expect(renames).toBeLessThanOrEqual(1);
+  });
+
+  it('read-only and in-memory stores never write', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    writeFileSync(filePath, JSON.stringify(emptyStaffFile(T0 - 1000)));
+    const ro = await StaffStore.open({
+      filePath,
+      now: () => T0,
+      readFile: async () => {
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      },
+      retryDelaysMs: [],
+      ...quiet
+    });
+    ro.data.recordingSince = T0;
+    ro.changed();
+    ro.flushSync();
+    expect(JSON.parse(readFileSync(filePath, 'utf8')).recordingSince).toBe(T0 - 1000);
+    const mem = await StaffStore.open({ filePath: '', now: () => T0, ...quiet });
+    mem.changed();
+    expect(() => mem.flushSync()).not.toThrow();
   });
 });

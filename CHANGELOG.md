@@ -2,6 +2,345 @@
 
 本文件记录 Agent Office 每个版本改了什么、为什么改，最新的版本在最上面。GitHub Releases 页面的说明文字取自这里。写法与发版规则见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## 开发中（下一个版本）
+
+这一节随开发逐步补充，发版时并入正式的版本小节。
+
+### 开发记录
+- `4303fde` [v0.3.0] Add a packaged-app smoke script (scripts/smoke-packaged.mjs)
+  - 为什么：端到端测试只用开发环境启动应用，没有任何检查能说明打包后的应用（asar、包结构、签名状态、沙盒）真的能启动。
+- `8e171b7` [v0.3.0] Run typecheck, unit, E2E and a packaged-app smoke test on macOS in CI
+  - 为什么：macOS 安装包一直在发布，但应用从未在 macOS 上运行过；CI 只在 Linux 上跑端到端测试。
+- `14e213a` [v0.3.0] CHANGELOG: open the in-development section and record the first two commits
+- `6e9b88b` [v0.3.0] Narrow window: let a double-click on a person follow them
+  - 为什么：窄窗口里第一下点击就弹出抽屉和遮罩，第二下点不到办公室，双击跟随失效。
+- `075c8f7` [v0.3.0] Shrink the main window into its display when it no longer fits
+  - 为什么：保存的窗口尺寸比它落到的显示器还大时（例如换到一块小屏），窗口会有一部分在屏幕外。
+- `b0abf46` [v0.3.0] E2E: assert against the window size the app really gets; reach the roster as the UI offers it
+  - 为什么：macOS 不允许窗口大于屏幕；小屏上窗口不到 1100 px 宽，同事列表收进抽屉，原来的测试假定屏幕总是够大。
+- `5aa847b` [v0.3.0] macOS CI: print display facts and failed tests' page snapshots to the log
+  - 为什么：失败时的截图和追踪文件不一定取得到，日志需要自带足够的诊断信息。
+- `6b1cc90` [v0.3.0] CHANGELOG: record the small-display fixes and the macOS CI diagnostics
+- `ec9dbfa` [v0.3.0] Set an explicit macOS application menu (Cmd+W closes only the main window)
+  - 为什么：没有自己的菜单时用的是 Electron 默认菜单：打包版里能刷新页面、打开开发者工具，⌘W 会关掉当前键盘焦点所在的任何窗口（包括桌面挂件）。
+- `a922e44` [v0.3.0] Widget: first click counts on macOS, drag follows the cursor across displays, no zoom
+  - 为什么：macOS 上对非活动窗口的第一次点击默认只激活窗口；拖动时又被限制在当前显示器内，挂件无法拖到另一块屏幕。
+- `e75ebb8` [v0.3.0] Turn the widget setting off when its window is closed outside the app
+  - 为什么：挂件窗口被系统关闭后，设置里仍显示“已开启”，与实际不符。
+- `19b1793` [v0.3.0] macOS: bring the office to the front on show; leave full screen before hiding
+  - 为什么：从其他应用里点托盘或按快捷键时，窗口可能出现在当前应用后面；全屏状态下直接隐藏会留下一块空的桌面空间。
+- `bae7690` [v0.3.0] macOS: closing the main window hides it instead of destroying it
+  - 为什么：关闭即销毁会丢掉视图状态，再次打开要重新加载。
+- `3ecc84e` [v0.3.0] Start quietly at login: main window hidden, tray and widget only
+  - 为什么：开机自启时弹出主窗口，与“放着不用管”的用法相悖。
+- `7236e0a` [v0.3.0] Away digest: a system sleep that starts before 5 min of idle counts as away
+  - 为什么：合盖睡眠时计时器停止，空闲不足 5 分钟就睡眠的离开不会被记为离开。
+- `29984a6` [v0.3.0] macOS log out / shut down: never hold the quit, flush settings synchronously
+  - 为什么：异步的退出流程会拦住系统的注销或关机。
+- `84544ba` [v0.3.0] Log notifications the OS did not show
+  - 为什么：未签名或本机签名的应用在 macOS 上可能发不出通知，失败此前不留任何记录。
+- `1e3993d` [v0.3.0] Widget: close the quick card when the pointer leaves an unfocused widget
+  - 为什么：挂件从未成为键盘焦点窗口时不会收到失焦事件，卡片会一直开着。
+- `859dc4a` [v0.3.0] CHANGELOG: record the macOS shell fixes
+- `27bac9e` [v0.3.0] Count the macOS real temp paths (/private/var/folders/…, /private/var/tmp) as temporary folders
+  - 为什么：macOS 的临时目录是符号链接，会话报告的是 /private/var/folders/… 形式，原来的判断认不出来。
+- `9ba0ae0` [v0.3.0] Recognise a temporary folder before walking up for .git
+  - 为什么：先往上找 .git 会无谓地访问受系统保护的文件夹（桌面、下载等）。
+- `9e13c6c` [v0.3.0] Treat a .git probe that is denied or times out as "unknown", never as "no repo"
+  - 为什么：系统弹出文件夹访问授权时调用会一直等待；把超时当成“没有仓库”会让项目被归错部门，而且错的结果会被保存。
+- `20e4327` [v0.3.0] Delivery checks: a refused or unanswered stat is "could not be checked", never "not there"
+  - 为什么：没有权限检查不等于文件不存在；两个卡住的检查还会占满名额，拖住之后所有的核实。
+- `ffd8b0b` [v0.3.0] Make the Claude Code lookup reliable for an app started from Finder / the Dock
+  - 为什么：从访达或程序坞启动的应用只有最小的 PATH；探测登录 shell 时不关闭输入可能挂住，也不支持 fish。
+- `f83f6f3` [v0.3.0] Follow the CLAUDE_CONFIG_DIR of the user's login shell on macOS without blocking startup
+  - 为什么：图形界面启动的应用读不到 shell 配置里导出的 CLAUDE_CONFIG_DIR，会盯着错误的目录。
+- `3ffe542` [v0.3.0] Keep the hook server on the port the installed hooks use; never save a moved port
+  - 为什么：端口被占用时服务换了端口并把新端口存进设置，已安装的 hooks 仍指向旧端口，重启也恢复不了。
+- `f3b4458` [v0.3.0] macOS "continue in terminal": open a private .command script in Terminal instead of AppleScript
+  - 为什么：AppleScript 需要“自动化”授权，授权框还开着时就报告成功；恢复命令用的是裸的 claude，可能解析到别的安装。
+- `d49d6ab` [v0.3.0] Ad-hoc sign the whole macOS app bundle (identity "-"), no notarization
+  - 为什么：此前整个应用包没有签名（只有 Electron 主程序自带的链接器签名），从浏览器下载后会被 macOS 判为“已损坏”。
+- `4c55a36` [v0.3.0] Fail CI and the release workflow when a macOS app is not ad-hoc signed or does not start
+  - 为什么：签名状态和能否启动此前只打印、不断言。
+- `6424095` [v0.3.0] macOS Info.plist: purpose strings for folder and Terminal access, minimum macOS 13
+  - 为什么：访问文稿、桌面、下载等文件夹时系统会弹授权框，没有用途说明时用户看不到应用为什么需要访问。
+- `45aef13` [v0.3.0] macOS app icon from a 1024 px source, so the .icns has a 512@2x image
+  - 为什么：512 px 的图标生成的 .icns 没有 512@2x 这一档，Retina 屏上会被放大发糊。
+- `3bc2726` [v0.3.0] Trial builds can carry the coming version (preview_base), e.g. 0.3.0-preview.N
+  - 为什么：这个分支是下一个次版本，试用包按“下一个补丁版本”编号会与实际不符。
+- `6ae9bde` [v0.3.0] macOS trial builds: one universal dmg in its own artifact, nothing to choose
+  - 为什么：试用时不必先弄清芯片类型再选安装包。
+- `1d93b3b` [v0.3.0] README: macOS first-run steps for current macOS (Open Anyway, xattr)
+  - 为什么：macOS 15 起，未公证的应用不能再用“右键 → 打开”放行。
+- `8089a2e` [v0.3.0] CHANGELOG: record the macOS linkage and packaging commits
+- `c2679db` [v0.3.0] Add engine options for a read-only, whole-pixel office view
+  - 为什么：没人操作的画面不需要悬停和缩放，也不能选中或确认任何东西；小屏上按整数倍放大才能保持像素清晰。
+- `dd19f66` [v0.3.0] Add board mode's main-process side: display choice, state machine, window, tray item
+  - 为什么：第二块显示器（例如当副屏用的平板）会频繁断开和重连：显示器消失时不该关掉这个模式，而是等它回来；也绝不猜哪一块是之前选的那块。
+- `a6cb7dc` [v0.3.0] Add the board page: whole-pixel layout, read-only strip, settings section
+  - 为什么：副屏通常不接受点击、从远处看：需要一个没有任何控件、只读、不显示累计数字的状态板。
+- `9d2248d` [v0.3.0] Document board mode (README section, docs/BOARD.md)
+  - 为什么：用户需要知道怎么开、怎么退出；实现者需要知道规则和排查时看哪几行日志。
+- `887af6d` [v0.3.0] Hiding the office with the shortcut never hides the board window
+  - 为什么：macOS 上按快捷键隐藏整个应用时会把副屏上的画面一起藏掉。
+- `5f61ee9` [v0.3.0] CHANGELOG: record board mode
+- `aa4cd6a` [v0.3.0] Persist the "check for updates automatically" switch; guard the settings allow-list
+  - 为什么：这个开关不在主进程的设置键白名单里，关掉它会被当成未知键拒绝，重启后又变回打开；新增的测试让以后漏登记的设置键直接测试失败。
+- `6bf5968` [v0.3.0] Demo mode off by default; migrate the old 'auto' once; label demo people everywhere
+  - 为什么：办公室承诺画面上的都是真的：没有会话时自动演出虚构的同事（包括“等你授权”和通知）是假状态。演示改为明确选择，并且处处标明。
+- `9ddd137` [v0.3.0] Count hook requests by event name and refusal reason, kept for 7 days
+  - 为什么：精准模式没有信号时，无法区分“没装好”和“只是没人干活”；只记事件名、拒绝原因、来源入口和次数，不记正文、路径和会话 id。
+- `a1b80c7` [v0.3.0] Add the read-only diagnostics:selfCheck request
+  - 为什么：某个入口的会话没出现时，以前只能手工翻日志和配置；现在一次只读请求汇总这台电脑上办公室看得见什么。
+- `caf3f8b` [v0.3.0] Show a "what the office can see on this computer" self-check in Settings
+  - 为什么：自检结果要让人读得懂、能复制给别人；复制的文本只含数量和入口名，不含路径、会话内容和机器信息。
+- `54b6f64` [v0.3.0] CHANGELOG: record the self-check, hook counters and demo-mode default
+- `3c068a0` [v0.3.0] Write "continue in terminal" scripts under userData and cd again after the rc files
+  - 为什么：文件写入只能发生在应用自己的数据目录里（实现者守则第 7 条）；脚本以前写在系统临时目录，应用很快退出时会留下。另外用户的 shell 启动文件如果切换了目录，会话会在错误的文件夹里恢复。
+- `2f8be6d` [v0.3.0] Run dispatched sessions with the config dir hooks and watching use
+  - 为什么：从访达启动时应用后来才得知登录 shell 里的 CLAUDE_CONFIG_DIR：钩子和监视用了它，办公室启动的会话却没用，两边对不上。
+- `51159e3` [v0.3.0] Stamp schemaVersion in settings written by flushSync
+  - 为什么：关机路径写出的设置文件没有版本号，下次启动会把迁移再跑一遍，把用户后来的选择改回去。
+- `3a5bbbc` [v0.3.0] Make the self-check scan drop old files at its bound and share it between dirs
+  - 为什么：会话文件很多时，扫描上限按目录顺序截断，可能恰好漏掉今天的会话，灯却显示“还没有数据”；第二个目录也会被饿死。
+- `9343cf6` [v0.3.0] Keep the self-check live-signal light off green without hooks or server
+  - 为什么：精准模式已卸载、本机服务已停时，灯不能因为一天内收到过事件就显示绿色。
+- `55ce610` [v0.3.0] Find and remove hooks left in ~/.claude after the primary config dir moved
+  - 为什么：主配置目录换了之后，早先装在 ~/.claude 里的钩子应用就看不见、也卸不掉了：改过用户的设置必须能原样撤销。
+- `711c7e5` [v0.3.0] Drop the obsolete Apple Events purpose string and the Terminal prompt from the docs
+  - 为什么：“在终端继续”不再发送 Apple 事件，这条权限说明已无对应行为，文档里说会弹出的授权提示也不会出现。
+- `0b03eb0` [v0.3.0] Refresh the tray menu on every display change, also while board mode is off
+  - 为什么：应用启动后才接上第二块显示器时，托盘里的副屏开关一直是灰的，这是最常见的用法。
+- `bf649f1` [v0.3.0] Put the widget back when it is dropped on the board's display
+  - 为什么：挂件拖到副屏所在的显示器后先盖在画面上，下一次显示器变化时又被藏起来，找不回来。
+- `9e85125` [v0.3.0] Do not show a hidden main window when the board moves it off its display
+  - 为什么：对隐藏的窗口调用最大化会把它显示出来：副屏模式不应打断正在做的事。
+- `ec2c7a6` [v0.3.0] Show the board window where it is wanted now, not where it was opened
+  - 为什么：页面加载完成前如果目标位置变了，窗口会跳回打开时的位置，而状态显示的是新位置。
+- `91147a7` [v0.3.0] Leave board mode on Cmd+W when the board window has the focus
+  - 为什么：文档写了 ⌘W 可以退出副屏模式，但 macOS 应用菜单接管了这个快捷键，只对主窗口生效。
+- `cd7ab65` [v0.3.0] Make "automatic" in the board's display picker ignore the saved display
+  - 为什么：明确选“自动”时仍然沿用上次保存的显示器（可能是主屏），和选项的字面意思不符。
+- `934275b` [v0.3.0] Only show the widget again when the board is what hid it
+  - 为什么：应用被系统隐藏后，任何一次显示器变化都会把挂件自己叫出来。
+- `6c9ab8c` [v0.3.0] Wait for the displays to settle before shrinking the main window
+  - 为什么：唤醒或接入显示器的瞬间，工作区会短暂变小；立刻收缩窗口并保存，会让窗口永久变小。
+- `a55aba4` [v0.3.0] Keep board mode on when the system log off or an update restart closes its window
+  - 为什么：系统注销或更新重启时窗口先被关闭，会被误当成用户主动退出副屏模式。
+- `b1a99b4` [v0.3.0] Mark demo people as demo on the board
+  - 为什么：副屏是唯一一处把演示人物当成真实“等你处理”显示而不加标注的地方。
+- `01f81ca` [v0.3.0] CHANGELOG: record the fixes made after the review of the macOS and board work
+- `da7f91a` [v0.3.0] Run the resume-command shell test with a no-op program that exists on macOS
+  - 为什么：测试里用作“之后留下的 shell”的空程序在 macOS 上路径不同，导致 macOS 上这四项测试失败；断言没有变。
+- `9bf12e4` [v0.3.0] CHANGELOG: record the macOS test fix
+- `149e962` [v0.3.0] Apply the deferred main-window move also after app hide or minimize, and drop it when stale
+  - 为什么：窗口是否“看不见”必须在让它重新可见之前判断，否则整个应用被隐藏或窗口最小化时，记下的挪动会被丢掉，主窗口回来时盖在副屏上。
+- `a5de329` [v0.3.0] Make the board display select show where the board is or will go
+  - 为什么：副屏关着时下拉框总显示“自动”，实际却用上次保存的屏幕；再选一次“自动”不产生变化事件，什么也不会发生。
+- `534f526` [v0.3.0] On quit, delete only "continue in terminal" scripts older than 30 seconds
+  - 为什么：终端要先读完 shell 启动文件才执行脚本；点了“在终端继续”马上退出应用时，脚本已经被删掉。
+- `9a83159` [v0.3.0] Tell a cut-short transcript walk apart from the head-read cap in the self-check
+  - 为什么：只是读文件头的上限到了、而 24 小时内的结果其实完整时，自检不该显示“可能漏数”。
+- `586984e` [v0.3.0] Name the other settings files with office hooks in the precise-mode tab and the preview
+  - 为什么：状态显示“只装了一部分”，卸载还会改另一个文件，界面上却没写是哪个文件。
+- `0a28b47` [v0.3.0] CHANGELOG: record the second round of review fixes
+- `8790361` [v0.3.0] BOARD.md: state when a deferred main-window move is applied and when it is dropped
+  - 为什么：文档写的行为比代码实际做到的多：整个应用被隐藏后用程序坞或 Cmd+Tab 回来时，这次挪动会作废。文档改为如实写明并列为已知限制。
+- `c016569` [v0.3.0] CHANGELOG: record the board documentation correction
+- `8e7519f` [v0.3.0] Check the wrong-token answer for a large body without racing the connection close
+  - 为什么：服务器只看请求头就拒绝并关闭连接，客户端还在写大请求体时可能先收到连接重置；这项测试在 macOS 上因此偶发失败。改为只发请求头再读状态码，期望值不变。
+- `6e22d81` [v0.3.0] CHANGELOG: record the hook server test fix
+- `8e6c5e2` [v0.3.0] Staff file: count damaged entries and log how many were left out
+  - 为什么：同事档案里有个别条目损坏时，以前悄悄丢掉、不留痕迹；现在记一行数量（不含内容和完整路径），也为“只有完全完好的文件才进备份”提供判断依据。
+- `374152f` [v0.3.0] Staff store: fsync before rename; remove temp files a crash left behind
+  - 为什么：临时文件没落盘就改名，断电时可能留下半截文件；上次崩溃留下的临时文件也没人清理。
+- `5aaa044` [v0.3.0] Staff store: rolling backups; restore a damaged staff.json from the newest valid one
+  - 为什么：档案文件一旦损坏就被整个重置，名字、装扮、座位全部丢失。现在保留最近几份完好的副本，损坏时从最新的一份恢复，损坏的文件留作排查。
+- `acbdbc1` [v0.3.0] Test staff.json compatibility with 0.2.1 in both directions
+  - 为什么：升级后要能原样读出 0.2.1 的档案，新版写出的档案退回 0.2.1 也要能读；用合成数据和冻结的旧读取逻辑锁住这一点。
+- `5c56a31` [v0.3.0] CHANGELOG: record the staff file safety work
+  - 为什么：开发记录要覆盖每个提交。
+- `a551e83` [v0.3.0] Remove the dispatch, follow-up, interrupt, end and approval UI
+  - 为什么：办公室改为只看不碰：它不再替人发起、追加、中断、结束会话，也不在办公室里审批；这些都回到 Claude 里做，办公室只如实呈现。
+- `8d7241a` [v0.3.0] Remove the SDK runner, the dispatch IPC and the approval contract
+  - 为什么：界面去掉之后，后台启动和操控会话的代码、通道与类型已无人使用，留着只会增加出错和误用的可能。
+- `5e7c7ea` [v0.3.0] List sessions an earlier version started, read-only, in Settings
+  - 为什么：旧版本从办公室派出的会话不能凭空消失；在设置里只读列出，并给出在 Claude 里继续的命令。
+- `0b38e6d` [v0.3.0] Drop the dispatch settings with a settings migration
+  - 为什么：派活相关设置已无意义；用一次迁移删除，旧设置文件照常读取，退回旧版本也能正常打开。
+- `02a0fa8` [v0.3.0] Remove the dependencies only dispatching needed
+  - 为什么：这些依赖只为派活服务，去掉后安装包更小，需要跟进的第三方代码也更少。
+- `5a4afb5` [v0.3.0] Add a guard test that keeps the office read-only
+  - 为什么：用测试锁住“只看不碰”：以后任何改动若重新引入操控会话的依赖、进程或通道，测试会直接失败。
+- `721993e` [v0.3.0] Rewrite the docs for an office that only shows sessions
+  - 为什么：文档要和产品一致，不能再描述已经去掉的派活功能。
+- `64540de` [v0.3.0] CHANGELOG: record the removal of dispatching
+  - 为什么：开发记录要覆盖每个提交。
+- `d2b310a` [v0.3.0] Paint office, widget and board frames only when something changed
+  - 为什么：以前不管有没有变化都按固定帧率一直重画，整天挂着会白白耗电、占 CPU；现在只在有变化或动画需要时才画，同样负载下 CPU 和帧数约减半。
+- `164a62b` [v0.3.0] Turn background throttling back on while the widget window is hidden
+  - 为什么：挂件窗口为了保持流畅关掉了后台节流，结果隐藏后仍以每秒约 60 次继续重画；隐藏时恢复节流就不再白画。
+- `e0c3292` [v0.3.0] Add a soak script that runs the built app for hours and checks memory, CPU and frames
+  - 为什么：要能整天开着用，就得有办法长时间运行并检查内存、CPU 和帧率是否越跑越高；这个脚本给出可重复的检查和明确的上限。
+- `aedb26c` [v0.3.0] Drop the removed capabilities field from the scene activity test
+  - 为什么：这个测试写在去掉派活之前，两边合到一起后类型检查失败。
+- `c102bbe` [v0.3.0] CHANGELOG: record on-demand frames and the soak script
+  - 为什么：开发记录要覆盖每个提交。
+- `c03b01a` [v0.3.0] CHANGELOG: remove duplicated dispatch-removal entries
+  - 为什么：开发记录里每个提交只应出现一次。
+- `290179f` [v0.3.0] Keep the board window unthrottled while shown so it paints without focus
+  - 为什么：副屏整天放在第二块屏幕上、从不被点中；改为按需重画后，macOS 上它在后台被当成不可见而一帧不画。显示时关闭后台节流、隐藏时恢复，副屏就能及时画出每次变化，隐藏后也不白画。
+- `6c18750` [v0.3.0] CHANGELOG: record the board throttling fix
+  - 为什么：开发记录要覆盖每个提交。
+- `18826b8` [v0.3.0] Keep a redacted local log file and open its folder from the self-check
+  - 为什么：出问题时以前无据可查；现在在本机留一份有大小上限的日志，只记事件类型和错误类型，不记对话内容、用户名或完整路径，并能从自检里直接打开。
+- `7428ce3` [v0.3.0] Reload crashed or hung windows with backoff, then show a fallback page
+  - 为什么：窗口崩溃或卡死后会一直白着；现在自动重开，连续失败时显示一页白话说明和“重新打开”，不会出现空白窗口。
+- `6a2efcb` [v0.3.0] Catch render errors at each window root with a retry panel
+  - 为什么：界面某处出错会让整个窗口空白；现在只显示一个带“重试”的小面板，其他窗口不受影响。
+- `805d2eb` [v0.3.0] Start in parts: a failing startup step degrades instead of stopping the app
+  - 为什么：启动时任何一步失败都会让整个应用起不来；现在各步互不拖累，失败的一步在自检里用一句白话说明。
+- `ae5986e` [v0.3.0] Ignore reload and DevTools shortcuts in packaged builds
+  - 为什么：误按刷新快捷键会让窗口重载、丢掉当前视图；正式包里这些开发用快捷键不再生效。
+- `8aa1c88` [v0.3.0] Flush the staff directory and acknowledgements synchronously on quit
+  - 为什么：快速退出时最后一秒的档案和已读改动可能没写进文件；退出时同步写盘，确认文件也改为原子写入。
+- `03ad59f` [v0.3.0] Clear a startup issue from the self-check once that part works again
+  - 为什么：自检显示的内容必须属实：某部分恢复后，不应继续显示它启动失败。
+- `33efb7a` [v0.3.0] Match blocked reload / DevTools letters by the typed key, not only the physical code
+  - 为什么：只按物理键位判断，在其他键盘布局下会拦错键或漏拦；改为同时看实际输入的字母。
+- `b2689aa` [v0.3.0] Shorten absolute paths with spaces in log lines
+  - 为什么：含空格的路径以前只截掉了前半段，后面的文件夹名会留在日志里；现在整段缩短。
+- `0437021` [v0.3.0] Classify prompt sources and signal kinds before they reach the registry
+  - 为什么：工具结果、系统注入、子代理和压缩摘要等也会被当成“你发了话”；现在只有人亲手输入的话才算。
+- `a8e0a47` [v0.3.0] Follow one state decision table, whatever order signals arrive in
+  - 为什么：同一组信号先后顺序不同时，办公室显示的状态也不同；现在按一张决策表处理，乱序到达也得到相同结果，拒绝和中断不再算出错。
+- `cd5f016` [v0.3.0] Test that every surface reads the same derived state
+  - 为什么：主窗口、挂件、托盘和副屏必须说同一件事；用测试锁住它们读的是同一份状态。
+- `442b537` [v0.3.0] Treat a tool stopped with Esc as no error when hooks report it first
+  - 为什么：按 Esc 停下工具本来不是出错，但在精准模式下仍会记一次错误。
+- `865504d` [v0.3.0] Let a running tool's progress records clear a guessed permission wait
+  - 为什么：长时间运行的自动放行命令会一直显示“可能在等你”；它的进度输出说明它在运行，应当清除这个猜测。
+- `9e56f62` [v0.3.0] Leave IDE and harness context blocks out of a typed prompt
+  - 为什么：在编辑器里使用时，最近一句话和标题显示成了编辑器附带的上下文标签，而不是人输入的话。
+- `2d7e562` [v0.3.0] Treat a prompt from an unrecognised source as an unreadable signal
+  - 为什么：来源不明的信号不能当作“在工作”的证据，否则会让人误以为会话还活着；与决策表保持一致。
+- `97a919e` [v0.3.0] Compare the widget's and the notifier's output with the shared state
+  - 为什么：原来的测试只检查了源码，没有真正比较挂件和通知的输出。
+- `00e61cb` [v0.3.0] Precise mode: edit settings.json in place, touching only our entries
+  - 为什么：修改 Claude 设置文件时只能动办公室自己写的条目，用户的其他内容必须一个字节都不变。
+- `1f5164e` [v0.3.0] Precise mode: install StopFailure, PermissionDenied and PermissionRequest; offer the update
+  - 为什么：要准确区分出错、被拒绝和等授权，需要这三个只读钩子；已安装的用户只会看到“有更新可用”和改动预览，不会被悄悄改写。
+- `9bd5426` [v0.3.0] Precise mode: one-click "修复" points our entries at the moved port
+  - 为什么：端口变化后以前只能卸载再重装；现在预览后一键改到新端口。
+- `b4c58a9` [v0.3.0] Precise mode: the hook command gives up within a second when nothing listens
+  - 为什么：办公室没在运行或已卸载时，钩子命令不能拖慢 Claude，也不能输出任何内容。
+- `dc59caa` [v0.3.0] Precise mode: "彻底移除" deletes every entry we ever wrote, after a preview
+  - 为什么：要能干净地移除办公室写过的所有条目，包括旧格式和其他位置的设置文件，并且先给预览。
+- `60d40a0` [v0.3.0] Top bar: one signal light — precise, estimating or not connected
+  - 为什么：一眼就能看出现在是精准、估算还是没连上；用词与自检一致。
+- `8039cd5` [v0.3.0] Precise mode: PermissionRequest is a guessed wait until the dialog is confirmed
+  - 为什么：这个钩子在别的规则自动放行、根本没有弹窗时也会触发；在弹窗确认出现之前只能算猜测，不能画成确定的“等你”。
+- `2d07c68` [v0.3.0] Precise mode: the update offer says which lines change, per transport
+  - 为什么：更新提示说“只新增几行”，但对部分用户其实会改写已有的行；提示必须如实。
+- `a0e322d` [v0.3.0] Precise mode: document that an empty "hooks" object goes with our entries
+  - 为什么：说明文档说移除后文件逐字节还原，但原本就有的空 hooks 对象也会被删掉；文档必须如实。
+- `ffb1e31` [v0.3.0] Test the hook command's connect timeout against a connect nobody answers
+  - 为什么：原来的测试连接被立即拒绝，分不出新旧命令；改为对无人应答的连接测试超时。
+- `49ed6ac` [v0.3.0] Precise mode: the leftover-entries line says old entries still run
+  - 为什么：旧端口的残留条目其实仍会触发，原来的说法让人以为它们无害。
+- `61d86bf` [v0.3.0] Treat PermissionRequest as a guessed wait in the state table, whatever the order
+  - 为什么：两份改动对授权请求的判断相反；统一为“先猜测、弹窗确认后才确定”，并保证信号乱序到达时结果不变。
+- `3671dab` [v0.3.0] Resilience e2e: check the main window is ready through the main process before crashing it
+  - 为什么：这个测试偶尔失败：在测试工具还没收到回复时就让页面崩溃，会让整条连接断掉；改为通过主进程确认页面就绪。
+- `c68870e` [v0.3.0] CHANGELOG: record resilience, state accuracy and precise mode
+  - 为什么：开发记录要覆盖每个提交。
+- `80db984` [v0.3.0] Make the staff and acks store tests pass on Windows
+  - 为什么：一个测试按“/”截取文件夹路径，在 Windows 上不成立；另一个固定只等 80 毫秒，写盘加上落盘和备份后在慢机器上不够。断言不变。
+- `b53fa32` [v0.3.0] CHANGELOG: record the Windows test fixes
+  - 为什么：开发记录要覆盖每个提交。
+- `05c5bdc` [v0.3.0] Step a long wait's pulse ring, sprite and markers on a slow shared clock
+  - 为什么：有人等你很久时，提示圈让画面一直以每秒 12 帧刷新；改为统一的慢节奏（办公室每秒 4 次、挂件 2 次），提示照样醒目，整天开着也不白耗电。减少动态效果时仍是静止标记。
+- `85ab92e` [v0.3.0] Put a nap's "zZ" on the same slow clock as a long wait
+  - 为什么：打盹的“zZ”也让画面一直刷新，改到同一个慢节奏上。
+- `63495e0` [v0.3.0] Keep sprite frames as image bitmaps, for the 128 looks drawn most recently
+  - 为什么：同事来来去去时，人物图片缓存会一直增长，长时间运行内存缓慢上涨；改为占用更小的位图，并只保留最近用到的 128 种外观。
+- `67db96a` [v0.3.0] Let a replay give its message and tool ids a suffix of their own
+  - 为什么：长时间测试反复回放同一段记录时，重复的编号会让回合永远结束不了，测出的帧率失真；这是测试工具的问题，不是应用的问题。
+- `0f94a0b` [v0.3.0] Judge soak memory growth by private memory over the later half of the run
+  - 为什么：工作集里含有系统随时回收的文件缓存，忽高忽低，看不出趋势；改为看进程私有内存在后半程的增长，上限仍是每小时 30 MB。
+- `56d4a45` [v0.3.0] CHANGELOG: record the slow waiting clock and the sprite cache fix
+  - 为什么：开发记录要覆盖每个提交。
+- `b5c57c2` [v0.3.0] Never write defaults over a settings.json that could not be read
+  - 为什么：设置文件暂时读不到（被杀毒软件或同步盘占用）时，默认设置会在一秒内覆盖原文件，所有设置和精准模式的口令都会丢；现在先重试，仍读不到就只在内存里运行，绝不覆盖。
+- `37cd208` [v0.3.0] Keep an unreadable acks.json in memory instead of overwriting it
+  - 为什么：已读记录文件读不到时同样会被覆盖，已结束的会话可能重新出现；改为只在内存里运行，并在自检里说明。
+- `80c3f80` [v0.3.0] README: remove precise mode before going back to 0.2.x
+  - 为什么：新版写入的钩子格式旧版认不出，退回旧版后会重复记录事件；先说明退回前要“彻底移除”。
+- `43ffe70` [v0.3.0] Back up settings.json into userData and keep a linked settings.json a link
+  - 为什么：备份文件以前堆在用户的 Claude 设置旁边；设置文件是链接时，写入还会把链接换成普通文件。现在备份放进应用自己的数据目录，链接保持为链接。
+- `3275efa` [v0.3.0] Match only the exact URL shape we write in the complete removal
+  - 为什么：“彻底移除”以前会把其他工具外形相似的本机钩子也当成办公室的；现在只认办公室自己写的那一种格式。
+- `3e895f5` [v0.3.0] STATE-TABLE §4: queued command modes as classifyPrompt sorts them
+  - 为什么：规则表的写法要和代码完全一致，并由测试直接读表核对。
+- `0618e5e` [v0.3.0] Throttle a widget created under the board; keep window throttling in step after reloads
+  - 为什么：挂件在副屏下面创建时从未显示过，后台节流一直关着，整天为没人看的窗口作画；同时在页面重载、系统唤醒后重新对齐节流设置。
+- `e807044` [v0.3.0] Paint the new minute when the loop wakes just past it
+  - 为什么：办公室静止时，整点分钟的唤醒刚好错过就不再画，窗外天色可能几个小时不变。
+- `edc5a21` [v0.3.0] Keep the frame loop running after a frame that throws
+  - 为什么：画面循环中任何一次出错都会让它停住，直到有新数据才恢复；现在按退避重试，并只记录一次错误类型。
+- `f8541f5` [v0.3.0] Draw people's sprites on sim time, not the room's clock
+  - 为什么：人物用的是静止时冻结的时钟，画出的帧与调度器声明的不一致。
+- `06a885d` [v0.3.0] Do not open the fallback page's reopen link in the browser
+  - 为什么：开发环境下点“重新打开”还会额外打开系统浏览器。
+- `936f7b5` [v0.3.0] Derive the top-bar signal light and the self-check from the same fields
+  - 为什么：顶栏信号灯和自检在配置目录读不到等情况下会说法不一；两处必须说同一件事。
+- `3d5da43` [v0.3.0] Retry a render error by itself on the widget and the board
+  - 为什么：挂件和副屏通常没人点，一次偶发的界面错误会让“重试”面板挂一整天；现在自己隔一段时间重试几次。
+- `0892463` [v0.3.0] Restart a widget or board page that stops sending heartbeats
+  - 为什么：没人操作的挂件或副屏如果卡死，系统的“无响应”检测不会触发；用心跳发现并自动重开。
+- `abd2328` [v0.3.0] Aim the new-minute wake past the minute so it paints once
+  - 为什么：新分钟的唤醒刚好落在分钟之前，会先画旧分钟、紧接着再画一次。
+- `a06ac5b` [v0.3.0] Do not repaint on a resize report that changes nothing
+  - 为什么：尺寸没变的通知也会触发重画。
+- `a941345` [v0.3.0] Count a frame painted outside the loop instead of painting it twice
+  - 为什么：缩放、拖动时立即画的一帧之后，循环又把同样的画面再画一遍。
+- `58f8956` [v0.3.0] CHANGELOG: record the fixes from the foundation review
+  - 为什么：开发记录要覆盖每个提交。
+- `b8cf3e5` [v0.3.0] Split the state core into intake, state machine and view model layers
+  - 为什么：判断状态的核心文件有两千多行，所有逻辑挤在一起，难读难改；拆成信号进门、状态机、画面数据三层，行为不变，现有测试一个不改全部通过。
+- `dd72b34` [v0.3.0] Put Claude Code specifics behind a SessionSource interface
+  - 为什么：把 Claude Code 特有的路径、工具名和来源字段从核心里解开，为以后接其他工具留出接缝；只改结构，界面上不出现新工具的名字。
+- `c2c4cdd` [v0.3.0] Add the collaboration record: one source of collaboration moments
+  - 为什么：办公室要显示你和同事之间真实发生的协作（交代、来找你、点头、送成果等）；这些时刻只在一个地方按证据生成，所有窗口读同一份，回放历史和迟到的信号一律不演。
+- `6460a18` [v0.3.0] CHANGELOG: record the core split and the collaboration record
+  - 为什么：开发记录要覆盖每个提交。
+- `25fcf8f` [v0.3.0] Visual baseline of the office: script, pixel diff and the current pictures
+  - 为什么：改办公室画面时要能看出哪里变了、哪里没变；有了基准图，每次改动都逐像素对比，意外的变化不会混进去。
+- `3955575` [v0.3.0] Floor plan as a validated layout table; port the current office unchanged
+  - 为什么：办公室的布局原来散在绘制代码里；改成一张经过校验的布局表，先原样搬过来，画面不变，之后换新平面图只改数据。
+- `cecc93a` [v0.3.0] Wall screen and meeting-room TV show no counts
+  - 为什么：办公室里不放成绩墙和累计数字，墙上屏幕和会议室电视只显示当下的事。
+- `5478061` [v0.3.0] Night ceiling light over a group only while someone there really works
+  - 为什么：夜里灯只照着真正在干活的人，空着的区域不亮，一眼能看出谁还在忙。
+- `85562a0` [v0.3.0] The approved new office floor
+  - 为什么：按确认过的全景稿换成新的办公室平面：我的位子是普通工位之一，每件家具都有用处。
+- `ec7b796` [v0.3.0] Visual baseline of the new office floor
+  - 为什么：新平面图定稿后更新基准图，后续改动以它为准对比。
+- `3f60e98` [v0.3.0] Add StaffInfo.presence and fill it in the staff directory
+  - 为什么：同事要一直在办公室里，即使当前没有会话；画面需要知道每位同事此刻是在位、外出还是下班。
+- `3f2ead3` [v0.3.0] Make presence actor state and add declarative beats with a priority table
+  - 为什么：同事在位、小憩、下班，以及来找你、等你、交付这些动作要有统一的表演规则和优先级，避免几个动作互相打断。
+- `3fb4cf3` [v0.3.0] Add an e2e for bind, work and unbind of a team member
+  - 为什么：端到端确认同事从绑定、干活到解绑，画面上的人始终在场、状态对得上。
+- `d175dc5` [v0.3.0] Type the office's beat kinds with the record's own CollabBeatKind
+  - 为什么：画面能演的协作动作只能来自协作记录本身的类型，画面这边不再自己写一份名单，防止两边对不上。
+- `51b8d7e` [v0.3.0] Read the user's desk from the floor plan's mySeat
+  - 为什么：我的位子以平面图为准，画面不再另外约定一个字段。
+- `ad8cf22` [v0.3.0] Place the first standing desks on the floor plan's standing row
+  - 为什么：人多时加出的站立工位按平面图规定的那一排摆放，不再用写死的位置。
+- `8c6c1f2` [v0.3.0] Never hand the floor plan's mySeat to anyone but the user
+  - 为什么：我的位子任何时候都不会分给同事，即使我的人物还没显示出来、或者办公室坐满了。
+
 ## v0.2.1 — 2026-12-18
 
 过渡版本：修复 v0.2.0 里的问题，并提前告知派活将在下一个大版本移除。

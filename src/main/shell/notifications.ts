@@ -8,6 +8,7 @@
  *   they may be false alarms, the office shows them with a "?" instead
  * - per agent+kind at most one every 30s; globally at most one every 3s — notifications
  *   arriving inside the global window are coalesced ("3 agents need you")
+ * - demo people (`isDemo`) never notify: an OS notification cannot say "this is not real"
  */
 import type { FeedItem, Locale, Settings } from '@shared/types';
 import { formatDuration, joinNames, t } from './i18n';
@@ -92,6 +93,8 @@ export interface NotifierDeps {
   setTimer?: (fn: () => void, ms: number) => () => void;
   /** `finished` turns shorter than this are not notified (default 30s) */
   minFinishedSeconds?: number;
+  /** true for a demo agent (origin 'demo'): never notified */
+  isDemo?: (agentId: string) => boolean;
   perAgentMs?: number;
   globalMs?: number;
 }
@@ -126,6 +129,7 @@ export class FeedNotifier {
     const locale = this.deps.locale();
     const params = feed.params ?? {};
     const name = feed.agentName || feed.agentId.slice(0, 8);
+    if (this.deps.isDemo?.(feed.agentId)) return null;
     if (feed.kind === 'waiting') {
       if (!prefs.waiting) return null;
       if (params.certain === 0) return null; // inferred, maybe wrong: UI-only ("?")
@@ -200,4 +204,14 @@ export class FeedNotifier {
       ...(focus ? { agentId: focus.agentId } : {})
     });
   }
+}
+
+/**
+ * (v0.3.0) Log line for a notification the OS did not show (Notification 'failed', macOS and
+ * Windows). Without it a notification that never appears (e.g. an unsigned or ad-hoc signed
+ * macOS build) left no trace. One line, bounded; nothing is shown to the user.
+ */
+export function notificationFailureLine(error: unknown): string {
+  const text = (typeof error === 'string' ? error : error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
+  return `notification not shown: ${text.length > 300 ? `${text.slice(0, 300)}…` : text || 'unknown error'}`;
 }

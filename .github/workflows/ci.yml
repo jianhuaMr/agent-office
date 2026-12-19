@@ -1,4 +1,5 @@
-# CI: typecheck, unit tests, build and the Electron E2E suite (Linux, Xvfb).
+# CI: typecheck, unit tests, build and the Electron E2E suite (Linux under Xvfb; macOS on the
+# runner's own window server, plus a smoke test of an ad-hoc signed packaged .app).
 # E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR, scripted fake SDK —
 # no Claude Code, no network, nothing outside the runner's temp dirs.
 name: CI
@@ -92,3 +93,109 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  macos:
+    name: macOS — typecheck, unit + E2E tests, packaged-app smoke test
+    # Apple silicon runner. The app is packaged for macOS but this is the only place it runs there.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Make sure the Electron binary is installed
+        run: node node_modules/electron/install.js
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        id: build
+        run: npm run build
+
+      # Diagnostics in the log (it is the one thing that always comes back from this runner):
+      # the displays as macOS and as Electron see them. The main window's default size, and so
+      # its layout (side panel or drawer below 1100px), follow the primary display's work area.
+      - name: Display facts (macOS and Electron)
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          system_profiler SPDisplaysDataType
+          node_modules/.bin/electron scripts/print-displays.mjs
+
+      # No Xvfb: macOS runners have a real window server (scripts/run-e2e.mjs only wraps in
+      # xvfb-run on Linux). playwright.config.ts sets no maxFailures, so the whole suite runs and
+      # the list reporter prints every failure in this log; a failed test also logs the main
+      # window's bounds, display and layout (tests/e2e/helpers.ts, launchApp close()).
+      - name: E2E tests (Playwright + Electron)
+        id: e2e
+        run: npm run test:e2e -- --no-build
+
+      # Playwright's page snapshot of every failed test (error-context.md: the accessibility tree
+      # at the failure), printed into the log, because the traces and screenshots below are
+      # artifacts that cannot always be fetched. Each file under its own header, cut at 8000 bytes.
+      - name: Print the page snapshots of failed E2E tests
+        if: ${{ failure() && steps.e2e.outcome == 'failure' }}
+        run: |
+          find test-results -name error-context.md -print0 2>/dev/null | sort -z | while IFS= read -r -d '' f; do
+            size=$(wc -c < "$f" | tr -d ' ')
+            echo "===== error-context: $f ($size bytes) ====="
+            head -c 8000 "$f"
+            echo
+            if [ "$size" -gt 8000 ]; then echo "===== (cut: $((size - 8000)) more bytes) ====="; fi
+            echo "===== end of $f ====="
+          done
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-macos
+          path: artifacts/screenshots/
+          if-no-files-found: ignore
+
+      - name: Upload Playwright traces (failures only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results-macos
+          path: test-results/
+          if-no-files-found: ignore
+
+      # Runs even when E2E failed (only the build is needed): an ad-hoc signed arm64 .app (no
+      # dmg/zip), packaged as the release workflow does it, then started in isolation
+      # (smoke-packaged.mjs).
+      - name: Package an ad-hoc signed .app (arm64, dir target)
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npx electron-builder --mac dir --arm64 --publish never
+        env:
+          # never pick up a certificate from the keychain (same as release.yml); the explicit
+          # ad-hoc identity `-` in electron-builder.yml is not affected by this
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # electron-builder skips ALL signing on pull_request events (GITHUB_BASE_REF set), which
+          # would make the signature check below fail on PR runs. Safe to force: the signature is
+          # ad-hoc, no certificate or secret is involved.
+          CSC_FOR_PULL_REQUEST: 'true'
+
+      # Assertions: an ad-hoc signature over the whole bundle (sealed resources, Info.plist bound,
+      # the app's identifier), `codesign --verify --deep --strict`, then the app starts and its UI
+      # mounts (smoke-packaged.mjs). `spctl` is printed for information only: an ad-hoc signed,
+      # not notarized app is expected to be rejected by Gatekeeper.
+      - name: Verify the signature and smoke-test the packaged app
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          APP="$(ls -d release/mac*/*.app | head -n 1)"
+          node scripts/verify-mac-app.mjs "$APP"
+          node scripts/smoke-packaged.mjs "$APP" --seconds 15

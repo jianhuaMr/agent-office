@@ -12,7 +12,6 @@ import type {
   Delivery,
   FeedItem,
   HooksPreview,
-  RolePreset,
   TimelineEntry,
   TodoItem,
   ToolCall
@@ -41,7 +40,6 @@ export const PROJECTS = {
   shop: project(3, 'feat/checkout')
 } as const;
 
-export const NAME_POOL = ['团子', 'Nova', '小柚', 'Kiwi', '芝麻', 'Biscuit', '阿桃', 'Juno'];
 
 export function tool(name: string, input: Record<string, unknown>, startedAt: number, endedAt?: number, isError?: boolean): ToolCall {
   return {
@@ -67,7 +65,7 @@ const LAST_TEXT_ORANGE = `顶栏的计数器已经改好了，接下来把 **Top
 
 1. \`Brand\`：像素 logo + 标题
 2. \`Counters\`：忙碌 / 等你 / 空闲，等你 > 0 时脉冲
-3. \`Actions\`：派活、挂件、设置
+3. \`Actions\`：团队、挂件、设置
 
 \`\`\`tsx
 <Counters working={3} waiting={1} idle={2} />
@@ -214,14 +212,13 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
     )
   );
 
-  // 2 — 阿蓝: office agent waiting for approval
+  // 2 — 阿蓝: waiting for permission in the terminal (precise mode: certain)
   agents.push(
     makeFakeAgent(
       {
         id: 'sess-blue',
         displayName: '阿蓝',
-        origin: 'office',
-        role: 'tester',
+        origin: 'cli',
         project: { ...PROJECTS.shop },
         title: '补齐 store 的单元测试',
         firstPrompt: '给 src/renderer/src/store 补齐单元测试，覆盖 seq 处理和选中状态，跑一遍覆盖率。',
@@ -237,14 +234,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         waiting: {
           reason: 'permission',
           certain: true,
-          message: 'Claude 想要运行一条命令：npm run test -- --coverage',
-          approval: {
-            requestId: 'req-1',
-            toolName: 'Bash',
-            summary: 'npm run test -- --coverage',
-            input: { command: 'npm run test -- --coverage', description: 'Run unit tests with coverage', timeout: 120000 },
-            createdAt: ago(42_000)
-          }
+          message: 'Claude 想要运行一条命令：npm run test -- --coverage'
         },
         todos: [
           { content: 'reducers: full / upsert / removed', status: 'completed' },
@@ -255,8 +245,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         counters: { toolCalls: 23, edits: 6, commands: 2, errors: 0, turns: 1 },
         createdAt: ago(7 * m),
         lastActivityAt: ago(42_000),
-        capabilities: { canMessage: true, canInterrupt: true, canApprove: true },
-        entrypoint: 'sdk-ts'
+        entrypoint: 'cli'
       },
       now
     )
@@ -503,8 +492,8 @@ export function buildTimeline(a: AgentSnapshot, now: number): TimelineEntry[] {
   if (a.id === 'sess-orange') {
     push({ at: step(2000), kind: 'subagent', text: '叫来了实习生 豆芽：找出所有使用 useOffice 的组件' });
   }
-  if (a.status === 'waiting' && a.waiting?.approval) {
-    push({ at: a.waiting.approval.createdAt, kind: 'approval', text: `Bash 请求执行：${a.waiting.approval.summary}` });
+  if (a.status === 'waiting' && a.waiting?.certain && a.currentTool) {
+    push({ at: a.statusSince, kind: 'status', text: `waiting (${a.waiting.reason}): ${a.waiting.message ?? a.currentTool.name}`, status: 'waiting' });
   }
   if (a.status === 'done' || a.status === 'idle' || a.status === 'resting') {
     if (a.lastText) push({ at: step(3000), kind: 'text', text: a.lastText.replace(/[`*]/g, '') });
@@ -574,7 +563,6 @@ export function buildEnv(opts: { cliFound: boolean; hooksInstalled: boolean; pla
     cliFound: opts.cliFound,
     cliPath: opts.cliFound ? (winish ? 'C:\\Users\\mia\\.local\\bin\\claude.exe' : `${HOME}/.local/bin/claude`) : undefined,
     cliVersion: opts.cliFound ? '2.1.347 (Claude Code)' : undefined,
-    sdkAvailable: true,
     configDirs: [
       { path: `${HOME}/.claude`, exists: true, sessionCount: 23 },
       ...opts.extraDirs.map((p, i) => ({ path: p, exists: true, sessionCount: 4 + i * 3 }))
@@ -591,44 +579,6 @@ export function buildEnv(opts: { cliFound: boolean; hooksInstalled: boolean; pla
     appVersion: opts.appVersion
   };
 }
-
-export const MOCK_ROLES: RolePreset[] = [
-  {
-    id: 'fullstack',
-    name: { 'zh-CN': '全栈工程师', en: 'Full-stack engineer' },
-    description: { 'zh-CN': '前后端都能写，按项目惯例实现功能', en: 'Builds features end to end, following project conventions' },
-    systemPromptAppend: 'You are a pragmatic full-stack engineer.',
-    colorHint: 0
-  },
-  {
-    id: 'reviewer',
-    name: { 'zh-CN': '代码审查员', en: 'Code reviewer' },
-    description: { 'zh-CN': '找 bug、提建议，不直接大改', en: 'Finds bugs and suggests fixes without big rewrites' },
-    systemPromptAppend: 'You are a meticulous code reviewer.',
-    colorHint: 4
-  },
-  {
-    id: 'tester',
-    name: { 'zh-CN': '测试工程师', en: 'Test engineer' },
-    description: { 'zh-CN': '补测试、复现问题、守住覆盖率', en: 'Writes tests, reproduces bugs, guards coverage' },
-    systemPromptAppend: 'You are a test engineer.',
-    colorHint: 1
-  },
-  {
-    id: 'writer',
-    name: { 'zh-CN': '文档写手', en: 'Tech writer' },
-    description: { 'zh-CN': '写 README、注释和使用说明', en: 'Writes READMEs, comments and guides' },
-    systemPromptAppend: 'You are a technical writer.',
-    colorHint: 3
-  },
-  {
-    id: 'researcher',
-    name: { 'zh-CN': '研究员', en: 'Researcher' },
-    description: { 'zh-CN': '调研方案、读代码、出报告，不改文件', en: 'Investigates options and reports back, read-only' },
-    systemPromptAppend: 'You are a careful researcher.',
-    colorHint: 6
-  }
-];
 
 const USER_SETTINGS = {
   $schema: 'https://json.schemastore.org/claude-code-settings.json',

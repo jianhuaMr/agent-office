@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AWAY_MIN_MS, AwayWatcher, stepAway } from '../../../src/main/shell/away';
+import { AWAY_MIN_MS, AwayWatcher, markSuspended, stepAway } from '../../../src/main/shell/away';
 
 const T0 = 1_800_000_000_000;
 
@@ -57,5 +57,53 @@ describe('away detection', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('away detection across a system sleep', () => {
+  it('a sleep that starts before 5 min of idle counts from the sleep (or the last input)', () => {
+    // 1 minute idle, then the lid closes
+    let s = markSuspended({}, 60, T0);
+    expect(s).toEqual({ awaySince: T0 - 60_000 });
+    // woken 40 minutes later; the idle counter is small after waking, the user typed 2 s ago
+    const r = stepAway(s, 2, T0 + 40 * 60_000);
+    expect(r.state).toEqual({});
+    expect(r.returned).toEqual({ since: T0 - 60_000, awayMs: 40 * 60_000 + 60_000 - 2_000 });
+    // an earlier start is kept
+    s = markSuspended({ awaySince: T0 - 600_000 }, 60, T0);
+    expect(s).toEqual({ awaySince: T0 - 600_000 });
+  });
+
+  it('a short sleep (under 5 minutes in all) is not an absence', () => {
+    const s = markSuspended({}, 10, T0);
+    const r = stepAway(s, 1, T0 + 2 * 60_000);
+    expect(r.state).toEqual({});
+    expect(r.returned).toBeUndefined();
+  });
+
+  it('if the idle counter still counts the sleep after waking, the stretch goes on until input', () => {
+    const s = markSuspended({}, 0, T0);
+    let r = stepAway(s, 20 * 60, T0 + 20 * 60_000);
+    expect(r.returned).toBeUndefined();
+    expect(r.state.awaySince).toBe(T0);
+    r = stepAway(r.state, 1, T0 + 21 * 60_000);
+    expect(r.returned?.since).toBe(T0);
+  });
+
+  it('the watcher marks the sleep and checks right after waking', () => {
+    let now = T0;
+    let idle = 30;
+    const onReturned = vi.fn();
+    const w = new AwayWatcher({ idleSeconds: () => idle, onReturned, now: () => now });
+    w.suspend();
+    now += 30 * 60_000;
+    idle = 1;
+    w.resume();
+    expect(onReturned).toHaveBeenCalledWith({ since: T0 - 30_000, awayMs: 30 * 60_000 + 30_000 - 1_000 });
+    w.dispose();
+  });
+
+  it('a garbage idle value at suspend counts as active (the sleep itself starts the stretch)', () => {
+    expect(markSuspended({}, Number.NaN, T0)).toEqual({ awaySince: T0 });
   });
 });

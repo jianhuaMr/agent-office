@@ -81,6 +81,23 @@ export class PixBuf {
     }
     return c;
   }
+
+  /**
+   * (v0.3.0) The pixels as an ImageBitmap, for a cache of many small images that are only ever
+   * drawn (sprite frames). In Chromium a canvas element with a 2D context costs about 23 KB of
+   * renderer memory however small it is; a bitmap of the same 18 × 28 frame about 4 KB. Falls
+   * back to a canvas where OffscreenCanvas is missing.
+   */
+  toBitmap(): CanvasImageSource {
+    if (typeof OffscreenCanvas === 'undefined') return this.toCanvas();
+    const c = new OffscreenCanvas(Math.max(1, this.w), Math.max(1, this.h));
+    const g = c.getContext('2d');
+    if (!g || typeof c.transferToImageBitmap !== 'function') return this.toCanvas();
+    const img = g.createImageData(this.w, this.h);
+    new Uint32Array(img.data.buffer).set(this.data);
+    g.putImageData(img, 0, 0);
+    return c.transferToImageBitmap();
+  }
 }
 
 export function makeCanvas(w: number, h: number): HTMLCanvasElement {

@@ -11,9 +11,6 @@ asar: true
 files:
   - out/**/*
   - package.json
-  # The app talks to the user's installed `claude` CLI (pathToClaudeCodeExecutable):
-  # do NOT ship the SDK's ~300 MB platform-native CLI packages.
-  - '!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**'
   # Renderer-only deps are bundled by Vite into out/renderer.
   - '!**/node_modules/{react,react-dom,scheduler,zustand}/**'
   - '!**/node_modules/**/*.{map,md,ts,mts,cts,tsx}'
@@ -25,10 +22,43 @@ extraResources:
     to: resources
     filter:
       - '**/*'
+      # build-time only (mac.icon), the app never loads it
+      - '!icon-1024.png'
 icon: resources/icon.png
 mac:
   category: public.app-category.developer-tools
-  icon: resources/icon.png
+  # 1024 px source so the .icns has a 512@2x representation, scaled from the pixel art without
+  # smoothing (scripts/gen-icons.mjs); the other platforms keep the 512 px icon.png
+  icon: resources/icon-1024.png
+  # Ad-hoc signature over the whole bundle, no Apple certificate and no notarization. Without
+  # it the bundle keeps only the linker's signature on the main binary (no sealed resources,
+  # Info.plist not bound), and a browser-downloaded copy is reported as "damaged" with no way
+  # to open it from System Settings. With it, macOS offers "Open Anyway" once per build.
+  # `-` is an explicit identity, so CSC_IDENTITY_AUTO_DISCOVERY=false does not turn it off
+  # (app-builder-lib macCodeSign.findIdentity / MacTargetHelper.findSigningIdentity). It is
+  # matched by substring against the keychain's signing identities first: on a machine that
+  # has some, check that the build log says `identityName=-` (CI asserts Signature=adhoc).
+  identity: '-'
+  # The hardened runtime only matters for notarization; ad-hoc + hardened runtime would also
+  # need disable-library-validation (Electron Framework has no Team ID).
+  hardenedRuntime: false
+  # no Apple timestamp server for an ad-hoc signature (codesign --timestamp=none)
+  timestamp: none
+  notarize: false
+  # Electron 45 supports macOS 13 Ventura and later (node_modules/electron/README.md).
+  minimumSystemVersion: '13.0'
+  # Purpose strings for the prompts macOS shows on its own (no prompt of the app's): reading a
+  # session's project folder under Documents / Desktop / Downloads or on another volume (which
+  # project a session belongs to, whether a delivered file exists; a task started from the
+  # office runs there). No Apple Events purpose string: the app scripts no other app ("在终端继续"
+  # hands a .command file to Terminal with `open -a Terminal`, no AppleScript). No LSUIElement:
+  # the app has a Dock icon (waiting badge, reopen on click, Cmd-Tab).
+  extendInfo:
+    NSDocumentsFolderUsageDescription: &folderUsage 'Agent Office 会查看你的 Claude Code 项目所在的文件夹，用来判断会话属于哪个项目、确认会话交付的文件确实存在；如果从办公室里开始任务，任务也在该文件夹中运行。'
+    NSDesktopFolderUsageDescription: *folderUsage
+    NSDownloadsFolderUsageDescription: *folderUsage
+    NSRemovableVolumesUsageDescription: *folderUsage
+    NSNetworkVolumesUsageDescription: *folderUsage
   target:
     - target: dmg
       arch: [arm64, x64]

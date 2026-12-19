@@ -1,15 +1,9 @@
 /**
  * Source-agnostic events consumed by the AgentRegistry (main process).
- * Produced by: TranscriptSource (jsonl), HookServer (http hooks), SdkRunner (Agent SDK), DemoSource.
+ * Produced by: TranscriptSource (jsonl), HookServer (http hooks), DemoSource.
  * Owned by the architect.
  */
-import type {
-  AgentOrigin,
-  ApprovalRequest,
-  TodoItem,
-  TokenUsage,
-  WaitingReason
-} from './types';
+import type { AgentOrigin, TodoItem, TokenUsage, WaitingReason } from './types';
 
 export interface AgentRef {
   sessionId: string;
@@ -17,7 +11,7 @@ export interface AgentRef {
   subagentId?: string;
 }
 
-export type SourceKind = 'transcript' | 'hook' | 'sdk' | 'demo';
+export type SourceKind = 'transcript' | 'hook' | 'demo';
 
 export interface EventBase {
   ref: AgentRef;
@@ -51,19 +45,12 @@ export type NormalizedEventBody =
       title?: string;
       firstPrompt?: string;
       origin?: AgentOrigin;
-      role?: string;
-      displayName?: string;
       /**
-       * (WP9) the session (re)started: the SessionStart hook (startup / resume / clear) or an
-       * office dispatch / resume. With `user.prompt` the only thing that brings back an agent
-       * whose session ended (docs/TRUST.md §2.2).
+       * (WP9) the session (re)started: the SessionStart hook (startup / resume / clear). With
+       * `user.prompt` the only thing that brings back an agent whose session ended
+       * (docs/TRUST.md §2.2).
        */
       sessionStart?: boolean;
-      /**
-       * (WP9) office agents: whether the Claude Code process the office started is running
-       * (bookkeeping from the dispatch runner, not evidence of work by itself).
-       */
-      processRunning?: boolean;
     }
   | {
       type: 'subagent.meta';
@@ -94,6 +81,11 @@ export type NormalizedEventBody =
        * `isDeniedToolResult` in tools.ts). Implies `isError`.
        */
       denied?: boolean;
+      /**
+       * (v0.3.0) the person stopped it while it ran (Esc): not an error (docs/STATE-TABLE.md
+       * principle 3). Implies `isError`.
+       */
+      interrupted?: boolean;
     }
   | { type: 'usage'; messageId: string; usage: TokenUsage; model?: string }
   | { type: 'turn.end'; reason: TurnEndReason; error?: string }
@@ -102,13 +94,30 @@ export type NormalizedEventBody =
       reason: WaitingReason;
       message?: string;
       certain: boolean;
-      approval?: ApprovalRequest;
+      /**
+       * (v0.3.0) the tool the request is about, when the source names it but not its tool_use id
+       * (hook PermissionRequest): its name and `summarizeToolInput` summary, to pair it with
+       * the call it is about
+       */
+      tool?: { name: string; summary?: string };
     }
   | { type: 'waiting.cleared' }
   | { type: 'todos'; todos: TodoItem[] }
   | { type: 'session.end'; reason?: string }
   /** file grew / hook fired without semantic content: proves liveness */
-  | { type: 'heartbeat' };
+  | {
+      type: 'heartbeat';
+      /**
+       * (v0.3.0, docs/STATE-TABLE.md) what the signal says. 'progress' (the default when absent):
+       * the session moved on (an API retry, a compaction) — it may clear a guessed wait. 'alive':
+       * the process is alive and nothing more (records without content, a message the person did
+       * not type) — no status change. 'unknown': a signal we cannot read — keeps the agent present
+       * but is no evidence that it is working, and changes nothing else.
+       */
+      signal?: HeartbeatSignal;
+    };
+
+export type HeartbeatSignal = 'progress' | 'alive' | 'unknown';
 
 export type NormalizedEvent = EventBase & NormalizedEventBody;
 

@@ -27,7 +27,18 @@ export interface DepartmentKey {
   /** basename of the root: the default department name (never translated, never invented) */
   folderName: string;
   temporary: boolean;
+  /**
+   * a `.git` probe on the way could not answer (no permission, timed out): the key is a guess.
+   * It must not be cached or persisted; the folder is looked at again later.
+   */
+  uncertain?: true;
 }
+
+/**
+ * What a `.git` probe found: true = there, false = not there, 'unknown' = it could not be checked
+ * (permission denied — e.g. a macOS privacy-protected folder — or no answer in time).
+ */
+export type GitProbe = boolean | 'unknown';
 
 /** the project key of the one shared temporary project group */
 export const TEMP_PROJECT_KEY = 'temporary';
@@ -74,6 +85,41 @@ export function isTemporaryDir(cwd: string, env: DepartmentKeyEnv): boolean {
   return false;
 }
 
+/**
+ * The system temp directories for `DepartmentKeyEnv.tmpDirs`: `os.tmpdir()` and, outside Windows,
+ * `/tmp`, `/var/tmp`, `/private/tmp`. On macOS also the real path of `os.tmpdir()` and
+ * `/private/var/tmp`: `$TMPDIR` is `/var/folders/…/T`, but `/var` is a link to `/private/var`, and
+ * a process working there reports its cwd as `/private/var/folders/…/T/…` (getcwd returns the
+ * real path). The I/O is injected: `realpath` is only called on darwin, and may throw.
+ */
+export function systemTempDirs(opts: {
+  platform: NodeJS.Platform;
+  tmpdir: () => string;
+  realpath?: (p: string) => string;
+}): string[] {
+  const out = new Set<string>();
+  let tmp = '';
+  try {
+    tmp = opts.tmpdir();
+  } catch {
+    tmp = '';
+  }
+  if (tmp) out.add(tmp);
+  if (opts.platform !== 'win32') for (const d of ['/tmp', '/var/tmp', '/private/tmp']) out.add(d);
+  if (opts.platform === 'darwin') {
+    out.add('/private/var/tmp');
+    if (tmp && opts.realpath) {
+      try {
+        const real = opts.realpath(tmp);
+        if (real) out.add(real);
+      } catch {
+        /* no real path: the configured one stays */
+      }
+    }
+  }
+  return [...out];
+}
+
 function folderOf(p: string, platform: NodeJS.Platform): string {
   const base = pathFor(platform).basename(p);
   return base || p;
@@ -82,26 +128,37 @@ function folderOf(p: string, platform: NodeJS.Platform): string {
 /**
  * The department key of `cwd`: walk up to the nearest directory containing `.git`, stopping
  * before the home directory (and at the file system root); the cwd itself when none is found.
+ * A probe that cannot answer ('unknown') stops the walk (the folders above are usually just as
+ * unreachable, and each blocked probe holds a thread): the result is the cwd, marked `uncertain`.
  */
 export async function findDepartmentKey(
   cwd: string,
   env: DepartmentKeyEnv,
-  hasGitEntry: (dir: string) => Promise<boolean>
+  hasGitEntry: (dir: string) => Promise<GitProbe>
 ): Promise<DepartmentKey> {
   const path = pathFor(env.platform);
   const start = trimDir(cwd);
+  // temporary whatever the walk finds: no file system access at all (on macOS the first access
+  // to Desktop / Downloads raises a permission prompt)
+  if (isTemporaryDir(start, env)) return temporaryKey(env, start);
   const home = env.homeDir ? normalizeDir(env.homeDir, env.platform) : '';
   let root = start;
+  let uncertain = false;
   if (path.isAbsolute(start)) {
     let dir = start;
     for (let depth = 0; depth < 64; depth++) {
       const key = normalizeDir(dir, env.platform);
       if (home && key === home) break; // never the home directory itself, never above it
-      let git = false;
+      let git: GitProbe = false;
       try {
         git = await hasGitEntry(dir);
       } catch {
         git = false;
+      }
+      if (git === 'unknown') {
+        uncertain = true;
+        root = start;
+        break;
       }
       if (git) {
         root = dir;
@@ -112,15 +169,18 @@ export async function findDepartmentKey(
       dir = parent;
     }
   }
-  if (isTemporaryDir(root, env) || isTemporaryDir(start, env)) {
-    return { projectKey: TEMP_PROJECT_KEY, root: env.homeDir || root, folderName: TEMP_PROJECT_KEY, temporary: true };
-  }
+  if (isTemporaryDir(root, env)) return temporaryKey(env, root);
   return {
     projectKey: normalizeDir(root, env.platform),
     root,
     folderName: folderOf(root, env.platform),
-    temporary: false
+    temporary: false,
+    ...(uncertain ? { uncertain: true as const } : {})
   };
+}
+
+function temporaryKey(env: DepartmentKeyEnv, root: string): DepartmentKey {
+  return { projectKey: TEMP_PROJECT_KEY, root: env.homeDir || root, folderName: TEMP_PROJECT_KEY, temporary: true };
 }
 
 function trimDir(p: string): string {

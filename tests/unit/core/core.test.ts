@@ -2,7 +2,7 @@
  * startCore wiring: config dir resolution, initial load, IPC handlers (validation and the
  * trusted-sender check), settings reactions, sink injection and dispose.
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,6 +35,7 @@ import type { CoreHandle } from '../../../src/main/contracts';
 import { STARTUP_SETTLE_MS, startCore } from '../../../src/main/core/index';
 import { StaffStore } from '../../../src/main/core/staff/store';
 import { createSettingsStore } from '../../../src/main/core/settingsStore';
+import { clearStartupIssuesForTests, startupIssues } from '../../../src/main/diagnostics/startupIssues';
 import { tempDir, waitFor } from './helpers';
 
 const trusted = { senderFrame: { url: 'file:///app/out/renderer/index.html' } };
@@ -141,13 +142,12 @@ describe('startCore', () => {
 
   it('accepts events from other modules through the sink', async () => {
     const { core } = await boot({ withSession: false });
-    core.sink.emit({ type: 'session.meta', origin: 'office', role: 'reviewer', displayName: 'Ada', ref: { sessionId: 'office-1' }, at: Date.now(), source: 'sdk' });
+    core.sink.emit({ type: 'session.meta', sessionStart: true, ref: { sessionId: 'hook-1' }, at: Date.now(), source: 'hook' });
     core.sink.emitMany([
-      { type: 'user.prompt', text: 'Review PR', ref: { sessionId: 'office-1' }, at: Date.now(), source: 'sdk' },
-      { type: 'waiting', reason: 'permission', certain: true, ref: { sessionId: 'office-1' }, at: Date.now(), source: 'sdk' }
+      { type: 'user.prompt', text: 'Review PR', ref: { sessionId: 'hook-1' }, at: Date.now(), source: 'hook' },
+      { type: 'waiting', reason: 'permission', certain: true, ref: { sessionId: 'hook-1' }, at: Date.now(), source: 'hook' }
     ]);
-    expect(core.registry.get('office-1')).toMatchObject({ origin: 'office', status: 'waiting', displayName: 'Ada' });
-    expect(core.registry.get('office-1')?.capabilities.canApprove).toBe(true);
+    expect(core.registry.get('hook-1')).toMatchObject({ origin: 'cli', status: 'waiting', lastPrompt: 'Review PR' });
   });
 
   it('watches added extra config dirs and forgets removed ones', async () => {
@@ -167,6 +167,28 @@ describe('startCore', () => {
     await invoke('settings:update', { extraConfigDirs: [] });
     await waitFor(() => core.registry.get(sid2) === undefined);
     expect(core.registry.get(SID)).toBeDefined();
+  });
+
+  it('CLAUDE_CONFIG_DIR reported later (login shell) is watched without a restart, first, extras kept', async () => {
+    const { core, home, claude, settings } = await boot();
+    const extra = join(home, 'extra-claude');
+    mkdirSync(extra, { recursive: true });
+    settings.update({ extraConfigDirs: [extra] });
+    await waitFor(() => core.configDirs().includes(extra));
+    const shellDir = join(home, 'work-claude');
+    const p = join(shellDir, 'projects', '-w');
+    mkdirSync(p, { recursive: true });
+    const sid2 = 'aaaaaaaa-1111-4111-8111-000000000003';
+    writeFileSync(join(p, `${sid2}.jsonl`), sessionLine(sid2, 'from the shell config dir', '/home/dev/w'));
+    await core.setClaudeConfigDir!('~/work-claude');
+    expect(core.configDirs()).toEqual([shellDir, claude, extra]);
+    await waitFor(() => core.registry.get(sid2) !== undefined);
+    expect(core.registry.get(SID)).toBeDefined();
+    // the same value again changes nothing; a later settings change keeps it
+    await core.setClaudeConfigDir!('~/work-claude');
+    settings.update({ extraConfigDirs: [] });
+    await waitFor(() => !core.configDirs().includes(extra));
+    expect(core.configDirs()).toEqual([shellDir, claude]);
   });
 
   it('agents:acknowledge validates its argument and clears deliveries (one / all)', async () => {
@@ -248,6 +270,23 @@ describe('startCore', () => {
     expect(core.registry.get(SID)?.delivery).toBeUndefined();
   });
 
+  it('(v0.3.0) an acks.json that cannot be read is recorded for the self-check and left as it is', async () => {
+    clearStartupIssuesForTests();
+    const home = tempDir('ao-core-home-');
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const userData = join(home, 'userData');
+    // a folder where the file should be: it exists, reading it fails (EISDIR) on every platform
+    mkdirSync(join(userData, 'acks.json'), { recursive: true });
+    const settings = await createSettingsStore({ filePath: join(userData, 'settings.json'), systemLocale: () => 'en-US', log: () => {}, debounceMs: 5 });
+    const core = await startCore({ settings, homeDir: home, env: {} });
+    cleanups.push(() => core.dispose());
+    expect(startupIssues()).toContainEqual({ step: 'acks', error: 'EISDIR' });
+    await core.dispose();
+    core.flushSync?.();
+    expect(statSync(join(userData, 'acks.json')).isDirectory()).toBe(true);
+    clearStartupIssuesForTests();
+  });
+
   it('(WP12/WP10) staff IPC: same person after a restart, verified deliveries can be opened', async () => {
     const home = tempDir('ao-core-home-');
     cleanups.push(() => rmSync(home, { recursive: true, force: true }));
@@ -279,9 +318,6 @@ describe('startCore', () => {
     await expect(invoke('staff:edit', staffId, { evil: 1 })).rejects.toThrow(/unknown/);
     await expect(invoke('departments:edit', 'nope', { pinned: true })).rejects.toThrow(/NOT_FOUND|department/);
     await expect(invoke('departments:edit', st.staff?.departments[0]?.id, { theme: 'space' })).rejects.toThrow(/theme/);
-    await expect(invoke('staff:preview', 5)).rejects.toThrow(/cwd/);
-    expect(await invoke('staff:preview', join(work, 'sub'))).toEqual({ departmentName: 'demo-ledger' });
-    expect(((await invoke('staff:get')) as StaffDirectory).departments).toHaveLength(1); // preview persists nothing
     expect(await invoke('staff:edit', staffId, { title: 'Ledger keeper' })).toMatchObject({ id: staffId, title: 'Ledger keeper' });
 
     // a verified deliverable, opened through delivery:open

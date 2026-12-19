@@ -12,7 +12,12 @@ export type { DeliveryItem, DeliveryKind } from './delivery';
  *  subagent:      `${sessionId}/${subagentId}` */
 export type AgentId = string;
 
-export type AgentOrigin = 'cli' | 'office' | 'demo';
+/**
+ * Where the agent comes from: a Claude Code session on this computer, or the demo. (Up to 0.2.1
+ * there was also 'office', a session the office itself started; it is gone with dispatching, and
+ * such sessions now show up like any other from their transcripts.)
+ */
+export type AgentOrigin = 'cli' | 'demo';
 export type AgentKind = 'main' | 'subagent';
 
 /** Coarse status: drives position in the office, badges, notifications. */
@@ -79,16 +84,6 @@ export interface ProjectInfo {
   gitBranch?: string;
 }
 
-export interface ApprovalRequest {
-  requestId: string;
-  toolName: string;
-  /** short summary of what the tool wants to do */
-  summary: string;
-  /** tool input (may be truncated for transport) */
-  input: unknown;
-  createdAt: number;
-}
-
 export type WaitingReason = 'permission' | 'question' | 'input' | 'unknown';
 
 export interface WaitingInfo {
@@ -96,8 +91,6 @@ export interface WaitingInfo {
   message?: string;
   /** false when inferred heuristically (render "?" instead of "!") */
   certain: boolean;
-  /** present only for office agents whose tool call awaits approval in the app */
-  approval?: ApprovalRequest;
 }
 
 export interface AgentCounters {
@@ -106,13 +99,6 @@ export interface AgentCounters {
   commands: number;
   errors: number;
   turns: number;
-}
-
-export interface AgentCapabilities {
-  /** can receive follow-up messages from the app (office agents) */
-  canMessage: boolean;
-  canInterrupt: boolean;
-  canApprove: boolean;
 }
 
 export interface AgentSnapshot {
@@ -126,7 +112,7 @@ export interface AgentSnapshot {
   displayName: string;
   /** 32-bit unsigned seed; the engine derives appearance from it deterministically */
   avatarSeed: number;
-  /** role preset id (office agents) or subagent_type (subagents) */
+  /** subagent_type (subagents) */
   role?: string;
   project: ProjectInfo;
   /** ai-title / custom title / subagent description */
@@ -143,16 +129,11 @@ export interface AgentSnapshot {
   statusSince: number;
   /**
    * (WP9) Set while `status === 'working'` but the newest evidence (transcript growth, hook
-   * event, SDK message — the agent's own or one of its subagents') is older than the staleness
+   * event — the agent's own or one of its subagents') is older than the staleness
    * threshold (docs/TRUST.md §2.3): the epoch ms the threshold was crossed. Cleared by any new
    * evidence. Attention level 'unconfirmed': the UI must not claim the agent is doing anything.
    */
   unconfirmedSince?: number;
-  /**
-   * (WP9) Office agents only: whether the Claude Code process the office started for this agent
-   * is still running — a fact the "unconfirmed" text may add ("the process is still running").
-   */
-  processRunning?: boolean;
   /**
    * (WP12) The persistent person this agent is (docs/OFFICE.md §1.2): `StaffDirectory.staff[].id`.
    * When set, `displayName` is that person's name and `avatarSeed` their seed. Absent for agents
@@ -189,7 +170,6 @@ export interface AgentSnapshot {
   lastActivityAt: number;
   /** epoch ms when the current/last turn started */
   turnStartedAt?: number;
-  capabilities: AgentCapabilities;
   claudeVersion?: string;
   /** 'cli' | 'sdk-ts' | 'claude-vscode' | 'remote_mobile' | ... */
   entrypoint?: string;
@@ -200,7 +180,7 @@ export interface AgentSnapshot {
 export interface LiveText {
   text: string;
   kind: 'thinking' | 'text';
-  /** epoch ms of the transcript line / stream event it came from */
+  /** epoch ms of the transcript line / hook event it came from */
   at: number;
 }
 
@@ -239,7 +219,7 @@ export function deliveryKind(d: Pick<Delivery, 'kind' | 'items'>): DeliveryKind 
 /** hours an unacknowledged delivery keeps its agent in the office (see `AgentSnapshot.delivery`) */
 export const DELIVERY_KEEP_HOURS = 12;
 
-export type TimelineKind = 'prompt' | 'text' | 'tool' | 'status' | 'subagent' | 'error' | 'approval';
+export type TimelineKind = 'prompt' | 'text' | 'tool' | 'status' | 'subagent' | 'error';
 
 export interface TimelineEntry {
   id: string;
@@ -314,37 +294,11 @@ export interface AgentsUpdate {
   upserts?: AgentSnapshot[];
   removed?: AgentId[];
   stats: OfficeStats;
-}
-
-/* ---------------------------- dispatch (office agents) ---------------------------- */
-
-export type DispatchPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-
-export interface DispatchSpec {
-  prompt: string;
-  cwd: string;
-  roleId?: string;
-  /** 'default' | 'opus' | 'sonnet' | 'haiku' | full model id */
-  model?: string;
-  permissionMode: DispatchPermissionMode;
-  /** custom display name */
-  name?: string;
-}
-
-export type ApprovalDecision =
-  | { behavior: 'allow'; /** allow this tool for the rest of the session */ always?: boolean }
-  | { behavior: 'deny'; message?: string };
-
-export interface RolePreset {
-  id: string;
-  name: { 'zh-CN': string; en: string };
-  description: { 'zh-CN': string; en: string };
-  /** appended to the Claude Code system prompt */
-  systemPromptAppend: string;
-  /** optional tool allow-list hint; undefined = all */
-  allowedTools?: string[];
-  /** preferred shirt color index for the avatar (0..15) */
-  colorHint?: number;
+  /**
+   * (v0.3.0) the collaboration record (docs/COLLAB.md), whole, when it changed since the last
+   * update (always in a full update). Read it only through `collabView` (src/shared/collab.ts).
+   */
+  collab?: import('./collab').CollabState;
 }
 
 /* ---------------------------- environment / hooks ---------------------------- */
@@ -357,12 +311,38 @@ export interface HooksStatus {
   settingsPath: string;
   serverRunning: boolean;
   port?: number;
+  /** last accepted hook event; (v0.3.0) also from an earlier run (the self-check's hook counters) */
   lastEventAt?: number;
   error?: string;
+  /**
+   * (v0.3.0) the installed hooks point to other ports than the one the running server listens on
+   * (shared/signal.ts hookPortMismatch: the same derivation as the self-check's); set also when
+   * `error` holds another problem
+   */
+  portMismatch?: boolean;
   /** how the installed office entries deliver events (absent when not installed) */
   transport?: HookTransport;
   /** (WP5b) the transport an install would write now: settings.hooks.transport, 'auto' resolved */
   targetTransport?: HookTransport;
+  /**
+   * (v0.3.0) other settings.json files holding office entries: an earlier install into
+   * `~/.claude` before the primary dir followed a login-shell CLAUDE_CONFIG_DIR. They make the
+   * status `partial` and are removed by uninstall; absent when there are none.
+   */
+  otherSettingsPaths?: string[];
+  /**
+   * (v0.3.0) installed, but an install now would change the office's entries (events added since
+   * the install, or an entry in an older form). Settings shows "有更新可用" with the same preview;
+   * the file is never rewritten without that. Absent when false.
+   */
+  updateAvailable?: boolean;
+  /**
+   * (v0.3.0) entries the office wrote with an earlier token (settings reset, another build), in
+   * any of the settings files it checks. Claude Code still runs them, the office refuses their
+   * events (an http one is answered 404, which Claude Code reports as a hook error); "彻底移除"
+   * deletes them after a preview. Absent when 0.
+   */
+  leftoverEntries?: number;
 }
 
 /**
@@ -375,7 +355,19 @@ export interface HooksStatus {
  */
 export type HookTransport = 'http' | 'command';
 
+/**
+ * (v0.3.0) What a hooks preview is for:
+ * - 'install' — install, or update an installed set (default)
+ * - 'repair'  — point the office's entries at the port the hook server listens on now; only the
+ *               port inside the office's own entries changes
+ * - 'remove'  — "彻底移除": every entry the office ever wrote (any token, every command shape),
+ *               from every settings file it checks; all other content stays byte for byte
+ */
+export type HooksAction = 'install' | 'repair' | 'remove';
+
 export interface HooksPreview {
+  /** (v0.3.0) the action this preview shows (absent = 'install') */
+  action?: HooksAction;
   settingsPath: string;
   before: string;
   after: string;
@@ -383,11 +375,21 @@ export interface HooksPreview {
   creates: boolean;
   /** (WP5b) transport of the entries `after` contains */
   transport?: HookTransport;
+  /**
+   * (v0.3.0) 'remove' only: the other settings files the removal changes (the primary file is
+   * `settingsPath` / `before` / `after` above); absent when none
+   */
+  others?: Array<{ settingsPath: string; before: string; after: string }>;
 }
 
 export interface ConfigDirInfo {
   path: string;
   exists: boolean;
+  /**
+   * (v0.3.0) it can be listed (the self-check's test): a dir that exists but cannot be read does
+   * not make the office "estimating" (shared/signal.ts). Absent: not known (counted as readable)
+   */
+  readable?: boolean;
   /** number of session files seen in the history window */
   sessionCount?: number;
 }
@@ -396,8 +398,6 @@ export interface ClaudeEnvInfo {
   cliFound: boolean;
   cliPath?: string;
   cliVersion?: string;
-  sdkAvailable: boolean;
-  sdkError?: string;
   configDirs: ConfigDirInfo[];
   hooks: HooksStatus;
   platform: string;
@@ -451,11 +451,54 @@ export interface WidgetSettings {
   awayDigest: boolean;
 }
 
+/**
+ * (v0.3.0) Board mode (UI name 副屏模式, docs/BOARD.md): the display the board was last shown on,
+ * as Electron reported it. Re-found on later connects by id, else by a unique label + size, else
+ * by a unique non-primary label (the resolution changed).
+ */
+export interface BoardDisplayRef {
+  id: number;
+  label: string;
+  /** display bounds in DIP */
+  width: number;
+  height: number;
+  scaleFactor: number;
+}
+
+/** (v0.3.0) `Settings.board` */
+export interface BoardSettings {
+  /** the user turned board mode on (it stays on while its display is away) */
+  enabled: boolean;
+  /** where it is shown; absent until it was first shown */
+  display?: BoardDisplayRef;
+}
+
+/** (v0.3.0) off; shown on its display; waiting = on, but its display is not connected */
+export type BoardPhase = 'off' | 'shown' | 'waiting';
+
+export interface BoardStatus {
+  phase: BoardPhase;
+  display?: BoardDisplayRef;
+  /** the last request to turn it on found no display to use (shown inline, never a dialog) */
+  reason?: 'no-display';
+}
+
+/** (v0.3.0) a display the board can be put on (`board:displays`) */
+export interface BoardDisplayOption extends BoardDisplayRef {
+  primary: boolean;
+  internal: boolean;
+  /** the board is shown on / waiting for this display */
+  current: boolean;
+  /** (v0.3.0) the board is off and turning it on would put it here: the saved display, matched
+   *  among the connected ones (absent: none saved, or it is not connected) */
+  saved?: boolean;
+}
+
 export interface Settings {
   locale: LocaleSetting;
   /** extra config dirs besides ~/.claude and $CLAUDE_CONFIG_DIR */
   extraConfigDirs: string[];
-  /** override for the claude executable used by dispatch */
+  /** override for the claude executable (the version check of precise mode, "continue in terminal") */
   claudeExecutablePath?: string;
   activeWindowMinutes: number; // default 30
   historyHours: number; // default 24
@@ -469,17 +512,13 @@ export interface Settings {
   /** transport: 'auto' = 'command' on macOS/Linux when curl is on PATH, otherwise 'http' */
   hooks: { enabled: boolean; port: number; token: string; transport: 'auto' | HookTransport };
   launchAtLogin: boolean;
-  dispatch: {
-    model: string; // 'default'
-    permissionMode: DispatchPermissionMode;
-    recentCwds: string[];
-    roleId: string;
-  };
   /** custom names given to agents, by AgentId */
   nicknames: Record<string, string>;
   onboardingDone: boolean;
   /** check GitHub Releases for app updates on startup and every 6 h (manual checks always work) */
   autoUpdate: boolean;
+  /** (v0.3.0) board mode on a second display (docs/BOARD.md); absent = off */
+  board?: BoardSettings;
 }
 
 /** In-app auto-update state (electron-updater; Windows NSIS installer and Linux AppImage only). */

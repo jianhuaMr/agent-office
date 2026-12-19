@@ -1,19 +1,11 @@
 /**
  * Main-process errors arrive as rejected promises whose message starts with a code
- * (`CLI_NOT_FOUND: …`). Known codes map to friendly localized messages.
+ * (`NOT_FOUND: …`). Known codes map to friendly localized messages.
  */
 import type { Locale } from '@shared/types';
 import { translate, type MessageKey } from '../../i18n';
 
-export const KNOWN_ERROR_CODES = [
-  'CLI_NOT_FOUND',
-  'SDK_LOAD_FAILED',
-  'CWD_INVALID',
-  'NOT_FOUND',
-  'NOT_OFFICE_AGENT',
-  'BUSY',
-  'CLI_TOO_OLD'
-] as const;
+export const KNOWN_ERROR_CODES = ['CWD_INVALID', 'NOT_FOUND', 'BUSY', 'CLI_TOO_OLD'] as const;
 
 export type ErrorCode = (typeof KNOWN_ERROR_CODES)[number];
 

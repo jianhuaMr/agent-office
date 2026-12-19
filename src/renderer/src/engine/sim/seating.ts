@@ -66,6 +66,10 @@ export class Seating {
   private readonly deskOwner = new Map<string, StaffInfo>();
   private readonly ownDesk = new Map<string, SpotDef>();
   private readonly tempDesks = new Set<string>();
+  /** (v0.3.0) people without a session: their actor id → staff id (sim/presence.ts) */
+  private readonly residents = new Map<AgentId, string>();
+  /** (v0.3.0) the user's desk as `reserve` set it (the plan's `world.mySeat` is always theirs too: `isMine`) */
+  private reserved: string | null = null;
 
   constructor(
     readonly world: WorldDef,
@@ -120,6 +124,39 @@ export class Seating {
     return this.rebind();
   }
 
+  /**
+   * (v0.3.0) A person without a session (`staffId`), or no longer (null): they sit at their own
+   * desk like the agent that is bound to them would.
+   */
+  setResident(id: AgentId, staffId: string | null): void {
+    if (staffId) {
+      this.residents.set(id, staffId);
+      if (this.staffById.has(staffId)) this.agentStaff.set(id, staffId);
+    } else if (this.residents.delete(id)) this.agentStaff.delete(id);
+  }
+
+  /** (v0.3.0) the own desk of a person (their department's area, their slot), if any */
+  ownDeskOf(staffId: string): SpotDef | undefined {
+    return this.ownDesk.get(staffId);
+  }
+
+  /**
+   * (v0.3.0) Reserve the user's desk (null: none): it belongs to nobody of the staff and is never
+   * given to anyone; whoever sits there now is moved (`takeMoves`).
+   */
+  reserve(spotId: string | null): void {
+    if (spotId === this.reserved) return;
+    this.reserved = spotId;
+    if (spotId) {
+      const who = this.occupant.get(spotId);
+      if (who && this.home.get(who)?.id === spotId) {
+        this.release(who, true);
+        this.pendingMoves.push(who);
+      } else if (who) this.releaseTemp(who);
+    }
+    this.pendingMoves.push(...this.rebind());
+  }
+
   /** the staff member an agent is bound to */
   staffOf(id: AgentId): StaffInfo | undefined {
     const sid = this.agentStaff.get(id);
@@ -150,12 +187,26 @@ export class Seating {
     if (!d || d.area === undefined || d.area < 0 || d.area >= PERMANENT_AREAS) return null;
     const idx = deskIndexOf(s.slot);
     const id = idx === undefined ? undefined : this.world.areas[d.area]?.desks[idx];
+    // (v0.3.0) the user's desk is nobody's
+    if (id && this.isMine(id)) return null;
     return id ? (this.spotById.get(id) ?? null) : null;
   }
 
   private rebind(): AgentId[] {
     this.agentStaff.clear();
+    // (v0.3.0) the desk owners again (the user's desk may have been reserved meanwhile)
     if (this.dir) {
+      this.deskOwner.clear();
+      this.ownDesk.clear();
+      for (const s of this.dir.staff) {
+        const desk = this.permanentDeskOf(s);
+        if (!desk || this.deskOwner.has(desk.id)) continue;
+        this.deskOwner.set(desk.id, s);
+        this.ownDesk.set(s.id, desk);
+      }
+    }
+    if (this.dir) {
+      for (const [k, v] of this.residents) if (this.staffById.has(v)) this.agentStaff.set(k, v);
       for (const s of this.dir.staff) if (s.presentAgentId) this.agentStaff.set(s.presentAgentId, s.id);
       for (const [k, v] of this.hinted) if (this.staffById.has(v)) this.agentStaff.set(k, v);
     }
@@ -386,7 +437,7 @@ export class Seating {
       return this.firstFreeOf(this.tempDesks) ?? this.firstFree('laptop') ?? this.firstFree('stand') ?? this.syntheticSpot();
     }
     const remembered = this.lastHome.get(req.id);
-    if (remembered && !this.occupant.has(remembered) && !this.deskOwner.has(remembered)) {
+    if (remembered && !this.taken(remembered) && !this.deskOwner.has(remembered)) {
       const s = this.spotById.get(remembered);
       if (s) return s;
     }
@@ -403,11 +454,25 @@ export class Seating {
   }
 
   private freeDesks(): SpotDef[] {
-    return this.spots('desk').filter((s) => !this.occupant.has(s.id) && !this.deskOwner.has(s.id));
+    return this.spots('desk').filter((s) => !this.taken(s.id) && !this.deskOwner.has(s.id));
+  }
+
+  /** (v0.3.0) held by someone, or the user's desk */
+  private taken(spotId: string): boolean {
+    return this.occupant.has(spotId) || this.isMine(spotId);
+  }
+
+  /**
+   * (v0.3.0) The user's desk: the one the floor plan reserves (`world.mySeat`), whether or not the
+   * user's figure is shown (with or without a staff directory, before `reserve`, after
+   * `reserve(null)`), and any desk `reserve` named. Never handed to anyone else.
+   */
+  private isMine(spotId: string): boolean {
+    return spotId === this.reserved || spotId === this.world.mySeat;
   }
 
   private firstFreeOf(ids: ReadonlySet<string>): SpotDef | null {
-    for (const id of ids) if (!this.occupant.has(id)) return this.spotById.get(id) ?? null;
+    for (const id of ids) if (!this.taken(id)) return this.spotById.get(id) ?? null;
     return null;
   }
 
@@ -437,7 +502,7 @@ export class Seating {
   }
 
   private firstFree(kind: SpotKind): SpotDef | null {
-    return this.spots(kind).find((s) => !this.occupant.has(s.id)) ?? null;
+    return this.spots(kind).find((s) => !this.taken(s.id)) ?? null;
   }
 
   private pickDesk(req: SeatRequest): SpotDef | null {
@@ -446,7 +511,7 @@ export class Seating {
       const t = this.firstFreeOf(this.tempDesks);
       if (t) return t;
     }
-    const desks = this.spots('desk').filter((s) => !this.deskOwner.has(s.id));
+    const desks = this.spots('desk').filter((s) => !this.deskOwner.has(s.id) && !this.isMine(s.id));
     if (desks.length === 0) return null;
     const pods = new Map<number, { free: SpotDef[]; same: number; total: number }>();
     for (const s of desks) {
@@ -484,8 +549,9 @@ export class Seating {
 
   /**
    * When every desk, hot-desk stool and standing spot is taken: a standing desk of its own (the
-   * scene draws one at every `extra:` home), first along the front wall under the bottom areas,
-   * then on any free floor tile scanned from the middle of the map.
+   * scene draws one at every `extra:` home), first on the floor plan's standing row
+   * (`world.standingRow`, in its order), then on any free floor tile scanned from the middle of
+   * the map.
    */
   private syntheticSpot(): SpotDef | null {
     if (!this.allowSynthetic || !this.grid) return null;
@@ -502,7 +568,7 @@ export class Seating {
       this.spotById.set(s.id, s);
       return s;
     };
-    for (const [x, y] of STANDING_ROW) if (free(x, y)) return make(x, y);
+    for (const [x, y] of this.world.standingRow ?? []) if (free(x, y)) return make(x, y);
     // scan from the middle of the map outwards for a deterministic, central placement
     for (let y = Math.floor(rows / 2); y < rows; y++) {
       for (let x = 2; x < cols - 2; x++) {
@@ -516,6 +582,3 @@ export class Seating {
     return null;
   }
 }
-
-/** the standing desks' first places: along the front wall, below the bottom areas (office) */
-const STANDING_ROW: readonly [number, number][] = [9, 11, 13, 15, 19, 21, 23].map((x) => [x, 20] as [number, number]);

@@ -3,18 +3,20 @@
  * About. Every change goes through `updateSettings` (text/number inputs debounced).
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import type { DeepPartial } from '@shared/ipc';
+import type { DeepPartial, PastOfficeSession } from '@shared/ipc';
 import type { Locale, LocaleSetting, Settings, UpdateStatus, WidgetForm } from '@shared/types';
-import { formatRelativeTime } from '../../i18n/format';
+import { formatDateTime, formatRelativeTime } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
 import { useDebouncedCallback, useDraft, useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
-import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, prettyPath } from '../lib/platform';
+import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, otherHooksPaths, prettyPath } from '../lib/platform';
 import { Badge, Segmented, SettingRow, SwitchRow } from './common';
 import { Coverage } from './Coverage';
+import { SelfCheck } from './SelfCheck';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
+import { BoardSettingsGroup } from '../board/BoardSettings';
 
 const TAB_ICON: Record<SettingsTab, IconName> = {
   general: 'gear',
@@ -92,6 +94,8 @@ export function SettingsDialog({ tab }: { tab: SettingsTab }): React.JSX.Element
           {tab === 'claude' ? <ClaudeTab /> : null}
           {tab === 'hooks' ? <HooksTab /> : null}
           {tab === 'widget' ? <WidgetTab /> : null}
+          {/* (v0.3.0) board mode on a second display (docs/BOARD.md) */}
+          {tab === 'widget' ? <BoardSettingsGroup /> : null}
           {tab === 'about' ? <AboutTab /> : null}
         </div>
       </div>
@@ -305,15 +309,6 @@ function ClaudeTab(): React.JSX.Element {
             </dd>
             <dt>{t('settings.cli.version')}</dt>
             <dd>{env?.cliVersion ?? '—'}</dd>
-            <dt>{t('settings.sdk')}</dt>
-            <dd>
-              {env ? (
-                <StatusLine ok={env.sdkAvailable}>{env.sdkAvailable ? t('settings.sdk.ok') : t('settings.sdk.fail')}</StatusLine>
-              ) : (
-                '—'
-              )}
-              {env && !env.sdkAvailable && env.sdkError ? <div className="ao-mono-small">{env.sdkError}</div> : null}
-            </dd>
           </dl>
         </div>
         <SettingRow label={t('settings.cli.override')} description={t('settings.cli.override.desc')} htmlFor="set-cli">
@@ -368,7 +363,50 @@ function ClaudeTab(): React.JSX.Element {
           </button>
         </div>
       </Group>
+
+      <PastSessions />
     </>
+  );
+}
+
+/**
+ * (v0.3.0) Sessions an earlier version started from the office, read-only: a plain note and the
+ * list, nothing that acts on a session. Shown only when there are any.
+ */
+function PastSessions(): React.JSX.Element | null {
+  const t = useT();
+  const locale = useOffice((st) => st.locale);
+  const [list, setList] = useState<PastOfficeSession[]>([]);
+  useEffect(() => {
+    let live = true;
+    window.office.pastOfficeSessions?.().then(
+      (l) => {
+        if (live) setList(l);
+      },
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (list.length === 0) return null;
+  return (
+    <Group title={t('settings.past.title')}>
+      <p className="ao-group-desc">{t('settings.past.note')}</p>
+      <ul className="ao-past-list" data-testid="past-sessions">
+        {list.map((s) => (
+          <li key={s.sessionId} data-testid="past-session">
+            <div className="ao-past-head">
+              <Icon name="folder" size={14} />
+              <strong>{s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd}</strong>
+              <code title={s.cwd}>{prettyPath(s.cwd)}</code>
+              <span className="ao-dir-meta">{t('settings.past.started', { time: formatDateTime(s.startedAt, locale) })}</span>
+            </div>
+            <code className="ao-past-cmd">claude --resume {s.sessionId}</code>
+          </li>
+        ))}
+      </ul>
+    </Group>
   );
 }
 
@@ -379,7 +417,6 @@ function HooksTab(): React.JSX.Element {
   const env = useOffice((st) => st.env);
   const locale = useOffice((st) => st.locale);
   const now = useNow(15_000);
-  const [busy, setBusy] = useState(false);
   const transportSetting = useOffice((st) => st.settings.hooks.transport);
   const hooks = env?.hooks;
   const state = hooks ? (hooks.installed ? 'installed' : hooks.partial ? 'partial' : 'notInstalled') : null;
@@ -404,19 +441,6 @@ function HooksTab(): React.JSX.Element {
     }
   };
 
-  const uninstall = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const status = await window.office.hooksUninstall();
-      if (env) officeActions().setEnv({ ...env, hooks: status });
-      officeActions().pushToast({ level: 'success', text: t('hooks.uninstalledToast') });
-    } catch (err) {
-      officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <>
       <div className="ao-hooks-hero">
@@ -432,6 +456,11 @@ function HooksTab(): React.JSX.Element {
         <Icon name="shield" size={14} />
         <div>
           <p>{t('hooks.edits', { path: hooks?.settingsPath ? prettyPath(hooks.settingsPath) : '~/.claude/settings.json' })}</p>
+          {otherHooksPaths(hooks).map((o) => (
+            <p key={o.path} title={o.path} data-testid="hooks-also-found">
+              {t('hooks.alsoFound', { path: o.display })}
+            </p>
+          ))}
           <p className="ao-dim-small">{t('hooks.local')}</p>
         </div>
       </div>
@@ -479,9 +508,9 @@ function HooksTab(): React.JSX.Element {
           <div>
             <b>{t('hooks.portChanged.title')}</b>
             <p>{t('hooks.portChanged.body', { port: hooks?.port ?? '?' })}</p>
-            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-reinstall">
+            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true, 'repair')} data-testid="hooks-repair">
               <Icon name="refresh" size={14} />
-              {t('hooks.reinstall')}
+              {t('hooks.repair.open')}
             </button>
           </div>
         </div>
@@ -503,15 +532,34 @@ function HooksTab(): React.JSX.Element {
           <span className="ao-mono-small">{hooks.error}</span>
         </div>
       ) : null}
+      {(hooks?.leftoverEntries ?? 0) > 0 ? (
+        <p className="ao-dim-small" data-testid="hooks-leftovers">
+          {t('hooks.leftovers', { n: hooks?.leftoverEntries ?? 0 })}
+        </p>
+      ) : null}
+      {hooks?.updateAvailable && !portMismatch && !switchPending ? (
+        // one quiet line, only here: the update is written only after its preview is confirmed
+        <div className="ao-callout tone-info" data-testid="hooks-update">
+          <Icon name="info" size={14} />
+          <div>
+            <b>{t('hooks.update.title')}</b>
+            <p>{t(hooks.transport === 'http' ? 'hooks.update.body.http' : 'hooks.update.body.command')}</p>
+            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-update-preview">
+              <Icon name="eye" size={14} />
+              {t('hooks.update.preview')}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="ao-hooks-actions">
         <button type="button" className="ao-btn primary" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-preview">
           <Icon name="eye" size={14} />
           {t('hooks.preview')}
         </button>
-        {hooks && (hooks.installed || hooks.partial) ? (
-          <button type="button" className="ao-btn ghost" onClick={() => void uninstall()} disabled={busy}>
+        {hooks && (hooks.installed || hooks.partial || (hooks.leftoverEntries ?? 0) > 0) ? (
+          <button type="button" className="ao-btn ghost" onClick={() => officeActions().setHooksPreviewOpen(true, 'remove')} data-testid="hooks-remove">
             <Icon name="trash" size={14} />
-            {t('hooks.uninstall')}
+            {t('hooks.removeAll.open')}
           </button>
         ) : null}
       </div>
@@ -665,7 +713,6 @@ function AboutTab(): React.JSX.Element {
   const mod = modKey(window.office.platform);
   const alt = isMac(window.office.platform) ? '⌥' : 'Alt';
   const shortcuts: [string[], MessageKey][] = [
-    [['N'], 'shortcut.dispatch'],
     [['/'], 'shortcut.search'],
     [['F'], 'shortcut.follow'],
     [['0'], 'shortcut.reset'],
@@ -692,6 +739,9 @@ function AboutTab(): React.JSX.Element {
       </div>
       <Group title={t('cov.title')}>
         <Coverage />
+      </Group>
+      <Group title={t('sc.title')}>
+        <SelfCheck />
       </Group>
       <UpdateGroup />
       <div className="ao-about-links">

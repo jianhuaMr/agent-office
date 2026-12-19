@@ -79,8 +79,9 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
   const a = input.agent;
   if (a) {
     const resumable = a.origin !== 'demo';
+    const name = a.displayName.length > 40 ? `${a.displayName.slice(0, 39)}…` : a.displayName;
     items.push(
-      { kind: 'header', label: esc(a.displayName.length > 40 ? `${a.displayName.slice(0, 39)}…` : a.displayName) },
+      { kind: 'header', label: esc(resumable ? name : t(locale, 'tray.demoName', { name })) },
       { kind: 'item', label: t(locale, 'wmenu.agentDetail'), action: { type: 'agentDetail', agentId: a.id } },
       { kind: 'item', label: t(locale, 'wmenu.agentAck'), action: { type: 'agentAck', agentId: a.id, ...(a.delivery ? { at: a.delivery.at } : {}) }, enabled: !!a.delivery },
       { kind: 'item', label: t(locale, 'wmenu.agentCopyResume'), action: { type: 'agentCopyResume', agentId: a.id }, enabled: resumable },

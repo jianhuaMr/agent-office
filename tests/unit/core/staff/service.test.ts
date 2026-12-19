@@ -12,7 +12,7 @@ import type { FeedItem, Locale } from '@shared/types';
 import { AgentRegistry } from '../../../../src/main/core/model/registry';
 import { STAFF_FILE, emptyStaffFile, parseStaffFile, type StoredDepartment } from '../../../../src/main/core/staff/file';
 import { bindStaff, recordTurn } from '../../../../src/main/core/staff/logic';
-import { StaffService } from '../../../../src/main/core/staff/service';
+import { StaffService, UNCERTAIN_KEY_RETRY_MS } from '../../../../src/main/core/staff/service';
 import { StaffStore } from '../../../../src/main/core/staff/store';
 import { FakeClock, tempDir, waitFor } from '../helpers';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,11 @@ const T0 = Date.parse('2026-12-17T09:00:00.000Z');
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+
+/** the folder's department key is resolved (a git probe), so binding a session there is synchronous */
+function knowFolder(staff: StaffService, cwd: string): Promise<unknown> {
+  return (staff as unknown as { resolveKey(c: string): Promise<unknown> }).resolveKey(cwd);
+}
 const REPOS = ['/work/demo-finance', '/work/demo-docs'];
 
 const dirs: string[] = [];
@@ -42,7 +47,15 @@ interface Boot {
 async function boot(
   userData: string,
   at: number,
-  opts: { nicknames?: Record<string, string>; verify?: (files: string[]) => DeliveryItem[]; replay?: (b: Boot) => void; readFile?: (p: string) => Promise<string>; recoverDelaysMs?: number[] } = {}
+  opts: {
+    nicknames?: Record<string, string>;
+    verify?: (files: string[]) => DeliveryItem[];
+    replay?: (b: Boot) => void;
+    readFile?: (p: string) => Promise<string>;
+    recoverDelaysMs?: number[];
+    onRecovered?: () => void;
+    hasGitEntry?: (dir: string) => Promise<boolean | 'unknown'>;
+  } = {}
 ): Promise<Boot> {
   const clock = new FakeClock(at);
   const locale = { value: 'zh-CN' as Locale };
@@ -60,9 +73,10 @@ async function boot(
     env: { homeDir: '/home/u', tmpDirs: [], platform: 'linux' },
     now: clock.now,
     emitIntervalMs: 0,
-    hasGitEntry: async (d) => REPOS.includes(d),
+    hasGitEntry: opts.hasGitEntry ?? (async (d) => REPOS.includes(d)),
     log: () => {},
-    ...(opts.recoverDelaysMs ? { recoverDelaysMs: opts.recoverDelaysMs } : {})
+    ...(opts.recoverDelaysMs ? { recoverDelaysMs: opts.recoverDelaysMs } : {}),
+    ...(opts.onRecovered ? { onRecovered: opts.onRecovered } : {})
   });
   services.push(staff);
   const reg = new AgentRegistry({
@@ -186,7 +200,7 @@ describe('StaffService with the registry', () => {
     const log: Ev[] = [...turn('sess-a', T0 + MIN, true), ...turn('sess-b', T0 + 45 * MIN, true), ...turn('sess-a', T0 + 100 * MIN)];
 
     const first = await boot(ud, T0);
-    await first.staff.preview('/work/demo-finance'); // the folder is known: binding is synchronous
+    await knowFolder(first.staff, '/work/demo-finance'); // the folder is known: binding is synchronous
     for (const e of log) {
       first.clock.t = e.at;
       first.reg.tick(e.at);
@@ -223,7 +237,7 @@ describe('StaffService with the registry', () => {
   it('(WP12) a returning session whose person another present session holds is announced as its new person', async () => {
     const ud = userData();
     const first = await boot(ud, T0);
-    await first.staff.preview('/work/demo-finance');
+    await knowFolder(first.staff, '/work/demo-finance');
     first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
     first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
     const p = first.reg.get('old')!.staffId!;
@@ -297,10 +311,12 @@ describe('StaffService with the registry', () => {
       if (locked-- > 0) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
       return readFileSync(p, 'utf8');
     };
-    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: flaky, recoverDelaysMs: [5, 20] });
+    let recovered = 0; // (v0.3.0) the self-check's "changes are not saved" line is cleared through this
+    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: flaky, recoverDelaysMs: [5, 20], onRecovered: () => recovered++ });
     const pushed: boolean[] = [];
     b.staff.onChange((d) => pushed.push(d.readOnly === true));
     expect(b.staff.directory().readOnly).toBe(true);
+    expect(recovered).toBe(0);
     expect(b.reg.get('sess-a')!.staffId).toBeUndefined();
     b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'live' });
     b.send({ type: 'user.prompt', text: 'now' }, { session: 'live' });
@@ -308,6 +324,7 @@ describe('StaffService with the registry', () => {
 
     await waitFor(() => b.staff.directory().readOnly === undefined);
     expect(reads).toBeGreaterThanOrEqual(4);
+    expect(recovered).toBe(1);
     await bound(b, 'live');
     expect(b.reg.get('sess-a')!.staffId).toBe(pa); // the persisted person, not a new hire
     const dir = b.staff.directory();
@@ -344,7 +361,7 @@ describe('StaffService with the registry', () => {
     it(`(WP12) a returning session never announced as the held person: ${variant === 'ask' ? 'first event is a question' : 'back in a folder not resolved yet'}`, async () => {
       const ud = userData();
       const first = await boot(ud, T0);
-      await first.staff.preview('/work/demo-finance');
+      await knowFolder(first.staff, '/work/demo-finance');
       first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
       first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
       const p = first.reg.get('old')!.staffId!;
@@ -386,7 +403,7 @@ describe('StaffService with the registry', () => {
   it('(WP12) a returning session in another folder not resolved yet goes without a person until it is, never the held one', async () => {
     const ud = userData();
     const first = await boot(ud, T0);
-    await first.staff.preview('/work/demo-finance');
+    await knowFolder(first.staff, '/work/demo-finance');
     first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
     first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
     const p = first.reg.get('old')!.staffId!;
@@ -414,7 +431,7 @@ describe('StaffService with the registry', () => {
 
   it('(WP12) two sessions present at once on one person: the later arrival gets another seat', async () => {
     const b = await boot(userData(), T0);
-    await b.staff.preview('/work/demo-finance');
+    await knowFolder(b.staff, '/work/demo-finance');
     b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p1' });
     b.send({ type: 'user.prompt', text: 'one' }, { session: 'p1' });
     b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p2' });
@@ -506,28 +523,11 @@ describe('StaffService with the registry', () => {
     expect(() => b.staff.renameAgent('nobody', 'x')).toThrow(/NOT_FOUND/);
   });
 
-  it('preview: who takes a dispatched task, without writing anything', async () => {
-    const ud = userData();
-    const b = await boot(ud, T0);
-    expect(await b.staff.preview('/work/demo-finance/sub')).toEqual({ departmentName: 'demo-finance' });
-    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'z' });
-    b.send({ type: 'user.prompt', text: 'hi' }, { session: 'z' });
-    await bound(b, 'z');
-    const name = b.reg.get('z')!.displayName;
-    // z is in the office: the next session would be a new hire
-    expect(await b.staff.preview('/work/demo-finance')).toEqual({ departmentName: 'demo-finance' });
-    b.staff.editDepartment(b.reg.get('z')!.departmentId, { name: '财务部' });
-    b.send({ type: 'session.end' }, { session: 'z' });
-    b.staff.reconcile();
-    expect(await b.staff.preview('/work/demo-finance/x')).toEqual({ departmentName: '财务部', staffName: name });
-    await expect(b.staff.preview(42)).rejects.toThrow(/INVALID_ARGS/);
-  });
-
   it('demo agents get an in-memory directory; edits stay in memory', async () => {
     const ud = userData();
     const b = await boot(ud, T0);
     const o = { session: 'demo-1', source: 'demo' as const };
-    b.send({ type: 'session.meta', cwd: '/work/finance-reports', displayName: '阿青' }, o);
+    b.send({ type: 'session.meta', cwd: '/work/finance-reports' }, o);
     b.send({ type: 'user.prompt', text: 'demo work' }, o);
     b.staff.reconcile();
     const a = b.reg.get('demo-1')!;
@@ -600,10 +600,6 @@ describe('StaffService with the registry', () => {
 
   it('(WP12) home, Desktop and Downloads share one temporary group: seats bounded by concurrency, not folders', async () => {
     const b = await boot(userData(), T0);
-    expect(await b.staff.preview('/home/u/Downloads/a')).toEqual({ departmentName: '临时项目组' });
-    b.locale.value = 'en';
-    expect(await b.staff.preview('/home/u/Desktop/b')).toEqual({ departmentName: 'Temporary projects' });
-    b.locale.value = 'zh-CN';
     b.send({ type: 'session.meta', cwd: '/home/u/Downloads/a' }, { session: 't1' });
     b.send({ type: 'user.prompt', text: 'one' }, { session: 't1' });
     b.send({ type: 'session.meta', cwd: '/home/u/Desktop/b' }, { session: 't2' });
@@ -625,6 +621,8 @@ describe('StaffService with the registry', () => {
     const dir = b.staff.directory();
     expect(dir.departments).toEqual([expect.objectContaining({ id: 'd-temporary', name: '临时项目组', area: 4, temporary: true })]);
     expect(dir.staff.map((p) => p.id)).toEqual([p1, p2]);
+    b.locale.value = 'en';
+    expect(b.staff.directory().departments.map((d) => d.name)).toEqual(['Temporary projects']);
   });
 
   it('(WP12) migration: per-folder temporary departments of an older file fold into the shared group', async () => {
@@ -753,5 +751,55 @@ describe('StaffService with the registry', () => {
     expect(() => b.staff.editDepartment(demoDept, { area: null })).toThrow('staff:demo-area');
     expect(b.staff.directory()).toEqual(before);
     expect(before.departments.find((d) => d.id === 'd-real-2')?.area).toBe(2);
+  });
+});
+
+describe('department keys that could not be checked (no permission / timed out)', () => {
+  it('are neither bound, kept nor persisted; retried once per interval; bound once the folder can be read', async () => {
+    const ud = userData();
+    let denied = true;
+    const probed: string[] = [];
+    const b = await boot(ud, T0, {
+      hasGitEntry: async (d) => {
+        probed.push(d);
+        if (denied && d.startsWith('/work/locked')) return 'unknown';
+        return d === '/work/locked';
+      }
+    });
+    const live = (text: string): void => b.send({ type: 'user.prompt', text }, { session: 'sess-l' });
+    b.send({ type: 'session.meta', cwd: '/work/locked/sub' }, { session: 'sess-l' });
+    live('one');
+    await waitFor(() => probed.length > 0);
+    await new Promise((r) => setTimeout(r, 50));
+    // a guess is never bound: no person, no department, nothing in staff.json
+    expect(b.reg.get('sess-l')?.staffId).toBeUndefined();
+    await b.staff.flush();
+    expect(b.staff.directory().departments).toEqual([]);
+    const saved = (): ReturnType<typeof parseStaffFile> => {
+      try {
+        return parseStaffFile(readFileSync(join(ud, STAFF_FILE), 'utf8'));
+      } catch {
+        return undefined;
+      }
+    };
+    expect(saved()?.cwdKeys['/work/locked/sub']).toBeUndefined();
+    // more activity inside the retry interval: no new probe (no retry storm)
+    const before = probed.length;
+    for (let i = 0; i < 4; i++) {
+      b.clock.advance(MIN);
+      live(`more ${i}`);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(probed.length).toBe(before);
+    // the user allowed access; after the interval the folder is looked at again and bound
+    denied = false;
+    b.clock.advance(UNCERTAIN_KEY_RETRY_MS);
+    live('again');
+    const sid = await bound(b, 'sess-l');
+    const dept = b.staff.directory().departments.find((d) => d.id === b.reg.get('sess-l')!.departmentId);
+    expect(dept?.projectKey).toBe('/work/locked');
+    expect(sid).toBeTruthy();
+    await b.staff.flush();
+    expect(saved()?.cwdKeys['/work/locked/sub']).toBe('/work/locked');
   });
 });

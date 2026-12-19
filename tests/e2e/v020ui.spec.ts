@@ -5,11 +5,10 @@
  *  - renaming a person in the profile renames them in the office and in the list
  *  - a wardrobe change is saved to the directory
  *  - moving a department on the 2×2 map swaps the two areas
- *  - the dispatch dialog says who would take the task (no name field any more)
  */
 import { expect, test, type Page } from '@playwright/test';
 import type { StaffDirectory } from '../../src/shared/staff';
-import { agentsOf, collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, launchApp, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -25,7 +24,7 @@ async function staffOf(page: Page): Promise<StaffDirectory> {
 }
 
 async function startDemo(): Promise<Page> {
-  app = await launchApp({ settings: { dispatch: { model: 'default', permissionMode: 'default', recentCwds: [FINANCE], roleId: 'fullstack' } } });
+  app = await launchApp();
   const page = await app.mainWindow();
   await waitForUi(page);
   await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ demoMode: 'on' }));
@@ -41,7 +40,7 @@ test('selecting a person keeps the delivery unseen; 查看成果 opens the card 
   const holder = (await agentsOf(page)).find((a) => a.origin === 'demo' && a.delivery)!;
 
   // a click on the person only selects; the detail panel's 查看成果 opens the card (OFFICE.md §2.5)
-  await page.locator(`[data-agent-id="${holder.id}"]`).first().click();
+  await (await showRoster(page)).locator(`[data-agent-id="${holder.id}"]`).click();
   const card = page.getByTestId('delivery-card');
   await expect(page.getByTestId('detail-delivery')).toBeVisible();
   await expect(card).toHaveCount(0);
@@ -64,6 +63,7 @@ test('renaming a person in the profile renames them in the office and the list',
   const dir = await staffOf(page);
   const person = dir.staff.find((s) => s.kind === 'staff' && s.presentAgentId)!;
   const agentId = person.presentAgentId!;
+  const list = await showRoster(page); // a drawer on a narrow window (small display); it stays open
 
   await page.getByTestId('open-team').click();
   await page.locator(`[data-testid="team-person"][data-staff-id="${person.id}"]`).click();
@@ -74,7 +74,7 @@ test('renaming a person in the profile renames them in the office and the list',
 
   await expect(page.getByTestId('profile-name')).toHaveText('小新');
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === agentId)?.displayName, { timeout: 5_000 }).toBe('小新');
-  await expect(page.locator(`[data-agent-id="${agentId}"] .ao-row-name`)).toHaveText('小新');
+  await expect(list.locator(`[data-agent-id="${agentId}"] .ao-row-name`)).toHaveText('小新');
 });
 
 test('a wardrobe change is saved to the directory', async () => {
@@ -104,11 +104,4 @@ test('moving a department on the map swaps the two areas', async () => {
   await page.getByTestId(`dept-cell-${target}`).click();
   await expect.poll(async () => (await staffOf(page)).departments.find((d) => d.id === fin.id)?.area, { timeout: 5_000 }).toBe(target);
   if (holder) expect((await staffOf(page)).departments.find((d) => d.id === holder.id)?.area).toBe(fin.area);
-});
-
-test('the dispatch dialog previews who takes the task', async () => {
-  const page = await startDemo();
-  await page.getByTestId('open-dispatch').click();
-  await expect(page.locator('#ao-dispatch-name')).toHaveCount(0);
-  await expect(page.getByTestId('dispatch-preview')).toContainText(/接手|招聘/, { timeout: 5_000 });
 });

@@ -5,7 +5,7 @@ import { Markdown } from '../../../../src/renderer/src/ui/components/Markdown';
 import { isKnownCode, localizeError, parseError } from '../../../../src/renderer/src/ui/lib/errors';
 import { diffLines, diffStats, hunkHeader, splitLines, toHunks, unifiedDiff, type DiffOp } from '../../../../src/renderer/src/ui/lib/lineDiff';
 import { inlineText, parseInline, parseMarkdown } from '../../../../src/renderer/src/ui/lib/markdownLite';
-import { installCommands, prettyPath, resumeCommand, shellQuote } from '../../../../src/renderer/src/ui/lib/platform';
+import { otherHooksPaths, prettyPath, resumeCommand, shellQuote } from '../../../../src/renderer/src/ui/lib/platform';
 import { latestError } from '../../../../src/renderer/src/ui/lib/timeline';
 import { zhCN } from '../../../../src/renderer/src/i18n/zh-CN';
 
@@ -131,7 +131,7 @@ describe('markdown-lite', () => {
 
 describe('errors', () => {
   it('parses code prefixes from rejected IPC promises', () => {
-    expect(parseError(new Error('CLI_NOT_FOUND: claude was not found'))).toEqual({ code: 'CLI_NOT_FOUND', detail: 'claude was not found' });
+    expect(parseError(new Error('NOT_FOUND: no such staff member'))).toEqual({ code: 'NOT_FOUND', detail: 'no such staff member' });
     expect(parseError('Error: CWD_INVALID: /nope')).toEqual({ code: 'CWD_INVALID', detail: '/nope' });
     expect(parseError(new Error('plain failure')).code).toBeNull();
     expect(isKnownCode('BUSY')).toBe(true);
@@ -139,8 +139,8 @@ describe('errors', () => {
   });
 
   it('localizes known codes and keeps unknown messages', () => {
-    expect(localizeError(new Error('CLI_NOT_FOUND: x'), 'zh-CN')).toBe(zhCN['error.CLI_NOT_FOUND']);
-    for (const code of ['SDK_LOAD_FAILED', 'CWD_INVALID', 'NOT_FOUND', 'NOT_OFFICE_AGENT', 'BUSY'] as const) {
+    expect(localizeError(new Error('CWD_INVALID: x'), 'zh-CN')).toBe(zhCN['error.CWD_INVALID']);
+    for (const code of ['CWD_INVALID', 'NOT_FOUND', 'BUSY'] as const) {
       expect(localizeError(new Error(`${code}: detail`), 'en').length).toBeGreaterThan(0);
     }
     expect(localizeError(new Error('disk full'), 'en')).toContain('disk full');
@@ -164,10 +164,18 @@ describe('platform helpers', () => {
     expect(shellQuote('/plain/path', 'linux')).toBe("'/plain/path'");
   });
 
-  it('install commands per platform', () => {
-    expect(installCommands('win32').native).toContain('install.ps1');
-    expect(installCommands('darwin').native).toContain('install.sh');
-    expect(installCommands('linux').npm).toBe('npm install -g @anthropic-ai/claude-code');
+  it('otherHooksPaths: the other settings files with office hooks, shortened like settingsPath, once each', () => {
+    expect(otherHooksPaths(undefined)).toEqual([]);
+    expect(otherHooksPaths({ settingsPath: '/Users/mia/.claude-work/settings.json' })).toEqual([]);
+    expect(
+      otherHooksPaths({
+        settingsPath: '/Users/mia/.claude-work/settings.json',
+        otherSettingsPaths: ['/Users/mia/.claude/settings.json', '/Users/mia/.claude/settings.json', '/Users/mia/.claude-work/settings.json', '']
+      })
+    ).toEqual([{ path: '/Users/mia/.claude/settings.json', display: '~/.claude/settings.json' }]);
+    expect(otherHooksPaths({ settingsPath: 'C:\\Users\\mia\\w\\settings.json', otherSettingsPaths: ['C:\\Users\\mia\\.claude\\settings.json'] })[0]!.display).toBe(
+      '~\\.claude\\settings.json'
+    );
   });
 
   it('prettyPath shortens home directories', () => {
@@ -188,5 +196,18 @@ describe('latestError', () => {
         { id: '4', at: 4, kind: 'text', text: 'not an error' }
       ])
     ).toBe('Bash failed');
+  });
+});
+
+describe('heartbeatMs (the widget and the board beat to the main process)', () => {
+  it('the default, unless an E2E page asks for a shorter one', async () => {
+    const { heartbeatMs } = await import('../../../../src/renderer/src/ui/lib/heartbeat');
+    const { RENDERER_HEARTBEAT_MS } = await import('@shared/ipc');
+    expect(heartbeatMs('?e2e=1&hb=300', true)).toBe(300);
+    expect(heartbeatMs('?hb=300', false)).toBe(RENDERER_HEARTBEAT_MS);
+    expect(heartbeatMs('?e2e=1&hb=1', true)).toBe(RENDERER_HEARTBEAT_MS);
+    expect(heartbeatMs('', true)).toBe(RENDERER_HEARTBEAT_MS);
+    // well inside the main process's limit (several beats)
+    expect(RENDERER_HEARTBEAT_MS).toBeLessThanOrEqual(10_000);
   });
 });

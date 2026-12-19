@@ -1,17 +1,17 @@
 /**
  * Browser mock of `OfficeAPI` so the whole UI runs in a plain browser (vite dev server,
  * screenshots) without Electron or the preload: a living simulation (./simulation.ts) with
- * ~10 agents, approvals, timelines, a feed, env info, roles, in-memory settings and a
- * realistic hooks preview. See ./params.ts for the URL params.
+ * ~10 agents, waits, timelines, a feed, env info, in-memory settings and a realistic hooks
+ * preview. See ./params.ts for the URL params.
  *
  * `installOfficeApiMock()` only installs when `window.office` is undefined, so it is a
  * no-op inside Electron.
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
-import type { AgentSnapshot, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
+import type { AgentSnapshot, BoardDisplayOption, BoardStatus, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { readMockParams } from './params';
-import { buildEnv, buildHooksPreview, HOME, MOCK_ROLES, PROJECTS } from './scenario';
+import { buildEnv, buildHooksPreview, HOME, PROJECTS } from './scenario';
 import { OfficeSimulation } from './simulation';
 import { StaffMock } from './staffMock';
 import { buildWidgetPreset } from './widgetPresets';
@@ -47,6 +47,7 @@ export interface OfficeApiMock extends OfficeAPI {
 function kindFromLocation(): WindowKind {
   const path = typeof location !== 'undefined' ? location.pathname : '';
   if (path.includes('widget')) return 'widget';
+  if (path.includes('board')) return 'board';
   if (path.includes('playground')) return 'playground';
   return 'main';
 }
@@ -67,8 +68,7 @@ function mockSettings(locale: Locale | undefined): Settings {
       locale: locale ?? 'zh-CN',
       onboardingDone: true,
       extraConfigDirs: [`${HOME}/work/.claude-work`],
-      hooks: { token: 'k3VqZ8mN2pRx7TfL0aWc4hYe' },
-      dispatch: { recentCwds: [PROJECTS.finance.cwd, PROJECTS.shop.cwd, PROJECTS.docs.cwd, PROJECTS.analytics.cwd], roleId: 'fullstack' }
+      hooks: { token: 'k3VqZ8mN2pRx7TfL0aWc4hYe' }
     },
     base
   );
@@ -172,6 +172,20 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     return settings;
   };
 
+  // (v0.3.0) board mode: one synthetic second display; turning it on only flips the status
+  const MOCK_DISPLAYS: BoardDisplayOption[] = [
+    { id: 1, label: 'Built-in Display', width: 1512, height: 982, scaleFactor: 2, primary: true, internal: true, current: false },
+    { id: 2, label: 'Second Display', width: 1180, height: 820, scaleFactor: 2, primary: false, internal: false, current: false }
+  ];
+  let boardStatus: BoardStatus = { phase: 'off' };
+  const setBoard = (on: boolean, displayId?: number, _opts?: { auto?: boolean }): BoardStatus => {
+    const d = MOCK_DISPLAYS.find((x) => x.id === (displayId ?? 2));
+    boardStatus = on && d ? { phase: 'shown', display: { id: d.id, label: d.label, width: d.width, height: d.height, scaleFactor: d.scaleFactor } } : { phase: 'off' };
+    applySettings(sanitizeSettings({ board: { enabled: boardStatus.phase !== 'off', ...(boardStatus.display ? { display: boardStatus.display } : {}) } }, settings));
+    emit('board:status', boardStatus);
+    return boardStatus;
+  };
+
   return {
     windowKind: opts.windowKind ?? kindFromLocation(),
     platform,
@@ -195,35 +209,6 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     getEnv: async (refresh) => {
       if (refresh) await delay(700);
       return env();
-    },
-    listRoles: async () => MOCK_ROLES,
-    dispatch: async (spec) => {
-      await delay(400);
-      const agentId = sim.dispatch(spec, cliFound);
-      const recent = [spec.cwd, ...settings.dispatch.recentCwds.filter((c) => c !== spec.cwd)].slice(0, 5);
-      applySettings(
-        sanitizeSettings(
-          { dispatch: { recentCwds: recent, roleId: spec.roleId ?? settings.dispatch.roleId, model: spec.model ?? 'default', permissionMode: spec.permissionMode } },
-          settings
-        )
-      );
-      return { agentId };
-    },
-    sendMessage: async (agentId, text) => {
-      await delay(250);
-      sim.send(agentId, text);
-    },
-    interrupt: async (agentId) => {
-      await delay(150);
-      sim.interrupt(agentId);
-    },
-    stopAgent: async (agentId) => {
-      await delay(150);
-      sim.stopAgent(agentId);
-    },
-    respondApproval: async (agentId, requestId, decision) => {
-      await delay(200);
-      sim.approve(agentId, requestId, decision);
     },
     hooksPreview: async () => {
       await delay(120);
@@ -291,10 +276,6 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       await delay(80);
       return staffMock.editDepartment(departmentId, patch);
     },
-    previewStaff: async (cwd) => {
-      await delay(120);
-      return staffMock.preview(cwd);
-    },
     // (WP10) checked like the main process; an allowed path is only logged (no files in a browser)
     openDelivery: async (ref, path, action) => {
       await delay(60);
@@ -321,12 +302,16 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onSettings: (cb) => on('settings:changed', cb),
     onEnv: (cb) => on('env:changed', cb),
     onFocusAgent: (cb) => on('ui:focusAgent', cb),
-    onOpenDispatch: (cb) => on('ui:openDispatch', () => cb()),
     onOpenSettings: (cb) => on('ui:openSettings', cb),
     onUpdateStatus: (cb) => on('update:status', cb),
     onReturned: (cb) => on('ui:returned', cb),
     onWidgetAnchor: (cb) => on('widget:anchor', cb),
-    onStaff: (cb) => on('staff:update', cb)
+    onStaff: (cb) => on('staff:update', cb),
+
+    boardDisplays: async () => MOCK_DISPLAYS.map((d) => ({ ...d, current: boardStatus.display?.id === d.id })),
+    setBoard: async (on, displayId, opts) => setBoard(on, displayId, opts),
+    boardStatus: async () => boardStatus,
+    onBoardStatus: (cb) => on('board:status', cb)
   };
 }
 

@@ -81,7 +81,10 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
       </div>
       <div className="ao-wcard-id">
         <b>{staff?.name ?? a.displayName}</b>
-        <span>{dept?.name ?? a.project.name}</span>
+        <span>
+          {dept?.name ?? a.project.name}
+          {a.origin === 'demo' ? <em className="ao-wdemo-mark" title={t('wdg.demoHint')}>{` · ${t('wdg.demo')}`}</em> : null}
+        </span>
       </div>
       {shown === entry ? (
         <LevelTag entry={shown} />
@@ -119,7 +122,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: 
           {time ? <span className="ao-wline-time"> · {time}</span> : null}
         </p>
         {detail ? <p className="ao-wline ao-wcode">{detail}</p> : null}
-        {ref.origin !== 'office' || !ref.waiting?.approval ? <p className="ao-wline is-muted">{t('wdg.q.cliHint')}</p> : null}
+        <p className="ao-wline is-muted">{t('wdg.q.cliHint')}</p>
         {entry.level === 'maybeWaiting' ? <PreciseHint precise={p.precise} t={t} /> : null}
       </>
     );
@@ -217,7 +220,6 @@ export interface QuickActions {
   /** `at`: the `Delivery.at` on the card (main clears only up to it) */
   acknowledge(id: string, at?: number): void;
   resume(id: string): Promise<{ ok: boolean; command: string }>;
-  approve(a: AgentSnapshot, allow: boolean): Promise<void>;
   close(): void;
 }
 
@@ -227,7 +229,6 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
   const ref = refAgent(entry);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const approval = ref.origin === 'office' && ref.capabilities.canApprove ? ref.waiting?.approval : undefined;
   const hasDelivery = !!a.delivery || !!p.delivery;
   const run = async (fn: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -248,16 +249,6 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
       <Details {...p} />
       {note ? <p className="ao-wline is-note">{note}</p> : null}
       <div className="ao-wbtns">
-        {approval ? (
-          <>
-            <button type="button" className="ao-wbtn is-allow" disabled={busy} onClick={() => void run(() => actions.approve(ref, true))}>
-              {t('wdg.q.approve')}
-            </button>
-            <button type="button" className="ao-wbtn is-deny" disabled={busy} onClick={() => void run(() => actions.approve(ref, false))}>
-              {t('wdg.q.deny')}
-            </button>
-          </>
-        ) : null}
         <button type="button" className="ao-wbtn" onClick={() => actions.openDetail(ref.id)}>
           {t('wdg.q.detail')}
         </button>

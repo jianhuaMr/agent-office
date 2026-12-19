@@ -55,6 +55,8 @@ export interface PodDef {
   /** name plate centre (world px) */
   plateX: number;
   plateY: number;
+  /** (v0.3.0) a long bench (one row of places) instead of a 2 × 2 pod */
+  bench?: boolean;
 }
 
 export interface FurnitureDef {
@@ -133,6 +135,28 @@ export interface WorldDef {
   breakSpots: Readonly<Record<BreakSpot, readonly string[]>>;
   /** (WP11) the meeting room (its lights follow `setMeetingLights`), or null */
   meetingRoom: TileRect | null;
+  /** (v0.3.0) ceiling light pools from the layout table; absent: one per pod (the widget) */
+  ceiling?: readonly CeilingLightDef[];
+  /** (v0.3.0) the seat reserved for the person using the computer (a desk spot in no area) */
+  mySeat?: string;
+  /** (v0.3.0) where a colleague who comes to me stands, facing my seat (world px) */
+  visitSpots?: readonly { x: number; y: number }[];
+  /** (v0.3.0) where synthetic standing desks go first when every seat is taken (tiles) */
+  standingRow?: readonly (readonly [number, number])[];
+}
+
+/** (v0.3.0) a ceiling light pool (night), world px */
+export interface CeilingLightDef {
+  x: number;
+  y: number;
+  r: number;
+  a: number;
+  /** full only while someone at one of these spots really works (their desk lamp is on); null = always */
+  spots: readonly string[] | null;
+  /** brightness factor otherwise (default 0: off) */
+  idle?: number;
+  /** the meeting room's light: on only with `FrameInfo.meetingLights` */
+  meeting?: boolean;
 }
 
 /** tile characters: walkable floors and blocking walls */

@@ -57,6 +57,20 @@ describe('CaptionRotator', () => {
     expect(r.pick(work, 60_000 + CAPTION_ROTATE_MS)).toBe('b');
   });
 
+  it('(v0.3.0) declares when the next subject takes the strip (none while pinned or alone)', () => {
+    const r = new CaptionRotator();
+    r.pick(work, 0);
+    expect(r.nextAt).toBe(CAPTION_ROTATE_MS);
+    r.pick(work, CAPTION_ROTATE_MS + 10);
+    expect(r.nextAt).toBe(2 * CAPTION_ROTATE_MS + 10);
+    r.pick([{ id: 'w', level: 'waiting' }, ...work], 20_000);
+    expect(r.nextAt).toBe(Infinity);
+    r.pick([{ id: 'a', level: 'working' }], 21_000);
+    expect(r.nextAt).toBe(Infinity);
+    r.pick([{ id: 'z', level: 'calm' }], 22_000);
+    expect(r.nextAt).toBe(Infinity);
+  });
+
   it('shows deliveries when nobody works, and nothing when everyone rests', () => {
     const r = new CaptionRotator();
     expect(r.pick([{ id: 'd', level: 'delivered' }, { id: 'z', level: 'calm' }], 0)).toBe('d');

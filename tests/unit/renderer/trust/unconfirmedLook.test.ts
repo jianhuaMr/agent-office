@@ -31,7 +31,6 @@ function snap(id: string, patch: Partial<AgentSnapshot> = {}): AgentSnapshot {
     counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 },
     createdAt: NOW - 30 * MIN,
     lastActivityAt: NOW - 6 * MIN,
-    capabilities: { canMessage: false, canInterrupt: false, canApprove: false },
     currentTool: { id: 't1', name: 'Bash', activity: 'running', summary: 'npm test', startedAt: NOW - 6 * MIN },
     unconfirmedSince: NOW - 3 * MIN,
     ...patch
@@ -73,12 +72,9 @@ describe('unconfirmed in the engine', () => {
     }
   });
 
-  it('words: how long it has been silent and what it was last seen doing; the process only when known', () => {
+  it('words: how long it has been silent and what it was last seen doing', () => {
     const a = snap('u');
     expect(unconfirmedLine(a, NOW, 'zh-CN', true)).toBe('暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）');
-    expect(unconfirmedLine({ ...a, origin: 'office', processRunning: true }, NOW, 'zh-CN', true)).toBe(
-      '暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test） · 进程仍在运行'
-    );
     expect(unconfirmedLine(a, NOW, 'en', true)).toBe('Unconfirmed · no new activity for 6m (last: running npm test)');
     expect(levelLine('unconfirmed', a, NOW, 'zh-CN')).toBe('暂时无法确认 · 已 6 分钟没有新动静');
     expect(levelLine('unconfirmed', a, NOW, 'zh-CN')).not.toMatch(/正在/);

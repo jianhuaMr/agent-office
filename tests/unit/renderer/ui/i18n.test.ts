@@ -32,6 +32,25 @@ describe('dictionaries', () => {
     }
   });
 
+  it('the precise-mode update text says what its preview shows, per transport', () => {
+    // command: 0.2.x command lines are rewritten (connect timeout), and PermissionRequest is added
+    expect(zhCN['hooks.update.body.command']).toContain('要加和要改的每一行');
+    expect(zhCN['hooks.update.body.command']).toContain('请求授权');
+    expect(en['hooks.update.body.command']).toContain('every line added or changed');
+    // http: additions only, and never PermissionRequest (http hooks are synchronous)
+    expect(zhCN['hooks.update.body.http']).not.toContain('请求授权');
+    expect(en['hooks.update.body.http']).not.toContain('permission requested');
+  });
+
+  it('the leftover-entries line does not call old-token entries harmless', () => {
+    // they still run on every event; an http one is answered 404 → a hook error in Claude Code.
+    // The count covers every settings file checked, not only the primary settings.json.
+    expect(zhCN['hooks.leftovers']).toContain('hook 出错');
+    expect(zhCN['hooks.leftovers']).not.toMatch(/^settings\.json/);
+    expect(en['hooks.leftovers']).toContain('hook error');
+    expect(en['hooks.leftovers']).not.toMatch(/deliver nothing/);
+  });
+
   it('carries the required product copy', () => {
     expect(zhCN['office.empty.title']).toBe('办公室还没人上班');
     expect(zhCN['about.privacyBody']).toContain('所有数据都在本地处理，不上传任何内容');

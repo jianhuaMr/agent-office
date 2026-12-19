@@ -14,9 +14,10 @@ import type { AgentId } from '../../../../shared/types';
 import { mixHex, PAL } from '../core/palette';
 import { hash01 } from '../core/rng';
 import { isWalkPose, type Pose } from '../sim/director';
+import type { Carry } from '../sim/scripts';
 import type { Actor } from '../sim/sim';
-import { TILE, tileAt, type Facing, type WorldDef } from '../world/types';
-import { animFor, CHAR_AX, CHAR_AY, frameIndex, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
+import { TILE, tileAt, type CeilingLightDef, type Facing, type WorldDef } from '../world/types';
+import { animFor, CHAR_AX, CHAR_AY, frameIndex, frameRemaining, postureOf, quietTyping, spritesFor, type AnimDef, type Posture } from './characters';
 import { LightPool, type AreaView, type Drawable, type FrameInfo } from './frame';
 import { DELIVERY_BOX, DELIVERY_SLOT } from './deskItems';
 import { buildFurniture, deliveryAnchor, PLATE, smallSprites, standDeskDrawable, type BuiltFurniture } from './furniture';
@@ -42,6 +43,80 @@ export const WIDGET_ISLAND = { w: 192, h: 80 } as const;
 export const WIDGET_STRIP = { x: 0, y: 89, w: 192, h: 13 } as const;
 /** (WP8) waiting longer than this gets a faint pulse ring (WIDGET.md §3) */
 export const PULSE_AFTER_MS = 120_000;
+/** (v0.3.0) one breath of the pulse ring outwards */
+export const PULSE_PERIOD_MS = 2000;
+/**
+ * (v0.3.0) The slow clock. Two states can last all day: a long wait (needing the user for
+ * PULSE_AFTER_MS or more) and a nap (a resting person asleep with a "zZ"). Their whole look —
+ * the pulse ring, the sprite, the "!" / "?" bob, the sweat drops, the rising "zZ" — steps on
+ * one clock shared by everyone in the scene: one step every 250 ms in the office (8 steps per
+ * 2 s ring), every 500 ms in the widget (4 steps). A room where only these move then costs at
+ * most 4 / 2 frames per second, however many people wait or sleep (docs/DESIGN.md §5.6).
+ */
+export const SLOW_STEP_MS = { office: 250, widget: 500 } as const;
+
+/** whether `a` is in a long wait at sim time `t` (its pulse ring shows) */
+export function isLongWait(a: Actor, t: number): boolean {
+  return needsMe(a.level) && a.atSpot && !a.leaving && t - a.levelSince >= PULSE_AFTER_MS;
+}
+
+/** whether `a` naps at their place (the "zZ" rises) */
+export function isNapping(a: Actor): boolean {
+  return a.beh.headIcon === 'zz' && a.atSpot;
+}
+
+/**
+ * (v0.3.0) whether `a` stands by the user's desk waiting for them (the asksMe beat): however long
+ * it lasts, it steps on the slow clock from the first moment (docs/OFFICE.md §8.4)
+ */
+export function isVisitWait(a: Actor): boolean {
+  return a.visitWait && a.atSpot;
+}
+
+/** whether everything about `a` steps on the slow clock at sim time `t` (a long wait, a nap, a wait by the user's desk) */
+export function onSlowClock(a: Actor, t: number): boolean {
+  return isNapping(a) || isLongWait(a, t) || isVisitWait(a);
+}
+
+/**
+ * (v0.3.0) A person without a session, or the user, at their place: the pose is held (no blink,
+ * no breathing) — no new behaviour, and an office where nobody works costs no frames.
+ */
+export function holdsStill(a: Actor): boolean {
+  return (a.presence === 'unbound' || a.presence === 'me') && a.atSpot && !a.script;
+}
+
+export function slowStep(widget: boolean): number {
+  return widget ? SLOW_STEP_MS.widget : SLOW_STEP_MS.office;
+}
+
+/** a "!" / "?" marker (and the widget's needs-me text bubble) bobs one pixel on this period */
+export const BOB_PERIOD_MS = 300;
+/** sweat drops fall one pixel per this many ms */
+export const SWEAT_PERIOD_MS = 140;
+
+/** whether the "!" / "?" (or the widget's needs-me bubble) of `a` is raised a pixel (1) or not (0) */
+export function markerBob(a: Actor, simT: number, widget: boolean): number {
+  if (onSlowClock(a, simT)) return Math.floor(simT / slowStep(widget)) % 2;
+  return Math.floor(a.t / BOB_PERIOD_MS) % 2;
+}
+
+/** which of the 6 steps of its fall a sweat drop of `a` is at (5: none shown) */
+export function sweatStep(a: Actor, simT: number, widget: boolean): number {
+  if (onSlowClock(a, simT)) return Math.floor(simT / slowStep(widget)) % 6;
+  return Math.floor(a.t / SWEAT_PERIOD_MS) % 6;
+}
+
+/** sim time `t` rounded down to the slow clock's last step */
+export function slowTick(t: number, step: number): number {
+  return Math.floor(t / step) * step;
+}
+
+/** the pulse ring's phase (0 … <1) at sim time `t`: stepped, 0.35 held in reduced motion */
+export function pulsePhase(t: number, step: number, reduced: boolean): number {
+  if (reduced) return 0.35;
+  return (slowTick(t, step) % PULSE_PERIOD_MS) / PULSE_PERIOD_MS;
+}
 
 export function layoutFor(world: WorldDef): SceneLayout {
   // (WP8) native 210×124: the island (110) + the caption strip (14)
@@ -62,13 +137,16 @@ export interface ActorVisual {
   headTop: number;
   /** sprite rows >= clip are empty (seated behind a desk) */
   clip: number;
+  /** (v0.3.0) ms of the actor's clock until `fi` changes (Infinity: a held frame) */
+  untilNext: number;
 }
 
 /**
  * `focus`: focus mode — typing slows to a 2-frame loop and every other pose of an agent that does
  * not need the user holds still. `widget`: the widget's light 2-frame typing (WIDGET.md §3).
+ * `simT`: sim time now; given, the sprite of a long wait or a nap steps on the slow clock (`SLOW_STEP_MS`).
  */
-export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focus = false, widget = false): ActorVisual {
+export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focus = false, widget = false, simT?: number): ActorVisual {
   const seated = a.atSpot && a.seat !== 'stand';
   const posture = postureOf(a.seat, seated);
   let pose: Pose = a.pose;
@@ -82,8 +160,21 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
   // a walk keeps its steps (any walking style: reduced and focus modes only send 'walk' anyway);
   // every other pose (stretch, putDown, book, …) holds its first frame there
   const walking = isWalkPose(pose);
-  const still = reduced ? !walking : focus && !typing && !walking && !needsMe(a.level);
-  const fi = still ? 0 : frameIndex(anim, a.t);
+  const still = reduced ? !walking : (focus && !typing && !walking && !needsMe(a.level)) || holdsStill(a);
+  if (still) {
+    out.fi = 0;
+    out.untilNext = Infinity;
+  } else if (simT !== undefined && onSlowClock(a, simT)) {
+    // the actor's clock as it was at the slow clock's last step: it changes only on a step
+    const step = slowStep(widget);
+    const last = slowTick(simT, step);
+    out.fi = frameIndex(anim, Math.max(0, a.t - (simT - last)));
+    out.untilNext = last + step - simT;
+  } else {
+    out.fi = frameIndex(anim, a.t);
+    out.untilNext = frameRemaining(anim, a.t);
+  }
+  const fi = out.fi;
   const fr = anim.frames[fi] ?? anim.frames[0]!;
   out.anim = anim;
   out.fi = fi;
@@ -98,7 +189,7 @@ export function resolveVisual(a: Actor, reduced: boolean, out: ActorVisual, focu
 }
 
 export function newVisual(): ActorVisual {
-  return { anim: animFor('stand', 'down', 'idle'), fi: 0, flip: false, posture: 'stand', pose: 'idle', facing: 'down', seated: false, headTop: 0, clip: 26 };
+  return { anim: animFor('stand', 'down', 'idle'), fi: 0, flip: false, posture: 'stand', pose: 'idle', facing: 'down', seated: false, headTop: 0, clip: 26, untilNext: Infinity };
 }
 
 /** world-space hit box of a character (sprite bounds, slightly inset) */
@@ -298,7 +389,8 @@ function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (Area
         g.fillRect(x, y, TILE, TILE);
         g.fillStyle = '#a1abbd';
         for (let j = 0; j < TILE; j += 4) for (let i = (j / 4) % 2 ? 2 : 0; i < TILE; i += 4) g.fillRect(x + i, y + j, 2, 2);
-      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h)) {
+      } else if (t === 'l' || (t === 'G' && world.meetingRoom && ty === world.meetingRoom.ty + world.meetingRoom.h && tileAt(world, tx, ty + 1) === 'l')) {
+        // the lounge floor (its glass wall's tiles too, where the lounge lies right below them)
         for (let j = 0; j < 2; j++) {
           for (let i = 0; i < 2; i++) {
             g.fillStyle = (i + j + tx + ty) % 2 ? '#eee2cc' : '#e6d7bd';
@@ -347,41 +439,58 @@ function bakeOfficeStatic(world: WorldDef, L: SceneLayout, areas: readonly (Area
   }
   for (const fd of world.furniture) {
     if (fd.kind === 'rug') drawRug(g, fd.tx * TILE + 3, fd.ty * TILE + 3, fd.w * TILE - 6, fd.h * TILE - 6, fd.variant ?? 0);
+    // the study's rug: a low sage
+    if (fd.kind === 'studyRug') drawRug(g, fd.tx * TILE + 3, fd.ty * TILE + 3, fd.w * TILE - 6, fd.h * TILE - 6, 0, ['#b4c2ae', '#94a48e', '#c9d4c3']);
   }
   // (WP11) a rug per department area in its theme colour; an empty area has none
   for (const area of world.areas) {
     const v = areas[area.index];
     if (!v) continue;
     const r = area.rug;
+    // the long table stands on the bare floor (a rug of no size)
+    if (r.w <= 0 || r.h <= 0) continue;
     drawRug(g, r.tx * TILE + 3, r.ty * TILE + 3, r.w * TILE - 6, r.h * TILE - 6, 0, THEME_RUGS[v.temp ? 'temp' : v.theme]);
   }
-  // vertical glass partition (meeting room, west side) + the posts of its door
+  // vertical glass partition (meeting room, west side): framed panes with a few reflections,
+  // chunky jambs where the doorway opens, and the doorway itself a plain open gap (no leaf)
   const mr = world.meetingRoom;
   if (mr) {
     const gx = mr.tx - 1;
-    for (let ty = mr.ty; ty < mr.ty + mr.h; ty++) {
-      if (tileAt(world, gx, ty) !== 'G') continue;
-      const x = gx * TILE + 6;
-      const y = ty * TILE;
-      g.fillStyle = 'rgba(160,215,235,0.35)';
-      g.fillRect(x - 3, y, 10, TILE);
+    const x = gx * TILE + 6;
+    const bottom = mr.ty + mr.h;
+    const jamb = (y: number): void => {
       g.fillStyle = PAL.ink;
-      g.fillRect(x, y, 1, TILE);
-      g.fillRect(x + 3, y, 1, TILE);
+      g.fillRect(x - 3, y - 2, 9, 5);
       g.fillStyle = PAL.grey3;
-      g.fillRect(x + 1, y, 2, TILE);
-      g.fillStyle = '#ffffff';
-      if (ty % 2 === 0) g.fillRect(x + 1, y + 4, 1, 5);
-    }
-    let doorTop = -1;
-    for (let ty = mr.ty; ty < mr.ty + mr.h; ty++) {
-      if (tileAt(world, gx, ty) !== 'G' && doorTop < 0) doorTop = ty;
-    }
-    if (doorTop > 0) {
+      g.fillRect(x - 2, y - 1, 7, 3);
+    };
+    for (let ty = mr.ty; ty < bottom; ) {
+      if (tileAt(world, gx, ty) !== 'G') {
+        ty++;
+        continue;
+      }
+      let end = ty;
+      while (end < bottom && tileAt(world, gx, end) === 'G') end++;
+      const y0 = ty * TILE;
+      const y1 = end * TILE;
+      g.fillStyle = 'rgba(175,220,238,0.42)';
+      g.fillRect(x - 4, y0, 12, y1 - y0);
       g.fillStyle = PAL.ink;
-      g.fillRect(gx * TILE + 5, doorTop * TILE - 1, 6, 2);
-      g.fillRect(gx * TILE + 5, (mr.ty + mr.h) * TILE - 1, 6, 2);
+      g.fillRect(x - 5, y0, 1, y1 - y0);
+      g.fillRect(x + 8, y0, 1, y1 - y0);
+      for (let y = y0; y <= y1; y += TILE * 2) g.fillRect(x - 5, Math.min(y, y1 - 2), 14, 2);
+      g.fillStyle = 'rgba(255,255,255,0.75)';
+      for (let y = y0 + 4; y < y1 - 8; y += TILE * 2) {
+        for (let i = 0; i < 6; i++) g.fillRect(x - 3 + Math.floor(i / 2), y + 10 - i * 2, 1, 2);
+        for (let i = 0; i < 4; i++) g.fillRect(x + 2 + Math.floor(i / 2), y + 14 - i * 2, 1, 2);
+      }
+      // a jamb on each side of an opening
+      if (ty > mr.ty) jamb(y0);
+      if (end < bottom) jamb(y1);
+      ty = end;
     }
+    // the far jamb of a doorway that runs down to the room's south wall
+    if (tileAt(world, gx, bottom - 1) !== 'G') jamb(bottom * TILE);
   }
   drawBackWall(g, world);
   drawOuterWalls(g, world);
@@ -429,6 +538,21 @@ function bakeWidgetStatic(L: SceneLayout): HTMLCanvasElement {
   // small rug under the desks
   drawRug(g, X + 2 * TILE + 6, Y + 6, 8 * TILE - 12, h - 12, 1);
   return c;
+}
+
+/**
+ * How bright a ceiling light pool is (0 … 1, before the hour's ceiling level): the meeting room's
+ * only during a meeting; a group's (v0.3.0) full only over real work — someone there working,
+ * waiting for the user or stuck (their desk lamp is on) — otherwise its dim `idle` glow.
+ */
+export function ceilingFactor(c: CeilingLightDef, f: Pick<FrameInfo, 'occ' | 'meetingLights'>): number {
+  if (c.meeting) return f.meetingLights ? 1 : 0;
+  if (!c.spots) return 1;
+  for (let i = 0; i < c.spots.length; i++) {
+    const a = f.occ.get(c.spots[i]!);
+    if (a && a.beh.lamp !== 'off') return 1;
+  }
+  return c.idle ?? 0;
 }
 
 // ------------------------------------------------------------------ renderer
@@ -595,9 +719,12 @@ export class SceneRenderer {
     if (this.widget) g.clearRect(0, 0, W, H);
     g.drawImage(this.staticLayer, 0, 0);
     g.setTransform(1, 0, 0, 1, ox, oy);
-    // focus mode: the room holds still (screens, steam, blinking lamps) — agents keep their clocks
+    // focus mode: the room holds still (screens, steam, blinking lamps) — agents keep their clocks;
+    // (v0.3.0) otherwise the room runs on its own clock, which stands still while the office is
+    // at rest (nobody walks or works: engine.ts, loop/scheduler.ts) so a static scene needs no frames
     const liveT = f.t;
     if (f.focus) f.t = f.focusT;
+    else if (f.roomT !== undefined) f.t = f.roomT;
     for (const w of this.built.wall) w.draw(g, f);
 
     // characters sorted by foot y (insertion sort, reused array)
@@ -624,7 +751,7 @@ export class SceneRenderer {
         // (WP11) the halo goes right under its person: over the chair and the floor around
         // them, under whatever stands in front
         this.drawHalo(g, a);
-        this.drawActor(g, a, f, a.id === selected, a.id === hovered);
+        this.drawActor(g, a, f, liveT, a.id === selected, a.id === hovered);
       }
     }
     // (WP11) the meeting room rests in the dark while unused (its glass keeps the reflections)
@@ -670,15 +797,21 @@ export class SceneRenderer {
     g.globalAlpha = 1;
   }
 
-  private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, selected: boolean, hovered: boolean): void {
-    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
+  /**
+   * `simT`: sim time. `f.t` is the room's clock while the room is drawn (frozen at rest, the focus
+   * time in focus mode); a sprite on the slow clock steps on sim time, as loop/activity.ts declares
+   * its next frame — on the room's clock the frame painted would not be the one declared.
+   */
+  private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, simT: number, selected: boolean, hovered: boolean): void {
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget, simT);
     const sp = spritesFor(a.app, a.accent);
     const x = Math.round(a.x);
     const y = Math.round(a.y);
     const s = smallSprites();
     g.globalAlpha = a.alpha;
     if (!v.seated) g.drawImage(this.shadow, x - 7, y - 3);
-    else if (a.seat === 'stool') g.drawImage(s.stool, x - 5, y - 5);
+    // (v0.3.0) a helper sits on the same office chair as everyone (never a small stool)
+    else if (a.seat === 'stool') g.drawImage(s.chairDown, x - 7, y - 17);
     if (selected && (!v.seated || v.posture === 'lap' || v.posture === 'sofa')) {
       const k = f.reduced ? 0 : Math.floor(f.t / 320) % 2;
       g.drawImage(this.rings[k]!, x - 9, y - 4);
@@ -705,6 +838,7 @@ export class SceneRenderer {
     } else {
       g.drawImage(sp.framed(v.anim, v.fi, v.flip), x - CHAR_AX - 1, y - CHAR_AY - 1);
     }
+    if (a.carry) drawCarry(g, a.carry, v, x, y);
     g.globalAlpha = 1;
   }
 
@@ -722,15 +856,16 @@ export class SceneRenderer {
 
   private drawIcons(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo): void {
     if (a.alpha < 0.5) return;
-    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget);
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget, f.t);
     const b = a.beh;
     const cx = Math.round(a.x);
     const top = v.headTop;
     const t = a.t;
-    if (needsMe(a.level) && a.atSpot && !a.leaving && f.t - a.levelSince >= PULSE_AFTER_MS) {
-      // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash
+    if (isLongWait(a, f.t)) {
+      // needed the user for over 2 minutes: a faint ring breathes outwards (2 s), never a flash;
+      // it steps on the slow clock (8 / 4 steps a breath), so a wait all day stays cheap
       const color = a.level === 'error' ? LEGEND_COLOR.error : a.level === 'maybeWaiting' ? LEGEND_COLOR.maybeWaiting : LEGEND_COLOR.waiting;
-      const ph = f.reduced ? 0.35 : (f.t % 2000) / 2000;
+      const ph = pulsePhase(f.t, slowStep(this.widget), f.reduced);
       const rx = 10 + Math.round(ph * 4);
       const ry = 9 + Math.round(ph * 3);
       g.globalAlpha = f.reduced ? 0.4 : 0.55 * (1 - ph);
@@ -744,8 +879,10 @@ export class SceneRenderer {
         const [big, small] = zCanvases();
         if (f.reduced) g.drawImage(big, cx + 3, top - 8);
         else {
+          // rising on the slow clock (a nap can last all day)
+          const zt = slowTick(f.t, slowStep(this.widget));
           for (let k = 0; k < 2; k++) {
-            const ph = ((t + k * 1000) % 2000) / 2000;
+            const ph = ((zt + k * 1000) % 2000) / 2000;
             g.globalAlpha = 1 - ph * 0.85;
             g.drawImage(k ? small : big, cx + 2 + Math.round(ph * 5), top - 4 - Math.round(ph * 10));
           }
@@ -761,7 +898,7 @@ export class SceneRenderer {
         by = top - 3;
         bx = this.overPlate(cx + 6, by - 1, cx + 17, by + BUBBLE_H, f) && !this.overPlate(cx - 17, by - 1, cx - 6, by + BUBBLE_H, f) ? cx - 17 : cx + 6;
       }
-      if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !f.reduced) by -= Math.floor(t / 300) % 2;
+      if ((b.headIcon === 'exclaim' || b.headIcon === 'question') && !f.reduced) by -= markerBob(a, f.t, this.widget);
       g.drawImage(headIconCanvas(b.headIcon, frame), bx, by);
     }
     // the tool badge for anyone at work, seated or standing (a standing desk, the island's coffee spot)
@@ -769,7 +906,7 @@ export class SceneRenderer {
       g.drawImage(toolBadgeCanvas(b.toolIcon), cx + 5, top - 2);
     }
     if (b.sweat) {
-      const k = f.reduced ? 0 : Math.floor(t / 140) % 6;
+      const k = f.reduced ? 0 : sweatStep(a, f.t, this.widget);
       if (k < 5) g.drawImage(sweatCanvas(), cx - 9, top + 3 + k);
     }
     if (v.pose === 'celebrate' && !f.reduced && b.headIcon === 'check') {
@@ -791,17 +928,7 @@ export class SceneRenderer {
     // the widget gets no ceiling pools: overall ambient + small desk-lamp halos only
     if (L.ceiling > 0.01 && !this.widget) {
       for (const c of this.built.ceiling) {
-        let k = 1;
-        if (c.meeting) k = f.meetingLights ? 1 : 0;
-        else if (c.spots) {
-          k = c.idle ?? 0;
-          for (let i = 0; i < c.spots.length; i++) {
-            if (f.occ.has(c.spots[i]!)) {
-              k = 1;
-              break;
-            }
-          }
-        }
+        const k = ceilingFactor(c, f);
         if (k > 0) pool.add(c.x, c.y, c.r, '#ffd9a0', c.a * L.ceiling * k);
       }
     }
@@ -841,3 +968,57 @@ export class SceneRenderer {
 }
 
 const CONFETTI = ['#ea8296', '#78d3bf', '#76abe0', '#a9d46b', '#fbf0d9'] as const;
+
+/**
+ * (v0.3.0) What a person carries in a beat (sim/scripts.ts): a document, a notebook (a question),
+ * the document with its ✓, the grey document of a request that is gone, the result of a turn.
+ * No amber: that colour is the waiting person's halo alone.
+ */
+let carrySprites: Record<Carry, HTMLCanvasElement> | null = null;
+
+function carrySprite(c: Carry): HTMLCanvasElement {
+  if (!carrySprites) {
+    const O = PAL.ink;
+    const paper = (fill: string, line: string) =>
+      bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, fill, O);
+        p.hl(1, 2, 3, line).hl(1, 3, 2, line);
+      });
+    carrySprites = {
+      doc: paper('#fbf6ea', '#9b98ad'),
+      notebook: bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, '#4f6a9a', O);
+        p.vl(1, 1, 4, '#3a4f78').px(3, 2, '#dfe6f2');
+      }),
+      docOk: bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, '#fbf6ea', O);
+        p.px(1, 3, '#3f9a5a').px(2, 4, '#3f9a5a').px(3, 3, '#3f9a5a').px(3, 2, '#3f9a5a');
+      }),
+      docGrey: paper('#c9c6d2', '#8f8c9e'),
+      result: bake(5, 6, (p) => {
+        p.box(0, 0, 5, 6, '#fbf6ea', O);
+        p.r(1, 1, 3, 1, LEGEND_COLOR.delivered).hl(1, 3, 3, '#9b98ad');
+      })
+    };
+  }
+  return carrySprites[c];
+}
+
+/** the ✓ that the held document gets when the user allowed it */
+let checkMark: HTMLCanvasElement | null = null;
+
+function drawCarry(g: CanvasRenderingContext2D, c: Carry, v: ActorVisual, x: number, y: number): void {
+  if (isWalkPose(v.pose)) {
+    // in the hand on the viewer's side (from behind: beside the body)
+    const dx = v.facing === 'left' ? -7 : v.facing === 'right' ? 3 : v.facing === 'up' ? 4 : 2;
+    g.drawImage(carrySprite(c), x + dx, y - 12);
+    return;
+  }
+  // holding the document up: it gets its ✓ (the pose draws the document itself)
+  if (c === 'docOk' && v.pose === 'holdFile') {
+    checkMark ??= bake(5, 4, (p) => {
+      p.px(0, 1, '#3f9a5a').px(1, 2, '#3f9a5a').px(2, 3, '#3f9a5a').px(3, 2, '#3f9a5a').px(4, 1, '#3f9a5a').px(4, 0, '#3f9a5a');
+    });
+    g.drawImage(checkMark, x - 2, v.headTop + 14);
+  }
+}

@@ -105,7 +105,9 @@ describe('parser: todo-and-subagent fixture', () => {
     const ref = { sessionId: S2, subagentId: 'a1b2c3d4e5f6a7b8c' };
     const { events } = parseFixture(`todo-and-subagent/${S2}/subagents/agent-a1b2c3d4e5f6a7b8c.jsonl`, ref);
     expect(events.every((e) => e.ref.subagentId === 'a1b2c3d4e5f6a7b8c' && e.ref.sessionId === S2)).toBe(true);
-    expect(ofType(events, 'user.prompt')).toHaveLength(1);
+    // (v0.3.0) the task the lead gave is the subagent's first prompt, not a prompt from the person
+    expect(ofType(events, 'user.prompt')).toHaveLength(0);
+    expect(ofType(events, 'session.meta').filter((m) => m.firstPrompt)).toHaveLength(1);
     expect(ofType(events, 'tool.start').map((e) => e.name)).toEqual(['Glob', 'Read']);
     expect(ofType(events, 'turn.end').map((e) => e.reason)).toEqual(['end_turn']);
   });
@@ -179,6 +181,12 @@ describe('parser: real sanitized 2.1.347 transcripts', () => {
     const prompts = ofType(events, 'user.prompt');
     expect(prompts.length).toBeGreaterThanOrEqual(1);
     expect(prompts.length).toBeLessThan(10); // meta / peer / task notifications are filtered
+    // (v0.3.0) exactly the one prompt recorded with a human origin; the system reminder, the other
+    // session's message, the tool-made text and both task notifications are not the person asking
+    expect(prompts).toHaveLength(1);
+    expect(ctx.nonHumanPrompts).toBe(5);
+    // every record type of this version is known (none is read as an unknown signal)
+    expect(ctx.unknown).toBe(0);
     expect(ofType(events, 'turn.end').length).toBeGreaterThanOrEqual(2);
     expect(ofType(events, 'session.meta').some((m) => m.title)).toBe(true);
     expect(ofType(events, 'session.meta').find((m) => m.entrypoint)?.entrypoint).toBe('cli');
@@ -188,7 +196,8 @@ describe('parser: real sanitized 2.1.347 transcripts', () => {
     const ref = { sessionId: REAL, subagentId: 'a0000000000000001' };
     const { events, ctx } = parseFixture('real-2.1.347-main/subagents/agent-a0000000000000001.jsonl', ref);
     expect(ctx.malformed).toBe(0);
-    expect(ofType(events, 'user.prompt')).toHaveLength(1);
+    expect(ofType(events, 'user.prompt')).toHaveLength(0);
+    expect(ofType(events, 'session.meta').filter((m) => m.firstPrompt)).toHaveLength(1);
     expect(ofType(events, 'tool.start').length).toBeGreaterThan(100);
     expect(ofType(events, 'tool.start').at(-1)?.name).toBe('SubagentHandback');
     expect(events.filter((e) => e.type !== 'usage').at(-1)).toMatchObject({ type: 'turn.end', reason: 'end_turn' });

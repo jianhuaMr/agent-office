@@ -35,7 +35,6 @@ export function makeFakeAgent(init: FakeAgentInit, now = 1_765_000_000_000): Age
     counters: { toolCalls: 12, edits: 4, commands: 3, errors: 0, turns: 2 },
     createdAt: now - 3_600_000,
     lastActivityAt: now - 30_000,
-    capabilities: { canMessage: false, canInterrupt: false, canApprove: false },
     ...init,
     status,
     activity

@@ -76,7 +76,7 @@ const EN: Record<string, string> = {
 
 1. \`Brand\`：像素 logo + 标题
 2. \`Counters\`：忙碌 / 等你 / 空闲，等你 > 0 时脉冲
-3. \`Actions\`：派活、挂件、设置
+3. \`Actions\`：团队、挂件、设置
 
 \`\`\`tsx
 <Counters working={3} waiting={1} idle={2} />
@@ -86,7 +86,7 @@ const EN: Record<string, string> = {
 
 1. \`Brand\`: pixel logo + title
 2. \`Counters\`: working / needs you / idle, pulsing when needs-you > 0
-3. \`Actions\`: dispatch, widget, settings
+3. \`Actions\`: team, widget, settings
 
 \`\`\`tsx
 <Counters working={3} waiting={1} idle={2} />

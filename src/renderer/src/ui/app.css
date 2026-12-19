@@ -79,6 +79,48 @@
 .ao-counter:disabled {
   cursor: default;
 }
+/* demo mode on: the bar says the people are a demo (the demo badge's colour) */
+.ao-counter.st-demo {
+  --c: #e58bd6;
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  color: color-mix(in srgb, var(--c) 80%, white);
+}
+.ao-demo-short {
+  display: none;
+}
+/* (v0.3.0) signal light: precise = filled dot, estimating = ring (a guess is never drawn as
+   certain), not connected = faint ring. Still, no animation: it is read, not noticed. */
+.ao-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: default;
+}
+.ao-signal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--st-offline);
+}
+.ao-signal.is-precise .ao-signal-dot {
+  border-color: var(--st-working);
+  background: var(--st-working);
+}
+.ao-signal.is-estimating .ao-signal-dot {
+  border-color: var(--text-dim);
+}
+.ao-signal.is-none {
+  opacity: 0.8;
+}
+.ao-sc-signal {
+  margin: 0 0 var(--sp-2);
+  font-size: 13px;
+  color: var(--text);
+}
 .ao-tokens {
   display: inline-flex;
   align-items: center;
@@ -889,34 +931,7 @@ span.ao-group-icon {
   overflow-y: auto;
   padding: var(--sp-4) var(--sp-4) var(--sp-5);
 }
-/* pending approval: pinned above the scroll area; its buttons stick to the bottom of the
-   pinned area, so they are visible without scrolling even in a 960×600 window */
-.ao-detail-pinned {
-  flex: none;
-  max-height: 70%;
-  overflow-y: auto;
-  padding: 0 var(--sp-3) 10px;
-  border-bottom: 2px solid #2f2839;
-  background: #241e2b;
-  box-shadow: 0 6px 14px rgba(6, 3, 10, 0.35);
-  z-index: 1;
-}
-.ao-detail-pinned .ao-card-sec {
-  padding: 10px 12px;
-}
-.ao-detail-pinned .ao-waiting-phrase {
-  font-size: 13px;
-}
-.ao-detail-pinned .ao-approval > .ao-approval-buttons,
-.ao-detail-pinned .ao-deny-box {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  padding: 6px 0 4px;
-  /* = the approval box's background over the waiting card */
-  background: #261f25;
-  box-shadow: 0 -8px 10px -8px rgba(6, 3, 10, 0.6);
-}
+
 .ao-detail-head {
   display: flex;
   gap: var(--sp-3);
@@ -1021,21 +1036,6 @@ span.ao-group-icon {
 /* (v0.2.1) ending the session sits apart, at the far end of the actions */
 .ao-resume-note {
   margin: calc(-1 * var(--sp-2)) 0 var(--sp-3);
-}
-.ao-detail-actions .ao-stop-btn {
-  margin-left: auto;
-}
-/* (v0.2.1) the stop button keeps one width whether armed or not (see AgentDetail) */
-.ao-stop-label {
-  display: inline-grid;
-}
-.ao-stop-label > span {
-  grid-area: 1 / 1;
-  text-align: center;
-}
-.ao-stop-btn:not(.is-armed) .ao-stop-label > span:last-child,
-.ao-stop-btn.is-armed .ao-stop-label > span:first-child {
-  visibility: hidden;
 }
 
 /* cards */
@@ -1251,42 +1251,7 @@ span.ao-group-icon {
   margin-top: 2px;
   color: var(--text-faint);
 }
-.ao-approval {
-  margin-top: 10px;
-  padding: 10px 12px 12px;
-  background: rgba(20, 16, 24, 0.55);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--st-waiting) 22%, #3a3245);
-  clip-path: var(--notch-2);
-}
-.ao-approval-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ao-approval-tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 700;
-  font-size: 12.5px;
-  color: var(--st-waiting);
-}
-.ao-approval-summary {
-  margin-top: 6px;
-  padding: 7px 10px;
-  background: var(--bg-deep);
-  overflow-x: auto;
-  white-space: nowrap;
-  clip-path: var(--notch-2);
-}
-.ao-approval-summary code {
-  font-size: 12.5px;
-  color: #c9f7a6;
-}
-.ao-approval-summary code::before {
-  content: '$ ';
-  color: var(--text-faint);
-}
+
 .ao-disclosure {
   display: inline-flex;
   align-items: center;
@@ -1300,41 +1265,6 @@ span.ao-group-icon {
 }
 .ao-disclosure:hover {
   color: var(--text);
-}
-.ao-json {
-  max-height: 200px;
-  overflow: auto;
-  margin: 6px 0 0;
-  padding: 8px 10px;
-  background: var(--bg-deep);
-  color: var(--text-2);
-  font-size: 11.5px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-  clip-path: var(--notch-2);
-}
-.ao-approval-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-.ao-deny-box {
-  margin-top: 10px;
-}
-.ao-deny-box .ao-approval-buttons {
-  justify-content: flex-end;
-  margin-top: 6px;
-}
-.ao-approval-sent {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  color: var(--st-done);
-  font-size: 12.5px;
-  font-weight: 600;
 }
 
 /* todos */
@@ -1712,17 +1642,6 @@ span.ao-group-icon {
   color: #ff97a5;
 }
 
-/* composer */
-.ao-composer {
-  flex: none;
-  padding: 10px var(--sp-3) var(--sp-3);
-  border-top: 2px solid #2f2839;
-  background: var(--surface);
-}
-.ao-composer textarea {
-  min-height: 56px;
-  max-height: 180px;
-}
 @media (max-height: 760px) {
   .ao-panel.has-selection .ao-panel-list {
     max-height: 168px;
@@ -1732,59 +1651,6 @@ span.ao-group-icon {
   }
   .ao-detail-scroll {
     padding-top: var(--sp-3);
-  }
-  /* one row: textarea + send button, the shortcut lives in the placeholder's tooltip */
-  .ao-composer {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--sp-2);
-    padding-top: 8px;
-    padding-bottom: 8px;
-  }
-  .ao-composer textarea {
-    flex: 1;
-    min-width: 0;
-    min-height: 36px;
-    height: 36px;
-  }
-  .ao-composer textarea:focus {
-    height: 72px;
-  }
-  .ao-composer-bar {
-    margin-top: 0;
-  }
-  .ao-composer-bar .ao-kbd-hint {
-    display: none;
-  }
-}
-.ao-composer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 8px;
-}
-/* (v0.2.1) who the message goes to, written out */
-.ao-composer-to {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: var(--text-2);
-  min-width: 0;
-}
-.ao-composer-to span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-height: 760px) {
-  .ao-composer {
-    flex-wrap: wrap;
-  }
-  .ao-composer-to {
-    flex-basis: 100%;
-    margin-bottom: 0;
   }
 }
 
@@ -2115,18 +1981,9 @@ span.ao-group-icon {
 .ao-callout p + .ao-btn {
   margin-top: 8px;
 }
-.ao-callout .ao-check {
-  margin-top: 8px;
-  color: var(--text);
-  font-weight: 600;
-}
 
 /* forms */
-.ao-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-}
+
 .ao-field {
   display: flex;
   flex-direction: column;
@@ -2153,10 +2010,7 @@ span.ao-group-icon {
   color: #ff8d9c;
   font-size: 12px;
 }
-.ao-input-row {
-  display: flex;
-  gap: var(--sp-2);
-}
+
 .ao-select-wrap {
   position: relative;
   flex: 1;
@@ -2200,132 +2054,6 @@ span.ao-group-icon {
   background: var(--surface-2);
 }
 
-.ao-role-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--sp-2);
-}
-.ao-role {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px;
-  border: 0;
-  background: var(--surface-2);
-  text-align: left;
-  box-shadow: inset 0 0 0 2px transparent;
-  clip-path: var(--notch-2);
-  transition:
-    background var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease);
-}
-.ao-role:hover {
-  background: var(--surface-3);
-}
-.ao-role.is-selected {
-  background: color-mix(in srgb, var(--accent) 11%, var(--surface-2));
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-.ao-role:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-.ao-role-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.ao-role-text b {
-  font-size: 13px;
-}
-.ao-role-text span {
-  color: var(--text-dim);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-.ao-role-check {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  color: var(--accent-ink);
-  background: var(--accent);
-}
-
-.ao-radio-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.ao-radio {
-  --c: var(--accent);
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 8px 10px;
-  cursor: pointer;
-  background: transparent;
-  clip-path: var(--notch-2);
-  transition: background var(--dur) var(--ease);
-}
-.ao-radio:hover {
-  background: var(--surface-2);
-}
-.ao-radio.is-checked {
-  background: var(--surface-2);
-}
-.ao-radio.is-danger {
-  --c: var(--danger);
-}
-.ao-radio input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-.ao-radio-mark {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
-  background: var(--field);
-  box-shadow: inset 0 0 0 2px var(--border-strong);
-}
-.ao-radio.is-checked .ao-radio-mark {
-  box-shadow:
-    inset 0 0 0 2px var(--c),
-    inset 0 0 0 4px var(--field),
-    inset 0 0 0 8px var(--c);
-}
-.ao-radio input:focus-visible + .ao-radio-mark {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.ao-radio-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.ao-radio-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 700;
-  font-size: 13px;
-}
-.ao-radio.is-danger .ao-radio-title {
-  color: #ff8d9c;
-}
-.ao-radio-desc {
-  color: var(--text-dim);
-  font-size: 12px;
-}
-
 .ao-cmd {
   display: flex;
   align-items: center;
@@ -2346,18 +2074,6 @@ span.ao-group-icon {
 .ao-cmd code::before {
   content: '$ ';
   color: var(--text-faint);
-}
-.ao-nocli-body {
-  flex: 1;
-  min-width: 0;
-}
-.ao-nocli-body > .ao-dim-small {
-  margin-top: 8px;
-}
-.ao-nocli-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
 }
 
 /* ================================================================== settings */
@@ -2559,6 +2275,50 @@ span.ao-group-icon {
   font-size: 12px;
   white-space: nowrap;
 }
+/* (v0.3.0) sessions an earlier version started from the office: read-only, text only */
+.ao-past-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.ao-past-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  clip-path: var(--notch-2);
+}
+.ao-past-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ao-past-head > .ao-icon {
+  color: #c79a6a;
+}
+.ao-past-head strong {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ao-past-head code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ao-past-cmd {
+  font-size: 12px;
+  word-break: break-all;
+}
 
 .ao-hooks-hero,
 .ao-about-hero {
@@ -2726,6 +2486,13 @@ span.ao-group-icon {
 }
 .ao-hunk + .ao-hunk {
   border-top: 2px solid #2a2431;
+}
+/* (v0.3.0) "彻底移除": one more diff per other settings file */
+.ao-diff-file {
+  margin-top: 12px;
+}
+.ao-diff-file .ao-diff {
+  max-height: min(28vh, 260px);
 }
 .ao-hunk-head {
   position: sticky;
@@ -3002,8 +2769,12 @@ span.ao-group-icon {
 /* ================================================================== responsive */
 @media (max-width: 1280px) {
   .ao-counter-label,
+  .ao-signal-label,
   .ao-tokens-label {
     display: none;
+  }
+  .ao-demo-short {
+    display: inline;
   }
 }
 @media (max-width: 1099px) {
@@ -3120,6 +2891,106 @@ span.ao-group-icon {
 }
 @media (max-width: 760px) {
   .ao-coverage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* (v0.3.0) Settings → About: self-check card (SelfCheck.tsx) */
+.ao-sc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.ao-sc-lights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ao-sc-light {
+  --c: var(--text-faint);
+  display: flex;
+  gap: 8px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-3, #2c2535);
+  clip-path: var(--notch-2);
+  font-size: 12px;
+}
+.ao-sc-light.is-green {
+  --c: #6fd08c;
+}
+.ao-sc-light.is-amber {
+  --c: #f2b45a;
+}
+.ao-sc-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
+  background: var(--c);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.ao-sc-light b {
+  display: block;
+  color: var(--text);
+}
+.ao-sc-state {
+  color: var(--c);
+  font-weight: 700;
+  font-size: 11px;
+}
+.ao-sc-light p {
+  margin: 2px 0 0;
+  color: var(--text-2);
+}
+.ao-sc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+.ao-sc h4 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+}
+.ao-sc h5 {
+  margin: 6px 0 2px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.ao-sc-dirs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.ao-sc-table table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ao-sc-table th,
+.ao-sc-table td {
+  padding: 1px 10px 1px 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.ao-sc-table th {
+  color: var(--text-faint);
+  font-weight: 600;
+}
+.ao-sc-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+.ao-sc-privacy {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .ao-sc-lights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ao-sc-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

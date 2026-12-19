@@ -95,7 +95,7 @@ describe('ended means ended', () => {
     s.send({ type: 'user.prompt', text: 'go' });
     s.send({ type: 'tool.start', toolUseId: 'ag', name: 'Agent', input: { description: 'helper' } });
     s.send({ type: 'subagent.meta', description: 'helper', parentToolUseId: 'ag' }, { ref: { sessionId: 's1', subagentId: 'k1' } });
-    s.send({ type: 'session.end' }, { source: 'sdk' });
+    s.send({ type: 'session.end' }, { source: 'hook' });
     expect(s.get('s1/k1').status).toBe('offline');
     s.tick(SEC);
     s.send({ type: 'tool.start', toolUseId: 'k-t', name: 'Grep', input: {} }, { ref: { sessionId: 's1', subagentId: 'k1' } });

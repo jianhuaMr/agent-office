@@ -6,7 +6,10 @@ import {
   clampRectToArea,
   debounce,
   defaultWidgetBounds,
+  fitMainWindow,
+  initialMainBounds,
   isVisibleOnSomeArea,
+  rescueMainWindow,
   nearestArea,
   readWindowState,
   resolveWidgetBounds,
@@ -64,6 +67,62 @@ describe('widget geometry', () => {
     expect(nearestArea({ x: -900, y: 0, width: 100, height: 100 }, [right, primary])).toBe(primary);
     expect(nearestArea({ x: 0, y: 0, width: 1, height: 1 }, [])).toBeUndefined();
     expect(clampRectToArea({ x: -50, y: -50, width: 3000, height: 50 }, primary)).toEqual({ x: 0, y: 0, width: 1920, height: 50 });
+  });
+});
+
+describe('main window geometry', () => {
+  // logical sizes of small displays, e.g. tablets used as a second display (no menu bar / dock here)
+  const small = (width: number, height: number) => ({ x: 0, y: 0, width, height });
+
+  it('opens at a default size from the primary work area, between 960x600 and 1440x900', () => {
+    expect(initialMainBounds(undefined, [primary], primary)).toEqual({ width: 1440, height: 900 });
+    expect(initialMainBounds(undefined, [small(1024, 768)], small(1024, 768))).toEqual({ width: 960, height: 688 });
+    expect(initialMainBounds(undefined, [small(1180, 820)], small(1180, 820))).toEqual({ width: 1100, height: 740 });
+    expect(initialMainBounds(undefined, [small(1366, 1024)], small(1366, 1024))).toEqual({ width: 1286, height: 900 });
+    // saved bounds on no display: the default size again
+    expect(initialMainBounds({ x: 5000, y: 0, width: 1200, height: 800 }, [primary], primary)).toEqual({ width: 1440, height: 900 });
+  });
+
+  it('keeps saved bounds that fit their display, also when they hang over an edge', () => {
+    const saved = { x: 100, y: 80, width: 1200, height: 800 };
+    expect(initialMainBounds(saved, [primary, right], primary)).toEqual(saved);
+    const overEdge = { x: 1500, y: 80, width: 1000, height: 700 };
+    expect(fitMainWindow(overEdge, [primary], primary)).toEqual(overEdge);
+  });
+
+  it('shrinks saved bounds that are larger than the work area they are on into it', () => {
+    // saved on a 1920x1040 display, the display is now 1024x768
+    const ipad = small(1024, 768);
+    expect(initialMainBounds({ x: 200, y: 100, width: 1440, height: 900 }, [ipad], ipad)).toEqual({ x: 0, y: 0, width: 1024, height: 768 });
+    // on the second display, larger than it: shrunk into the second display, not the primary
+    expect(fitMainWindow({ x: 1950, y: 20, width: 1440, height: 1100 }, [primary, right], primary)).toEqual({
+      x: 1920,
+      y: 0,
+      width: 1280,
+      height: 1000
+    });
+  });
+
+  it('brings a window that is on no display back onto the primary work area', () => {
+    expect(fitMainWindow({ x: 4000, y: 100, width: 1200, height: 800 }, [primary], primary)).toEqual({ x: 720, y: 100, width: 1200, height: 800 });
+  });
+});
+
+describe('rescueMainWindow (at once on a display event; shrinking waits for the displays to settle)', () => {
+  it('a window on no display goes onto the primary work area at once', () => {
+    expect(rescueMainWindow({ x: 4000, y: 100, width: 1200, height: 800 }, [primary], primary)).toEqual({ x: 720, y: 100, width: 1200, height: 800 });
+  });
+  it('a window larger than a display that reports a smaller work area for a moment is not shrunk at once', () => {
+    const big = { x: 1950, y: 20, width: 1440, height: 1100 };
+    const transient = { x: 1920, y: 0, width: 800, height: 600 };
+    expect(rescueMainWindow(big, [primary, transient], primary)).toEqual(big);
+    // once settled at its real size there is nothing to fit; had it stayed small, fitMainWindow shrinks it then
+    expect(fitMainWindow(big, [primary, right], primary)).toEqual({ x: 1920, y: 0, width: 1280, height: 1000 });
+    expect(fitMainWindow(big, [primary, transient], primary)).toEqual({ x: 1920, y: 0, width: 800, height: 600 });
+  });
+  it('a window that fits is left alone', () => {
+    const saved = { x: 100, y: 80, width: 1200, height: 800 };
+    expect(rescueMainWindow(saved, [primary], primary)).toBe(saved);
   });
 });
 

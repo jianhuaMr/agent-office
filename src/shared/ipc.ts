@@ -12,20 +12,21 @@ import type { AppearanceOverride, DepartmentTheme, StaffDirectory, StaffInfo } f
 import type {
   AgentId,
   AgentsUpdate,
-  ApprovalDecision,
+  BoardDisplayOption,
+  BoardStatus,
   ClaudeEnvInfo,
-  DispatchSpec,
   FeedItem,
+  HooksAction,
   HooksPreview,
   HooksStatus,
   Locale,
-  RolePreset,
   Settings,
   TimelineEntry,
   UpdateStatus
 } from './types';
 
-export type WindowKind = 'main' | 'widget' | 'playground';
+/** (v0.3.0) 'board': the read-only office on a second display (docs/BOARD.md) */
+export type WindowKind = 'main' | 'widget' | 'playground' | 'board';
 
 export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends Array<any> ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K];
@@ -72,11 +73,16 @@ export interface DeliveryRef {
  */
 export type DeliveryOpenError = 'delivery:not-allowed' | 'delivery:not-found' | 'delivery:demo' | 'delivery:open-failed';
 
-/** (WP12) who would take a dispatched task in `cwd` (the dispatch dialog's preview) */
-export interface StaffPreview {
-  departmentName: string;
-  /** absent = a new person would be hired */
-  staffName?: string;
+/**
+ * (v0.3.0) A Claude Code session an earlier version of the office started (0.2.1 kept a list in
+ * `<userData>/office-sessions.json`). Listed read-only in Settings: the office no longer starts
+ * or steers sessions; this is an ordinary session the user can continue in Claude.
+ */
+export interface PastOfficeSession {
+  sessionId: string;
+  cwd: string;
+  /** epoch ms the earlier version started it */
+  startedAt: number;
 }
 
 export interface ResumeResult {
@@ -102,20 +108,16 @@ export interface IpcInvoke {
   'staff:get': { args: []; ret: StaffDirectory };
   'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
   'departments:edit': { args: [departmentId: string, patch: DepartmentPatch]; ret: StaffDirectory };
-  'staff:preview': { args: [cwd: string]; ret: StaffPreview };
   /** (WP10) open / reveal a verified deliverable (validated in main, docs/OFFICE.md §2.5) */
   'delivery:open': { args: [ref: DeliveryRef, path: string, action: 'open' | 'reveal']; ret: void };
   'settings:get': { args: []; ret: Settings };
   'settings:update': { args: [patch: DeepPartial<Settings>]; ret: Settings };
   'env:get': { args: [refresh?: boolean]; ret: ClaudeEnvInfo };
-  'dispatch:roles': { args: []; ret: RolePreset[] };
-  'dispatch:start': { args: [spec: DispatchSpec]; ret: { agentId: AgentId } };
-  'dispatch:send': { args: [agentId: AgentId, text: string]; ret: void };
-  'dispatch:interrupt': { args: [agentId: AgentId]; ret: void };
-  'dispatch:stop': { args: [agentId: AgentId]; ret: void };
-  'dispatch:approve': { args: [agentId: AgentId, requestId: string, decision: ApprovalDecision]; ret: void };
-  'hooks:preview': { args: []; ret: HooksPreview };
+  /** (v0.3.0) optional `action`: what to preview (default 'install') */
+  'hooks:preview': { args: [action?: HooksAction]; ret: HooksPreview };
   'hooks:install': { args: []; ret: HooksStatus };
+  /** (v0.3.0) point the office's own hook entries at the current port (see HooksAction 'repair') */
+  'hooks:repair': { args: []; ret: HooksStatus };
   'hooks:uninstall': { args: []; ret: HooksStatus };
   'shell:pickDirectory': { args: [defaultPath?: string]; ret: string | null };
   'shell:openPath': { args: [path: string]; ret: void };
@@ -129,7 +131,24 @@ export interface IpcInvoke {
   'update:check': { args: []; ret: UpdateStatus };
   /** quit and install a downloaded update (state 'ready') */
   'update:install': { args: []; ret: void };
+  /** (v0.3.0) displays the board can be put on (docs/BOARD.md) */
+  'board:displays': { args: []; ret: BoardDisplayOption[] };
+  /**
+   * (v0.3.0) turn board mode on (optionally on that display) or off; resolves with the status after.
+   * `opts.auto` (optional): "automatic" picked in Settings, the best second display, not the saved one
+   */
+  'board:set': { args: [on: boolean, displayId?: number, opts?: { auto?: boolean }]; ret: BoardStatus };
+  'board:status': { args: []; ret: BoardStatus };
+  /** (v0.3.0) read-only self-check: what the office can see on this computer (counts only) */
+  'diagnostics:selfCheck': { args: []; ret: import('./selfCheck').SelfCheck };
+  /** (v0.3.0) read-only: sessions an earlier version of the office started (newest first) */
+  'office:pastSessions': { args: []; ret: PastOfficeSession[] };
+  /** (v0.3.0) open the folder of the local log file (`<userData>/logs`) in the file manager */
+  'diagnostics:openLogFolder': { args: []; ret: void };
 }
+
+/** (v0.3.0) where a renderer error was caught: a React render, `window.onerror`, an unhandled rejection */
+export type RendererErrorWhere = 'render' | 'window' | 'promise';
 
 /** renderer -> main, fire-and-forget */
 export interface IpcSend {
@@ -147,7 +166,18 @@ export interface IpcSend {
    * clamped to the work area. Debounced by the renderer; main ignores no-op sizes.
    */
   'shell:widgetResize': [width: number, height: number];
+  /** (v0.3.0) a page caught an error: its type only (`TypeError`), for the local log */
+  'diagnostics:rendererError': [where: RendererErrorWhere, name: string];
+  /**
+   * (v0.3.0) the widget and the board say they are alive, every RENDERER_HEARTBEAT_MS: a page
+   * stuck in a loop gets no input event that would make Electron report it unresponsive, so the
+   * main process restarts a page that stops beating (shell/rendererGuard.ts)
+   */
+  'shell:heartbeat': [];
 }
+
+/** (v0.3.0) how often the widget and the board send 'shell:heartbeat' */
+export const RENDERER_HEARTBEAT_MS = 5_000;
 
 /** main -> renderer push */
 export interface IpcEvents {
@@ -157,8 +187,6 @@ export interface IpcEvents {
   'env:changed': ClaudeEnvInfo;
   /** tray / notification / widget asked the main window to focus an agent */
   'ui:focusAgent': AgentId;
-  /** tray asked to open the dispatch dialog */
-  'ui:openDispatch': null;
   /** (WP9) the widget asked the main window to open a settings tab (ShowMainOptions.settingsTab) */
   'ui:openSettings': ShowMainSettingsTab;
   'update:status': UpdateStatus;
@@ -168,6 +196,8 @@ export interface IpcEvents {
   'widget:anchor': import('./types').WidgetAnchor;
   /** (WP12) the staff directory changed (throttled, <= 2 Hz) */
   'staff:update': StaffDirectory;
+  /** (v0.3.0) board mode changed (shown / waiting for its display / off) */
+  'board:status': BoardStatus;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
@@ -190,19 +220,13 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'staff:get',
   'staff:edit',
   'departments:edit',
-  'staff:preview',
   'delivery:open',
   'settings:get',
   'settings:update',
   'env:get',
-  'dispatch:roles',
-  'dispatch:start',
-  'dispatch:send',
-  'dispatch:interrupt',
-  'dispatch:stop',
-  'dispatch:approve',
   'hooks:preview',
   'hooks:install',
+  'hooks:repair',
   'hooks:uninstall',
   'shell:pickDirectory',
   'shell:openPath',
@@ -213,14 +237,22 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'shell:setWidgetEnabled',
   'update:status',
   'update:check',
-  'update:install'
+  'update:install',
+  'board:displays',
+  'board:set',
+  'board:status',
+  'diagnostics:selfCheck',
+  'office:pastSessions',
+  'diagnostics:openLogFolder'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
   'shell:widgetMenu',
   'shell:widgetDrag',
   'shell:widgetDragEnd',
-  'shell:widgetResize'
+  'shell:widgetResize',
+  'diagnostics:rendererError',
+  'shell:heartbeat'
 ];
 export const EVENT_CHANNELS: EventChannel[] = [
   'agents:update',
@@ -228,12 +260,12 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'settings:changed',
   'env:changed',
   'ui:focusAgent',
-  'ui:openDispatch',
   'ui:openSettings',
   'update:status',
   'ui:returned',
   'widget:anchor',
-  'staff:update'
+  'staff:update',
+  'board:status'
 ];
 
 export type Unsubscribe = () => void;
@@ -254,8 +286,6 @@ export interface OfficeAPI {
   editStaff(staffId: string, patch: StaffPatch): Promise<StaffInfo>;
   /** (WP12) */
   editDepartment(departmentId: string, patch: DepartmentPatch): Promise<StaffDirectory>;
-  /** (WP12) */
-  previewStaff(cwd: string): Promise<StaffPreview>;
   /** (WP10) rejects with a `DeliveryOpenError` code in the message */
   openDelivery(ref: DeliveryRef, path: string, action: 'open' | 'reveal'): Promise<void>;
 
@@ -263,15 +293,10 @@ export interface OfficeAPI {
   updateSettings(patch: DeepPartial<Settings>): Promise<Settings>;
   getEnv(refresh?: boolean): Promise<ClaudeEnvInfo>;
 
-  listRoles(): Promise<RolePreset[]>;
-  dispatch(spec: DispatchSpec): Promise<{ agentId: AgentId }>;
-  sendMessage(agentId: AgentId, text: string): Promise<void>;
-  interrupt(agentId: AgentId): Promise<void>;
-  stopAgent(agentId: AgentId): Promise<void>;
-  respondApproval(agentId: AgentId, requestId: string, decision: ApprovalDecision): Promise<void>;
-
-  hooksPreview(): Promise<HooksPreview>;
+  hooksPreview(action?: HooksAction): Promise<HooksPreview>;
   hooksInstall(): Promise<HooksStatus>;
+  /** (v0.3.0) optional: older builds / mocks may lack it */
+  hooksRepair?(): Promise<HooksStatus>;
   hooksUninstall(): Promise<HooksStatus>;
 
   pickDirectory(defaultPath?: string): Promise<string | null>;
@@ -293,13 +318,22 @@ export interface OfficeAPI {
   getUpdateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
   installUpdate(): Promise<void>;
+  /** (v0.3.0) 'diagnostics:selfCheck'; optional: absent in the renderer mock */
+  selfCheck?(): Promise<import('./selfCheck').SelfCheck>;
+  /** (v0.3.0) 'office:pastSessions'; optional: absent in the renderer mock */
+  pastOfficeSessions?(): Promise<PastOfficeSession[]>;
+  /** (v0.3.0) 'diagnostics:openLogFolder'; optional: absent in the renderer mock */
+  openLogFolder?(): Promise<void>;
+  /** (v0.3.0) 'diagnostics:rendererError' (type only); optional: absent in the renderer mock */
+  reportRendererError?(where: RendererErrorWhere, name: string): void;
+  /** (v0.3.0) 'shell:heartbeat' (widget, board); optional: absent in the renderer mock */
+  heartbeat?(): void;
 
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;
   onSettings(cb: (s: Settings) => void): Unsubscribe;
   onEnv(cb: (e: ClaudeEnvInfo) => void): Unsubscribe;
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
-  onOpenDispatch(cb: () => void): Unsubscribe;
   /** (WP9) */
   onOpenSettings(cb: (tab: ShowMainSettingsTab) => void): Unsubscribe;
   onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;
@@ -309,6 +343,11 @@ export interface OfficeAPI {
   onWidgetAnchor(cb: (a: import('./types').WidgetAnchor) => void): Unsubscribe;
   /** (WP12) */
   onStaff(cb: (dir: StaffDirectory) => void): Unsubscribe;
+  /** (v0.3.0) board mode (docs/BOARD.md); optional: absent from older preloads */
+  boardDisplays?(): Promise<BoardDisplayOption[]>;
+  setBoard?(on: boolean, displayId?: number, opts?: { auto?: boolean }): Promise<BoardStatus>;
+  boardStatus?(): Promise<BoardStatus>;
+  onBoardStatus?(cb: (s: BoardStatus) => void): Unsubscribe;
 }
 
 declare global {

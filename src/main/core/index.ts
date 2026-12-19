@@ -1,11 +1,14 @@
 /**
- * Data core (WP1): settings -> config dirs -> TranscriptSource + DemoSource -> AgentRegistry.
+ * Data core (WP1): settings -> session source (Claude Code: config dirs, transcripts) + DemoSource
+ * -> AgentRegistry. The registry consumes normalized events only; what is specific to Claude Code
+ * sits behind `SessionSource` (./sources).
  *
  * IPC owned here: office:getInitialState, agents:timeline, agents:rename, agents:acknowledge,
- * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit / staff:preview,
- * (WP10) delivery:open. Other modules inject hook / SDK events through `CoreHandle.sink`.
+ * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit,
+ * (WP10) delivery:open. Other modules inject hook events through `CoreHandle.sink`.
  */
 import { app, shell } from 'electron';
+import { realpathSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,15 +18,16 @@ import type { AgentId, Settings } from '@shared/types';
 import type { CoreDeps, CoreHandle, EventSink, RegistryView } from '../contracts';
 import { combineDisposers, handle } from '../ipc';
 import { ACKS_FILE, AckStore } from './acks';
-import { resolveConfigDirs, watchesHomeDir, type ConfigDirEntry } from './configDirs';
 import { DemoSource } from './demoSource';
 import { AgentRegistry } from './model/registry';
-import { TranscriptSource } from './transcript/source';
+import { ClaudeCodeSource } from './sources/claudeCode';
 import { openDelivery } from './delivery/open';
-import { verifyCandidates } from './delivery/verify';
+import { verifyCandidatesDetailed } from './delivery/verify';
 import { STAFF_FILE } from './staff/file';
 import { StaffService } from './staff/service';
 import { StaffStore } from './staff/store';
+import { systemTempDirs } from './staff/departments';
+import { clearStartupIssue, recordStartupIssue, softStep } from '../diagnostics/startupIssues';
 
 const TICK_MS = 1000;
 /** boot waits at most this long for the initial transcript load before showing windows */
@@ -51,7 +55,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 }
 
-const SETTINGS_KEYS = new Set<string>([
+export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'locale',
   'extraConfigDirs',
   'claudeExecutablePath',
@@ -66,9 +70,10 @@ const SETTINGS_KEYS = new Set<string>([
   'widget',
   'hooks',
   'launchAtLogin',
-  'dispatch',
   'nicknames',
-  'onboardingDone'
+  'onboardingDone',
+  'board',
+  'autoUpdate'
 ]);
 
 /** Shape checks before `sanitizeSettings` (which validates every value). */
@@ -91,6 +96,11 @@ function validateSettingsPatch(patch: unknown): DeepPartial<Settings> {
       if (v !== null && typeof v !== 'string') throw new Error('nickname values must be strings or null');
     }
   }
+  const board = patch.board;
+  if (board !== undefined) {
+    if (!isPlainObject(board)) throw new Error('board must be an object');
+    if (board.display !== undefined && board.display !== null && !isPlainObject(board.display)) throw new Error('board.display must be an object or null');
+  }
   const dirs = patch.extraConfigDirs;
   if (dirs !== undefined) {
     if (!Array.isArray(dirs) || dirs.some((d) => typeof d !== 'string' || d.length > 1024)) {
@@ -109,21 +119,51 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const s0 = settings.get();
 
   // acknowledged deliveries live next to settings.json (in memory when settings are)
-  const acks = await AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now });
+  // (v0.3.0) a store that cannot be opened runs in memory for this run (recorded for the self-check)
+  const acks = await softStep(
+    'acks',
+    () => AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now }),
+    () => AckStore.open({ filePath: '', now })
+  );
+  // (v0.3.0) acks.json exists but could not be read: in memory for this run, never written over
+  if (acks.loadError !== undefined) recordStartupIssue('acks', acks.loadError);
 
   // (WP12) the staff directory (staff.json next to settings.json; in memory when settings are)
   const home = deps.homeDir ?? safeHome();
-  const staffStore = await StaffStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), STAFF_FILE) : '', now });
+  const staffStore = await softStep(
+    'staff',
+    () => StaffStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), STAFF_FILE) : '', now }),
+    () => StaffStore.open({ filePath: '', now })
+  );
+  if (staffStore.state === 'unavailable') recordStartupIssue('staff', 'unavailable');
   const staff = new StaffService({
     store: staffStore,
     locale: () => settings.locale(),
     nicknames: () => settings.get().nicknames,
     env: { homeDir: home, tmpDirs: tempDirs(), platform: process.platform },
+    now,
+    // the self-check stops saying that changes are not saved
+    onRecovered: () => clearStartupIssue('staff')
+  });
+
+  const sink: EventSink = {
+    emit: (e: NormalizedEvent) => registry.ingest(e),
+    emitMany: (es: NormalizedEvent[]) => registry.ingestMany(es)
+  };
+  // (v0.3.0) the sessions the office mirrors: Claude Code (the only source; see ./sources)
+  const source = new ClaudeCodeSource({
+    sink,
+    env,
+    homeDir: deps.homeDir,
+    extraConfigDirs: s0.extraConfigDirs,
+    historyHours: s0.historyHours,
+    activeWindowMinutes: s0.activeWindowMinutes,
     now
   });
 
   const registry = new AgentRegistry({
     now,
+    dialect: source.dialect,
     locale: settings.locale(),
     thresholds: {
       doneHoldSeconds: s0.doneHoldSeconds,
@@ -138,26 +178,16 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     acks,
     staff,
     // (WP10) deliverables are verified on disk before a delivery is shown
-    verifyDelivery: (req) => verifyCandidates(req, { homeDir: home })
+    // (a refused or unanswered check is "could not be checked": not shown, never called missing)
+    verifyDelivery: async (req) => {
+      const res = await verifyCandidatesDetailed(req, { homeDir: home });
+      if (res.unchecked.length) console.log(`[core] ${res.unchecked.length} deliverable(s) could not be checked (no permission or no answer in time)`);
+      return res.items;
+    }
   });
   staff.attach(registry);
   const offStaffReconcile = registry.onUpdate(() => staff.reconcile());
 
-  const sink: EventSink = {
-    emit: (e: NormalizedEvent) => registry.ingest(e),
-    emitMany: (es: NormalizedEvent[]) => registry.ingestMany(es)
-  };
-
-  const includeHome = watchesHomeDir(env);
-  if (!includeHome) console.log('[core] E2E mode: not watching ~/.claude (only $CLAUDE_CONFIG_DIR and extra dirs)');
-  let dirs: ConfigDirEntry[] = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: s0.extraConfigDirs, includeHome });
-  const source = new TranscriptSource({
-    configDirs: dirs.map((d) => d.path),
-    sink,
-    historyHours: s0.historyHours,
-    activeWindowMinutes: s0.activeWindowMinutes,
-    now
-  });
 
   const demo = new DemoSource({
     emit: (es) => registry.ingestMany(es),
@@ -175,7 +205,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   let disposed = false;
   const initialLoad = source
     .start()
-    .catch((err: unknown) => console.warn('[core] initial transcript load failed', err))
+    .catch((err: unknown) => {
+      console.warn('[core] initial transcript load failed', err);
+      recordStartupIssue('transcripts', err);
+    })
     .then(async () => {
       if (disposed) return;
       registry.finishInitialLoad(now());
@@ -184,7 +217,10 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       // disk or network mount only means names / deliveries arrive a little later
       const settled = staff
         .afterInitialLoad()
-        .catch((err: unknown) => console.warn('[core] staff directory load failed', err))
+        .catch((err: unknown) => {
+          console.warn('[core] staff directory load failed', err);
+          recordStartupIssue('staff', err);
+        })
         .then(() => registry.whenSettled());
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = await Promise.race([
@@ -225,17 +261,19 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       staff.setLocale();
     }
     if (next.demoMode !== prev.demoMode) demo.setMode(next.demoMode);
-    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
-      dirs = resolveConfigDirs({ env, homeDir: deps.homeDir, extra: next.extraConfigDirs, includeHome });
-      const paths = dirs.map((d) => d.path);
-      dirsChain = dirsChain
-        .then(() => source.setConfigDirs(paths))
-        .then(({ removed }) => {
-          if (removed.length) registry.removeWhere((a) => !!a.configDir && removed.includes(a.configDir));
-        })
-        .catch((err: unknown) => console.warn('[core] config dir change failed', err));
-    }
+    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) void applyConfigDirs({ extraConfigDirs: next.extraConfigDirs });
   });
+
+  /** resolve the config dirs again (env / settings changed) and watch the new list */
+  function applyConfigDirs(change: { claudeConfigDir?: string; extraConfigDirs?: readonly string[] }): Promise<void> {
+    dirsChain = dirsChain
+      .then(() => source.reconfigure(change))
+      .then(({ removed }) => {
+        if (removed.length) registry.removeWhere((a) => !!a.configDir && removed.includes(a.configDir));
+      })
+      .catch((err: unknown) => console.warn('[core] config dir change failed', err));
+    return dirsChain.then(() => undefined);
+  }
 
   /* ------------------------------------- IPC ------------------------------------- */
 
@@ -264,7 +302,6 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     handle('staff:get', () => staff.directory()),
     handle('staff:edit', (_e, staffId, patch) => staff.edit(staffId, patch)),
     handle('departments:edit', (_e, departmentId, patch) => staff.editDepartment(departmentId, patch)),
-    handle('staff:preview', (_e, cwd) => staff.preview(cwd)),
     handle('delivery:open', (_e, ref, path, action) =>
       openDelivery(ref, path, action, {
         // the current delivery, and the one just acknowledged (its card stays open, §2.5)
@@ -296,7 +333,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     stats: () => registry.stats(),
     fullUpdate: () => registry.fullUpdate(),
     onUpdate: (cb) => registry.onUpdate(cb),
-    onFeed: (cb) => registry.onFeed(cb)
+    onFeed: (cb) => registry.onFeed(cb),
+    collab: () => registry.collabState(),
+    setMePresent: (present) => registry.setMePresent(present)
   };
 
   return {
@@ -308,12 +347,16 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       onChange: (cb) => staff.onChange(cb)
     },
     configDirs: () => source.configDirs(),
-    configDirStats: () => {
-      const stats = source.stats();
-      return dirs.map((d) => {
-        const st = stats.find((x) => x.path === d.path);
-        return { path: d.path, exists: st ? st.exists || d.exists : d.exists, sessionCount: st?.sessionCount ?? 0 };
-      });
+    setClaudeConfigDir: (dir: string) => {
+      if (disposed || source.claudeConfigDir === dir) return Promise.resolve();
+      console.log('[core] CLAUDE_CONFIG_DIR from the login shell: watching it too');
+      return applyConfigDirs({ claudeConfigDir: dir });
+    },
+    configDirStats: () => source.configDirStats(),
+    configDirEntries: () => source.configDirEntries(),
+    flushSync() {
+      acks.flushSync();
+      staff.flushSync();
     },
     async dispose() {
       disposed = true;
@@ -343,12 +386,5 @@ function safeHome(): string {
 
 /** temporary folders (sessions there always work in the temporary project group) */
 function tempDirs(): string[] {
-  const out = new Set<string>();
-  try {
-    out.add(tmpdir());
-  } catch {
-    /* ignore */
-  }
-  if (process.platform !== 'win32') for (const d of ['/tmp', '/var/tmp', '/private/tmp']) out.add(d);
-  return [...out];
+  return systemTempDirs({ platform: process.platform, tmpdir, realpath: (p) => realpathSync.native(p) });
 }

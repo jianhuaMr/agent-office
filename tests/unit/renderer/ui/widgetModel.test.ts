@@ -5,6 +5,9 @@ import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
 import { buildWidgetPreset } from '../../../../src/renderer/src/mock/widgetPresets';
 import { createOfficeApiMock } from '../../../../src/renderer/src/mock/officeApiMock';
 import {
+  pinnedLeaveDelay,
+  PILL_COLLAPSE_MS,
+  QUICK_LEAVE_MS,
   activityWithElapsed,
   awayDigest,
   cardLine,
@@ -268,5 +271,24 @@ describe('widget presets and the mock (synthetic data, §9 composition)', () => 
     expect(api.simulation.list().find((a) => a.id === pixel.id)?.delivery?.at).toBe(at);
     await api.acknowledge(pixel.id, at);
     expect(api.simulation.list().find((a) => a.id === pixel.id)?.delivery).toBeUndefined();
+  });
+});
+
+describe('pinnedLeaveDelay (cards that must close without a window blur)', () => {
+  it('the quick card folds after the pointer leaves only when the window has no focus (no blur will come)', () => {
+    expect(pinnedLeaveDelay('quick', false)).toBe(QUICK_LEAVE_MS);
+    // focused window: a click elsewhere blurs it, which closes the card; leaving alone keeps it
+    expect(pinnedLeaveDelay('quick', true)).toBeNull();
+  });
+
+  it('the pill list and the away card fold after the pointer leaves, focused or not', () => {
+    for (const focused of [true, false]) {
+      expect(pinnedLeaveDelay('pillList', focused)).toBe(PILL_COLLAPSE_MS);
+      expect(pinnedLeaveDelay('away', focused)).toBe(800);
+    }
+  });
+
+  it('the quick card waits longer than the pill list (it has buttons to reach)', () => {
+    expect(QUICK_LEAVE_MS).toBeGreaterThan(PILL_COLLAPSE_MS);
   });
 });

@@ -99,7 +99,6 @@ describe('DemoScenario', () => {
     expect(agents.every((a) => a.origin === 'demo')).toBe(true);
     expect(agents.some((a) => a.kind === 'subagent' && a.parentId)).toBe(true);
     expect(agents.filter((a) => a.kind === 'main').length).toBeGreaterThanOrEqual(7);
-    expect(agents.every((a) => !a.capabilities.canMessage)).toBe(true);
     for (const k of ['arrived', 'prompt', 'finished', 'waiting', 'error', 'left', 'subagent', 'tool']) expect(feedKinds, k).toContain(k);
     const st = reg.stats();
     expect(st.today.toolCalls).toBeGreaterThan(10);

@@ -18,7 +18,6 @@ export function Coverage({ compact }: { compact?: boolean }): React.JSX.Element 
           <li>{t('cov.sees.terminal')}</li>
           <li>{t('cov.sees.ide')}</li>
           <li>{t('cov.sees.sdk')}</li>
-          <li>{t('cov.sees.office')}</li>
           <li>{t('cov.sees.desktop')}</li>
         </ul>
       </section>

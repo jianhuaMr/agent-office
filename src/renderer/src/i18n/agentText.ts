@@ -101,7 +101,7 @@ export function agentPhrase(a: AgentSnapshot, locale: Locale): string {
         : activityPhrase(a.activity, undefined, locale);
     case 'waiting': {
       const w = a.waiting;
-      const tool = w?.approval?.toolName ?? a.currentTool?.name;
+      const tool = a.currentTool?.name;
       const what = waitingPhrase(w?.reason ?? 'unknown', tool, locale);
       // (WP9) a guess says it is a guess (TRUST.md §2.4)
       return w && !w.certain ? maybePhrase(what, locale) : what;

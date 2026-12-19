@@ -1,6 +1,8 @@
 # Release: package for macOS, Windows and Linux (targets in electron-builder.yml) and attach
-# everything to a GitHub Release. Builds are not code-signed / notarized (see README:
-# first-run steps for macOS Gatekeeper and Windows SmartScreen). Rules: docs/RELEASING.md.
+# everything to a GitHub Release. No build is signed with a developer certificate: the macOS
+# app is ad-hoc signed (electron-builder.yml `mac.identity: '-'`) and not notarized, Windows and
+# Linux are unsigned (see README: first-run steps for macOS Gatekeeper and Windows SmartScreen).
+# Rules: docs/RELEASING.md.
 #
 # The version is package.json's `version`; the notes are its `## v<version>` section in
 # CHANGELOG.md (scripts/release-notes.mjs). A version number means exactly one build: a version
@@ -13,11 +15,17 @@
 #  - push of a tag `v*`: the tag must equal v<version>; creates a DRAFT release for it. Fails if
 #    a release for that tag already exists.
 #  - manual ("Run workflow"): builds the packages only, no release, no tag. With `preview` on (the
-#    default) the packages are a trial build `<next patch>-preview.<run number>`, e.g.
-#    0.2.1-preview.7 while package.json says 0.2.0: newer than the published version (the updater
-#    never takes it back) and older than the coming release (the updater moves it up to that
-#    release once it is out). A preview needs no CHANGELOG section; package.json is not changed
-#    in the repository. With `preview` off: the same version / CHANGELOG checks as a release.
+#    default) the packages are a trial build `<coming version>-preview.<run number>`: the coming
+#    version is the next patch (0.2.1-preview.7 while package.json says 0.2.0), or `preview_base`
+#    when given, for a branch that prepares a minor / major version (0.3.0-preview.7 with
+#    preview_base 0.3.0 while package.json says 0.2.1; it must be a plain x.y.z newer than
+#    package.json's version, otherwise the run fails). Either way the trial build is newer than
+#    the published version (the updater never takes it back) and older than the coming release
+#    (the updater moves it up to that release once it is out). A preview needs no CHANGELOG
+#    section; package.json is not changed in the repository. On macOS a trial build is one
+#    universal dmg (Apple silicon + Intel) in the artifact `Agent-Office-mac-<build>`; Windows and
+#    Linux trial builds are packaged as for a release (`packages-<OS>-<build>`). With `preview`
+#    off: the same version / CHANGELOG checks as a release (preview_base is ignored).
 #
 # After creating the release, the notes of every OTHER existing release are synced from
 # CHANGELOG.md (`gh release edit --notes-file`: text only, assets are never touched).
@@ -33,9 +41,13 @@ on:
   workflow_dispatch:
     inputs:
       preview:
-        description: 'Trial build (<next patch>-preview.<run number>), not a release'
+        description: 'Trial build (<coming version>-preview.<run number>), not a release'
         type: boolean
         default: true
+      preview_base:
+        description: 'Trial build: the coming version (plain x.y.z newer than package.json, e.g. 0.3.0); empty = next patch'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -57,6 +69,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.preview }}
+          # through the environment, never interpolated into the script
+          PREVIEW_BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_base || '' }}
         run: |
           set -euo pipefail
           VERSION="$(node scripts/release-notes.mjs version)"
@@ -66,8 +80,11 @@ jobs:
             echo "::error::package.json version '$VERSION' is not semver"; exit 1
           fi
           if [ "$PREVIEW" = true ]; then
-            # trial build: next patch + -preview.<run number>; no CHANGELOG section, no release
-            BUILD="$(node scripts/release-notes.mjs preview "$VERSION" "$GITHUB_RUN_NUMBER")"
+            # trial build: <next patch or preview_base>-preview.<run number>; no CHANGELOG section,
+            # no release
+            if ! BUILD="$(node scripts/release-notes.mjs preview "$VERSION" "$GITHUB_RUN_NUMBER" "${PREVIEW_BASE:-}")"; then
+              echo "::error::preview_base '${PREVIEW_BASE:-}' must be a plain x.y.z newer than $VERSION (or empty)"; exit 1
+            fi
             echo "Trial build: $BUILD"
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
             echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -109,6 +126,10 @@ jobs:
             target: --linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # A trial build on macOS is ONE universal dmg (Apple silicon + Intel in one app: nothing to
+      # choose when downloading) in its own artifact. Releases keep the per-arch dmg + zip.
+      MAC_TRIAL: ${{ matrix.os == 'macos-latest' && needs.version.outputs.build != needs.version.outputs.version }}
     # One shell everywhere: Windows runners default to pwsh; Git Bash is preinstalled there.
     defaults:
       run:
@@ -139,13 +160,45 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Package (unsigned)
-        run: npx electron-builder ${{ matrix.target }} --publish never
+      # A CLI target replaces the config's targets and archs: `--mac dmg --universal` builds the
+      # universal dmg only (x64 and arm64 packed unsigned, merged by @electron/universal, then the
+      # merged app is ad-hoc signed; no zip, no per-arch files).
+      - name: Package (no developer certificate; macOS ad-hoc signed)
+        run: |
+          set -euo pipefail
+          if [ "$MAC_TRIAL" = true ]; then
+            npx electron-builder --mac dmg --universal --publish never
+          else
+            npx electron-builder $TARGET --publish never
+          fi
         env:
-          # no signing identity lookup on macOS (unsigned build)
+          TARGET: ${{ matrix.target }}
+          # never pick up a certificate from the keychain; the explicit ad-hoc identity `-` in
+          # electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      # macOS only: every unpacked .app electron-builder leaves in release/ (mac-arm64/, mac/ for
+      # x64, mac-universal/ for a universal build) must carry a valid ad-hoc signature over the
+      # whole bundle, and the ones this runner can run natively (Apple silicon: arm64 and the
+      # arm64 slice of a universal app; an x64-only app is checked but not started) must start
+      # and show their UI (scripts/verify-mac-app.mjs, smoke-packaged.mjs). Nothing is uploaded
+      # when this fails.
+      - name: Verify the signature and smoke-test the macOS apps
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APPS=(release/mac*/*.app)
+          if [ "${#APPS[@]}" -eq 0 ]; then echo "::error::no .app in release/"; exit 1; fi
+          for APP in "${APPS[@]}"; do
+            node scripts/verify-mac-app.mjs "$APP" --smoke 15
+          done
+          for DMG in release/*.dmg; do
+            hdiutil verify "$DMG"
+          done
+
       - name: Upload packages
+        if: env.MAC_TRIAL != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: packages-${{ runner.os }}-${{ needs.version.outputs.build }}
@@ -160,6 +213,15 @@ jobs:
             release/latest*.yml
             release/*.blockmap
             !release/__uninstaller*
+          if-no-files-found: error
+
+      # macOS trial build: just the universal dmg, under a name that needs no choice
+      - name: Upload the macOS trial build
+        if: env.MAC_TRIAL == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Agent-Office-mac-${{ needs.version.outputs.build }}
+          path: release/*-universal.dmg
           if-no-files-found: error
 
   release:

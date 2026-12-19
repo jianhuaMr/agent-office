@@ -3,7 +3,7 @@
  * honest stats, areas, edits, migration. Pure functions on synthetic data.
  */
 import { describe, expect, it } from 'vitest';
-import { findDepartmentKey, isTemporaryDir, normalizeDir, type DepartmentKey, type DepartmentKeyEnv } from '../../../../src/main/core/staff/departments';
+import { findDepartmentKey, isTemporaryDir, normalizeDir, systemTempDirs, type DepartmentKey, type DepartmentKeyEnv } from '../../../../src/main/core/staff/departments';
 import { emptyStaffFile, parseStaffFile, type StaffFile, type StoredDepartment } from '../../../../src/main/core/staff/file';
 import {
   AREA_IDLE_MS,
@@ -17,7 +17,6 @@ import {
   isGeneratedName,
   localDayKey,
   migrate,
-  nextFreeStaff,
   pruneFile,
   recordActivity,
   recordTurn,
@@ -91,6 +90,66 @@ describe('department keys', () => {
     expect(isTemporaryDir('c:\\users\\U\\Downloads\\x', env)).toBe(true);
   });
 
+  it('a temporary folder is recognised before any .git probe (no file system access there)', async () => {
+    const probed: string[] = [];
+    const probe = async (d: string): Promise<boolean> => {
+      probed.push(d);
+      return false;
+    };
+    const mac: DepartmentKeyEnv = { homeDir: '/Users/u', tmpDirs: ['/private/tmp'], platform: 'darwin' };
+    for (const cwd of ['/Users/u', '/Users/u/Desktop/q4/sub', '/Users/u/Downloads/report', '/private/tmp/x']) {
+      expect((await findDepartmentKey(cwd, mac, probe)).projectKey).toBe('temporary');
+    }
+    expect(probed).toEqual([]);
+    // an ordinary folder is still walked
+    await findDepartmentKey('/Users/u/work/ledger', mac, probe);
+    expect(probed).toEqual(['/Users/u/work/ledger', '/Users/u/work']);
+  });
+
+  it('macOS temp dirs include the real path of $TMPDIR and /private/var/tmp', async () => {
+    const tmp = '/var/folders/ab/xyz/T';
+    const real = '/private/var/folders/ab/xyz/T';
+    const darwin = systemTempDirs({ platform: 'darwin', tmpdir: () => tmp, realpath: (p) => (p === tmp ? real : p) });
+    expect(darwin).toEqual([tmp, '/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp', real]);
+    const env: DepartmentKeyEnv = { homeDir: '/Users/u', tmpDirs: darwin, platform: 'darwin' };
+    // a session started in $TMPDIR reports the real path as its cwd
+    expect(isTemporaryDir(`${real}/scratch`, env)).toBe(true);
+    expect(isTemporaryDir(`${tmp}/scratch`, env)).toBe(true);
+    expect(isTemporaryDir('/private/var/tmp/x', env)).toBe(true);
+    expect(isTemporaryDir('/private/var/db/x', env)).toBe(false);
+    // no real path: the configured one stays, nothing throws
+    expect(
+      systemTempDirs({
+        platform: 'darwin',
+        tmpdir: () => tmp,
+        realpath: () => {
+          throw new Error('ENOENT');
+        }
+      })
+    ).toEqual([tmp, '/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp']);
+  });
+
+  it('temp dirs on Linux and Windows are unchanged (realpath is not consulted)', () => {
+    const realpath = (): string => {
+      throw new Error('must not be called');
+    };
+    expect(systemTempDirs({ platform: 'linux', tmpdir: () => '/tmp', realpath })).toEqual(['/tmp', '/var/tmp', '/private/tmp']);
+    expect(systemTempDirs({ platform: 'win32', tmpdir: () => 'C:\\Temp', realpath })).toEqual(['C:\\Temp']);
+  });
+
+  it('a probe that cannot answer stops the walk: the cwd, marked uncertain', async () => {
+    const probed: string[] = [];
+    const probe = async (d: string): Promise<boolean | 'unknown'> => {
+      probed.push(d);
+      return d === '/work/ledger/src' ? 'unknown' : d === '/work/ledger';
+    };
+    const k = await findDepartmentKey('/work/ledger/src/app', ENV, probe);
+    expect(k).toEqual({ projectKey: '/work/ledger/src/app', root: '/work/ledger/src/app', folderName: 'app', temporary: false, uncertain: true });
+    expect(probed).toEqual(['/work/ledger/src/app', '/work/ledger/src']); // nothing above the blocked folder
+    // a certain answer carries no flag
+    expect(await findDepartmentKey('/work/ledger/src/app', ENV, async (d) => d === '/work/ledger')).not.toHaveProperty('uncertain');
+  });
+
   it('a failing probe means "no repo here"', async () => {
     const k = await findDepartmentKey('/work/x', ENV, async () => {
       throw new Error('EACCES');
@@ -131,8 +190,10 @@ describe('binding', () => {
     const x = bindStaff(file, { agentId: 'a', departmentId: fin, kind: 'staff', seed: 1 }, new Set(), T0).staff;
     const y = bindStaff(file, { agentId: 'b', departmentId: docs, kind: 'staff', seed: 2 }, new Set([x.id]), T0).staff;
     expect([x.slot, y.slot]).toEqual([0, 0]);
-    expect(nextFreeStaff(file, fin, new Set([x.id]))).toBeUndefined();
-    expect(nextFreeStaff(file, fin, new Set())).toBe(x);
+    // a busy seat is not given away (a new session hires), a free one is taken again
+    expect(bindStaff(structuredClone(file), { agentId: 'c', departmentId: fin, kind: 'staff', seed: 3 }, new Set([x.id]), T0).hired).toBe(true);
+    const again = bindStaff(structuredClone(file), { agentId: 'c', departmentId: fin, kind: 'staff', seed: 3 }, new Set(), T0);
+    expect([again.hired, again.staff.id]).toEqual([false, x.id]);
   });
 
   it('interns: per department and subagent type, the smallest free intern seat', () => {
@@ -146,7 +207,7 @@ describe('binding', () => {
     // later: a new Explore subagent alone is the same Explore intern as always
     expect(bindStaff(file, { agentId: 's2/y1', departmentId: d, kind: 'intern', internType: 'Explore', seed: 9 }, new Set(), T0 + DAY_MS).staff).toBe(e1);
     // interns never take a staff seat
-    expect(nextFreeStaff(file, d, new Set())).toBeUndefined();
+    expect(bindStaff(structuredClone(file), { agentId: 's3', departmentId: d, kind: 'staff', seed: 10 }, new Set(), T0).hired).toBe(true);
   });
 });
 
@@ -409,6 +470,14 @@ describe('directory output', () => {
     expect(en.staff[0]?.presentAgentId).toBeUndefined();
     expect(zh.recordingSince).toBe(T0);
   });
+
+  it('(v0.3.0) says where each person is: bound to a session, or in the office without one', () => {
+    const { file, dept } = setup();
+    bindStaff(file, { agentId: 'a', departmentId: dept('/work/demo-finance'), kind: 'staff', seed: 42 }, new Set(), T0);
+    const s = file.staff[0]!;
+    expect(toDirectory(file, 'zh-CN', new Map([[s.id, 'a']])).staff[0]?.presence).toBe('bound');
+    expect(toDirectory(file, 'zh-CN', new Map()).staff[0]?.presence).toBe('unbound');
+  });
 });
 
 describe('migration', () => {
@@ -440,7 +509,7 @@ describe('migration', () => {
 });
 
 describe('migration (WP12): names stay unique', () => {
-  it('clashing nicknames / dispatch names: the first keeps it, the next gets a visible suffix', () => {
+  it('clashing nicknames: the first keeps it, the next gets a visible suffix', () => {
     const { file, dept } = setup();
     const fin = dept('/work/demo-finance');
     const docs = dept('/work/demo-docs');

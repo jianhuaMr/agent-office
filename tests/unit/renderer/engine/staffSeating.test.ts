@@ -59,27 +59,38 @@ describe('seating by staff (WP11)', () => {
   it('sends slot >= 4, departments without an area and the temporary group to the temporary desks, then the hot desk', () => {
     const s = newSeating();
     const staff = [person('a', 'fin', 4, 'ag-a'), person('b', 'tmp', 0, 'ag-b'), person('c', 'none', 0, 'ag-c')];
-    for (let i = 0; i < 4; i++) staff.push(person(`t${i}`, 'tmp', i + 1, `ag-t${i}`));
+    const n = area(4).length;
+    for (let i = 0; i < n; i++) staff.push(person(`t${i}`, 'tmp', i + 1, `ag-t${i}`));
     s.setStaff(directory([dept('fin', 0), dept('tmp', 4), dept('none', undefined)], staff));
-    const got = ['ag-a', 'ag-b', 'ag-c', 'ag-t0', 'ag-t1', 'ag-t2', 'ag-t3'].map((id) => s.assign({ id, projectKey: '/p', kind: 'main' })!);
-    expect(got.slice(0, 4).map((x) => x.id)).toEqual([...area(4)]);
-    expect(got.slice(4).every((x) => x.kind === 'laptop')).toBe(true);
+    const got = ['ag-a', 'ag-b', 'ag-c', ...staff.slice(3).map((p) => p.presentAgentId!)].map((id) => s.assign({ id, projectKey: '/p', kind: 'main' })!);
+    expect(got.slice(0, n).map((x) => x.id)).toEqual([...area(4)]);
+    expect(got.slice(n).length).toBeGreaterThanOrEqual(1);
+    expect(got.slice(n).every((x) => x.kind === 'laptop')).toBe(true);
     expect(got.some((x) => x.kind === 'meeting')).toBe(false);
   });
 
-  it('gives about 16 people without a desk of their own a table, then each one a standing desk of their own', () => {
+  it('gives people without a desk of their own a table (the temporary desks, then the bar), then each one a standing desk of their own', () => {
     const s = newSeating();
     const staff: StaffInfo[] = [];
     for (let i = 0; i < 24; i++) staff.push(person(`t${i}`, 'tmp', i, `ag-t${i}`));
     s.setStaff(directory([dept('tmp', 4)], staff));
     const got = staff.map((p) => s.assign({ id: p.presentAgentId!, projectKey: '/p', kind: 'main' })!);
-    // 4 temporary desks + 12 hot-desk stools
-    expect(got.slice(0, 4).map((x) => x.id)).toEqual([...area(4)]);
-    expect(got.slice(4, 16).every((x) => x.kind === 'laptop')).toBe(true);
-    // then standing desks: first along the front wall, never a bare corridor tile next to another
-    const extra = got.slice(16);
+    // the temporary desks, then every bar seat
+    const n = area(4).length;
+    const bar = OFFICE_WORLD.spots.filter((x) => x.kind === 'laptop').length;
+    expect(n + bar).toBeLessThan(staff.length);
+    expect(got.slice(0, n).map((x) => x.id)).toEqual([...area(4)]);
+    expect(got.slice(n, n + bar).every((x) => x.kind === 'laptop')).toBe(true);
+    // then standing desks: first the floor plan's standing row, never a bare corridor tile next to another
+    const extra = got.slice(n + bar);
     expect(extra.every((x) => x.id.startsWith('extra:') && x.kind === 'stand')).toBe(true);
-    expect(extra.slice(0, 7).every((x) => x.ty === OFFICE_WORLD.rows - 2)).toBe(true);
+    // the standing row first, every place of it, in its order; only then anywhere else
+    const row = OFFICE_WORLD.standingRow!;
+    expect(row.length).toBeGreaterThan(0);
+    expect(extra.length).toBeGreaterThan(row.length);
+    expect(extra.slice(0, row.length).map((x) => [x.tx, x.ty])).toEqual(row.map(([x, y]) => [x, y]));
+    const onRow = (x: { tx: number; ty: number }): boolean => row.some(([rx, ry]) => rx === x.tx && ry === x.ty);
+    expect(extra.slice(row.length).some(onRow)).toBe(false);
     expect(new Set(got.map((x) => x.id)).size).toBe(got.length);
     for (let a = 0; a < extra.length; a++) {
       for (let b = a + 1; b < extra.length; b++) {
@@ -205,5 +216,40 @@ describe('seating by staff (WP11)', () => {
       expect(moved).toEqual(expect.arrayContaining(['x', 'x-i']));
       expect(s.isFree(stoolOf(x.id))).toBe(true);
     });
+  });
+});
+
+describe("the user's desk (v0.3.0, the floor plan's mySeat)", () => {
+  const MINE = OFFICE_WORLD.mySeat!;
+  const desks = OFFICE_WORLD.spots.filter((x) => x.kind === 'desk').length;
+
+  /** more agents than there are seats: every free desk is handed out, then the bar and standing desks */
+  function crowd(s: Seating, n = desks + 12): (string | undefined)[] {
+    const out: (string | undefined)[] = [];
+    for (let i = 0; i < n; i++) out.push(s.assign({ id: `ag-${i}`, projectKey: `/work/p${i % 3}`, kind: 'main' })?.id);
+    for (let i = 0; i < 6; i++) out.push(s.assign({ id: `sub-${i}`, projectKey: '/work/p0', kind: 'subagent', parentId: `ag-${i}` })?.id);
+    return out;
+  }
+
+  it('is a desk of the plan', () => {
+    expect(MINE).toBeTruthy();
+    expect(OFFICE_WORLD.spots.find((x) => x.id === MINE)?.kind).toBe('desk');
+  });
+
+  it('is never picked as "any free desk" without a staff directory', () => {
+    const s = newSeating();
+    const got = crowd(s);
+    expect(got.filter((x) => x?.startsWith('desk:')).length).toBe(desks - 1);
+    expect(got).not.toContain(MINE);
+    expect(s.isFree(MINE)).toBe(true);
+  });
+
+  it('is never picked with a directory, nor after the user\'s figure is removed (reserve(null))', () => {
+    const s = newSeating();
+    s.setStaff(directory([dept('fin', 0), dept('tmp', 4)], [person('a', 'fin', 0, 'ag-0'), person('b', 'tmp', 0, 'ag-1')]));
+    s.reserve(MINE);
+    s.reserve(null);
+    expect(crowd(s)).not.toContain(MINE);
+    expect(s.isFree(MINE)).toBe(true);
   });
 });

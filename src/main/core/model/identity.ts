@@ -31,9 +31,9 @@ export interface AgentPresence {
   parentId?: AgentId;
   /** the agent's own avatar seed (before any identity) */
   avatarSeed: number;
-  /** the name the agent shows now (identity, nickname, dispatch name or generated) */
+  /** the name the agent shows now (identity, nickname or generated) */
   displayName: string;
-  /** the name without any staff identity (nickname, dispatch name or generated, in the current locale) */
+  /** the name without any staff identity (nickname or generated, in the current locale) */
   baseName: string;
   identity?: AgentIdentity;
 }

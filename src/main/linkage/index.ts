@@ -1,64 +1,42 @@
 /**
- * Claude linkage: CLI detection, SDK dispatch runner, role presets, hook server + installer.
+ * Claude linkage: CLI detection, hook server + installer, the self-check. Observe-only: nothing
+ * here starts, steers or answers a Claude Code session (the office is read-only).
  *
- * IPC owned here: env:get, dispatch:*, hooks:*
+ * IPC owned here: env:get, hooks:* (preview / install / repair / uninstall), diagnostics:selfCheck,
+ * office:pastSessions (read-only)
  *
  * The hook server runs while precise mode is enabled (`settings.hooks.enabled`) or our
  * hooks are found in settings.json (so installed hooks never point at a dead port).
- * `~/.claude/settings.json` is only written by explicit hooks:install / hooks:uninstall.
+ * `~/.claude/settings.json` is only written by explicit hooks:install / hooks:repair / hooks:uninstall.
  *
- * E2E safety: with AGENT_OFFICE_E2E=1 dispatch uses a scripted fake SDK (no Claude Code
- * process, no credentials) unless AGENT_OFFICE_E2E_REAL_SDK=1.
+ * E2E safety: with AGENT_OFFICE_E2E=1 no external program runs (no login-shell probe, no
+ * `claude --version`): the CLI is reported as found without a version, the same on every machine.
  */
 import { randomBytes } from 'node:crypto';
-import { constants as fsConstants, existsSync, promises as fsp } from 'node:fs';
-import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { constants as fsConstants, promises as fsp } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { app } from 'electron';
+import { hookPortMismatch } from '@shared/signal';
 import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
-import { loadAgentSdk, probeAgentSdk } from '../sdk';
-import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
-import { HooksInstaller, hooksVersionError, resolveHookTransport } from './hooks/installer';
+import { shellConfigDirOverride } from '../core/configDirs';
+import { setResumeClaudePath } from '../shell/terminal';
+import { claudeEnvFor, otherHookConfigDirs, primaryConfigDir } from './claudeEnv';
+import { ClaudeLocator, type ClaudeCliInfo } from './claudeLocator';
+import { HOOKS_BACKUP_DIR, HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
-import { OFFICE_SESSIONS_FILE, openOfficeSessionLog } from './officeSessions';
-import { listRoles } from './roles';
-import { createScriptedSdk } from './scriptedSdk';
-import { OfficeAgentRunner, codedError, type LaunchOptions, type SdkModule } from './sdkRunner';
+import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
+import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
+import { clearStartupIssue, issueCode, recordStartupIssue, startupIssues } from '../diagnostics/startupIssues';
+import { canRead, scanTranscripts } from '../diagnostics/transcriptScan';
+import { OFFICE_SESSIONS_FILE, readOfficeSessions } from './officeSessions';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
+const HOUR_MS = 3_600_000;
 const log = (line: string): void => console.log(`[linkage] ${line}`);
 
-/**
- * `$CLAUDE_CONFIG_DIR` or `~/.claude` (Windows: `%USERPROFILE%\.claude`), where the user-level
- * settings.json lives. `~`, `~/` and `~\` are expanded and a relative value is taken from the
- * home dir, exactly as core/configDirs.ts does, so the dir we write is the dir we watch.
- */
-export function primaryConfigDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  if (!fromEnv) return join(home, '.claude');
-  const expanded = fromEnv === '~' ? home : /^~[\\/]/.test(fromEnv) ? join(home, fromEnv.slice(2)) : fromEnv;
-  return resolve(home, expanded);
-}
-
-/** Dev only: the SDK's own platform CLI package (not shipped in packaged builds). */
-function sdkBundledCli(): string | undefined {
-  if (app.isPackaged) return undefined;
-  try {
-    const sdkEntry = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk');
-    const scope = dirname(dirname(sdkEntry)); // node_modules/@anthropic-ai
-    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
-    for (const suffix of ['', '-musl']) {
-      const p = join(scope, `claude-agent-sdk-${process.platform}-${process.arch}${suffix}`, exe);
-      if (existsSync(p)) return p;
-    }
-  } catch {
-    /* not resolvable */
-  }
-  return undefined;
-}
+export { primaryConfigDir } from './claudeEnv';
 
 /** Is an executable `name` in one of the `delimiter`-separated directories? */
 async function onPath(name: string, pathList: string, delimiter: string): Promise<boolean> {
@@ -75,7 +53,9 @@ async function onPath(name: string, pathList: string, delimiter: string): Promis
 }
 
 function ensureToken(deps: LinkageDeps): void {
-  if (deps.settings.get().hooks.token) return;
+  // (v0.3.0) settings.json could not be read: the real token is unknown and a new one would make
+  // the installed hooks look like someone else's (the store keeps it empty for this run)
+  if (deps.settings.get().hooks.token || deps.settings.unreadable) return;
   deps.settings.update({ hooks: { token: randomBytes(18).toString('base64url') } });
 }
 
@@ -85,16 +65,20 @@ function envSignature(e: ClaudeEnvInfo): string {
     e.cliFound,
     e.cliPath,
     e.cliVersion,
-    e.sdkAvailable,
     h.installed,
     h.partial,
+    h.updateAvailable,
+    h.leftoverEntries,
     h.transport,
     h.targetTransport,
     h.serverRunning,
     h.port,
     h.error,
-    h.lastEventAt !== undefined,
-    e.configDirs.map((d) => [d.path, d.exists])
+    h.portMismatch,
+    // the hour of the last event: the top-bar signal light counts events of the last 24 h, so the
+    // renderer hears about new events at least hourly (not on every event)
+    h.lastEventAt === undefined ? null : Math.floor(h.lastEventAt / HOUR_MS),
+    e.configDirs.map((d) => [d.path, d.exists, d.readable])
   ]);
 }
 
@@ -106,36 +90,68 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   const locator = new ClaudeLocator({
     overridePath: () => settings.get().claudeExecutablePath,
-    sdkBundledCli,
     electronExecPath: process.execPath
   });
-  // Scripted E2E dispatch never starts Claude Code: skip the probes (login shell, `claude
-  // --version`) and report the scripted SDK as the CLI, so E2E runs are the same on every machine.
-  const scripted = E2E && process.env.AGENT_OFFICE_E2E_REAL_SDK !== '1';
-  const SCRIPTED_CLI: ClaudeCliInfo = { found: true, path: 'scripted E2E SDK (no Claude Code process)' };
+  // E2E runs no external program: skip the probes (login shell, `claude --version`) and report
+  // the CLI as found without a version, so E2E runs are the same on every machine.
+  const noProbes = E2E;
+  const E2E_CLI: ClaudeCliInfo = { found: true, path: 'E2E (no Claude Code probe)' };
+  // "continue in terminal" (macOS) runs the CLI found here rather than a bare `claude`, which a
+  // Terminal window opened by the app may resolve differently
+  const rememberCli = (info: ClaudeCliInfo): ClaudeCliInfo => {
+    setResumeClaudePath(info.found ? info.path : undefined);
+    return info;
+  };
   const locateCli = (refresh?: boolean): Promise<ClaudeCliInfo> =>
-    scripted ? Promise.resolve(SCRIPTED_CLI) : refresh ? locator.refresh() : locator.locate();
-  if (!scripted) void locator.locate(); // warm the cache (login-shell PATH probe + `claude --version`)
+    noProbes ? Promise.resolve(E2E_CLI) : (refresh ? locator.refresh() : locator.locate()).then(rememberCli);
+  if (!noProbes) void locateCli(); // warm the cache (login-shell PATH probe + `claude --version`)
+
+  // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives (see below);
+  // `shellConfigDir` settles once the login-shell probe has
+  const shellConfigDir: Promise<string | undefined> = noProbes
+    ? Promise.resolve(undefined)
+    : locator
+        .shellEnv()
+        .then((sh) => shellConfigDirOverride({ platform: process.platform, processEnv: process.env, shellValue: sh.CLAUDE_CONFIG_DIR }))
+        .catch(() => undefined);
+  let claudeEnv: NodeJS.ProcessEnv = process.env;
 
   /* ------------------------------ hook server ------------------------------ */
 
   let serverError: string | undefined;
+  /** (v0.3.0) the start failure's code or type only (self-check) */
+  let serverErrorCode: string | undefined;
   let firstHookSeen = false;
+  let lastHookHour = -1;
+  // (v0.3.0) self-check counters: hook traffic by name / refusal reason, counts only
+  const pastSessionsFile = settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '';
+  const hookCounters = await HookCounters.open({ filePath: settings.filePath ? join(dirname(settings.filePath), HOOK_STATS_FILE) : '', log });
   const server = new HookServer({
     sink: core.sink,
     token: () => settings.get().hooks.token,
-    onHook: () => {
-      if (!firstHookSeen) {
+    onHook: (_name, at) => {
+      // the first event of this run, then at most once an hour (envSignature's hour bucket)
+      const hour = Math.floor(at / HOUR_MS);
+      if (!firstHookSeen || hour !== lastHookHour) {
         firstHookSeen = true;
+        lastHookHour = hour;
         void notifyEnvChanged();
       }
+    },
+    stats: {
+      accepted: (body, at) => {
+        const facts = classifyHook(body);
+        // the entrance (transcript entrypoint) of the session, when the office already knows it
+        hookCounters.accepted(facts, facts.sessionId ? core.registry.get(facts.sessionId)?.entrypoint : undefined, at);
+      },
+      rejected: (reason, at) => hookCounters.rejected(reason, at)
     }
   });
   const currentPort = (): number => server.port ?? settings.get().hooks.port;
 
   // 'auto' transport: the async curl command when Claude Code can run it, otherwise http.
-  // macOS/Linux: curl on the PATH Claude Code sees (login-shell PATH; the process PATH in scripted
-  // E2E runs). Windows: Git Bash, found the way Claude Code finds it (Git for Windows ships curl).
+  // macOS/Linux: curl on the PATH Claude Code sees (login-shell PATH; the process PATH in E2E
+  // runs). Windows: Git Bash, found the way Claude Code finds it (Git for Windows ships curl).
   let commandProbe: Promise<boolean> | undefined;
   const commandRunnable = (): Promise<boolean> => {
     commandProbe ??= (async () => {
@@ -145,7 +161,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
         return bash !== undefined;
       }
       if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
-      const pathList = scripted ? (process.env.PATH ?? '') : await locator.searchPath();
+      const pathList = noProbes ? (process.env.PATH ?? '') : await locator.searchPath();
       return onPath('curl', pathList, ':');
     })();
     return commandProbe;
@@ -156,16 +172,21 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   };
 
   const installer = new HooksInstaller({
-    configDir: () => primaryConfigDir(),
+    configDir: () => primaryConfigDir(claudeEnv),
+    // the dir an earlier install (v0.2.1, or before the login-shell probe answered) wrote into,
+    // when the primary dir has since moved to a login-shell CLAUDE_CONFIG_DIR
+    otherConfigDirs: () => otherHookConfigDirs(primaryConfigDir(claudeEnv), primaryConfigDir(process.env)),
     port: currentPort,
     token: () => settings.get().hooks.token,
-    transport: targetTransport
+    transport: targetTransport,
+    // (v0.3.0) backups of the user's settings.json go into the app's own data folder
+    backupDir: () => join(app.getPath('userData'), HOOKS_BACKUP_DIR)
   });
 
-  /** Precise mode needs Claude Code >= 2.1.75; an unknown version (no CLI, scripted E2E SDK) is allowed. */
+  /** Precise mode needs Claude Code >= 2.1.75; an unknown version (no CLI, E2E) is allowed. */
   async function checkCliVersion(): Promise<void> {
     const cli = await locateCli(false);
-    const tooOld = hooksVersionError(cli.found && !scripted ? cli.version : undefined);
+    const tooOld = hooksVersionError(cli.found && !noProbes ? cli.version : undefined);
     if (tooOld) throw new Error(tooOld);
   }
 
@@ -176,18 +197,27 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     return run;
   };
 
-  async function startServer(): Promise<void> {
+  /**
+   * Start the hook server on the port the installed hooks use (else the settings port). When that
+   * port is taken it is tried again for a moment (an old instance shutting down), then the next
+   * free one is used for this run only: the moved port is never saved, so the next start goes
+   * back to the installed one. Meanwhile hooksStatus reports PORT_MISMATCH.
+   */
+  async function startServer(preferred?: number): Promise<void> {
     if (server.running) return;
     try {
-      const wanted = settings.get().hooks.port;
-      const port = await server.start(wanted);
+      const installed = preferred === undefined ? await installer.status().then((st) => st.ports, () => [] as number[]) : [];
+      const wanted = preferred ?? chooseHookPort(installed, settings.get().hooks.port);
+      const port = await server.start(wanted, 10, installed.includes(wanted) ? { busyRetries: 5, busyRetryDelayMs: 500 } : {});
       serverError = undefined;
-      if (port !== wanted) {
-        log(`hook port ${wanted} is busy, using ${port}`);
-        settings.update({ hooks: { port } });
-      }
+      serverErrorCode = undefined;
+      // started after failing at startup (install, a port or settings change, a later sync):
+      // the self-check stops saying there are no live signals
+      clearStartupIssue('hooks');
+      if (port !== wanted) log(`hook port ${wanted} is busy, using ${port} for this run`);
     } catch (err) {
       serverError = errorMessage(err);
+      serverErrorCode = issueCode(err);
       log(`hook server failed to start: ${serverError}`);
     }
   }
@@ -210,9 +240,15 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   async function hooksStatus(): Promise<HooksStatus> {
     const [st, target] = await Promise.all([installer.status(), targetTransport()]);
     const port = currentPort();
+    // the last accepted event, also from before this run (hook-stats.json): the same value the
+    // self-check uses, so the top-bar light and the self-check card agree after a restart
+    const counted = hookCounters.snapshot().lastEventAt;
+    const lastEventAt = Math.max(server.lastEventAt ?? -1, counted ?? -1);
     let error = st.error ?? serverError;
-    if (!error && st.ports.length > 0 && server.running && !st.ports.includes(port)) {
-      error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Reinstall the hooks.`;
+    // (v0.3.0) the same derivation as the self-check's (shared/signal.ts), also when `error` holds another problem
+    const portMismatch = hookPortMismatch({ serverRunning: server.running, serverPort: port, hookPorts: st.ports });
+    if (!error && portMismatch) {
+      error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Repair the hooks.`;
     }
     return {
       installed: st.installed,
@@ -220,77 +256,29 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       settingsPath: st.settingsPath,
       serverRunning: server.running,
       port,
-      ...(server.lastEventAt !== undefined ? { lastEventAt: server.lastEventAt } : {}),
+      ...(lastEventAt >= 0 ? { lastEventAt } : {}),
       ...(error ? { error } : {}),
+      portMismatch,
       ...(st.transport && (st.installed || st.partial) ? { transport: st.transport } : {}),
+      ...(st.elsewhere.length > 0 ? { otherSettingsPaths: st.elsewhere } : {}),
+      ...(st.updateAvailable ? { updateAvailable: true } : {}),
+      ...(st.leftovers > 0 ? { leftoverEntries: st.leftovers } : {}),
       targetTransport: target
     };
   }
-
-  /* ------------------------------ dispatch runner ------------------------------ */
-
-  if (scripted) log('E2E mode: dispatch uses the scripted SDK (no Claude Code process is started)');
-
-  const loadSdk = async (): Promise<SdkModule> => {
-    if (scripted) return createScriptedSdk();
-    try {
-      const sdk = await loadAgentSdk();
-      return { query: sdk.query };
-    } catch (err) {
-      throw codedError('SDK_LOAD_FAILED', `Could not load the Claude Agent SDK: ${errorMessage(err)}`);
-    }
-  };
-
-  const resolveLaunch = async ({ onStderr }: { onStderr: (chunk: string) => void }): Promise<LaunchOptions> => {
-    if (scripted) return {};
-    let info = await locator.locate();
-    if (!info.found) info = await locator.refresh(); // maybe installed since the last probe
-    if (!info.found || !info.launch) {
-      void notifyEnvChanged();
-      throw codedError(
-        'CLI_NOT_FOUND',
-        info.error ?? 'Claude Code CLI (claude) was not found. Install Claude Code or set its path in Settings.'
-      );
-    }
-    const base: NodeJS.ProcessEnv = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `agent-office/${app.getVersion()}` };
-    delete base.ELECTRON_RUN_AS_NODE;
-    const env = await locator.childEnv(base);
-    return { ...sdkLaunchOptions(info.launch, { onStderr }), env };
-  };
-
-  // (v0.2.1) which sessions the office dispatched, for the version that removes dispatch
-  const officeSessions = openOfficeSessionLog({ filePath: settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '', log });
-  const runner = new OfficeAgentRunner({
-    sink: core.sink,
-    settings,
-    loadSdk,
-    resolveLaunch,
-    isKnownAgent: (id) => core.registry.get(id) !== undefined,
-    // (WP9) the registry's view of the turn: a process exit closes it as an error (TRUST §2.2)
-    turnOpen: (id) => {
-      const st = core.registry.get(id)?.status;
-      return st === 'working' || st === 'waiting';
-    },
-    onDispatched: (rec) => void officeSessions.record(rec),
-    log
-  });
 
   /* ------------------------------ env info ------------------------------ */
 
   async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
     if (refresh) commandProbe = undefined;
-    const [cli, sdk, hooks] = await Promise.all([
-      locateCli(refresh),
-      probeAgentSdk(),
-      hooksStatus()
-    ]);
+    // (v0.3.0) `readable`: the self-check's test, so the top-bar light and the self-check agree
+    const dirStats = core.configDirStats();
+    const [cli, hooks, readable] = await Promise.all([locateCli(refresh), hooksStatus(), Promise.all(dirStats.map((d) => canRead(d.path)))]);
     return {
       cliFound: cli.found,
       ...(cli.path ? { cliPath: cli.path } : {}),
       ...(cli.version ? { cliVersion: cli.version } : {}),
-      sdkAvailable: sdk.available,
-      ...(sdk.error ? { sdkError: sdk.error } : {}),
-      configDirs: core.configDirStats().map((d) => ({ path: d.path, exists: d.exists, sessionCount: d.sessionCount })),
+      configDirs: dirStats.map((d, i) => ({ path: d.path, exists: d.exists, readable: readable[i] === true, sessionCount: d.sessionCount })),
       hooks,
       platform: process.platform,
       appVersion: app.getVersion()
@@ -325,7 +313,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     } else if (next.hooks.port !== prev.hooks.port && server.running && server.port !== next.hooks.port) {
       void serverOp(async () => {
         await stopServer();
-        await startServer();
+        await startServer(next.hooks.port);
       }).then(() => notifyEnvChanged());
     }
     if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
@@ -347,15 +335,21 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       }
       return info;
     }),
-    handle('dispatch:roles', () => listRoles()),
-    handle('dispatch:start', (_e, spec) => runner.dispatch(spec)),
-    handle('dispatch:send', (_e, agentId, text) => runner.send(agentId, text)),
-    handle('dispatch:interrupt', (_e, agentId) => runner.interrupt(agentId)),
-    handle('dispatch:stop', (_e, agentId) => runner.stop(agentId)),
-    handle('dispatch:approve', (_e, agentId, requestId, decision) => runner.respond(agentId, requestId, decision)),
-    handle('hooks:preview', async () => {
+    handle('hooks:preview', async (_e, action) => {
+      if (action === 'repair') return installer.preview('repair'); // the entries exist already: no version gate
+      if (action === 'remove') return installer.previewRemove();
       await checkCliVersion();
-      return installer.preview();
+      return installer.preview('install');
+    }),
+    // (v0.3.0) the hook server moved to another port: point our own entries at it (nothing else changes)
+    handle('hooks:repair', async () => {
+      await serverOp(async () => {
+        if (!server.running) throw new Error(`HOOK_SERVER_FAILED: ${serverError ?? 'the hook server is not running'}`);
+        await installer.repair();
+      });
+      const status = await hooksStatus();
+      void notifyEnvChanged();
+      return status;
     }),
     handle('hooks:install', async () => {
       await checkCliVersion();
@@ -369,6 +363,36 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       void notifyEnvChanged();
       return status;
     }),
+    handle('diagnostics:selfCheck', async () => {
+      const now = Date.now();
+      const dirs = core.configDirEntries?.() ?? core.configDirStats().map((d) => ({ ...d, origin: 'extra' as const }));
+      const [st, cli, scan] = await Promise.all([installer.status(), locateCli(false), scanTranscripts(dirs, { now })]);
+      return buildSelfCheck({
+        now,
+        app: appFacts({
+          version: app.getVersion(),
+          platform: process.platform,
+          systemVersion: process.getSystemVersion?.(),
+          arch: process.arch,
+          electron: process.versions.electron,
+          packaged: app.isPackaged
+        }),
+        cli: { found: cli.found, ...(cli.version ? { version: cli.version } : {}) },
+        scan,
+        hooks: {
+          installed: st.installed,
+          partial: st.partial,
+          ...(st.transport ? { transport: st.transport } : {}),
+          ports: st.ports,
+          serverRunning: server.running,
+          ...(server.port !== undefined ? { serverPort: server.port } : {})
+        },
+        counts: hookCounters.snapshot(now),
+        startup: startupIssues()
+      });
+    }),
+    // (v0.3.0) read-only: the sessions 0.2.1 started from the office (Settings lists them)
+    handle('office:pastSessions', () => readOfficeSessions(pastSessionsFile)),
     handle('hooks:uninstall', async () => {
       await serverOp(async () => {
         await installer.uninstall();
@@ -384,7 +408,32 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     })
   ]);
 
-  await syncServer();
+  // (v0.3.0) a hook server that cannot start leaves the office without live signals, not without
+  // the office (recorded for the self-check)
+  try {
+    await syncServer();
+    if (serverError !== undefined) recordStartupIssue('hooks', serverErrorCode ?? 'error');
+  } catch (err) {
+    recordStartupIssue('hooks', err);
+  }
+
+  // macOS, started from Finder / the Dock: CLAUDE_CONFIG_DIR exported by the user's shell is not
+  // in our environment. The login-shell probe (already running for the PATH, once per launch, in
+  // the background — startup never waits for it) reports it; when it applies, the watched dirs
+  // and the settings.json precise mode uses follow it, without a restart.
+  if (!noProbes) {
+    void shellConfigDir.then(async (dir) => {
+      if (!dir || disposed) return;
+      claudeEnv = claudeEnvFor(process.env, dir);
+      log('CLAUDE_CONFIG_DIR from the login shell applies (the app was not started with it)');
+      try {
+        await core.setClaudeConfigDir?.(dir);
+      } catch (err) {
+        log(`config dir change failed: ${errorMessage(err)}`);
+      }
+      if (!disposed) await syncServer();
+    });
+  }
 
   return {
     env,
@@ -393,8 +442,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       disposed = true;
       offSettings();
       disposeIpc();
-      runner.disposeAll();
       await server.stop().catch(() => undefined);
+      await hookCounters.dispose();
     }
   };
 }

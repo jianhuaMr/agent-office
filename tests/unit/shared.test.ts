@@ -98,10 +98,9 @@ describe('sanitizeSettings', () => {
 
   it('deep-merges nested objects onto the base', () => {
     const base = sanitizeSettings({ widget: { enabled: true, scale: 3 }, notifications: { waiting: false } });
-    const next = sanitizeSettings({ widget: { alwaysOnTop: false }, dispatch: { model: 'opus' } }, base);
+    const next = sanitizeSettings({ widget: { alwaysOnTop: false } }, base);
     expect(next.widget).toMatchObject({ enabled: true, scale: 3, alwaysOnTop: false, clickThrough: true });
     expect(next.notifications).toEqual({ waiting: false, finished: true });
-    expect(next.dispatch).toMatchObject({ model: 'opus', permissionMode: 'default', roleId: 'fullstack' });
   });
 
   it('rejects invalid values and clamps numbers', () => {
@@ -113,7 +112,6 @@ describe('sanitizeSettings', () => {
       historyHours: Number.NaN,
       widget: { scale: 7.6, bounds: { x: 1, y: 2, width: 'w', height: 4 } },
       hooks: { port: 80, token: 'bad token!' },
-      dispatch: { permissionMode: 'yolo', recentCwds: ['/a', 3, '/b', '/c', '/d', '/e', '/f'] },
       extraConfigDirs: 'nope'
     });
     const d = defaultSettings();
@@ -126,8 +124,6 @@ describe('sanitizeSettings', () => {
     expect(s.widget.bounds).toBeUndefined();
     expect(s.hooks.port).toBe(1024);
     expect(s.hooks.token).toBe(d.hooks.token);
-    expect(s.dispatch.permissionMode).toBe('default');
-    expect(s.dispatch.recentCwds).toEqual(['/a', '/b', '/c', '/d', '/e']);
     expect(s.extraConfigDirs).toEqual([]);
   });
 
@@ -165,8 +161,8 @@ describe('preload helpers', () => {
   });
 
   it('strips Electron remote-method prefixes from errors', () => {
-    const e = cleanIpcError(new Error("Error invoking remote method 'dispatch:start': Error: dispatch is not implemented yet"));
-    expect(e.message).toBe('dispatch is not implemented yet');
+    const e = cleanIpcError(new Error("Error invoking remote method 'staff:edit': Error: NOT_FOUND: no such staff member"));
+    expect(e.message).toBe('NOT_FOUND: no such staff member');
     expect(cleanIpcError(new Error("Error invoking remote method 'x': TypeError: bad")).message).toBe('bad');
     expect(cleanIpcError('plain').message).toBe('plain');
   });
@@ -187,5 +183,31 @@ describe('settings store (WP0 in-memory stub)', () => {
     expect(store.locale()).toBe('en');
     expect(resolveLocale('auto', 'en-US')).toBe('en');
     expect(resolveLocale('auto', 'zh-TW')).toBe('zh-CN');
+  });
+});
+
+describe('sanitizeSettings: board mode (v0.3.0)', () => {
+  const display = { id: 7, label: 'Second Display', width: 1180, height: 820, scaleFactor: 2 };
+
+  it('defaults to off, no display', () => {
+    expect(defaultSettings().board).toEqual({ enabled: false });
+    expect(sanitizeSettings({}).board).toEqual({ enabled: false });
+  });
+
+  it('keeps a valid display and merges a partial patch over the base', () => {
+    const on = sanitizeSettings({ board: { enabled: true, display } });
+    expect(on.board).toEqual({ enabled: true, display });
+    expect(sanitizeSettings({ board: { enabled: false } }, on).board).toEqual({ enabled: false, display });
+    expect(sanitizeSettings({ sound: true }, on).board).toEqual({ enabled: true, display });
+  });
+
+  it('drops a malformed display; an explicit null clears it', () => {
+    const on = sanitizeSettings({ board: { enabled: true, display } });
+    expect(sanitizeSettings({ board: { display: null } }, on).board).toEqual({ enabled: true });
+    for (const bad of [{ ...display, id: 1.5 }, { ...display, width: 0 }, { ...display, height: 99_999 }, { ...display, scaleFactor: 20 }, { ...display, label: 7 }, 'x']) {
+      expect(sanitizeSettings({ board: { enabled: true, display: bad } }).board).toEqual({ enabled: true });
+    }
+    expect(sanitizeSettings({ board: { enabled: 'yes' } }).board).toEqual({ enabled: false });
+    expect(sanitizeSettings({ board: 'on' }).board).toEqual({ enabled: false });
   });
 });

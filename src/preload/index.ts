@@ -51,22 +51,15 @@ const api: OfficeAPI = {
   getStaff: () => invoke('staff:get'),
   editStaff: (staffId, patch) => invoke('staff:edit', staffId, patch),
   editDepartment: (departmentId, patch) => invoke('departments:edit', departmentId, patch),
-  previewStaff: (cwd) => invoke('staff:preview', cwd),
   openDelivery: (ref, path, action) => invoke('delivery:open', ref, path, action),
 
   getSettings: () => invoke('settings:get'),
   updateSettings: (patch) => invoke('settings:update', patch),
   getEnv: (refresh) => invoke('env:get', refresh),
 
-  listRoles: () => invoke('dispatch:roles'),
-  dispatch: (spec) => invoke('dispatch:start', spec),
-  sendMessage: (agentId, text) => invoke('dispatch:send', agentId, text),
-  interrupt: (agentId) => invoke('dispatch:interrupt', agentId),
-  stopAgent: (agentId) => invoke('dispatch:stop', agentId),
-  respondApproval: (agentId, requestId, decision) => invoke('dispatch:approve', agentId, requestId, decision),
-
-  hooksPreview: () => invoke('hooks:preview'),
+  hooksPreview: (action) => (action === undefined ? invoke('hooks:preview') : invoke('hooks:preview', action)),
   hooksInstall: () => invoke('hooks:install'),
+  hooksRepair: () => invoke('hooks:repair'),
   hooksUninstall: () => invoke('hooks:uninstall'),
 
   pickDirectory: (defaultPath) => invoke('shell:pickDirectory', defaultPath),
@@ -85,18 +78,32 @@ const api: OfficeAPI = {
   getUpdateStatus: () => invoke('update:status'),
   checkForUpdates: () => invoke('update:check'),
   installUpdate: () => invoke('update:install'),
+  selfCheck: () => invoke('diagnostics:selfCheck'),
+  pastOfficeSessions: () => invoke('office:pastSessions'),
+  openLogFolder: () => invoke('diagnostics:openLogFolder'),
+  reportRendererError: (where, name) => send('diagnostics:rendererError', where, name),
+  heartbeat: () => send('shell:heartbeat'),
 
   onAgents: (cb) => subscribe('agents:update', cb),
   onFeed: (cb) => subscribe('feed:item', cb),
   onSettings: (cb) => subscribe('settings:changed', cb),
   onEnv: (cb) => subscribe('env:changed', cb),
   onFocusAgent: (cb) => subscribe('ui:focusAgent', cb),
-  onOpenDispatch: (cb) => subscribe('ui:openDispatch', () => cb()),
   onOpenSettings: (cb) => subscribe('ui:openSettings', cb),
   onUpdateStatus: (cb) => subscribe('update:status', cb),
   onReturned: (cb) => subscribe('ui:returned', cb),
   onWidgetAnchor: (cb) => subscribe('widget:anchor', cb),
-  onStaff: (cb) => subscribe('staff:update', cb)
+  onStaff: (cb) => subscribe('staff:update', cb),
+
+  boardDisplays: () => invoke('board:displays'),
+  setBoard: (on, displayId, opts) =>
+    opts?.auto === true && displayId === undefined
+      ? invoke('board:set', on, undefined, { auto: true })
+      : displayId === undefined
+        ? invoke('board:set', on)
+        : invoke('board:set', on, displayId),
+  boardStatus: () => invoke('board:status'),
+  onBoardStatus: (cb) => subscribe('board:status', cb)
 };
 
 if (process.contextIsolated) {

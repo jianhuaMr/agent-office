@@ -12,6 +12,8 @@
  * - browser requests (an `Origin` header) → 403: Claude Code never sends one
  * - answers before processing so Claude Code is never blocked; events go to the sink
  *   on the next tick
+ * - (v0.3.0) `stats`: every accepted request (with its body, for counting only) and every
+ *   refused one (with the reason) is reported, for the self-check's counters
  * No Electron imports.
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -33,6 +35,16 @@ export interface HookServerDeps {
   maxBodyBytes?: number;
   /** called after each accepted hook request (after events were emitted) */
   onHook?: (eventName: string, at: number) => void;
+  /** (v0.3.0) counting only: accepted requests (parsed body) and refused ones (reason) */
+  stats?: HookServerStats;
+}
+
+/** Why a request was refused (or, for `too-large` / `unrecognized`, answered but dropped). */
+export type HookRejectReason = 'bad-token' | 'not-found' | 'method' | 'origin' | 'content-type' | 'too-large' | 'bad-json' | 'unrecognized';
+
+export interface HookServerStats {
+  accepted(body: unknown, at: number): void;
+  rejected(reason: HookRejectReason, at: number): void;
 }
 
 /** Constant-time comparison; false for an empty expected token. */
@@ -92,15 +104,22 @@ export class HookServer {
   /**
    * Listens on `preferredPort`, or the next free one among the following `extraTries`
    * ports. `preferredPort = 0` picks an ephemeral port. Resolves with the bound port.
+   * `busyRetries`: when the preferred port is taken, try it again that many times (every
+   * `busyRetryDelayMs`) before moving on — an earlier instance that is still shutting down
+   * frees it within moments, and installed hooks only reach the port they were written for.
    */
-  async start(preferredPort: number, extraTries = 10): Promise<number> {
+  async start(preferredPort: number, extraTries = 10, opts: { busyRetries?: number; busyRetryDelayMs?: number } = {}): Promise<number> {
     if (this.server && this.boundPort !== undefined) return this.boundPort;
     let lastError: unknown;
-    const candidates =
+    const range =
       preferredPort === 0
         ? [0]
         : Array.from({ length: extraTries + 1 }, (_, i) => preferredPort + i).filter((p) => p > 0 && p <= 65535);
+    const retries = preferredPort === 0 ? 0 : Math.max(0, opts.busyRetries ?? 0);
+    const candidates = range.length ? [...Array.from({ length: retries }, () => range[0]!), ...range] : range;
+    let attempt = 0;
     for (const port of candidates) {
+      if (attempt++ > 0 && attempt <= retries + 1) await new Promise((r) => setTimeout(r, opts.busyRetryDelayMs ?? 500));
       const server = createServer((req, res) => this.handle(req, res));
       server.keepAliveTimeout = 5_000;
       server.headersTimeout = 10_000;
@@ -133,7 +152,7 @@ export class HookServer {
       return this.boundPort;
     }
     const detail = lastError instanceof Error ? lastError.message : String(lastError);
-    throw new Error(`No free port for the hook server in ${candidates[0]}-${candidates.at(-1)} (${detail})`);
+    throw new Error(`No free port for the hook server in ${range[0]}-${range.at(-1)} (${detail})`);
   }
 
   async stop(): Promise<void> {
@@ -153,27 +172,32 @@ export class HookServer {
     try {
       pathname = new URL(req.url ?? '/', `http://${HOOK_HOST}`).pathname;
     } catch {
+      this.refused('not-found');
       reply(res, 404, '{"error":"not found"}');
       return;
     }
     const match = PATH_RE.exec(pathname);
     if (!match || !tokenMatches(match[1] ?? '', this.deps.token())) {
+      this.refused(match ? 'bad-token' : 'not-found');
       req.resume();
       reply(res, 404, '{"error":"not found"}');
       return;
     }
     if (req.method !== 'POST') {
+      this.refused('method');
       req.resume();
       reply(res, 405, '{"error":"method not allowed"}', { Allow: 'POST' });
       return;
     }
     if (req.headers.origin) {
+      this.refused('origin');
       req.resume();
       reply(res, 403, '{"error":"forbidden"}');
       return;
     }
     const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
     if (ctype && !ctype.includes('json')) {
+      this.refused('content-type');
       req.resume();
       reply(res, 415, '{"error":"expected application/json"}');
       return;
@@ -184,6 +208,7 @@ export class HookServer {
     const hardLimit = this.maxBody * 8;
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > hardLimit) {
+      this.refused('too-large');
       reply(res, 413, '{"error":"payload too large"}', { Connection: 'close' });
       res.on('finish', () => req.destroy());
       return;
@@ -196,6 +221,7 @@ export class HookServer {
       size += chunk.length;
       if (size > hardLimit && !failed) {
         failed = true;
+        this.refused('too-large');
         reply(res, 413, '{"error":"payload too large"}', { Connection: 'close' });
         req.destroy();
         return;
@@ -209,6 +235,7 @@ export class HookServer {
       if (failed) return;
       if (size > this.maxBody) {
         this.log(`dropped an oversized hook body (${size} bytes > ${this.maxBody})`);
+        this.refused('too-large');
         reply(res, 200, '{}');
         return;
       }
@@ -216,6 +243,7 @@ export class HookServer {
       try {
         body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       } catch {
+        this.refused('bad-json');
         reply(res, 400, '{"error":"invalid json"}');
         return;
       }
@@ -225,16 +253,32 @@ export class HookServer {
     });
   }
 
+  private refused(reason: HookRejectReason): void {
+    try {
+      this.deps.stats?.rejected(reason, this.now());
+    } catch {
+      /* counting never breaks the server */
+    }
+  }
+
   private process(body: unknown): void {
     try {
       const at = this.now();
       const events = mapHookInput(body, at);
-      if (events.length === 0) return;
+      if (events.length === 0) {
+        this.refused('unrecognized');
+        return;
+      }
       this.received += 1;
       this.last = at;
       this.deps.sink.emitMany(events);
       const name = (body as Record<string, unknown>).hook_event_name;
       this.deps.onHook?.(typeof name === 'string' ? name : 'unknown', at);
+      try {
+        this.deps.stats?.accepted(body, at);
+      } catch {
+        /* counting never breaks the server */
+      }
     } catch (err) {
       this.log(`failed to process hook: ${err instanceof Error ? err.message : String(err)}`);
     }

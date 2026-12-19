@@ -137,13 +137,17 @@ describe('AgentRegistry: lifecycle', () => {
     expect(get().lastError).toBeUndefined();
   });
 
-  it('interrupted turns end as done without a finished feed item; short turns too', () => {
+  it('(v0.3.0) interrupted turns end as idle — neither "just finished" nor an error — without a finished feed item; short turns too', () => {
     const { send, clock, get, kinds, reg } = setup();
     reg.finishInitialLoad();
     send({ type: 'user.prompt', text: 'long one' });
     clock.advance(30 * SEC);
     send({ type: 'turn.end', reason: 'interrupted' });
-    expect(get().status).toBe('done');
+    expect(get().status).toBe('idle');
+    expect(get().counters.errors).toBe(0);
+    expect(kinds()).not.toContain('error');
+    // the history still says the turn ended
+    expect(reg.timeline('s1').at(-1)).toMatchObject({ kind: 'status', status: 'done', text: 'done (interrupted)' });
     send({ type: 'user.prompt', text: 'quick' });
     clock.advance(2 * SEC);
     send({ type: 'turn.end', reason: 'end_turn' });
@@ -212,6 +216,46 @@ describe('AgentRegistry: waiting', () => {
     expect(h.reg.timeline('s1').filter((t) => t.status === 'waiting')).toEqual([expect.objectContaining({ uncertain: true })]);
     // other status entries carry no flag
     expect(h.reg.timeline('s1').filter((t) => t.status !== 'waiting').every((t) => t.uncertain === undefined)).toBe(true);
+  });
+
+  it('a PermissionRequest guess is a "?" wait without a notification; the dialog notice makes it certain; a late guess never downgrades it', () => {
+    const s = setup();
+    s.reg.finishInitialLoad();
+    s.send({ type: 'user.prompt', text: 'x' });
+    s.send({ type: 'tool.start', toolUseId: 'tp', name: 'Bash', input: { command: 'npm test' } }, { source: 'hook' });
+    const waitFeeds = (): FeedItem[] => s.feed.filter((f) => f.kind === 'waiting');
+    // another hook allows it without a dialog: only a guess, and the tool's end clears it before
+    // the guess was ever announced (its feed item waits one reorder window)
+    s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
+    expect(s.get()).toMatchObject({ status: 'waiting', waiting: { reason: 'permission', certain: false } });
+    expect(waitFeeds()).toHaveLength(0);
+    s.tick(300);
+    s.send({ type: 'tool.end', toolUseId: 'tp', isError: false }, { source: 'hook' });
+    expect(s.get().status).toBe('working');
+    s.tick(REGISTRY_TIMING.reorderWindowMs * 2);
+    expect(waitFeeds()).toHaveLength(0);
+
+    // a guess still standing after the window is announced, as a guess (never notified)
+    s.send({ type: 'tool.start', toolUseId: 'tr', name: 'Bash', input: { command: 'npm run lint' } }, { source: 'hook' });
+    const guessAt = s.clock.t;
+    s.send({ type: 'waiting', reason: 'permission', certain: false, message: 'Bash: npm run lint' }, { source: 'hook' });
+    s.tick(REGISTRY_TIMING.reorderWindowMs - 1);
+    expect(waitFeeds()).toHaveLength(0);
+    s.tick(1);
+    expect(waitFeeds()).toEqual([expect.objectContaining({ at: guessAt, params: expect.objectContaining({ certain: 0, message: 'Bash: npm run lint' }) })]);
+    s.send({ type: 'tool.end', toolUseId: 'tr', isError: false }, { source: 'hook' });
+    s.feed.length = 0;
+
+    // the dialog shows: Notification(permission_prompt) confirms, in either order; one feed
+    // item, the certain one, and the guess arriving after it (async hooks race) keeps the
+    // confirmed wait
+    s.send({ type: 'tool.start', toolUseId: 'tq', name: 'Bash', input: { command: 'rm -rf build' } }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm' }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
+    expect(s.get().waiting).toMatchObject({ reason: 'permission', certain: true, message: 'Bash: rm' });
+    s.tick(REGISTRY_TIMING.reorderWindowMs * 2);
+    expect(waitFeeds()).toEqual([expect.objectContaining({ params: expect.objectContaining({ certain: 1 }) })]);
   });
 
   it('applies the per-mode rules', () => {
@@ -298,7 +342,7 @@ describe('AgentRegistry: waiting', () => {
     expect(u.get().status).toBe('offline');
   });
 
-  it('certain waits are cleared by newer events only; approvals only explicitly', () => {
+  it('certain waits are cleared by newer events or an explicit clear only', () => {
     const s = setup();
     s.reg.finishInitialLoad();
     s.send({ type: 'user.prompt', text: 'x' });
@@ -315,43 +359,10 @@ describe('AgentRegistry: waiting', () => {
     s.send({ type: 'tool.end', toolUseId: 'w1', isError: false }, { source: 'hook' });
     expect(s.get().status).toBe('working');
 
-    const approval = { requestId: 'r1', toolName: 'Edit', summary: 'src/a.ts', input: {}, createdAt: s.clock.t };
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval }, { source: 'sdk' });
-    s.clock.advance(1 * SEC);
-    s.send({ type: 'assistant.thinking' }, { source: 'sdk' });
-    s.send({ type: 'tool.start', toolUseId: 'e1', name: 'Edit', input: {} }, { source: 'sdk' });
-    expect(s.get().waiting?.approval?.requestId).toBe('r1');
-    expect(s.reg.timeline('s1').some((t) => t.kind === 'approval')).toBe(true);
-    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
-    expect(s.get()).toMatchObject({ status: 'working', activity: 'writing' });
-  });
-
-  it('an office approval is not replaced or announced again by a second report of the same wait', () => {
-    const s = setup();
-    s.reg.finishInitialLoad();
-    s.send({ type: 'user.prompt', text: 'x' }, { source: 'sdk' });
-    const waits = (): number => s.feed.filter((f) => f.kind === 'waiting').length;
-    const approval = { requestId: 'r1', toolName: 'Bash', summary: 'npm test', input: {}, createdAt: s.clock.t };
-    // the office asks first, the Notification hook reports the same wait right after
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval }, { source: 'sdk' });
-    s.clock.advance(1 * SEC);
-    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Claude needs your permission to use Bash' }, { source: 'hook' });
-    expect(s.get().waiting?.approval?.requestId).toBe('r1');
-    expect(waits()).toBe(1);
-    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Edit: src/a.ts' }, { source: 'hook' });
+    expect(s.get().status).toBe('waiting');
+    s.send({ type: 'waiting.cleared' }, { source: 'demo' });
     expect(s.get().status).toBe('working');
-
-    // the hook comes first this time: the office's buttons arrive without a second announcement
-    s.clock.advance(5 * SEC);
-    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Claude needs your permission to use Bash' }, { source: 'hook' });
-    expect(waits()).toBe(2);
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval: { ...approval, requestId: 'r2' } }, { source: 'sdk' });
-    expect(s.get().waiting?.approval?.requestId).toBe('r2');
-    expect(waits()).toBe(2);
-    // a different request is a new wait
-    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval: { ...approval, requestId: 'r3' } }, { source: 'sdk' });
-    expect(waits()).toBe(3);
   });
 });
 
@@ -372,7 +383,7 @@ describe('AgentRegistry: idempotency across sources', () => {
     expect(get().counters.errors).toBe(1);
     const u = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 };
     send({ type: 'usage', messageId: 'm1', usage: u });
-    send({ type: 'usage', messageId: 'm1', usage: u }, { source: 'sdk' });
+    send({ type: 'usage', messageId: 'm1', usage: u }, { source: 'hook' });
     send({ type: 'usage', messageId: 'm2', usage: u });
     expect(get().usage).toEqual({ input: 20, output: 40, cacheRead: 60, cacheWrite: 80 });
     clock.advance(11 * SEC);
@@ -434,26 +445,25 @@ describe('AgentRegistry: idempotency across sources', () => {
   });
 });
 
-describe('AgentRegistry: origin & capabilities', () => {
-  it('merges origins and never downgrades office agents', () => {
+describe('AgentRegistry: origin', () => {
+  it('merges origins and never turns a demo agent into a real one; subagents inherit', () => {
     const { send, get } = setup();
     send({ type: 'user.prompt', text: 'x' });
     expect(get().origin).toBe('cli');
-    expect(get().capabilities).toEqual({ canMessage: false, canInterrupt: false, canApprove: false });
-    send({ type: 'session.meta', origin: 'office', role: 'reviewer', displayName: 'Ada' }, { source: 'sdk' });
-    expect(get()).toMatchObject({ origin: 'office', role: 'reviewer', displayName: 'Ada' });
-    expect(get().capabilities).toEqual({ canMessage: true, canInterrupt: true, canApprove: true });
+    send({ type: 'session.meta', origin: 'demo' });
+    expect(get().origin).toBe('demo');
     send({ type: 'session.meta', cwd: '/x', origin: 'cli' });
-    expect(get().origin).toBe('office');
+    expect(get().origin).toBe('demo');
     send({ type: 'subagent.meta', description: 'helper' }, { sub: 'k1' });
-    expect(get('s1/k1')).toMatchObject({ origin: 'office', kind: 'subagent' });
-    expect(get('s1/k1').capabilities).toEqual({ canMessage: false, canInterrupt: false, canApprove: false });
+    expect(get('s1/k1')).toMatchObject({ origin: 'demo', kind: 'subagent' });
   });
 
-  it('sdk events create office agents; demo events demo agents', () => {
+  it('hook and transcript events create cli agents; demo events demo agents', () => {
     const { send, get } = setup();
-    send({ type: 'user.prompt', text: 'x' }, { source: 'sdk', session: 'o1' });
-    expect(get('o1').origin).toBe('office');
+    send({ type: 'user.prompt', text: 'x' }, { source: 'hook', session: 'h1' });
+    expect(get('h1').origin).toBe('cli');
+    send({ type: 'user.prompt', text: 'x' }, { source: 'transcript', session: 't1' });
+    expect(get('t1').origin).toBe('cli');
     send({ type: 'session.meta', origin: 'demo' }, { source: 'demo', session: 'd1' });
     expect(get('d1').origin).toBe('demo');
   });
@@ -663,7 +673,7 @@ describe('AgentRegistry: updates', () => {
 });
 
 describe('AgentRegistry: names, projects, timeline, feed', () => {
-  it('names: generated per locale, meta name, nickname override', () => {
+  it('names: generated per locale, nickname override', () => {
     const s = setup();
     s.send({ type: 'user.prompt', text: 'x' });
     expect(s.get().displayName).toBe(displayNameFor('s1', 'en'));
@@ -673,8 +683,7 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
     s.reg.setNicknames({ s1: 'Boss' });
     expect(s.get().displayName).toBe('Boss');
     s.reg.setNicknames({});
-    s.send({ type: 'session.meta', displayName: 'Office Ann' }, { source: 'sdk' });
-    expect(s.get().displayName).toBe('Office Ann');
+    expect(s.get().displayName).toBe(displayNameFor('s1', 'zh-CN'));
   });
 
   it('name pools are big, distinct and deterministic', () => {

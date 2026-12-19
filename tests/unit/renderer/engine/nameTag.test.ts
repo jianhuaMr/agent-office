@@ -22,7 +22,6 @@ function snap(patch: Partial<AgentSnapshot> = {}): AgentSnapshot {
     counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 },
     createdAt: NOW - 100_000,
     lastActivityAt: NOW,
-    capabilities: { canMessage: false, canInterrupt: false, canApprove: false },
     ...patch
   };
 }

@@ -3,7 +3,8 @@
  * (`powerMonitor.getSystemIdleTime()`, seconds) every `AWAY_POLL_MS`; once the user has been idle
  * for `AWAY_MIN_MS` and then becomes active again, the widget gets `ui:returned`.
  *
- * `stepAway` is the pure decision (unit-tested); `AwayWatcher` drives it with a timer.
+ * `stepAway` is the pure decision (unit-tested); `AwayWatcher` drives it with a timer. A system
+ * sleep also starts a stretch (`markSuspended`, powerMonitor 'suspend' / 'resume').
  */
 
 export const AWAY_POLL_MS = 15_000;
@@ -33,9 +34,24 @@ export function stepAway(state: AwayState, idleSec: number, now: number, minMs =
   if (state.awaySince !== undefined) {
     // back: the stretch ended `idleMs` ago (the last input)
     const end = now - idleMs;
-    return { state: {}, returned: { awayMs: Math.max(0, end - state.awaySince), since: state.awaySince } };
+    const awayMs = Math.max(0, end - state.awaySince);
+    // (v0.3.0) a stretch started by a system sleep can be short: only an absence of minMs counts
+    return awayMs >= minMs ? { state: {}, returned: { awayMs, since: state.awaySince } } : { state: {} };
   }
   return { state };
+}
+
+/**
+ * (v0.3.0) The system is going to sleep (powerMonitor 'suspend'): the stretch starts now, or
+ * at the last input. Timers do not run during sleep and the idle counter may be small after
+ * waking, so without this a sleep that began before 5 minutes of idle (lid closed) was never
+ * seen. The 5-minute rule still applies when the user is back (stepAway). Screen lock is not
+ * hooked: timers keep running while locked and the idle time keeps growing, so polling sees it.
+ */
+export function markSuspended(state: AwayState, idleSec: number, now: number): AwayState {
+  const idleMs = Number.isFinite(idleSec) && idleSec > 0 ? idleSec * 1000 : 0;
+  const since = now - idleMs;
+  return { awaySince: state.awaySince === undefined ? since : Math.min(state.awaySince, since) };
 }
 
 export interface AwayWatcherDeps {
@@ -67,6 +83,22 @@ export class AwayWatcher {
     const res = stepAway(this.state, idle, (this.deps.now ?? Date.now)());
     this.state = res.state;
     if (res.returned) this.deps.onReturned(res.returned);
+  }
+
+  /** powerMonitor 'suspend' */
+  suspend(): void {
+    let idle = 0;
+    try {
+      idle = this.deps.idleSeconds();
+    } catch {
+      /* treat as active */
+    }
+    this.state = markSuspended(this.state, idle, (this.deps.now ?? Date.now)());
+  }
+
+  /** powerMonitor 'resume': check at once instead of at the next tick */
+  resume(): void {
+    this.poll();
   }
 
   dispose(): void {

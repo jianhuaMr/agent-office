@@ -120,6 +120,36 @@ export interface TagText {
   status: AgentStatus;
   /** (WP9) dot colour override (unconfirmed: grey) */
   dot?: string;
+  /** (v0.3.0) a person without a session: the whole tag in grey (docs/OFFICE.md §8.1) */
+  muted?: boolean;
+  /** (v0.3.0) the user's small tag: the name alone, no dot, no detail */
+  plain?: boolean;
+}
+
+/** (v0.3.0) the user's small name tag ("我"): name only, smaller */
+function plainTagSize(ctx: CanvasRenderingContext2D, t: TagText, d: number): { w: number; h: number; name: string; f: string } {
+  const f = font(10.5 * d, true);
+  const name = fitText(ctx, f, t.name, 120 * d);
+  return { w: Math.ceil(textWidth(ctx, f, name) + 5 * d * 2), h: Math.round(15 * d), name, f };
+}
+
+/**
+ * (v0.3.0) Size of the box `drawNameTag` draws for `t` (device px), without the tail: the board
+ * places every tag clear of the others before drawing it.
+ */
+export function measureNameTag(ctx: CanvasRenderingContext2D, t: TagText, d: number): { w: number; h: number } {
+  if (t.plain) {
+    const p = plainTagSize(ctx, t, d);
+    return { w: p.w, h: p.h };
+  }
+  const f1 = font(12.5 * d, true);
+  const f2 = font(11.5 * d, false);
+  const maxW = 280 * d;
+  const name = fitText(ctx, f1, t.name, maxW - 14 * d);
+  const detail = t.detail ? fitText(ctx, f2, t.detail, maxW) : '';
+  const w1 = textWidth(ctx, f1, name) + 12 * d;
+  const w2 = detail ? textWidth(ctx, f2, detail) : 0;
+  return { w: Math.ceil(Math.max(w1, w2) + 7 * d * 2), h: Math.round((detail ? 36 : 21) * d) };
 }
 
 /**
@@ -128,6 +158,20 @@ export interface TagText {
  */
 export function drawNameTag(ctx: CanvasRenderingContext2D, cx: number, bottom: number, t: TagText, d: number): number {
   const u = Math.max(1, Math.round(d * 1.5));
+  if (t.plain) {
+    const p = plainTagSize(ctx, t, d);
+    const x = Math.round(cx - p.w / 2);
+    const y = Math.round(bottom - 2 * u - p.h);
+    pixelBox(ctx, x, y, p.w, p.h, u, PAL.ink, '#fbf6ea');
+    tail(ctx, cx, y + p.h, u, PAL.ink, '#fbf6ea');
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.font = p.f;
+    ctx.fillStyle = '#2b1d2b';
+    ctx.fillText(p.name, x + p.w / 2, y + p.h / 2 + 0.5 * d);
+    return y;
+  }
+  const bg = t.muted ? '#5b5866' : '#3b2a3f';
   const f1 = font(12.5 * d, true);
   const f2 = font(11.5 * d, false);
   const maxW = 280 * d;
@@ -140,8 +184,8 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, cx: number, bottom: n
   const h = Math.round((detail ? 36 : 21) * d);
   const x = Math.round(cx - w / 2);
   const y = Math.round(bottom - 3 * u - h);
-  pixelBox(ctx, x, y, w, h, u, PAL.ink, '#3b2a3f');
-  tail(ctx, cx, y + h, u, PAL.ink, '#3b2a3f');
+  pixelBox(ctx, x, y, w, h, u, PAL.ink, bg);
+  tail(ctx, cx, y + h, u, PAL.ink, bg);
   // status dot
   const ds = Math.round(7 * d);
   ctx.fillStyle = t.dot ?? STATUS_COLOR[t.status];
@@ -149,11 +193,11 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, cx: number, bottom: n
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = f1;
-  ctx.fillStyle = '#fffaf0';
+  ctx.fillStyle = t.muted ? '#d8d5de' : '#fffaf0';
   ctx.fillText(name, x + padX + 12 * d, y + Math.round(11 * d));
   if (detail) {
     ctx.font = f2;
-    ctx.fillStyle = '#c9e6cf';
+    ctx.fillStyle = t.muted ? '#b9b6c2' : '#c9e6cf';
     ctx.fillText(detail, x + padX, y + Math.round(26.5 * d));
   }
   return y;

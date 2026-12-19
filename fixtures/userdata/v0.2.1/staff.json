@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "recordingSince": 1765000000000,
+  "departments": [
+    {
+      "id": "d-fixture-a",
+      "folderName": "demo-ledger",
+      "projectKey": "/work/demo-ledger",
+      "cwd": "/work/demo-ledger",
+      "theme": "finance",
+      "themeSource": "user",
+      "pinned": true,
+      "temporary": false,
+      "createdAt": 1765000000000,
+      "lastActiveAt": 1765018000000,
+      "customName": "Ledger Team",
+      "area": 0
+    },
+    {
+      "id": "d-fixture-b",
+      "folderName": "demo-metrics",
+      "projectKey": "/work/demo-metrics",
+      "cwd": "/work/demo-metrics/src",
+      "theme": "data",
+      "themeSource": "auto",
+      "pinned": false,
+      "temporary": false,
+      "createdAt": 1765003600000,
+      "lastActiveAt": 1765021600000,
+      "area": 1
+    },
+    {
+      "id": "d-fixture-c",
+      "folderName": "demo-handbook",
+      "projectKey": "/work/demo-handbook",
+      "cwd": "/work/demo-handbook",
+      "theme": "docs",
+      "themeSource": "auto",
+      "pinned": false,
+      "temporary": false,
+      "createdAt": 1765007200000,
+      "lastActiveAt": 1765025200000,
+      "area": 2
+    },
+    {
+      "id": "d-fixture-d",
+      "folderName": "demo-widgets",
+      "projectKey": "/work/demo-widgets",
+      "cwd": "/work/demo-widgets",
+      "theme": "engineering",
+      "themeSource": "auto",
+      "pinned": false,
+      "temporary": false,
+      "createdAt": 1765010800000,
+      "lastActiveAt": 1765028800000,
+      "area": 3
+    },
+    {
+      "id": "d-temporary",
+      "folderName": "temporary",
+      "projectKey": "temporary",
+      "cwd": "temporary",
+      "theme": "general",
+      "themeSource": "auto",
+      "pinned": false,
+      "temporary": true,
+      "createdAt": 1765014400000,
+      "lastActiveAt": 1765032400000,
+      "area": 4
+    }
+  ],
+  "staff": [
+    {
+      "id": "s-fixture-1",
+      "departmentId": "d-fixture-a",
+      "kind": "staff",
+      "slot": 0,
+      "names": {
+        "zh-CN": "测试甲",
+        "en": "Tester One"
+      },
+      "seed": 123456789,
+      "hiredAt": 1765000000000,
+      "days": [
+        "2025-12-06",
+        "2025-12-07"
+      ],
+      "tasksDone": 3,
+      "kindCounts": {
+        "sheet": 2,
+        "note": 1
+      },
+      "recent": [
+        {
+          "at": 1765007200000,
+          "kind": "sheet",
+          "summary": "Placeholder summary one.",
+          "items": [
+            {
+              "path": "/work/demo-ledger/out/report.xlsx",
+              "name": "report.xlsx",
+              "kind": "sheet"
+            }
+          ]
+        },
+        {
+          "at": 1765003600000,
+          "kind": "note",
+          "summary": "Placeholder summary two."
+        }
+      ],
+      "customName": "Custom Name A",
+      "title": "Placeholder Title",
+      "appearance": {
+        "hairStyle": "bob",
+        "accessory": "glasses",
+        "hair": 3,
+        "shirt": 7,
+        "pants": 2,
+        "shoes": 1,
+        "accColor": 5,
+        "beard": false
+      },
+      "lastWorkedAt": 1765007200000
+    },
+    {
+      "id": "s-fixture-2",
+      "departmentId": "d-fixture-a",
+      "kind": "intern",
+      "slot": 1,
+      "names": {
+        "zh-CN": "测试乙",
+        "en": "Tester Two"
+      },
+      "seed": 42,
+      "hiredAt": 1765003600000,
+      "days": [
+        "2025-12-06"
+      ],
+      "tasksDone": 1,
+      "kindCounts": {
+        "doc": 1
+      },
+      "recent": [
+        {
+          "at": 1765010800000,
+          "kind": "doc",
+          "items": [
+            {
+              "path": "/work/demo-ledger/notes.md",
+              "name": "notes.md",
+              "kind": "doc"
+            },
+            {
+              "path": "/work/demo-ledger/build.sh",
+              "name": "build.sh",
+              "kind": "code"
+            }
+          ]
+        }
+      ],
+      "internType": "general-purpose",
+      "lastWorkedAt": 1765010800000
+    },
+    {
+      "id": "s-fixture-3",
+      "departmentId": "d-fixture-b",
+      "kind": "staff",
+      "slot": 0,
+      "names": {
+        "zh-CN": "测试丙",
+        "en": "Tester Three"
+      },
+      "seed": 7,
+      "hiredAt": 1765003600000,
+      "days": [],
+      "tasksDone": 0,
+      "kindCounts": {},
+      "recent": [],
+      "appearance": {
+        "hairStyle": "curly",
+        "shirt": 12
+      }
+    },
+    {
+      "id": "s-fixture-4",
+      "departmentId": "d-fixture-c",
+      "kind": "staff",
+      "slot": 0,
+      "names": {
+        "zh-CN": "测试丁",
+        "en": "Tester Four"
+      },
+      "seed": 4294967295,
+      "hiredAt": 1765007200000,
+      "days": [
+        "2025-12-08"
+      ],
+      "tasksDone": 0,
+      "kindCounts": {},
+      "recent": [],
+      "title": "Another Placeholder"
+    },
+    {
+      "id": "s-fixture-5",
+      "departmentId": "d-fixture-d",
+      "kind": "staff",
+      "slot": 2,
+      "names": {
+        "zh-CN": "测试戊",
+        "en": "Tester Five"
+      },
+      "seed": 99,
+      "hiredAt": 1765010800000,
+      "days": [],
+      "tasksDone": 0,
+      "kindCounts": {},
+      "recent": [],
+      "customName": "自定义名字"
+    },
+    {
+      "id": "s-fixture-6",
+      "departmentId": "d-temporary",
+      "kind": "intern",
+      "slot": 0,
+      "names": {
+        "zh-CN": "测试己",
+        "en": "Tester Six"
+      },
+      "seed": 5,
+      "hiredAt": 1765014400000,
+      "days": [],
+      "tasksDone": 0,
+      "kindCounts": {},
+      "recent": [],
+      "internType": "Explore"
+    }
+  ],
+  "bindings": {
+    "fixture-session-0001": {
+      "staffId": "s-fixture-1",
+      "at": 1765007200000
+    },
+    "fixture-session-0002": {
+      "staffId": "s-fixture-3",
+      "at": 1765003600000
+    },
+    "fixture-session-0001/subagent-0001": {
+      "staffId": "s-fixture-2",
+      "at": 1765010800000
+    },
+    "fixture-session-0003": {
+      "staffId": "s-fixture-6",
+      "at": 1765014400000
+    }
+  },
+  "counted": {
+    "fixture-session-0001": 1765007200000,
+    "fixture-session-0001/subagent-0001": 1765010800000
+  },
+  "countedFloor": 1764996400000,
+  "cwdKeys": {
+    "/work/demo-ledger": "/work/demo-ledger",
+    "/work/demo-ledger/out": "/work/demo-ledger",
+    "/work/demo-metrics/src": "/work/demo-metrics"
+  }
+}

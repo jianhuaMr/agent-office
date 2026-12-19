@@ -24,7 +24,7 @@ import { basename, dirname, join } from 'node:path';
 import type { AgentRef, NormalizedEvent } from '@shared/events';
 import type { EventSink } from '../../contracts';
 import { FileTailer, type TailerOptions } from './tailer';
-import { createParseContext, flushPending, parseLine, type ParseContext } from './parser';
+import { createParseContext, flushPending, growthSignal, lineCounts, parseLine, type ParseContext } from './parser';
 
 export interface TranscriptSourceOptions {
   configDirs: string[];
@@ -483,6 +483,7 @@ export class TranscriptSource {
         }
         first = false;
         f.ctx.opts.historical = mode === 'initial';
+        const before = lineCounts(f.ctx);
         let produced = 0;
         for (const line of r.lines) {
           const es = parseLine(line, f.ctx);
@@ -492,7 +493,10 @@ export class TranscriptSource {
         if (mode !== 'live' || reset) events.push(...flushPending(f.ctx));
         if (r.grew) f.lastGrowthAt = now;
         if (mode === 'live' && r.grew && produced === 0 && !reset) {
-          events.push({ type: 'heartbeat', ref: { ...f.ref }, at: now, source: 'transcript', configDir: f.configDir });
+          // (v0.3.0) growth without content proves the process is alive, nothing more; growth we
+          // cannot read does not even say it is working (docs/STATE-TABLE.md rows alive / unknown)
+          const signal = growthSignal(f.ctx, before);
+          events.push({ type: 'heartbeat', signal, ref: { ...f.ref }, at: now, source: 'transcript', configDir: f.configDir });
         }
         if (more) st = await stat(f.path);
       }

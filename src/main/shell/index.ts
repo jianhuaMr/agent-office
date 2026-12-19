@@ -4,9 +4,10 @@
  *
  * IPC owned here: shell:*  (invoke) and shell:widgetInteractive / widgetMenu / widgetDrag /
  * widgetDragEnd / widgetResize (send), update:* (in-app updater, ./updater.ts); pushes
- * widget:anchor and ui:returned (away digest) to the widget.
+ * widget:anchor and ui:returned (away digest) to the widget. (v0.3.0) board:* (board mode on a
+ * second display, ./boardController.ts, docs/BOARD.md).
  */
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
@@ -17,15 +18,22 @@ import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } f
 import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
-import { FeedNotifier } from './notifications';
+import { FeedNotifier, notificationFailureLine } from './notifications';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
-import { buildResumeCommand, isSafeSessionId, launchInTerminal, terminalLaunchCandidates } from './terminal';
+import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
 import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
 import { AwayWatcher, type AwayReturn } from './away';
+import { installAppMenu } from './appMenu';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
+import { logDir, logEvent } from '../diagnostics/log';
+import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
+import { closeWindowAction, startMainHidden } from './windowPolicy';
+import { BoardController } from './boardController';
+import { rendererHeartbeat } from './rendererGuard';
+import type { TrayAction } from './trayMenu';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
 
@@ -59,6 +67,8 @@ function finiteDelta(v: unknown): number | null {
 export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   const { settings, core } = deps;
   let disposed = false;
+  const resumeDir = resumeScriptDir(app.getPath('userData'));
+  clearResumeScripts(resumeDir); // "continue in terminal" scripts left by an earlier quit
 
   // Spellcheck makes Chromium download Hunspell dictionaries from Google's CDN: no surprise traffic.
   session.defaultSession.setSpellCheckerEnabled(false);
@@ -86,7 +96,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         showMain(opts.agentId);
       });
       n.on('close', drop);
-      n.on('failed', drop);
+      n.on('failed', (_e, error) => {
+        log(notificationFailureLine(error));
+        drop();
+      });
       setTimeout(drop, 120_000).unref();
       n.show();
     } catch (err) {
@@ -110,6 +123,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         silent: true
       }),
     widgetMenu: (agentId) => widgetMenuTemplate(agentId),
+    onWidgetClosedOutsideApp: () => setWidgetEnabled(false),
     log
   });
 
@@ -236,7 +250,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       log(`E2E mode: would open a terminal running: ${command}`);
       return { ok: true, command };
     }
-    const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env));
+    const res = await launchInTerminal(terminalLaunchCandidates(process.platform, cwd, agent.sessionId, process.env, { scriptDir: resumeDir }));
     if (res.ok) log(`resumed ${agent.sessionId} in ${res.launcher}`);
     return res.ok ? { ok: true, command } : { ok: false, command, error: `NO_TERMINAL: ${res.error ?? 'no terminal could be opened'}` };
   }
@@ -262,12 +276,38 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     focusTimer.unref?.();
   }
 
-  const onBeforeQuit = (): void => windows.markQuitting();
+  /* ------------------------------ board (v0.3.0) ------------------------------ */
+
+  const board = new BoardController({
+    settings,
+    mainWindow: () => windows.mainWindow,
+    moveMainOnShow: (rect) => windows.moveMainOnShow(rect),
+    onStatus: (status) => {
+      broadcast('board:status', status);
+      windows.setBoardDisplay(board.shownOn);
+      tray?.refresh();
+    },
+    // (v0.3.0) also while board mode is off: a second display connected / removed enables /
+    // disables the tray item, and an open Settings page re-reads its display list
+    onDisplays: () => {
+      if (disposed) return;
+      tray?.refresh();
+      broadcast('board:status', board.status());
+    },
+    log
+  });
+
+  const onBeforeQuit = (): void => {
+    windows.markQuitting();
+    board.markQuitting();
+  };
   app.on('before-quit', onBeforeQuit);
 
   function broadcast<C extends keyof IpcEvents>(channel: C, payload: IpcEvents[C]): void {
     if (disposed) return;
     for (const win of windows.allWindows()) sendTo(win.webContents, channel, payload);
+    const boardWin = board.window;
+    if (boardWin) sendTo(boardWin.webContents, channel, payload);
   }
 
   function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab): void {
@@ -275,11 +315,6 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     const win = windows.showMain();
     if (win && focusAgentId) windows.sendToMain('ui:focusAgent', focusAgentId);
     if (win && settingsTab) windows.sendToMain('ui:openSettings', settingsTab);
-  }
-
-  function openDispatch(): void {
-    if (disposed) return;
-    if (windows.showMain()) windows.sendToMain('ui:openDispatch', null);
   }
 
   function syncWidget(): void {
@@ -305,7 +340,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       broadcast('update:status', status);
       tray?.refresh();
     },
-    beforeInstall: () => windows.markQuitting(),
+    beforeInstall: () => {
+      windows.markQuitting();
+      // (v0.3.0) an update restart is not the user closing the board
+      board.markQuitting();
+    },
     log
   });
 
@@ -318,42 +357,67 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         stats: core.registry.stats(),
         locale: locale(),
         widgetEnabled: windows.isWidgetOpen(),
-        updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined
+        updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined,
+        board: { phase: board.status().phase, available: board.canEnter() }
       }),
     tooltip: () => trayTooltip(core.registry.list(), locale()),
     onAgent: (id) => showMain(id),
-    onAction: (action) => {
-      switch (action) {
-        case 'showMain':
-          showMain();
-          break;
-        case 'dispatch':
-          openDispatch();
-          break;
-        case 'toggleWidget':
-          setWidgetEnabled(!windows.isWidgetOpen());
-          break;
-        case 'installUpdate':
-          updater.install();
-          break;
-        case 'quit':
-          app.quit();
-          break;
-      }
-    },
+    onAction: (action) => runTrayAction(action),
     onClick: () => windows.toggleMain(),
     log
   });
+  // (v0.3.0) the tray could not be created (TrayController logs why): the global shortcut and the
+  // widget still open the office; recorded for the self-check
+  if (!tray.available) recordStartupIssue('tray', 'unavailable');
+
+  function runTrayAction(action: TrayAction): void {
+    if (disposed) return;
+    switch (action) {
+      case 'showMain':
+        showMain();
+        break;
+      case 'toggleWidget':
+        setWidgetEnabled(!windows.isWidgetOpen());
+        break;
+      case 'toggleBoard':
+        board.toggle();
+        break;
+      case 'installUpdate':
+        updater.install();
+        break;
+      case 'quit':
+        app.quit();
+        break;
+    }
+  }
+  // E2E: tests cannot click a native tray menu; they run its actions through this
+  if (E2E) (globalThis as unknown as Record<string, unknown>).__aoTrayAction = (a: TrayAction) => runTrayAction(a);
 
   const notifier = new FeedNotifier({
     settings: () => settings.get(),
     locale,
     isMainFocused: () => windows.isMainFocused(),
-    show: (n) => notify(n)
+    show: (n) => notify(n),
+    isDemo: (id) => core.registry.get(id)?.origin === 'demo'
   });
 
   const disposeShortcut = registerToggleShortcut(() => windows.toggleMain(), log);
   applyLaunchAtLogin(settings.get().launchAtLogin, log);
+  // (v0.3.0) macOS menu bar: Cmd+W closes the main window or leaves board mode (never closes the
+  // widget), no Reload/DevTools when packaged
+  const disposeAppMenu = installAppMenu({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    settings,
+    closeMain: () => {
+      const focused = BrowserWindow.getFocusedWindow();
+      const main = windows.mainWindow;
+      const kind = !focused ? null : focused === main ? 'main' : focused === board.window ? 'board' : 'other';
+      const action = closeWindowAction(kind);
+      if (action === 'closeMain') main?.close();
+      else if (action === 'leaveBoard') board.set(false);
+    }
+  });
 
   /* ------------------------------ subscriptions ------------------------------ */
 
@@ -361,8 +425,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     core.registry.onUpdate((u) => {
       broadcast('agents:update', u);
       tray?.refresh();
-      // (WP9) a bare number cannot say "maybe": the badge counts certain needs only (TRUST.md §2.4)
-      const c = countAttention(buildRoster(core.registry.list()));
+      // (WP9) a bare number cannot say "maybe": the badge counts certain needs only (TRUST.md §2.4);
+      // nor can it say "demo": demo people are not counted
+      const c = countAttention(buildRoster(core.registry.list().filter((a) => a.origin !== 'demo')));
       setDockBadge(c.needsMe - c.maybeWaiting);
     }),
     // (WP12) the staff directory (people, departments, statistics)
@@ -379,6 +444,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (next.widget.focusUntil !== prev.widget.focusUntil) scheduleFocusExpiry();
       if (next.launchAtLogin !== prev.launchAtLogin) applyLaunchAtLogin(next.launchAtLogin, log);
       if (next.locale !== prev.locale) tray?.refresh();
+      if (next.board?.enabled !== prev.board?.enabled) board.followSettings(next.board?.enabled === true);
     })
   ]);
 
@@ -435,9 +501,28 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (typeof enabled !== 'boolean') throw new Error('INVALID_ARGS: enabled must be a boolean');
       return setWidgetEnabled(enabled);
     }),
+    // (v0.3.0) Settings → About → self-check: "open the log folder"
+    handle('diagnostics:openLogFolder', async () => {
+      const dir = logDir();
+      if (!dir) throw new Error('NOT_FOUND: there is no log folder');
+      mkdirSync(dir, { recursive: true });
+      if (E2E_NO_EXTERNAL) return log('E2E mode: would open the log folder');
+      const err = await electronShell.openPath(dir);
+      if (err) throw new Error(err);
+    }),
     handle('update:status', () => updater.status()),
     handle('update:check', () => updater.check()),
     handle('update:install', () => updater.install()),
+    handle('board:displays', () => board.options()),
+    handle('board:status', () => board.status()),
+    handle('board:set', (_e, on, displayId, opts) => {
+      if (typeof on !== 'boolean') throw new Error('INVALID_ARGS: on must be a boolean');
+      if (displayId !== undefined && displayId !== null && (typeof displayId !== 'number' || !Number.isInteger(displayId))) {
+        throw new Error('INVALID_ARGS: invalid display id');
+      }
+      const auto = typeof opts === 'object' && opts !== null && (opts as { auto?: unknown }).auto === true;
+      return board.set(on, typeof displayId === 'number' ? displayId : undefined, auto ? { auto } : undefined);
+    }),
     onSend('shell:widgetInteractive', (event, interactive) => {
       if (typeof interactive === 'boolean') windows.setWidgetInteractive(event.sender, interactive);
     }),
@@ -451,7 +536,17 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (x !== null && y !== null && (x !== 0 || y !== 0)) windows.dragWidget(event.sender, x, y);
     }),
     onSend('shell:widgetDragEnd', (event) => windows.endWidgetDrag(event.sender)),
-    onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height))
+    onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height)),
+    // (v0.3.0) the widget's and the board's pages are alive (rendererGuard.ts)
+    onSend('shell:heartbeat', (event) => rendererHeartbeat(event.sender)),
+    // (v0.3.0) a page caught an error (RootErrorBoundary): its type only, into the local log
+    onSend('diagnostics:rendererError', (event, where, name) => {
+      const kind = event.sender === windows.mainWindow?.webContents ? 'main' : event.sender === windows.widgetWindow?.webContents ? 'widget' : event.sender === board.window?.webContents ? 'board' : 'other';
+      const w = where === 'render' || where === 'window' || where === 'promise' ? where : 'unknown';
+      const n = typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(name) ? name : 'Error';
+      logEvent('error', 'renderer.error', `${kind} ${w} ${n}`);
+      log(`${kind} window: ${w} error ${n}`);
+    })
   ]);
 
   /* --------------------------- away digest (WP8, §7) --------------------------- */
@@ -462,6 +557,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   }
   const away = new AwayWatcher({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onReturned: sendReturned });
   away.start();
+  // (v0.3.0) a sleep (lid closed) that starts before 5 min of idle is an absence too
+  const onSuspend = (): void => away.suspend();
+  const onResume = (): void => away.resume();
+  powerMonitor.on('suspend', onSuspend);
+  powerMonitor.on('resume', onResume);
   if (E2E) {
     // E2E: pretend the user just came back after `awayMs` (the real trigger needs a 5 min idle)
     (globalThis as unknown as Record<string, unknown>).__aoSimulateReturn = (awayMs: number) =>
@@ -471,14 +571,25 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
 
   /* ---------------------------------- start ---------------------------------- */
 
-  windows.createMain();
-  if (settings.get().widget.enabled) windows.openWidget();
+  // (v0.3.0) started at login: quietly, tray / menu bar icon and widget only
+  const quietStart = startMainHidden({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    wasOpenedAtLogin: process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin,
+    argv: process.argv,
+    hasTray: tray.available
+  });
+  if (quietStart) log('started at login: the main window stays hidden');
+  windows.createMain({ show: !quietStart });
+  // before the widget: a first widget placement must not pick the board's display, and the main
+  // window is moved off it before it is first shown. (v0.3.0) Either failing leaves the office.
+  softStepSync('board', () => board.start());
+  if (settings.get().widget.enabled) softStepSync('widget', () => windows.openWidget());
   tray.refresh();
 
   return {
     broadcast,
     showMain,
-    openDispatch,
     setWidgetEnabled,
     notify,
     async dispose() {
@@ -488,7 +599,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposeIpc();
       disposeSubs();
       disposeShortcut();
+      disposeAppMenu();
       away.dispose();
+      powerMonitor.off('suspend', onSuspend);
+      powerMonitor.off('resume', onResume);
       if (focusTimer) clearTimeout(focusTimer);
       updater.dispose();
       notifier.dispose();
@@ -496,7 +610,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       tray = null;
       for (const n of liveNotifications) n.close();
       liveNotifications.clear();
+      board.dispose();
       windows.dispose();
+      // not a script Terminal may not have run yet (a quit right after "continue in terminal");
+      // the startup clear of the next launch removes what is left
+      clearResumeScripts(resumeDir, { olderThanMs: SCRIPT_DISPOSE_GRACE_MS });
     }
   };
 }

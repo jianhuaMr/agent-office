@@ -1,0 +1,154 @@
+{
+ "title": "The session ends during a permission wait; late transcript lines do not revive it; a new prompt does",
+ "session": "scn-04",
+ "steps": [
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+   }
+  },
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Placeholder task"
+   }
+  },
+  {
+   "t": 2,
+   "hook": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_04",
+    "tool_input": {
+     "file_path": "/w/demo/src/a.ts",
+     "old_string": "one",
+     "new_string": "two"
+    }
+   }
+  },
+  {
+   "t": 3,
+   "hook": {
+    "hook_event_name": "Notification",
+    "notification_type": "permission_prompt",
+    "message": "Claude needs your permission to use Edit"
+   }
+  },
+  {
+   "t": 4,
+   "expect": {
+    "status": "waiting",
+    "level": "waiting",
+    "waitingCertain": true,
+    "feedLacks": [
+     "修改了"
+    ]
+   }
+  },
+  {
+   "t": 10,
+   "hook": {
+    "hook_event_name": "SessionEnd",
+    "reason": "prompt_input_exit"
+   },
+   "note": "the user quits the CLI while it asks"
+  },
+  {
+   "t": 11,
+   "expect": {
+    "status": "offline",
+    "feedLacks": [
+     "修改了"
+    ]
+   }
+  },
+  {
+   "t": 12,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_04b",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "Placeholder late thought.",
+       "signature": "sig"
+      }
+     ],
+     "stop_reason": null,
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   },
+   "note": "the CLI flushed lines after the end"
+  },
+  {
+   "t": 13,
+   "transcript": {
+    "type": "assistant",
+    "message": {
+     "id": "msg_04b",
+     "type": "message",
+     "role": "assistant",
+     "model": "model-x",
+     "content": [
+      {
+       "type": "text",
+       "text": "Placeholder late words."
+      }
+     ],
+     "stop_reason": "end_turn",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "t": 14,
+   "expect": {
+    "status": "offline",
+    "feedLacks": [
+     "修改了"
+    ]
+   }
+  },
+  {
+   "t": 60,
+   "expect": {
+    "status": "offline"
+   }
+  },
+  {
+   "t": 120,
+   "transcript": {
+    "type": "user",
+    "message": {
+     "role": "user",
+     "content": "Placeholder follow-up"
+    }
+   },
+   "note": "the user resumes the session"
+  },
+  {
+   "t": 121,
+   "expect": {
+    "status": "working",
+    "level": "working"
+   }
+  }
+ ]
+}

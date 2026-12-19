@@ -11,8 +11,11 @@ import {
   MAX_ITEMS,
   isRemotePath,
   resolveCandidate,
+  blockedRoots,
+  blockingRootOf,
   statQueueSize,
-  verifyCandidates
+  verifyCandidates,
+  verifyCandidatesDetailed
 } from '../../../src/main/core/delivery/verify';
 import { tempDir } from './helpers';
 
@@ -198,5 +201,70 @@ describe('verifyCandidates', () => {
     const stat = () => Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
     await expect(verifyCandidates({ candidates: [c('/w/a.md')], cwd: '/w', turnStartedAt: 0 }, { stat, platform: 'linux' })).resolves.toEqual([]);
     await expect(verifyCandidates({ candidates: [], cwd: '/w', turnStartedAt: 0 })).resolves.toEqual([]);
+  });
+
+  it('a refused check (EPERM / EACCES) is "could not be checked", a missing file is not', async () => {
+    await idleLimiter();
+    const err = (code: string) => Object.assign(new Error(code), { code });
+    const stat = async (p: string) => {
+      if (p.includes('/Documents/')) throw err('EPERM');
+      if (p.includes('/Desktop/')) throw err('EACCES');
+      if (p.endsWith('gone.md')) throw err('ENOENT');
+      if (p.endsWith('notdir.md')) throw err('ENOTDIR');
+      return { isFile: () => true, mtimeMs: 2_000 };
+    };
+    const res = await verifyCandidatesDetailed(
+      {
+        candidates: [c('/Users/u/Documents/报表.xlsx'), c('/Users/u/Desktop/a b.docx'), c('/w/gone.md'), c('/w/f/notdir.md'), c('/w/ok.md')],
+        cwd: '/w',
+        turnStartedAt: 1_000
+      },
+      { stat, platform: 'darwin', homeDir: '/Users/u' }
+    );
+    expect(res.items.map((i) => i.name)).toEqual(['ok.md']);
+    expect(res.unchecked.sort()).toEqual(['/Users/u/Desktop/a b.docx', '/Users/u/Documents/报表.xlsx']);
+  });
+
+  it('a check still unanswered at the timeout is "could not be checked"; its folder is not stat’ed again until it answers', async () => {
+    await idleLimiter();
+    const seen: string[] = [];
+    let answer: (() => void) | undefined;
+    const stat = (p: string) => {
+      seen.push(p);
+      if (p.startsWith('/Users/u/Documents/')) {
+        // e.g. the system permission prompt is open: the call blocks until it is answered
+        return new Promise<never>((_, reject) => {
+          answer = () => reject(Object.assign(new Error('EPERM'), { code: 'EPERM' }));
+        });
+      }
+      return Promise.resolve({ isFile: () => true, mtimeMs: 2_000 });
+    };
+    const opts = { stat, platform: 'darwin' as const, homeDir: '/Users/u', timeoutMs: 30 };
+    const first = await verifyCandidatesDetailed({ candidates: [c('/Users/u/Documents/a.xlsx'), c('/w/ok.md')], cwd: '/w', turnStartedAt: 1_000 }, opts);
+    expect(first).toEqual({ items: [{ path: '/w/ok.md', name: 'ok.md', kind: 'doc' }], unchecked: ['/Users/u/Documents/a.xlsx'] });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(blockedRoots()).toEqual(['/Users/u/Documents']);
+    // the next turn: nothing under the blocked folder is stat'ed, the rest is
+    const second = await verifyCandidatesDetailed(
+      { candidates: [c('/Users/u/Documents/b.docx'), c('/Users/u/Documents/sub/c.pdf'), c('/w/ok.md')], cwd: '/w', turnStartedAt: 1_000 },
+      opts
+    );
+    expect(second.items.map((i) => i.name)).toEqual(['ok.md']);
+    expect(second.unchecked.sort()).toEqual(['/Users/u/Documents/b.docx', '/Users/u/Documents/sub/c.pdf']);
+    expect(seen.filter((p) => p.startsWith('/Users/u/Documents/'))).toEqual(['/Users/u/Documents/a.xlsx']);
+    // answered at last: the folder is checked again
+    answer?.();
+    await idleLimiter();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(blockedRoots()).toEqual([]);
+  });
+
+  it('blockingRootOf: the first folder below home (iCloud Drive as a whole), a mounted volume, else the first folder', () => {
+    expect(blockingRootOf('/Users/u/Documents/x/y.pdf', '/Users/u', 'darwin')).toBe('/Users/u/Documents');
+    expect(blockingRootOf('/Users/u/Library/Mobile Documents/com~apple~CloudDocs/r.xlsx', '/Users/u', 'darwin')).toBe('/Users/u/Library/Mobile Documents');
+    expect(blockingRootOf('/Users/u/r.xlsx', '/Users/u', 'darwin')).toBe('/Users/u');
+    expect(blockingRootOf('/Volumes/Backup/r.xlsx', '/Users/u', 'darwin')).toBe('/Volumes/Backup');
+    expect(blockingRootOf('/work/demo/r.xlsx', '/Users/u', 'linux')).toBe('/work');
+    expect(blockingRootOf('D:\\Work\\r.xlsx', 'C:\\Users\\u', 'win32')).toBe('D:\\Work');
   });
 });
