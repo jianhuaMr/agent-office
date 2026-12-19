@@ -382,6 +382,15 @@ export class WindowManager {
       win.webContents.setZoomMode('disabled'); // also after a reload
       this.sendAnchor();
     });
+    // (v0.3.0) the widget runs without background throttling, which also keeps its page
+    // "visible" while the window is hidden (its frame loop would go on drawing for nobody): hidden,
+    // the page gets throttling back and reports itself hidden (the engine stops drawing); shown, off again
+    win.on('hide', () => {
+      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
+    });
+    win.on('show', () => {
+      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(false);
+    });
     // Windows log off / shut down: the widget closing then is not the user turning it off
     win.on('session-end', () => this.markQuitting());
     win.on('closed', () => {

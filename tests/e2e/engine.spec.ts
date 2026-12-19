@@ -400,5 +400,23 @@ test('widget engine: island over transparent corners, click-through follows the 
   await widget.mouse.click(box.x + box.width / 2, box.y + box.height * 0.55, { button: 'right' });
   await waitForLog(app, /widget menu/);
 
+  // (v0.3.0) it runs without background throttling, which alone would keep its page "visible"
+  // while the window is hidden: hidden, throttling is back on (the page then reports itself hidden
+  // and the engine stops drawing — a page Playwright is attached to always reports 'visible', so
+  // that part is not observable here); shown again, it is off
+  const widgetWindow = (show: boolean | null): Promise<boolean> =>
+    app!.electronApp.evaluate(({ BrowserWindow }, s) => {
+      const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'))!;
+      if (s === true) w.showInactive();
+      else if (s === false) w.hide();
+      return w.webContents.getBackgroundThrottling();
+    }, show);
+  expect(await widgetWindow(null)).toBe(false);
+  await widgetWindow(false);
+  await expect.poll(() => widgetWindow(null)).toBe(true);
+  await widgetWindow(true);
+  await expect.poll(() => widgetWindow(null)).toBe(false);
+  await expect.poll(async () => (await engineState(widget, true))?.paused).toBe(false);
+
   expect(widgetErrors).toEqual([]);
 });
