@@ -20,7 +20,7 @@ import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { FeedNotifier, notificationFailureLine } from './notifications';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
-import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, terminalLaunchCandidates } from './terminal';
+import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
 import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
@@ -596,7 +596,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       liveNotifications.clear();
       board.dispose();
       windows.dispose();
-      clearResumeScripts(resumeDir);
+      // not a script Terminal may not have run yet (a quit right after "continue in terminal");
+      // the startup clear of the next launch removes what is left
+      clearResumeScripts(resumeDir, { olderThanMs: SCRIPT_DISPOSE_GRACE_MS });
     }
   };
 }

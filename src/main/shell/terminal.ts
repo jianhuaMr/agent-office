@@ -9,7 +9,7 @@
  *   Linux   : $TERMINAL, x-terminal-emulator, gnome-terminal, konsole, xterm
  */
 import { spawn as nodeSpawn } from 'node:child_process';
-import { readdirSync, unlinkSync } from 'node:fs';
+import { readdirSync, statSync, unlinkSync } from 'node:fs';
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
@@ -115,12 +115,29 @@ export function resumeScriptDir(userData: string): string {
 const SCRIPT_NAME_RE = /^resume-[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.command$/;
 
 /**
+ * (v0.3.0) How old a script must be before the clean-up on quit deletes it. `open -a Terminal`
+ * exits once Terminal accepted the file, but Terminal runs it only after its new window's login
+ * shell has read its startup files, which can take seconds: a quit right after "continue in
+ * terminal" must not delete the script before then. Anything younger is left for the startup
+ * clear of the next launch (and the timed removal, SCRIPT_KEEP_MS, if the app keeps running).
+ */
+export const SCRIPT_DISPOSE_GRACE_MS = 30_000;
+
+/** Whether a script last written at `mtimeMs` may be deleted now (`graceMs` 0: always). */
+export function resumeScriptRemovable(mtimeMs: number, now: number, graceMs: number): boolean {
+  return graceMs <= 0 || now - mtimeMs >= graceMs;
+}
+
+/**
  * Deletes the scripts this module wrote into `dir` (only `resume-<id>.command` files; anything
  * else is left alone). Synchronous, so it also completes on a quit that does not wait for async
- * clean-up. Run at startup (scripts left by a quit within SCRIPT_KEEP_MS) and on dispose. Never
- * throws; returns how many files were removed.
+ * clean-up. Run at startup with no grace (scripts left by a quit within SCRIPT_KEEP_MS) and on
+ * dispose with SCRIPT_DISPOSE_GRACE_MS (`olderThanMs`: only files whose mtime is at least that old).
+ * Never throws; returns how many files were removed.
  */
-export function clearResumeScripts(dir: string): number {
+export function clearResumeScripts(dir: string, opts: { olderThanMs?: number; now?: number } = {}): number {
+  const grace = opts.olderThanMs ?? 0;
+  const now = opts.now ?? Date.now();
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -131,6 +148,7 @@ export function clearResumeScripts(dir: string): number {
   for (const name of names) {
     if (!SCRIPT_NAME_RE.test(name)) continue;
     try {
+      if (grace > 0 && !resumeScriptRemovable(statSync(join(dir, name)).mtimeMs, now, grace)) continue;
       unlinkSync(join(dir, name));
       removed++;
     } catch {

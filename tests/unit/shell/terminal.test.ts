@@ -1,18 +1,20 @@
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   RESUME_CLI_VAR,
   RESUME_DIR_VAR,
+  SCRIPT_DISPOSE_GRACE_MS,
   SCRIPT_KEEP_MS,
   appleScriptString,
   buildResumeCommand,
   buildResumeScript,
   clearResumeScripts,
   resumeInnerCommand,
+  resumeScriptRemovable,
   resumeInvocation,
   resumeScriptDir,
   type ScriptIo,
@@ -246,6 +248,32 @@ describe('resume script clean-up', () => {
     expect(clearResumeScripts(dir)).toBe(2);
     expect(readdirSync(dir).sort()).toEqual(['notes.txt', 'resume-a;b.command', 'resume-sub.command.d']);
     expect(clearResumeScripts(dir)).toBe(0);
+  });
+
+  it('on quit (with a grace period) keeps scripts Terminal may not have run yet', () => {
+    const dir = join(tmpRoot(), 'resume');
+    mkdirSync(dir);
+    const now = Date.now();
+    const fresh = join(dir, `resume-${SID}.command`);
+    const old = join(dir, 'resume-old-1.command');
+    writeFileSync(fresh, '#!/bin/zsh\n');
+    writeFileSync(old, '#!/bin/zsh\n');
+    const past = (now - SCRIPT_DISPOSE_GRACE_MS - 5_000) / 1000;
+    utimesSync(old, past, past);
+    expect(clearResumeScripts(dir, { olderThanMs: SCRIPT_DISPOSE_GRACE_MS, now })).toBe(1);
+    expect(readdirSync(dir)).toEqual([`resume-${SID}.command`]);
+    // the next launch's startup clear has no grace period
+    expect(clearResumeScripts(dir)).toBe(1);
+    expect(existsSync(fresh)).toBe(false);
+  });
+
+  it('resumeScriptRemovable: by age against the grace period; no grace removes everything', () => {
+    expect(SCRIPT_DISPOSE_GRACE_MS).toBeLessThan(SCRIPT_KEEP_MS);
+    expect(resumeScriptRemovable(1_000, 1_000, 0)).toBe(true);
+    expect(resumeScriptRemovable(1_000, 1_000 + 29_999, 30_000)).toBe(false);
+    expect(resumeScriptRemovable(1_000, 1_000 + 30_000, 30_000)).toBe(true);
+    // a clock set back (mtime in the future): kept
+    expect(resumeScriptRemovable(50_000, 1_000, 30_000)).toBe(false);
   });
 
   it('the default script io writes a 0700 file in a 0700 folder under the given dir', async () => {
