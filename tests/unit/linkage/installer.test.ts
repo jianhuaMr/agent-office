@@ -948,7 +948,9 @@ describe('complete removal ("彻底移除"): every entry we ever wrote, nothing 
   it('recognizes our shapes with any token, and nothing that merely looks similar', () => {
     for (const h of [
       { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
-      { type: 'http', url: `http://localhost:5/hooks/${TOKEN}`, timeout: 9, extra: true },
+      { type: 'http', url: `http://localhost:5000/hooks/${TOKEN}`, timeout: 9, extra: true },
+      { type: 'http', url: `http://127.0.0.1:1024/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:65535/hooks/${OLD_TOKEN}` },
       { type: 'command', command: buildHookCommand(47830, OLD_TOKEN), async: true },
       { type: 'command', command: v02(OLD_TOKEN, 47821) },
       { type: 'command', command: v01(TOKEN, 1234) }
@@ -959,6 +961,19 @@ describe('complete removal ("彻底移除"): every entry we ever wrote, nothing 
       { type: 'http', url: 'http://127.0.0.1:47821/hooks/tooshort' },
       { type: 'http', url: `http://10.0.0.1:47821/hooks/${OLD_TOKEN}` },
       { type: 'http', url: `http://127.0.0.1:47821/api/hooks/${OLD_TOKEN}` },
+      // (v0.3.0) look-alikes of another local tool: only the exact shape we write is ours
+      { type: 'http', url: `https://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://localhost:80/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:1023/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:65536/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:047821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}/` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}?x=1` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}#a` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/./${OLD_TOKEN}` },
+      { type: 'http', url: `http://user@127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `HTTP://LOCALHOST:47821/hooks/${OLD_TOKEN}` },
       { type: 'command', command: `${v02(OLD_TOKEN, 47821)}; rm -rf ~` },
       { type: 'command', command: v02('bad token with spaces', 47821) },
       { type: 'command', command: `curl -X POST http://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
@@ -968,6 +983,19 @@ describe('complete removal ("彻底移除"): every entry we ever wrote, nothing 
     ]) {
       expect(isAnyOfOurHooks(h)).toBe(false);
     }
+  });
+
+  it('the complete removal keeps a look-alike hook of another local tool', async () => {
+    const lookAlikes = [
+      { type: 'http', url: `https://127.0.0.1:47821/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://localhost:80/hooks/${OLD_TOKEN}` },
+      { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}?from=other-tool` }
+    ];
+    const ours = { type: 'http', url: `http://127.0.0.1:47821/hooks/${OLD_TOKEN}` };
+    writeFileSync(settingsFile(), JSON.stringify({ hooks: { Stop: [{ hooks: [...lookAlikes, ours] }] } }));
+    expect(await installer.status()).toMatchObject({ leftovers: 1 });
+    expect((await installer.uninstall()).changed).toBe(true);
+    expect(read()).toEqual({ hooks: { Stop: [{ hooks: lookAlikes }] } });
   });
 
   // hand-formatted user file holding: their own hooks (also in our groups and events), entries of

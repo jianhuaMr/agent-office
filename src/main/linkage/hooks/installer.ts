@@ -460,12 +460,13 @@ export function applyRepair(settings: JsonObject, port: number, token: string): 
 /**
  * Is `h` a handler this app wrote, with any token — the current one or one from an earlier install
  * (settings reset, another build's userData)? Recognized by shape only: an http hook to
- * 127.0.0.1 / localhost at `/hooks/<token>`, or a command of exactly one of our COMMAND_FORMATS;
- * the token must look like ours (TOKEN_RE). Used by the complete removal, after a preview.
+ * `http://127.0.0.1:<port>/hooks/<token>` (or localhost) exactly as we write it (`ourShapedUrlToken`),
+ * or a command of exactly one of our COMMAND_FORMATS; the token must look like ours (TOKEN_RE).
+ * Used by the complete removal, after a preview.
  */
 export function isAnyOfOurHooks(h: unknown): boolean {
   if (!isObj(h)) return false;
-  if (h.type === 'http') return anyTokenOfUrl(h.url) !== null;
+  if (h.type === 'http') return ourShapedUrlToken(h.url) !== null;
   if (h.type === 'command' && typeof h.command === 'string') {
     for (const f of COMMAND_FORMATS) {
       if (!h.command.startsWith(f.head) || !h.command.endsWith(f.tail)) continue;
@@ -476,23 +477,25 @@ export function isAnyOfOurHooks(h: unknown): boolean {
   return false;
 }
 
-/** The token of an http(s) URL of our shape (127.0.0.1 / localhost, `/hooks/<token>`), or null. */
-function anyTokenOfUrl(url: unknown): string | null {
+/**
+ * The token of a URL of exactly the shape we write, or null: `http:` (never https: we never
+ * write it), host 127.0.0.1 or localhost, an explicit port in 1024-65535 (validateHookTarget),
+ * path `/hooks/<token>` and nothing else (no user, query, fragment or trailing slash). The complete removal
+ * deletes what this matches with any token, so a look-alike of another local tool is kept.
+ */
+export function ourShapedUrlToken(url: unknown): string | null {
   if (typeof url !== 'string') return null;
-  try {
-    const u = new URL(url);
-    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost')) return null;
-    const m = /^\/hooks\/([^/]+)$/.exec(u.pathname);
-    return m && TOKEN_RE.test(m[1] as string) ? (m[1] as string) : null;
-  } catch {
-    return null;
-  }
+  // the raw text, not a parsed URL: `/hooks/./x`, `%41`, a default port… are normalised by URL
+  const m = /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{3,4})\/hooks\/([A-Za-z0-9_-]{16,64})$/.exec(url);
+  if (!m) return null;
+  const port = Number(m[1]);
+  return port >= 1024 && port <= 65535 ? (m[2] as string) : null;
 }
 
 function isAnyOfOurAllowEntries(entry: unknown): boolean {
   if (typeof entry !== 'string') return false;
   const m = /^http:\/\/127\.0\.0\.1:\*\/hooks\/([^/]+)$/.exec(entry);
-  return m ? TOKEN_RE.test(m[1] as string) : anyTokenOfUrl(entry) !== null;
+  return m ? TOKEN_RE.test(m[1] as string) : ourShapedUrlToken(entry) !== null;
 }
 
 /** A new settings object without the handlers `ours` matches (and our allowedHttpHookUrls entries). */
