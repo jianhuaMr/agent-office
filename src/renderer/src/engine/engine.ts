@@ -185,6 +185,8 @@ export class Engine implements OfficeEngine {
 
   // viewport
   private dpr = 1;
+  /** (v0.3.0) resize() has measured the canvas once */
+  private sized = false;
   private cw = 1;
   private ch = 1;
   /** device pixels per native pixel: whole device pixels, or fractional (sharp bilinear blit) */
@@ -484,9 +486,14 @@ export class Engine implements OfficeEngine {
     const rect = this.canvas.getBoundingClientRect();
     const cssW = rect.width || this.canvas.clientWidth || 300;
     const cssH = rect.height || this.canvas.clientHeight || 150;
-    this.dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const w = Math.max(1, Math.round(cssW * this.dpr));
-    const h = Math.max(1, Math.round(cssH * this.dpr));
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
+    // (v0.3.0) a resize report that changes nothing (a ResizeObserver callback for a layout pass
+    // that kept the canvas' size) keeps the frame on screen: the canvas is not cleared
+    if (this.sized && dpr === this.dpr && w === this.cw && h === this.ch && this.canvas.width === w && this.canvas.height === h) return;
+    this.sized = true;
+    this.dpr = dpr;
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
     this.cw = w;

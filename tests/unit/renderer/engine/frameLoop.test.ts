@@ -190,5 +190,22 @@ describe('frame loop', () => {
     // the slow clock steps 4 times a second: frames were painted and each one checked
     expect(checked).toBeGreaterThan(10);
   });
-});
 
+  it('a resize report that changes nothing paints nothing; a new size is painted at once', async () => {
+    loop = installFakeDom();
+    const canvas = fakeCanvas(loop.calls, 800, 600);
+    engine = new Engine({ canvas, scene: 'office', locale: 'zh-CN', now: () => Date.UTC(2026, 0, 15, 17, 40, 10) + loop.now });
+    await runUntil(3_000);
+    const f0 = engine.debugState().frames;
+    // a layout pass that kept the canvas' size (a ResizeObserver callback all the same)
+    engine.resize();
+    engine.resize();
+    await runUntil(4_000);
+    expect(engine.debugState().frames).toBe(f0);
+    // a new size clears the canvas: painted at once
+    (canvas as unknown as { clientWidth: number }).clientWidth = 900;
+    engine.resize();
+    expect(engine.debugState().frames).toBe(f0 + 1);
+    expect(canvas.width).toBe(900);
+  });
+});
