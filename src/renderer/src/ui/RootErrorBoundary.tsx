@@ -11,6 +11,10 @@
  *
  * E2E (`?e2e=1`): `window.__aoForceRenderError()` makes the next render inside the boundary throw
  * once, so a test can see the panel and "重试".
+ *
+ * (v0.3.0) `autoRetry` (the widget and the board, which nobody may click for hours): the panel
+ * retries by itself after 5 s, 30 s and 2 min, then stays with its "重试" button. A page that then
+ * stays up for AUTO_RETRY_RESET_MS starts the count again.
  */
 import { Component, Fragment, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react';
 import type { RendererErrorWhere } from '@shared/ipc';
@@ -74,11 +78,34 @@ function ForcedErrorProbe(): null {
   return null;
 }
 
+/* ------------------------------------- automatic retry ------------------------------------- */
+
+/** pauses before the 1st, 2nd and 3rd automatic retry in a row; after that the panel stays */
+export const AUTO_RETRY_DELAYS_MS: readonly number[] = [5_000, 30_000, 120_000];
+/** an automatic retry this long ago that held: the next error starts the count again */
+export const AUTO_RETRY_RESET_MS = 10 * 60_000;
+
+export interface AutoRetryState {
+  /** automatic retries in a row so far */
+  tries: number;
+  /** when the last one ran (0: never) */
+  lastAt: number;
+}
+
+/** An error was caught at `now`: the pause before retrying by itself (null: keep the panel), and the count. */
+export function autoRetryStep(s: AutoRetryState, now: number, delays: readonly number[] = AUTO_RETRY_DELAYS_MS): { delayMs: number | null; tries: number } {
+  const tries = s.lastAt > 0 && now - s.lastAt >= AUTO_RETRY_RESET_MS ? 0 : s.tries;
+  const delayMs = delays[tries];
+  return delayMs === undefined ? { delayMs: null, tries } : { delayMs, tries: tries + 1 };
+}
+
 /* ------------------------------------- the panel ------------------------------------- */
 
 interface Props {
   /** the widget's panel is compact and makes the widget take clicks while it is shown */
   compact?: boolean;
+  /** (v0.3.0) retry by itself (AUTO_RETRY_DELAYS_MS): windows nobody clicks (widget, board) */
+  autoRetry?: boolean;
   /** called when the panel appears (the widget sizes its window for it) */
   onPanel?: () => void;
   children: ReactNode;
@@ -92,6 +119,8 @@ interface State {
 
 export class RootErrorBoundary extends Component<Props, State> {
   override state: State = { failed: false, generation: 0 };
+  private auto: AutoRetryState = { tries: 0, lastAt: 0 };
+  private autoTimer: ReturnType<typeof setTimeout> | null = null;
 
   static getDerivedStateFromError(): Partial<State> {
     return { failed: true };
@@ -100,15 +129,42 @@ export class RootErrorBoundary extends Component<Props, State> {
   override componentDidCatch(error: unknown, _info: ErrorInfo): void {
     reportRendererError('render', error);
     this.props.onPanel?.();
+    if (this.props.autoRetry && this.autoTimer === null) {
+      const step = autoRetryStep(this.auto, Date.now());
+      this.auto = { ...this.auto, tries: step.tries };
+      if (step.delayMs !== null) {
+        this.autoTimer = setTimeout(() => {
+          this.autoTimer = null;
+          this.auto = { ...this.auto, lastAt: Date.now() };
+          this.retry();
+        }, step.delayMs);
+      }
+    }
+  }
+
+  override componentWillUnmount(): void {
+    this.clearAutoRetry();
+  }
+
+  private clearAutoRetry(): void {
+    if (this.autoTimer !== null) clearTimeout(this.autoTimer);
+    this.autoTimer = null;
   }
 
   private retry = (): void => {
+    this.clearAutoRetry();
     forceError = false;
     this.setState((s) => ({ failed: false, generation: s.generation + 1 }));
   };
 
+  /** "重试" clicked: someone is there, the automatic count starts again */
+  private retryByHand = (): void => {
+    this.auto = { tries: 0, lastAt: 0 };
+    this.retry();
+  };
+
   override render(): ReactNode {
-    if (this.state.failed) return <ErrorPanel compact={this.props.compact === true} onRetry={this.retry} />;
+    if (this.state.failed) return <ErrorPanel compact={this.props.compact === true} onRetry={this.retryByHand} />;
     return (
       <Fragment key={this.state.generation}>
         {IS_E2E ? <ForcedErrorProbe /> : null}

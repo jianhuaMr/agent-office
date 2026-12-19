@@ -5,7 +5,7 @@
  *   - a crashed page is loaded again by itself; after repeated crashes the window shows a static
  *     fallback page whose "重新打开" brings the office back (pauses shortened for the test).
  *   - a render error inside a window shows a small panel with "重试" (the other windows go on);
- *     only the error's type is logged.
+ *     only the error's type is logged; the widget's panel retries by itself.
  *   - a startup part that fails (here: staff.json is a folder) does not stop the rest; the
  *     self-check says so in one line; uncaught errors in the main process are logged, not fatal.
  */
@@ -197,6 +197,12 @@ test('a render error shows the panel with "重试"; the widget goes on; only the
   await captureWindow(app, widgetId, 'widget-render-error');
   await inWindow(app, widgetId, `document.querySelector('[data-testid="render-error-retry"]').click(), true`);
   await expect.poll(() => inWindow(app!, widgetId, `!document.querySelector('[data-testid="render-error"]')`)).toBe(true);
+  // (v0.3.0) nobody clicks: the widget's panel retries by itself after 5 s (then 30 s, 2 min)
+  await inWindow(app, widgetId, 'window.__aoForceRenderError(), true');
+  await expect.poll(() => inWindow(app!, widgetId, `!!document.querySelector('[data-testid="render-error"]')`)).toBe(true);
+  const shownAt = Date.now();
+  await expect.poll(() => inWindow(app!, widgetId, `!document.querySelector('[data-testid="render-error"]') && !!document.querySelector('#root')?.children.length`), { timeout: 15_000 }).toBe(true);
+  expect(Date.now() - shownAt).toBeGreaterThan(3_000);
 
   const text = readFileSync(logFile(app), 'utf8');
   expect(text).toMatch(/error renderer\.error main render TypeError/);

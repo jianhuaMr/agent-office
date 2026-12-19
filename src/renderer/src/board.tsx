@@ -18,7 +18,7 @@ async function bootstrap(): Promise<void> {
   if (!root) throw new Error('#root element missing');
   createRoot(root).render(
     <StrictMode>
-      <RootErrorBoundary>
+      <RootErrorBoundary autoRetry>
         <BoardApp />
       </RootErrorBoundary>
     </StrictMode>
