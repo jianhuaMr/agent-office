@@ -324,6 +324,12 @@ export interface HooksStatus {
    * the file is never rewritten without that. Absent when false.
    */
   updateAvailable?: boolean;
+  /**
+   * (v0.3.0) entries the office wrote with an earlier token (settings reset, another build), in
+   * any of the settings files it checks. They do not deliver anything; "彻底移除" deletes them
+   * after a preview. Absent when 0.
+   */
+  leftoverEntries?: number;
 }
 
 /**
@@ -341,8 +347,10 @@ export type HookTransport = 'http' | 'command';
  * - 'install' — install, or update an installed set (default)
  * - 'repair'  — point the office's entries at the port the hook server listens on now; only the
  *               port inside the office's own entries changes
+ * - 'remove'  — "彻底移除": every entry the office ever wrote (any token, every command shape),
+ *               from every settings file it checks; all other content stays byte for byte
  */
-export type HooksAction = 'install' | 'repair';
+export type HooksAction = 'install' | 'repair' | 'remove';
 
 export interface HooksPreview {
   /** (v0.3.0) the action this preview shows (absent = 'install') */
@@ -354,6 +362,11 @@ export interface HooksPreview {
   creates: boolean;
   /** (WP5b) transport of the entries `after` contains */
   transport?: HookTransport;
+  /**
+   * (v0.3.0) 'remove' only: the other settings files the removal changes (the primary file is
+   * `settingsPath` / `before` / `after` above); absent when none
+   */
+  others?: Array<{ settingsPath: string; before: string; after: string }>;
 }
 
 export interface ConfigDirInfo {

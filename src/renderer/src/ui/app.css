@@ -2454,6 +2454,13 @@ span.ao-group-icon {
 .ao-hunk + .ao-hunk {
   border-top: 2px solid #2a2431;
 }
+/* (v0.3.0) "彻底移除": one more diff per other settings file */
+.ao-diff-file {
+  margin-top: 12px;
+}
+.ao-diff-file .ao-diff {
+  max-height: min(28vh, 260px);
+}
 .ao-hunk-head {
   position: sticky;
   top: 0;

@@ -64,6 +64,7 @@ function envSignature(e: ClaudeEnvInfo): string {
     h.installed,
     h.partial,
     h.updateAvailable,
+    h.leftoverEntries,
     h.transport,
     h.targetTransport,
     h.serverRunning,
@@ -241,6 +242,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       ...(st.transport && (st.installed || st.partial) ? { transport: st.transport } : {}),
       ...(st.elsewhere.length > 0 ? { otherSettingsPaths: st.elsewhere } : {}),
       ...(st.updateAvailable ? { updateAvailable: true } : {}),
+      ...(st.leftovers > 0 ? { leftoverEntries: st.leftovers } : {}),
       targetTransport: target
     };
   }
@@ -313,6 +315,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     }),
     handle('hooks:preview', async (_e, action) => {
       if (action === 'repair') return installer.preview('repair'); // the entries exist already: no version gate
+      if (action === 'remove') return installer.previewRemove();
       await checkCliVersion();
       return installer.preview('install');
     }),

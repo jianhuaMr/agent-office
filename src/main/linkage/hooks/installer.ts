@@ -451,8 +451,46 @@ export function applyRepair(settings: JsonObject, port: number, token: string): 
   return next;
 }
 
-/** Returns a new settings object without any of our hooks. Pure. */
-export function applyUninstall(settings: JsonObject, token: string): JsonObject {
+/**
+ * Is `h` a handler this app wrote, with any token — the current one or one from an earlier install
+ * (settings reset, another build's userData)? Recognized by shape only: an http hook to
+ * 127.0.0.1 / localhost at `/hooks/<token>`, or a command of exactly one of our COMMAND_FORMATS;
+ * the token must look like ours (TOKEN_RE). Used by the complete removal, after a preview.
+ */
+export function isAnyOfOurHooks(h: unknown): boolean {
+  if (!isObj(h)) return false;
+  if (h.type === 'http') return anyTokenOfUrl(h.url) !== null;
+  if (h.type === 'command' && typeof h.command === 'string') {
+    for (const f of COMMAND_FORMATS) {
+      if (!h.command.startsWith(f.head) || !h.command.endsWith(f.tail)) continue;
+      const m = /^(\d{1,5})\/hooks\/([^/]+)$/.exec(h.command.slice(f.head.length, h.command.length - f.tail.length));
+      if (m && TOKEN_RE.test(m[2] as string)) return true;
+    }
+  }
+  return false;
+}
+
+/** The token of an http(s) URL of our shape (127.0.0.1 / localhost, `/hooks/<token>`), or null. */
+function anyTokenOfUrl(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  try {
+    const u = new URL(url);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost')) return null;
+    const m = /^\/hooks\/([^/]+)$/.exec(u.pathname);
+    return m && TOKEN_RE.test(m[1] as string) ? (m[1] as string) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isAnyOfOurAllowEntries(entry: unknown): boolean {
+  if (typeof entry !== 'string') return false;
+  const m = /^http:\/\/127\.0\.0\.1:\*\/hooks\/([^/]+)$/.exec(entry);
+  return m ? TOKEN_RE.test(m[1] as string) : anyTokenOfUrl(entry) !== null;
+}
+
+/** A new settings object without the handlers `ours` matches (and our allowedHttpHookUrls entries). */
+function removeHandlers(settings: JsonObject, ours: (h: unknown) => boolean, ourAllow: (e: unknown) => boolean): JsonObject {
   const next = clone(settings);
   if (isObj(next.hooks)) {
     const hooks = next.hooks;
@@ -463,9 +501,9 @@ export function applyUninstall(settings: JsonObject, token: string): JsonObject 
       let changed = false;
       const kept: unknown[] = [];
       for (const g of groups) {
-        if (isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isOurHook(h, token))) {
+        if (isObj(g) && Array.isArray(g.hooks) && g.hooks.some(ours)) {
           changed = true;
-          const rest = g.hooks.filter((h) => !isOurHook(h, token));
+          const rest = g.hooks.filter((h) => !ours(h));
           if (rest.length > 0) kept.push({ ...g, hooks: rest });
         } else {
           kept.push(g);
@@ -480,11 +518,42 @@ export function applyUninstall(settings: JsonObject, token: string): JsonObject 
   }
   if (Array.isArray(next.allowedHttpHookUrls)) {
     const list = next.allowedHttpHookUrls as unknown[];
-    if (list.some((e) => isOurAllowEntry(e, token))) {
-      next.allowedHttpHookUrls = list.filter((e) => !isOurAllowEntry(e, token));
-    }
+    if (list.some(ourAllow)) next.allowedHttpHookUrls = list.filter((e) => !ourAllow(e));
   }
   return next;
+}
+
+/** Returns a new settings object without our hooks for `token`. Pure. */
+export function applyUninstall(settings: JsonObject, token: string): JsonObject {
+  return removeHandlers(
+    settings,
+    (h) => isOurHook(h, token),
+    (e) => isOurAllowEntry(e, token)
+  );
+}
+
+/**
+ * Complete removal ("彻底移除"): a new settings object without any handler this app ever wrote
+ * (`isAnyOfOurHooks`: any token, every command shape) and without our allowedHttpHookUrls
+ * entries. Groups and events left empty go, as `hooks` itself when nothing else is in it; all
+ * else is kept. Pure.
+ */
+export function applyRemoveAll(settings: JsonObject): JsonObject {
+  return removeHandlers(settings, isAnyOfOurHooks, isAnyOfOurAllowEntries);
+}
+
+/** How many handlers of ours (any token, any shape) `settings` holds whose token is not `token`. */
+export function countForeignTokenHooks(settings: JsonObject, token: string): number {
+  let n = 0;
+  if (!isObj(settings.hooks)) return 0;
+  for (const groups of Object.values(settings.hooks)) {
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      if (!isObj(g) || !Array.isArray(g.hooks)) continue;
+      for (const h of g.hooks) if (isAnyOfOurHooks(h) && !isOurHook(h, token)) n++;
+    }
+  }
+  return n;
 }
 
 export interface HooksInspection {
@@ -561,6 +630,12 @@ export interface InstallerStatus {
   transport?: HookTransport;
   /** settings.json files other than `settingsPath` that hold entries of ours (otherConfigDirs) */
   elsewhere: string[];
+  /**
+   * entries this app wrote with another token (an earlier install whose token was lost: settings
+   * reset, another build), in the primary and the other files. Only the complete removal deletes
+   * them; they never count as installed.
+   */
+  leftovers: number;
   error?: string;
 }
 
@@ -642,24 +717,51 @@ export class HooksInstaller {
   }
 
   /**
-   * Removes our entries from the primary settings.json, then from the other dirs' files. The
+   * Complete removal ("彻底移除"): every entry this app ever wrote (`applyRemoveAll`: any token,
+   * every command shape) from the primary settings.json, then from the other dirs' files. The
    * outcome is the primary file's; `changed` is true when any file changed. An unreadable or
    * invalid other file is left alone (logged): it must not block removing ours where we can.
    */
   uninstall(): Promise<WriteOutcome> {
     return this.serialize(async () => {
-      const token = this.requireToken();
-      const main = await this.rewrite(this.settingsPath, (s) => applyUninstall(s, token), false);
+      const main = await this.rewrite(this.settingsPath, applyRemoveAll, false);
       let changed = main.changed;
       for (const path of this.otherSettingsPaths()) {
         try {
-          if ((await this.rewrite(path, (s) => applyUninstall(s, token), false)).changed) changed = true;
+          if ((await this.rewrite(path, applyRemoveAll, false)).changed) changed = true;
         } catch (err) {
           this.log(`could not remove our hooks from ${path}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
       return { ...main, changed };
     });
+  }
+
+  /**
+   * Before/after text of the complete removal, for the primary file and (in `others`) every other
+   * file it would change (never writes). An invalid primary file throws, like the removal would;
+   * an unreadable / invalid other file is left out, as the removal leaves it alone.
+   */
+  async previewRemove(): Promise<HooksPreview> {
+    const one = async (path: string): Promise<{ settingsPath: string; before: string; after: string }> => {
+      const { text, exists } = await this.read(path);
+      if (!exists) return { settingsPath: path, before: '', after: '' };
+      const before = parseSettingsText(text);
+      const next = applyRemoveAll(before);
+      const after = jsonEqual(before, next) ? text : editSettingsText(text, true, before, next, detectJsonStyle(text));
+      return { settingsPath: path, before: text, after };
+    };
+    const main = await one(this.settingsPath);
+    const others: Array<{ settingsPath: string; before: string; after: string }> = [];
+    for (const path of this.otherSettingsPaths()) {
+      try {
+        const o = await one(path);
+        if (o.after !== o.before) others.push(o);
+      } catch {
+        /* left alone by the removal too */
+      }
+    }
+    return { ...main, creates: false, action: 'remove', ...(others.length > 0 ? { others } : {}) };
   }
 
   /**
@@ -672,12 +774,16 @@ export class HooksInstaller {
     const token = this.deps.token();
     const elsewhere: string[] = [];
     const otherPorts: number[] = [];
-    if (token) {
+    let leftovers = 0;
+    {
       for (const path of this.otherSettingsPaths()) {
         try {
           const { text, exists } = await this.read(path);
           if (!exists) continue;
-          const info = inspectHooks(parseSettingsText(text), this.deps.port(), token);
+          const parsed = parseSettingsText(text);
+          leftovers += countForeignTokenHooks(parsed, token);
+          if (!token) continue;
+          const info = inspectHooks(parsed, this.deps.port(), token);
           if (info.present.length === 0) continue;
           elsewhere.push(path);
           for (const p of info.ports) if (!otherPorts.includes(p)) otherPorts.push(p);
@@ -688,10 +794,11 @@ export class HooksInstaller {
     }
     try {
       const { text, exists } = await this.read(settingsPath);
+      const settings = exists ? parseSettingsText(text) : {};
+      leftovers += countForeignTokenHooks(settings, token);
       if (!exists || !token) {
-        return { installed: false, updateAvailable: false, partial: elsewhere.length > 0, settingsPath, ports: otherPorts, elsewhere };
+        return { installed: false, updateAvailable: false, partial: elsewhere.length > 0, settingsPath, ports: otherPorts, elsewhere, leftovers };
       }
-      const settings = parseSettingsText(text);
       const info = inspectHooks(settings, this.deps.port(), token);
       const transport = info.transports.length === 1 ? info.transports[0] : undefined;
       const installed = transport !== undefined && BASE_HOOK_EVENTS.every((e) => info.exact.includes(e));
@@ -705,7 +812,8 @@ export class HooksInstaller {
         settingsPath,
         ports: info.ports.length > 0 ? info.ports : otherPorts,
         ...(transport ? { transport } : {}),
-        elsewhere
+        elsewhere,
+        leftovers
       };
     } catch (err) {
       return {
@@ -715,6 +823,7 @@ export class HooksInstaller {
         settingsPath,
         ports: otherPorts,
         elsewhere,
+        leftovers,
         error: err instanceof Error ? err.message : String(err)
       };
     }

@@ -223,8 +223,13 @@ test('command transport: the installed command delivers events through /bin/sh; 
   expect((await postJson(url, stop)).status).toBe(200);
   await expect.poll(async () => (await agentsOf(page)).find((x) => x.id === sessionId)?.status).not.toBe('waiting');
 
-  // uninstall from the settings page: byte-for-byte restore, server stopped
-  await page.getByRole('button', { name: '卸载' }).click();
+  // "彻底移除…" from the settings page: a preview first, then a byte-for-byte restore, server stopped
+  await page.getByRole('button', { name: '彻底移除…' }).click();
+  await expect(modal.getByTestId('hooks-remove-note')).toBeVisible();
+  await expect(modal.getByTestId('diff')).toBeVisible();
+  expect(readFileSync(settingsPath, 'utf8')).not.toBe(original); // the preview wrote nothing
+  await modal.getByTestId('hooks-remove-confirm').click();
+  await expect(modal).toBeHidden();
   await expect(page.getByTestId('hooks-state')).toHaveClass(/is-notInstalled/);
   expect(readFileSync(settingsPath, 'utf8')).toBe(original);
   await expect
@@ -282,4 +287,34 @@ test('port moved: "修复…" previews and points only our entries at the new po
   } finally {
     await new Promise<void>((resolve) => blocker.close(() => resolve()));
   }
+});
+
+test('"彻底移除…": entries an earlier token left behind are listed, previewed and removed; the rest stays byte for byte', async () => {
+  app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
+  const settingsPath = join(app.claudeConfigDir, 'settings.json');
+  const oldToken = 'an-earlier-token_0123456789';
+  const oldCommand = `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:47821/hooks/${oldToken}' >/dev/null 2>&1 || true`;
+  const userOnly = '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] } ]\n\t}\n}';
+  const withLeftovers =
+    '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] }, ' +
+    `{ "hooks": [ { "type": "command", "command": ${JSON.stringify(oldCommand)}, "async": true, "timeout": 5 } ] } ],\n` +
+    `\t\t"SessionStart": [ { "hooks": [ { "type": "http", "url": "http://localhost:47821/hooks/${oldToken}", "timeout": 2 } ] } ]\n\t}\n}`;
+  writeFileSync(settingsPath, withLeftovers);
+
+  const page = await app.mainWindow();
+  const pageErrors = collectPageErrors(page);
+  await waitForUi(page);
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-tab-hooks').click();
+  await expect(page.getByTestId('hooks-state')).toHaveClass(/is-notInstalled/); // another token: not "installed"
+  await expect(page.getByTestId('hooks-leftovers')).toContainText('2');
+  await page.getByTestId('hooks-remove').click();
+  const modal = page.getByTestId('hooks-preview-modal');
+  await expect(modal.getByTestId('diff')).toBeVisible();
+  expect(readFileSync(settingsPath, 'utf8')).toBe(withLeftovers);
+  await modal.getByTestId('hooks-remove-confirm').click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByTestId('hooks-leftovers')).toHaveCount(0);
+  expect(readFileSync(settingsPath, 'utf8')).toBe(userOnly);
+  expect(pageErrors).toEqual([]);
 });

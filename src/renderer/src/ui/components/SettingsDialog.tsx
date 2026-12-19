@@ -417,7 +417,6 @@ function HooksTab(): React.JSX.Element {
   const env = useOffice((st) => st.env);
   const locale = useOffice((st) => st.locale);
   const now = useNow(15_000);
-  const [busy, setBusy] = useState(false);
   const transportSetting = useOffice((st) => st.settings.hooks.transport);
   const hooks = env?.hooks;
   const state = hooks ? (hooks.installed ? 'installed' : hooks.partial ? 'partial' : 'notInstalled') : null;
@@ -439,19 +438,6 @@ function HooksTab(): React.JSX.Element {
       if ((h.installed || h.partial) && h.transport !== h.targetTransport) officeActions().setHooksPreviewOpen(true);
     } catch {
       /* env refresh failed: the status row stays as it was */
-    }
-  };
-
-  const uninstall = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const status = await window.office.hooksUninstall();
-      if (env) officeActions().setEnv({ ...env, hooks: status });
-      officeActions().pushToast({ level: 'success', text: t('hooks.uninstalledToast') });
-    } catch (err) {
-      officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -546,6 +532,11 @@ function HooksTab(): React.JSX.Element {
           <span className="ao-mono-small">{hooks.error}</span>
         </div>
       ) : null}
+      {(hooks?.leftoverEntries ?? 0) > 0 ? (
+        <p className="ao-dim-small" data-testid="hooks-leftovers">
+          {t('hooks.leftovers', { n: hooks?.leftoverEntries ?? 0 })}
+        </p>
+      ) : null}
       {hooks?.updateAvailable && !portMismatch && !switchPending ? (
         // one quiet line, only here: the update is written only after its preview is confirmed
         <div className="ao-callout tone-info" data-testid="hooks-update">
@@ -565,10 +556,10 @@ function HooksTab(): React.JSX.Element {
           <Icon name="eye" size={14} />
           {t('hooks.preview')}
         </button>
-        {hooks && (hooks.installed || hooks.partial) ? (
-          <button type="button" className="ao-btn ghost" onClick={() => void uninstall()} disabled={busy}>
+        {hooks && (hooks.installed || hooks.partial || (hooks.leftoverEntries ?? 0) > 0) ? (
+          <button type="button" className="ao-btn ghost" onClick={() => officeActions().setHooksPreviewOpen(true, 'remove')} data-testid="hooks-remove">
             <Icon name="trash" size={14} />
-            {t('hooks.uninstall')}
+            {t('hooks.removeAll.open')}
           </button>
         ) : null}
       </div>
