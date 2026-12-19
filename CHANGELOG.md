@@ -132,6 +132,17 @@
 - `01f81ca` [v0.3.0] CHANGELOG: record the fixes made after the review of the macOS and board work
 - `da7f91a` [v0.3.0] Run the resume-command shell test with a no-op program that exists on macOS
   - 为什么：测试里用作“之后留下的 shell”的空程序在 macOS 上路径不同，导致 macOS 上这四项测试失败；断言没有变。
+- `9bf12e4` [v0.3.0] CHANGELOG: record the macOS test fix
+- `149e962` [v0.3.0] Apply the deferred main-window move also after app hide or minimize, and drop it when stale
+  - 为什么：窗口是否“看不见”必须在让它重新可见之前判断，否则整个应用被隐藏或窗口最小化时，记下的挪动会被丢掉，主窗口回来时盖在副屏上。
+- `a5de329` [v0.3.0] Make the board display select show where the board is or will go
+  - 为什么：副屏关着时下拉框总显示“自动”，实际却用上次保存的屏幕；再选一次“自动”不产生变化事件，什么也不会发生。
+- `534f526` [v0.3.0] On quit, delete only "continue in terminal" scripts older than 30 seconds
+  - 为什么：终端要先读完 shell 启动文件才执行脚本；点了“在终端继续”马上退出应用时，脚本已经被删掉。
+- `9a83159` [v0.3.0] Tell a cut-short transcript walk apart from the head-read cap in the self-check
+  - 为什么：只是读文件头的上限到了、而 24 小时内的结果其实完整时，自检不该显示“可能漏数”。
+- `586984e` [v0.3.0] Name the other settings files with office hooks in the precise-mode tab and the preview
+  - 为什么：状态显示“只装了一部分”，卸载还会改另一个文件，界面上却没写是哪个文件。
 
 ## v0.2.1 — 2026-12-18
 
