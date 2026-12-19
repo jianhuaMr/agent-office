@@ -134,6 +134,12 @@ describe('demo directory', () => {
     for (const s of directory.staff) for (const r of s.recent) for (const i of r.items ?? []) expect(i.path.startsWith('demo://')).toBe(true);
   });
 
+  it('(v0.3.0) says where everyone is, like the real directory: bound with a session, else in the office without one', () => {
+    for (const s of directory.staff) expect(s.presence, s.name).toBe(s.presentAgentId ? 'bound' : 'unbound');
+    expect(directory.staff.some((s) => s.presence === 'unbound')).toBe(true);
+    expect(directory.staff.some((s) => s.presence === 'bound')).toBe(true);
+  });
+
   it('is deterministic', () => {
     expect(buildDemoDirectory(agents, NOW, 'zh-CN')).toEqual(buildDemoDirectory(agents, NOW, 'zh-CN'));
   });

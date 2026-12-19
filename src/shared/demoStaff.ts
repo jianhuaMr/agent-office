@@ -173,7 +173,10 @@ export function buildDemoDirectory(agents: readonly AgentSnapshot[], now: number
       kindCounts: init.kind === 'staff' ? counts(d.theme, tasksDone) : {},
       recent: init.kind === 'staff' ? records(d, init.seed, Math.min(3, tasksDone)) : [],
       lastWorkedAt: init.lastWorkedAt ?? now,
-      presentAgentId: init.presentAgentId
+      presentAgentId: init.presentAgentId,
+      // (v0.3.0) like the real directory: everyone is in the office, with or without a session
+      // (the office sends the team home at night), so the demo shows its residents too
+      presence: init.presentAgentId ? 'bound' : 'unbound'
     };
     staff.push(s);
     return s;
