@@ -75,7 +75,7 @@ describe('board strip', () => {
     const m = strip([delivered('d'), idle('f1'), idle('f3')], { feed });
     const done = m.groups[2]!.rows;
     expect(done.map((r) => r.id)).toEqual(['d', 'f1', 'f3']);
-    expect(done[0]!.tag).toBe('交付待看');
+    expect(done[0]!.tag).toBe('已交付');
     expect(done[1]).toMatchObject({ tone: 'finished', tag: '', line: '完成：Fixed the rounding', time: '5分前' });
     expect(done[2]!.line).toBe('完成了一轮工作');
   });

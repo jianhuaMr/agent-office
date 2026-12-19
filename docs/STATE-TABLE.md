@@ -17,8 +17,8 @@
 | `working` | 工作中，有新鲜证据 | `working`：敲键盘 |
 | `waiting` | 确定在等你（hook 通知、AskUserQuestion、弹出的授权框） | `waiting`：举手 `!` |
 | `maybeWaiting` | 推测在等你授权（没有 hook，工具开始后转录安静了一段时间；或者收到了 `PermissionRequest`，但还没确认弹出了授权框） | `maybeWaiting`：小幅举手、琥珀色 `?` |
-| `done` | 一轮刚结束，交付待看 | `delivered`：桌上的文件 |
-| `idle` | 空闲，没有待看的东西 | `calm` |
+| `done` | 一轮刚结束，已交付 | `delivered`：桌上的文件 |
+| `idle` | 空闲，没有刚交付的东西 | `calm` |
 | `unconfirmed` | 按最后的证据还在工作，但已经几分钟没有新证据 | `unconfirmed`：静坐、灰色 `?` |
 | `error` | 这一轮因错误结束 | `error`：红色 `×` |
 | `ended` | 会话已结束（SessionEnd） | `offline`：离开办公室 |

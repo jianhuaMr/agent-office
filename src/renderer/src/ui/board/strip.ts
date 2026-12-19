@@ -4,7 +4,7 @@
  * the staff directory), worded with the widget's status helpers so a guess stays a guess.
  *
  * A status board, not a scoreboard: no totals, no "delivered today" counters, no ranking. Nothing
- * here marks anything as seen — a delivery stays "to review" however long the board shows it.
+ * here marks anything as seen — a delivery stays "delivered" however long the board shows it.
  *
  * Demo people (origin 'demo', invented) are marked on their row (`demo`, the widget's "演示" word)
  * and the board shows a demo badge while any are present (`demoCount`), as the top bar and the
@@ -31,7 +31,7 @@ export interface StripRow {
   dept: string;
   /** the attention level the row shows; 'finished' = a turn that ended, nothing unseen */
   tone: AttentionLevel | 'finished';
-  /** short level word ("可能在等你", "交付待看"); empty when the group says it all */
+  /** short level word ("可能在等你", "已交付"); empty when the group says it all */
   tag: string;
   line: string;
   time: string;

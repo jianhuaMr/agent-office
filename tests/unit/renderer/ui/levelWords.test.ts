@@ -19,7 +19,7 @@ const L = 'en' as const;
 const tr = (key: MessageKey, n = 2): string => translate(L, key, { n });
 const S = engineStrings(L);
 
-/** "2 more need you" / "incl. 2 to review" / " · 1 in error" / "Status changed to “X”" → the word */
+/** "2 more need you" / "incl. 2 delivered" / " · 1 in error" / "Status changed to “X”" → the word */
 function word(s: string): string {
   const quoted = /“(.+)”/.exec(s);
   return (quoted ? quoted[1]! : s)
@@ -105,7 +105,7 @@ describe('English level words (TRUST.md §2.6)', () => {
     expect(word(SURFACES.waiting![0]!)).toBe('need you');
     expect(word(SURFACES.maybeWaiting![0]!)).toBe('may need you');
     expect(SURFACES.error![0]).toBe('Error');
-    expect(word(SURFACES.delivered![0]!)).toBe('to review');
+    expect(word(SURFACES.delivered![0]!)).toBe('delivered');
     expect(SURFACES.idle![0]).toBe('Idle');
     expect(statusLabel('resting', L)).toBe('Resting');
     expect(translateCount(L, 'wdg.pill.error', 1)).toBe('1 error');

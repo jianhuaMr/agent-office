@@ -88,7 +88,7 @@ export function StatusDot({ status, pulse }: { status: DotTone; pulse?: boolean 
 
 /**
  * (WP9) The status pill of an agent: colour, dot and word all follow its attention level (TRUST.md
- * §2.6) — an unseen delivery is blue 交付待看 (also when the agent is idle or resting), a finished turn
+ * §2.6) — an unseen delivery is blue 已交付 (also when the agent is idle or resting), a finished turn
  * already seen is calm, a guessed wait pale amber with "?", silence grey 暂时无法确认.
  */
 export function StatusPill({ agent, locale, suffix }: { agent: AgentSnapshot; locale: Locale; suffix?: string }): React.JSX.Element {

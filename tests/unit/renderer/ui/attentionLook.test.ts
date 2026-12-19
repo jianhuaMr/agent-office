@@ -19,11 +19,11 @@ const agent = (id: string, extra: Partial<AgentSnapshot> = {}): AgentSnapshot =>
 const delivery = { at: NOW - 5_000, durationSec: 30, edits: 1, commands: 0 };
 
 describe('toneOf / toneLabel', () => {
-  it('an idle or resting agent with an unseen delivery is blue 交付待看', () => {
+  it('an idle or resting agent with an unseen delivery is blue 已交付', () => {
     for (const status of ['idle', 'resting', 'done'] as const) {
       const a = agent('a', { status, delivery });
       expect(toneOf(a)).toBe('delivered');
-      expect(toneLabel(a, 'zh-CN')).toBe('交付待看');
+      expect(toneLabel(a, 'zh-CN')).toBe('已交付');
     }
   });
 
@@ -47,13 +47,13 @@ describe('toneOf / toneLabel', () => {
 });
 
 describe('list row text (INT-TRUTH-1)', () => {
-  it('an idle or resting agent with an unseen delivery says 交付待看, never 空闲 or 打盹', () => {
+  it('an idle or resting agent with an unseen delivery says 已交付, never 空闲 or 打盹', () => {
     const d = { ...delivery, items: [{ path: '/work/demo/12月对账.xlsx', name: '12月对账.xlsx', kind: 'sheet' as const }] };
     const idle = agent('i', { status: 'idle', delivery: d, title: undefined });
     const resting = agent('r', { status: 'resting', delivery: d, title: '核对银行流水' });
-    expect(agentPhrase(idle, 'zh-CN')).toBe('交付待看：12月对账.xlsx');
-    expect(agentPhrase(resting, 'zh-CN')).toBe('交付待看：核对银行流水');
-    expect(agentPhrase(agent('n', { status: 'resting', delivery, title: undefined }), 'en')).toBe('To review');
+    expect(agentPhrase(idle, 'zh-CN')).toBe('已交付：12月对账.xlsx');
+    expect(agentPhrase(resting, 'zh-CN')).toBe('已交付：核对银行流水');
+    expect(agentPhrase(agent('n', { status: 'resting', delivery, title: undefined }), 'en')).toBe('Delivered');
     expect(agentPhrase(agent('c', { status: 'idle' }), 'zh-CN')).toBe('空闲，等新任务');
     // searching for "空闲" finds the calm agent only
     const cast = [idle, resting, agent('c', { status: 'idle' })];

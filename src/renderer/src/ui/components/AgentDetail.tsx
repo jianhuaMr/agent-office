@@ -817,7 +817,7 @@ function TimelineRow({
         : null;
   let text: ReactNode = e.text;
   // (WP9) a guessed wait is worded as a guess (可能在等你), never as 等你处理
-  // a turn that ended is logged as that, not "刚完成" (the list and the pill call it 空闲 / 交付待看)
+  // a turn that ended is logged as that, not "刚完成" (the list and the pill call it 空闲 / 已交付)
   if (e.kind === 'status' && e.status) {
     const key = statusLineKey(e);
     text = key === 'tl.statusMaybe' ? t('tl.statusMaybe') : e.status === 'done' ? t('tl.turnEnded') : t('tl.status', { status: statusLabel(e.status, locale) });

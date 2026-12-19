@@ -49,9 +49,9 @@ describe('office name tag follows the attention level', () => {
     const t = fillNameTag(tag(), snap({ status: 'idle', activity: 'none', delivery: { at: NOW - 1000, durationSec: 30, edits: 1, commands: 0 } }), 'zh-CN');
     expect(t.dot).toBe(LEGEND_COLOR.delivered);
     // the legend's word, as in the list and the widget — not "空闲"
-    expect(t.detail).toBe('交付待看');
+    expect(t.detail).toBe('已交付');
     const en = fillNameTag(tag(), snap({ status: 'idle', activity: 'none', delivery: { at: NOW - 1000, durationSec: 30, edits: 1, commands: 0 } }), 'en');
-    expect(en.detail).toBe('To review');
+    expect(en.detail).toBe('Delivered');
   });
 
   it('a calm agent says what the list says, with the calm dot (never "刚完成" in the delivered blue)', () => {

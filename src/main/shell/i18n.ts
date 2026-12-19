@@ -17,7 +17,7 @@ const zh = {
   'tray.maybeDetail': '可能在等你',
   'tray.unconfirmed': '暂时无法确认',
   'tray.empty': '办公室里还没有人',
-  'tray.delivered': '交付待看',
+  'tray.delivered': '已交付',
   'tray.deliveredTitle': '交付：{title}',
   'tray.more': '还有 {n} 位员工…',
   'tray.showOffice': '显示办公室',
@@ -103,9 +103,9 @@ const zh = {
 export type ShellStringKey = keyof typeof zh;
 
 const en: Record<ShellStringKey, string> = {
-  'tray.tooltip': 'Agent Office · {needs} need you{errors}{maybe} · {deliveries} to review',
-  'tray.tooltipWorking': 'Agent Office · {needs} need you{errors}{maybe} · {deliveries} to review · {working} working',
-  'tray.header': '{needs} need you{errors}{maybe} · {deliveries} to review · {working} working',
+  'tray.tooltip': 'Agent Office · {needs} need you{errors}{maybe} · {deliveries} delivered',
+  'tray.tooltipWorking': 'Agent Office · {needs} need you{errors}{maybe} · {deliveries} delivered · {working} working',
+  'tray.header': '{needs} need you{errors}{maybe} · {deliveries} delivered · {working} working',
   'tray.errorTooltip': ' · {n} errors',
   'tray.errorTooltipOne': ' · {n} error',
   'tray.errorHeader': ' · {n} errors',
@@ -115,7 +115,7 @@ const en: Record<ShellStringKey, string> = {
   'tray.maybeDetail': 'May need you',
   'tray.unconfirmed': 'Unconfirmed',
   'tray.empty': 'Nobody is in the office yet',
-  'tray.delivered': 'To review',
+  'tray.delivered': 'Delivered',
   'tray.deliveredTitle': 'Finished: {title}',
   'tray.more': '{n} more…',
   'tray.showOffice': 'Show Office',

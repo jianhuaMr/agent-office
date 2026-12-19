@@ -175,7 +175,7 @@ export function toneOf(a: AgentSnapshot): LegendTone {
   return attentionOf(a);
 }
 
-/** The status word for that look: "可能在等你" / "暂时无法确认" / "交付待看" / "休息中" / "空闲" … */
+/** The status word for that look: "可能在等你" / "暂时无法确认" / "已交付" / "休息中" / "空闲" … */
 export function toneLabel(a: AgentSnapshot, locale: Locale): string {
   const level = attentionOf(a);
   switch (level) {
