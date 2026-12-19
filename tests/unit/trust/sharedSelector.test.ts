@@ -1,20 +1,22 @@
 /**
- * (v0.3.0) The main window (list, top bar, office legend), the widget, the tray and the board read
- * one derived state: `attentionOf` / `buildRoster` / `countAttention` of src/shared/attention.ts
- * (docs/STATE-TABLE.md §6). Checked two ways: every surface's own selector gives exactly what the
- * shared one gives for agents in every state the registry produces, and no surface source derives
- * a level of its own from the raw status. All data is synthetic.
+ * (v0.3.0) The main window (list, top bar, office legend), the widget, the tray, the board and the
+ * notifications read one derived state: `attentionOf` / `buildRoster` / `countAttention` of
+ * src/shared/attention.ts (docs/STATE-TABLE.md §6). Checked two ways: every surface's own selector
+ * (the widget's cards and poses, the notifier's choice of which waits to notify) gives exactly
+ * what the shared one gives for agents in every state the registry produces, and no surface source
+ * derives a level of its own from the raw status. All data is synthetic.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { NormalizedEvent } from '@shared/events';
-import type { AgentSnapshot } from '@shared/types';
-import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
+import type { AgentSnapshot, FeedItem } from '@shared/types';
+import { attentionOf, buildRoster, countAttention, needsMe, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import { AgentRegistry } from '../../../src/main/core/model/registry';
 import { createParseContext, parseLine, type ParseContext } from '../../../src/main/core/transcript/parser';
 import { mapHookInput } from '../../../src/main/linkage/hooks/mapping';
 import { trayAgents, trayTooltip } from '../../../src/main/shell/trayMenu';
+import { FeedNotifier } from '../../../src/main/shell/notifications';
 
 // renderer modules are outside the node typecheck project: loaded at run time, typed here
 type Badges = Record<'working' | 'waiting' | 'maybe' | 'error' | 'unconfirmed', number>;
@@ -26,10 +28,22 @@ interface RendererSelectors {
     groups: { key: string; rows: { id: string }[] }[];
   };
 }
-const RENDERER = ['../../../src/renderer/src/store/selectors', '../../../src/renderer/src/ui/board/strip'];
-async function renderer(): Promise<RendererSelectors> {
-  const [selectors, strip] = (await Promise.all(RENDERER.map((p) => import(/* @vite-ignore */ p)))) as [RendererSelectors, RendererSelectors];
-  return { toneOf: selectors.toneOf, officeRoster: selectors.officeRoster, buildGroups: selectors.buildGroups, buildStrip: strip.buildStrip };
+interface WidgetModel {
+  rosterLayout(entries: readonly RosterEntry[], max: number): { shown: RosterEntry[]; more: unknown };
+  hotLevel(c: { waiting: number; error: number; maybeWaiting: number }): 'waiting' | 'error' | 'maybeWaiting' | null;
+  needsMeEntries(entries: readonly RosterEntry[]): RosterEntry[];
+  poseFor(entry: RosterEntry): { pose: string; uncertain: boolean };
+}
+const RENDERER = ['../../../src/renderer/src/store/selectors', '../../../src/renderer/src/ui/board/strip', '../../../src/renderer/src/ui/widget/model'];
+async function renderer(): Promise<RendererSelectors & { widget: WidgetModel }> {
+  const [selectors, strip, widget] = (await Promise.all(RENDERER.map((p) => import(/* @vite-ignore */ p)))) as [RendererSelectors, RendererSelectors, WidgetModel];
+  return { toneOf: selectors.toneOf, officeRoster: selectors.officeRoster, buildGroups: selectors.buildGroups, buildStrip: strip.buildStrip, widget };
+}
+
+/** a feed item and the level the shared selector gave its agent when it was emitted */
+interface Heard {
+  item: FeedItem;
+  level: AttentionLevel | undefined;
 }
 
 const T0 = Date.parse('2026-12-14T10:00:00.000Z');
@@ -37,10 +51,14 @@ const S = 1000;
 const ROOT = new URL('../../../', import.meta.url);
 
 /** One registry with a session in every state (and a subagent rolled up into its parent). */
-function office(): AgentSnapshot[] {
+function office(heard: Heard[] = []): AgentSnapshot[] {
   let now = T0;
   const reg = new AgentRegistry({ now: () => now, locale: 'en', timers: { setTimeout: () => 0, clearTimeout: () => {} } });
   reg.finishInitialLoad(now);
+  reg.onFeed((item) => {
+    const a = reg.get(item.agentId);
+    heard.push({ item, level: a ? attentionOf(a) : undefined });
+  });
   const ctxs = new Map<string, ParseContext>();
   const tx = (sid: string, rec: Record<string, unknown>): void => {
     let ctx = ctxs.get(sid);
@@ -83,7 +101,8 @@ function office(): AgentSnapshot[] {
 }
 
 describe('every surface reads the same derived state', () => {
-  const agents = office();
+  const heard: Heard[] = [];
+  const agents = office(heard);
   const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
   const roster = buildRoster(agents);
   const levels = new Set(agents.map(attentionOf));
@@ -136,6 +155,47 @@ describe('every surface reads the same derived state', () => {
     expect(ids('needs')).toEqual(at('waiting', 'error', 'maybeWaiting'));
     expect(ids('busy')).toEqual([...at('working'), ...at('unconfirmed')]);
     expect(ids('done')).toEqual(at('delivered'));
+  });
+
+  it('widget: the same cards in the same order, drawn by their shared level', async () => {
+    const { widget } = await renderer();
+    const { shown } = widget.rosterLayout(roster, 50);
+    expect(shown).toEqual(trayAgents(agents));
+    for (const e of shown) {
+      // with no subagent more urgent, a card's level is the agent's own, as in the main window
+      if (!e.urgentChild) expect(e.level, e.agent.id).toBe(attentionOf(e.agent));
+      const { pose, uncertain } = widget.poseFor(e);
+      // a guess (maybe waiting, cannot tell) is drawn as one; nothing certain is
+      expect(uncertain, e.agent.id).toBe(e.level === 'maybeWaiting' || e.level === 'unconfirmed');
+      expect(pose === 'raiseHand', e.agent.id).toBe(e.level === 'waiting' || e.level === 'maybeWaiting');
+    }
+    expect(widget.needsMeEntries(roster).map((e) => e.agent.id)).toEqual(roster.filter((e) => needsMe(e.level)).map((e) => e.agent.id));
+    expect(widget.hotLevel(countAttention(roster))).toBe('waiting');
+    expect(widget.hotLevel(countAttention(roster.filter((e) => e.level === 'maybeWaiting')))).toBe('maybeWaiting');
+  });
+
+  it('notifications: a wait is notified only while the shared level says certainly waiting', () => {
+    const shown: string[] = [];
+    const notifier = new FeedNotifier({
+      settings: () => ({ notifications: { waiting: true, finished: true } }),
+      locale: () => 'en',
+      isMainFocused: () => false,
+      show: (n) => shown.push(n.agentId ?? ''),
+      now: () => T0,
+      setTimer: () => () => {}
+    });
+    const waits = heard.filter((h) => h.item.kind === 'waiting');
+    const notified = waits.filter((h) => notifier.describe(h.item) !== null);
+    const silent = waits.filter((h) => notifier.describe(h.item) === null);
+    // both cases occur (so the checks below mean something)
+    expect(notified.length).toBeGreaterThan(0);
+    expect(silent.length).toBeGreaterThan(0);
+    for (const h of notified) expect(h.level, h.item.agentId).toBe('waiting');
+    for (const h of silent) expect(h.level, h.item.agentId).not.toBe('waiting');
+    // nobody the surfaces draw as only maybe waiting was notified
+    const maybe = new Set(roster.filter((e) => e.level === 'maybeWaiting').map((e) => e.agent.id));
+    expect(maybe.size).toBeGreaterThan(0);
+    for (const h of notified) expect(maybe.has(h.item.agentId), h.item.agentId).toBe(false);
   });
 
   it('no surface derives a level of its own from the raw state', () => {
