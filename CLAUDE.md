@@ -1,6 +1,7 @@
 # Agent Office — 仓库常设规则
 
 先读 `docs/AGENTS.md`（实现者守则）和 `docs/RELEASING.md`（发版、CHANGELOG 与提交信息规则）。
+改动只通过 PR 进入 `main`，哪些 PR 必须人工审批、哪些检查全绿即可合并，见 `docs/APPROVALS.md`。
 
 ## 隐私（本仓库是公开仓库，长期有效）
 
