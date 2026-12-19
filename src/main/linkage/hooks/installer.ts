@@ -640,6 +640,13 @@ export interface InstallerStatus {
   error?: string;
 }
 
+/**
+ * (v0.3.0) status() without a token: the office's settings file could not be read this run, so it
+ * cannot tell whether entries of its shape are the current install or leftovers.
+ */
+export const HOOKS_TOKEN_UNKNOWN =
+  "HOOKS_TOKEN_UNKNOWN: the office's settings file could not be read, so it cannot tell whether the hooks in settings.json are its current ones. Restart the app once the file can be read.";
+
 export interface WriteOutcome {
   changed: boolean;
   settingsPath: string;
@@ -782,8 +789,12 @@ export class HooksInstaller {
           const { text, exists } = await this.read(path);
           if (!exists) continue;
           const parsed = parseSettingsText(text);
+          if (!token) {
+            // the token is unknown: entries of our shape may be the current install's
+            if (countForeignTokenHooks(parsed, token) > 0) elsewhere.push(path);
+            continue;
+          }
           leftovers += countForeignTokenHooks(parsed, token);
-          if (!token) continue;
           const info = inspectHooks(parsed, this.deps.port(), token);
           if (info.present.length === 0) continue;
           elsewhere.push(path);
@@ -796,8 +807,24 @@ export class HooksInstaller {
     try {
       const { text, exists } = await this.read(settingsPath);
       const settings = exists ? parseSettingsText(text) : {};
+      if (!token) {
+        // (v0.3.0) the app's own settings could not be read, so the token our entries carry is
+        // unknown: entries of our shape can be neither "installed" nor "leftovers". Without any,
+        // "not installed" is certain; with some, they are reported as present, with the reason.
+        const ours = countForeignTokenHooks(settings, token) > 0 || elsewhere.length > 0;
+        return {
+          installed: false,
+          updateAvailable: false,
+          partial: ours,
+          settingsPath,
+          ports: [],
+          elsewhere,
+          leftovers: 0,
+          ...(ours ? { error: HOOKS_TOKEN_UNKNOWN } : {})
+        };
+      }
       leftovers += countForeignTokenHooks(settings, token);
-      if (!exists || !token) {
+      if (!exists) {
         return { installed: false, updateAvailable: false, partial: elsewhere.length > 0, settingsPath, ports: otherPorts, elsewhere, leftovers };
       }
       const info = inspectHooks(settings, this.deps.port(), token);

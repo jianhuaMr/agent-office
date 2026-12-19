@@ -639,6 +639,33 @@ describe('entries left in another config dir (primary dir moved to a login-shell
   });
 });
 
+describe('status without a token (the office\'s own settings could not be read this run)', () => {
+  const unknown = (): HooksInstaller =>
+    new HooksInstaller({ configDir: () => dir, port: () => port, token: () => '', transport: () => transport, log: () => {} });
+
+  it('entries of our shape are neither "installed" nor "leftovers": present, with the reason', async () => {
+    await installer.install(); // the current install, whose token the office cannot read now
+    const st = await unknown().status();
+    expect(st).toMatchObject({ installed: false, partial: true, leftovers: 0, ports: [] });
+    expect(st.error).toMatch(/^HOOKS_TOKEN_UNKNOWN:/);
+    // the same file with the token known: installed, nothing left over
+    expect(await installer.status()).toMatchObject({ installed: true, leftovers: 0 });
+  });
+
+  it('without any entry of our shape, "not installed" is certain', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    const st = await unknown().status();
+    expect(st).toMatchObject({ installed: false, partial: false, leftovers: 0 });
+    expect(st.error).toBeUndefined();
+  });
+
+  it('never installs with a token it does not have', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await expect(unknown().install()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    expect(read()).toEqual(USER_SETTINGS);
+  });
+});
+
 /** Lines of `before` that a line diff (longest common subsequence) reports as removed. */
 function removedLines(before: string, after: string): string[] {
   const a = before.split(/\r?\n/);

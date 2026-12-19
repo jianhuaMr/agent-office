@@ -3,6 +3,11 @@
  *
  * - load: parse + `sanitizeSettings` (corrupt/missing file -> defaults; a corrupt file is
  *   kept aside as `settings.json.corrupt-<ts>`)
+ * - (v0.3.0) a settings.json that exists but cannot be *read* (EACCES, EBUSY, EPERM… — held by an
+ *   antivirus or a sync client) is not missing and not corrupt: reading is retried briefly; if it
+ *   still fails, defaults are used in memory for this run (`unreadable`), nothing is ever written
+ *   over the file and no hook token is generated: the real token is unknown, so the hooks status
+ *   must not judge entries by a made-up one
  * - `update`: deep-merge + sanitize, notify listeners `(next, prev)` when something changed,
  *   persist with a debounced (300ms) atomic write (tmp file + rename); `flush()` writes now;
  *   `flushSync()` writes pending changes synchronously (system shutdown, v0.3.0)
@@ -42,10 +47,16 @@ export interface SettingsStoreOptions {
   inMemory?: boolean;
   /** (v0.3.0) settings.json exists but could not be read (the error) or parsed ('corrupt'): defaults are used */
   onLoadIssue?: (err: unknown) => void;
+  /** (tests) file reading */
+  readFile?: (path: string) => Promise<string>;
+  /** (v0.3.0) waits between read attempts of a file that exists but cannot be read */
+  retryDelaysMs?: readonly number[];
 }
 
 export const SETTINGS_FILE = 'settings.json';
 const DEBOUNCE_MS = 300;
+/** (v0.3.0) settings.json exists but cannot be read: tried again after these waits (~1 s in all) */
+export const SETTINGS_READ_RETRY_DELAYS_MS: readonly number[] = [100, 300, 600];
 
 export function resolveLocale(setting: LocaleSetting, systemLocale: string): Locale {
   if (setting === 'zh-CN' || setting === 'en') return setting;
@@ -96,7 +107,9 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
       systemLocale ??= () => app.getLocale();
     }
   }
-  const persistent = filePath.length > 0;
+  let persistent = filePath.length > 0;
+  /** (v0.3.0) the file exists but could not be read: in memory for this run, token unknown */
+  let unreadable = false;
   const sysLocale = systemLocale ?? (() => 'en');
 
   /* ------------------------------------ load ------------------------------------ */
@@ -107,12 +120,26 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
   let schemaVersion = SETTINGS_SCHEMA_VERSION;
   if (persistent) {
     let text: string | undefined;
-    try {
-      text = await readFile(filePath, 'utf8');
-    } catch (err) {
-      if ((err as { code?: string }).code !== 'ENOENT') {
-        log(`cannot read ${filePath}: ${errMsg(err)}`);
+    const read = opts.readFile ?? ((p: string) => readFile(p, 'utf8'));
+    const delays = opts.retryDelaysMs ?? SETTINGS_READ_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        text = await read(filePath);
+        break;
+      } catch (err) {
+        if ((err as { code?: string }).code === 'ENOENT') break;
+        const wait = delays[attempt];
+        if (wait !== undefined) {
+          await new Promise((r) => setTimeout(r, wait));
+          continue;
+        }
+        // never write defaults over a file we could not read: it holds the user's settings and
+        // the hook token the installed hooks carry
+        log(`cannot read ${filePath}: ${errMsg(err)}; defaults are used for this run and nothing is saved`);
         opts.onLoadIssue?.(err);
+        unreadable = true;
+        persistent = false;
+        break;
       }
     }
     if (text !== undefined) {
@@ -137,7 +164,7 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
       }
     }
   }
-  if (!current.hooks.token) {
+  if (!current.hooks.token && !unreadable) {
     current = { ...current, hooks: { ...current.hooks, token: genToken() } };
     dirtyOnLoad = true;
   }
@@ -224,11 +251,12 @@ export async function createSettingsStore(opts: SettingsStoreOptions = {}): Prom
 
   const store: SettingsStore = {
     filePath,
+    unreadable,
     get: () => current,
     update(patch: DeepPartial<Settings>): Settings {
       const prev = current;
       let next = sanitizeSettings(patch, prev);
-      if (!next.hooks.token) next = { ...next, hooks: { ...next.hooks, token: genToken() } };
+      if (!next.hooks.token && !unreadable) next = { ...next, hooks: { ...next.hooks, token: genToken() } };
       if (JSON.stringify(next) === JSON.stringify(prev)) return prev;
       current = next;
       schedule();

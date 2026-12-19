@@ -41,6 +41,11 @@ export interface SettingsStore {
   flush(): Promise<void>;
   /** (v0.3.0) writes pending changes synchronously (system shutdown / log out: no time to wait) */
   flushSync?(): void;
+  /**
+   * (v0.3.0) settings.json exists but could not be read: defaults in memory for this run, nothing
+   * is written, and `hooks.token` stays empty (the real one is unknown; none is generated)
+   */
+  readonly unreadable?: boolean;
 }
 
 export interface EventSink {
