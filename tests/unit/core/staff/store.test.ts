@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { emptyStaffFile, parseStaffFile, STAFF_FILE } from '../../../../src/main/core/staff/file';
+import { emptyStaffFile, parseStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
 import { bindStaff, ensureDepartment } from '../../../../src/main/core/staff/logic';
 import { StaffStore, badFileName } from '../../../../src/main/core/staff/store';
 import { tempDir } from '../helpers';
@@ -268,6 +268,58 @@ describe('parseStaffFile', () => {
     expect(f.counted).toEqual({ 'sess-a': T0 });
     expect(f.cwdKeys).toEqual({ '/work/a/sub': '/work/a' });
   });
+  it('partial damage: one damaged record never takes the valid ones with it; the damage is counted', () => {
+    const dept = (id: string, key: string) => ({ id, projectKey: key, folderName: key.split('/').pop(), cwd: key, theme: 'docs', themeSource: 'auto', pinned: false, temporary: false, createdAt: T0, lastActiveAt: T0 });
+    const person = (id: string, departmentId: string, slot: number) => ({ id, departmentId, kind: 'staff', slot, names: { 'zh-CN': `测试${slot}`, en: `Tester ${slot}` }, seed: slot, hiredAt: T0, days: [], tasksDone: 0, kindCounts: {}, recent: [] });
+    const raw = {
+      version: 1,
+      recordingSince: T0,
+      departments: [dept('d1', '/work/alpha'), 'garbage', dept('d2', '/work/beta'), dept('d1', '/work/dupe')],
+      staff: [person('s1', 'd1', 0), { id: 's2', departmentId: 'd1', names: 7 }, null, person('s3', 'd2', 1), person('s1', 'd2', 2)],
+      bindings: { a: { staffId: 's1', at: T0 }, b: { staffId: 's2', at: T0 }, c: 'x', d: { staffId: 's3', at: T0 } },
+      counted: { a: T0, b: -1 },
+      cwdKeys: 'not a map'
+    };
+    const rep = parseStaffFileReport(JSON.stringify(raw))!;
+    expect(rep.file.departments.map((d) => d.id)).toEqual(['d1', 'd2']);
+    expect(rep.file.staff.map((s) => [s.id, s.departmentId])).toEqual([
+      ['s1', 'd1'],
+      ['s3', 'd2']
+    ]);
+    expect(rep.file.bindings).toEqual({ a: { staffId: 's1', at: T0 }, d: { staffId: 's3', at: T0 } });
+    expect(rep.file.counted).toEqual({ a: T0 });
+    expect(rep.file.cwdKeys).toEqual({});
+    // departments 2 + staff 3 + bindings 2 + counted 1 + cwdKeys section 1
+    expect(rep.dropped).toBe(9);
+    expect(parseStaffFile(JSON.stringify(raw))).toEqual(rep.file);
+    // a clean file reports nothing
+    expect(parseStaffFileReport(JSON.stringify({ ...raw, departments: [dept('d1', '/work/alpha')], staff: [person('s1', 'd1', 0)], bindings: {}, counted: {}, cwdKeys: {} }))?.dropped).toBe(0);
+  });
+
+  it('partial damage on load: the valid records are kept and one line says how many were not (no content)', async () => {
+    const d = dir();
+    const filePath = join(d, STAFF_FILE);
+    const secret = 'PLACEHOLDER-CONTENT-THAT-MUST-NOT-BE-LOGGED';
+    const raw = {
+      version: 1,
+      recordingSince: T0,
+      departments: [{ id: 'd1', projectKey: '/work/alpha' }],
+      staff: [
+        { id: 's1', departmentId: 'd1', names: { 'zh-CN': '甲', en: 'Alpha' }, slot: 0 },
+        { id: 's2', departmentId: 'd1', names: { 'zh-CN': secret } }
+      ]
+    };
+    writeFileSync(filePath, JSON.stringify(raw));
+    const logs: string[] = [];
+    const s = await StaffStore.open({ filePath, log: (m) => logs.push(m) });
+    expect(s.state).toBe('loaded');
+    expect(s.data.staff.map((p) => p.id)).toEqual(['s1']);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^staff\.json: 1 damaged entries left out/);
+    expect(logs[0]).not.toContain(secret);
+    expect(logs[0]).not.toContain(d);
+  });
+
   it('rejects what is not a staff file', () => {
     expect(parseStaffFile('nope')).toBeUndefined();
     expect(parseStaffFile('[]')).toBeUndefined();

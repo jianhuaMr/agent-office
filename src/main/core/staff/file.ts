@@ -223,10 +223,20 @@ function sanitizeStaff(v: unknown, deptIds: ReadonlySet<string>): StoredStaff | 
 
 /**
  * Parse `staff.json`. `undefined` when the content is not a usable file at all (not JSON, wrong
- * version, no recordingSince) — the store then backs it up and starts fresh. Individual bad
+ * version, no recordingSince) — the store then restores a backup (or starts fresh). Individual bad
  * entries are dropped, the rest is kept.
  */
 export function parseStaffFile(content: string): StaffFile | undefined {
+  return parseStaffFileReport(content)?.file;
+}
+
+/**
+ * `parseStaffFile` plus how many entries were damaged and left out (a department, a person, a
+ * binding, a counted mark or a folder key that did not validate, or a whole section of the wrong
+ * type). Every entry is validated on its own: one damaged record never takes the valid ones with
+ * it. A person whose department is gone is left out too (nowhere to sit).
+ */
+export function parseStaffFileReport(content: string): { file: StaffFile; dropped: number } | undefined {
   let raw: unknown;
   try {
     raw = JSON.parse(content);
@@ -237,13 +247,26 @@ export function parseStaffFile(content: string): StaffFile | undefined {
   const recordingSince = time(raw.recordingSince);
   if (recordingSince === undefined) return undefined;
   const file = emptyStaffFile(recordingSince);
+  let dropped = 0;
+  /** the entries of an array section; a section that is there but not an array counts as one damaged entry */
+  const list = (v: unknown): unknown[] => {
+    if (Array.isArray(v)) return v;
+    if (v !== undefined) dropped++;
+    return [];
+  };
+  /** the same for a map section */
+  const map = (v: unknown): [string, unknown][] => {
+    if (isObj(v)) return Object.entries(v);
+    if (v !== undefined) dropped++;
+    return [];
+  };
   const seenDept = new Set<string>();
-  for (const d of Array.isArray(raw.departments) ? raw.departments : []) {
+  for (const d of list(raw.departments)) {
     const dep = sanitizeDepartment(d);
     if (dep && !seenDept.has(dep.id)) {
       seenDept.add(dep.id);
       file.departments.push(dep);
-    }
+    } else dropped++;
   }
   // one department per area (a hand-edited file may say otherwise)
   const areaTaken = new Set<number>();
@@ -253,34 +276,30 @@ export function parseStaffFile(content: string): StaffFile | undefined {
     else areaTaken.add(d.area);
   }
   const seenStaff = new Set<string>();
-  for (const s of Array.isArray(raw.staff) ? raw.staff : []) {
+  for (const s of list(raw.staff)) {
     const st = sanitizeStaff(s, seenDept);
     if (st && !seenStaff.has(st.id)) {
       seenStaff.add(st.id);
       file.staff.push(st);
-    }
+    } else dropped++;
   }
-  if (isObj(raw.bindings)) {
-    for (const [k, b] of Object.entries(raw.bindings)) {
-      if (k.length > ID_MAX || !isObj(b)) continue;
-      const staffId = text(b.staffId, ID_MAX);
-      const at = time(b.at);
-      if (staffId && at !== undefined && seenStaff.has(staffId)) file.bindings[k] = { staffId, at };
-    }
+  for (const [k, b] of map(raw.bindings)) {
+    const staffId = isObj(b) ? text(b.staffId, ID_MAX) : undefined;
+    const at = isObj(b) ? time(b.at) : undefined;
+    if (k.length <= ID_MAX && staffId && at !== undefined && seenStaff.has(staffId)) file.bindings[k] = { staffId, at };
+    else dropped++;
   }
-  if (isObj(raw.counted)) {
-    for (const [k, at] of Object.entries(raw.counted)) {
-      const t = time(at);
-      if (k.length <= ID_MAX && t !== undefined) file.counted[k] = t;
-    }
+  for (const [k, at] of map(raw.counted)) {
+    const t = time(at);
+    if (k.length <= ID_MAX && t !== undefined) file.counted[k] = t;
+    else dropped++;
   }
   const floor = time(raw.countedFloor);
   if (floor !== undefined) file.countedFloor = floor;
-  if (isObj(raw.cwdKeys)) {
-    for (const [k, key] of Object.entries(raw.cwdKeys)) {
-      const t = text(key, PATH_MAX);
-      if (k.length <= PATH_MAX && t) file.cwdKeys[k] = t;
-    }
+  for (const [k, key] of map(raw.cwdKeys)) {
+    const t = text(key, PATH_MAX);
+    if (k.length <= PATH_MAX && t) file.cwdKeys[k] = t;
+    else dropped++;
   }
-  return file;
+  return { file, dropped };
 }

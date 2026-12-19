@@ -15,9 +15,9 @@
  */
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { GitProbe } from './departments';
-import { emptyStaffFile, parseStaffFile, type StaffFile } from './file';
+import { emptyStaffFile, parseStaffFileReport, type StaffFile } from './file';
 
 export const STAFF_SAVE_DEBOUNCE_MS = 1_000;
 /** pauses between attempts to read a staff.json that exists but cannot be read */
@@ -148,8 +148,12 @@ export class StaffStore {
         await new Promise((r) => setTimeout(r, wait));
       }
     }
-    const parsed = parseStaffFile(content);
-    if (parsed) return { data: parsed, state: 'loaded' };
+    const parsed = parseStaffFileReport(content);
+    if (parsed) {
+      // partial damage: the valid entries are kept; say how many were not (a count, never content)
+      const message = parsed.dropped ? `${basename(opts.filePath)}: ${parsed.dropped} damaged entries left out, the rest is kept` : undefined;
+      return { data: parsed.file, state: 'loaded', message };
+    }
     // corrupt: keep the bad file for inspection, start a fresh directory
     const bad = badFileName(opts.filePath, now);
     try {
