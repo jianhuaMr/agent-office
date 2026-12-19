@@ -1,0 +1,108 @@
+{
+  "$comment": "PR approval policy (docs/APPROVALS.md), read by scripts/pr-policy.mjs. Globs: `**` = any number of path segments (also none), `*` = any characters within one segment. Class A = needs the label `approved`; class C = shared paths, a warning when another open PR touches the same file.",
+  "labels": {
+    "approved": "人工已批",
+    "product": "产品改动"
+  },
+  "a": [
+    {
+      "group": "发布与自动更新",
+      "paths": [
+        ".github/workflows/**",
+        ".github/approval-policy.json",
+        "electron-builder.yml",
+        "scripts/release-notes.mjs",
+        "scripts/pr-policy.mjs",
+        "src/main/shell/updater.ts",
+        "package.json",
+        "package-lock.json"
+      ]
+    },
+    {
+      "group": "凭据与 Claude 配置目录",
+      "paths": [
+        "src/main/linkage/hooks/**",
+        "src/main/core/configDirs.ts",
+        "src/main/linkage/claudeEnv.ts",
+        "src/main/linkage/index.ts",
+        "src/main/diagnostics/logRedact.ts"
+      ]
+    },
+    {
+      "group": "工具权限",
+      "paths": ["src/main/linkage/sdkRunner.ts", "src/main/sdk.ts"]
+    },
+    {
+      "group": "安全边界",
+      "paths": [
+        "src/main/ipc.ts",
+        "src/preload/**",
+        "src/shared/ipc.ts",
+        "src/main/shell/windows.ts",
+        "src/main/index.ts",
+        "src/renderer/*.html"
+      ]
+    },
+    {
+      "group": "起进程 / 打开路径",
+      "paths": ["src/main/shell/terminal.ts", "src/main/shell/index.ts", "src/main/core/delivery/open.ts"]
+    },
+    {
+      "group": "用户数据与迁移",
+      "paths": [
+        "src/main/core/settingsStore.ts",
+        "src/main/core/settingsMigrations.ts",
+        "src/main/core/acks.ts",
+        "src/main/core/staff/**",
+        "src/main/linkage/officeSessions.ts",
+        "src/main/shell/windowState.ts"
+      ]
+    },
+    {
+      "group": "启动流程",
+      "paths": ["src/main/index.ts", "src/main/core/index.ts"]
+    },
+    {
+      "group": "规则本身",
+      "paths": ["CLAUDE.md", "docs/AGENTS.md", "docs/RELEASING.md", "docs/TRUST.md", "docs/APPROVALS.md"]
+    }
+  ],
+  "c": [
+    {
+      "group": "更新日志（PR 不改，合并的人按顺序追加开发记录）",
+      "paths": ["CHANGELOG.md"]
+    },
+    {
+      "group": "界面文案（只在末尾追加新键；改键、删键排队）",
+      "paths": ["src/renderer/src/i18n/*.ts"]
+    },
+    {
+      "group": "契约（单独的小 PR 先合并；只加可选字段）",
+      "paths": [
+        "src/shared/*",
+        "src/main/contracts.ts",
+        "src/renderer/src/engine/api.ts",
+        "src/shared/ipc.ts",
+        "src/preload/**"
+      ]
+    },
+    {
+      "group": "依赖（同一时间只有一个依赖 PR）",
+      "paths": ["package.json", "package-lock.json"]
+    },
+    {
+      "group": "热点文件（同一时间只有一个进行中的 PR）",
+      "paths": [
+        "src/main/core/model/registry.ts",
+        "src/renderer/src/engine/engine.ts",
+        "src/renderer/src/ui/components/AgentDetail.tsx",
+        "src/renderer/src/ui/app.css",
+        "src/main/shell/index.ts",
+        "src/main/core/index.ts",
+        "tests/unit/core/helpers.ts",
+        "tests/e2e/helpers.ts",
+        "src/renderer/src/mock/officeApiMock.ts"
+      ]
+    }
+  ]
+}
