@@ -143,6 +143,9 @@
   - 为什么：只是读文件头的上限到了、而 24 小时内的结果其实完整时，自检不该显示“可能漏数”。
 - `586984e` [v0.3.0] Name the other settings files with office hooks in the precise-mode tab and the preview
   - 为什么：状态显示“只装了一部分”，卸载还会改另一个文件，界面上却没写是哪个文件。
+- `0a28b47` [v0.3.0] CHANGELOG: record the second round of review fixes
+- `8790361` [v0.3.0] BOARD.md: state when a deferred main-window move is applied and when it is dropped
+  - 为什么：文档写的行为比代码实际做到的多：整个应用被隐藏后用程序坞或 Cmd+Tab 回来时，这次挪动会作废。文档改为如实写明并列为已知限制。
 
 ## v0.2.1 — 2026-12-18
 
