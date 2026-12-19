@@ -173,6 +173,10 @@ src/
 - `historical` 事件只重建状态，不发 Feed/通知；载入完成后按“最后事件时间”套用计时阈值（例如 2 小时前结束的会话直接是 offline）。
 - 子代理：`kind:'subagent'`，`parentId` 指向主会话员工；主会话员工的 `Agent`/`Task` 工具 `input.description`/`subagent_type` 用于给子代理命名（按时间先后与未匹配的子代理文件配对，配不上就用默认名）。子代理文件长时间无增长 → offline（离场）。
 - 同一会话多来源：hook/sdk 的事件优先级高于 transcript 推断（例如 hook 给出的 waiting 是 certain）。
+- （0.3.0）代码分层，都在 `src/main/core/model/`，新功能加在外层，不往状态机里塞：
+  1. **信号进门** `intake.ts`：校验事件、标记“正在发生 / 回放历史”、乱序窗口与去重规则（`docs/STATE-TABLE.md` §5）；
+  2. **每个会话的状态** `machine/`：严格按 `docs/STATE-TABLE.md` 的决策表，按关注点拆成几个小文件（`store` → `status` → `work` → `waits` → `tools` → `turns` → `lifecycle` → `index`）；
+  3. **画面数据** `view.ts`：快照、统计、给员工档案的在场信息；`registry.ts` 只是对外的入口。
 
 ### 5.5 安全
 
