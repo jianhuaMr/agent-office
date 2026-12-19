@@ -158,6 +158,22 @@
   - 为什么：档案文件一旦损坏就被整个重置，名字、装扮、座位全部丢失。现在保留最近几份完好的副本，损坏时从最新的一份恢复，损坏的文件留作排查。
 - `acbdbc1` [v0.3.0] Test staff.json compatibility with 0.2.1 in both directions
   - 为什么：升级后要能原样读出 0.2.1 的档案，新版写出的档案退回 0.2.1 也要能读；用合成数据和冻结的旧读取逻辑锁住这一点。
+- `5c56a31` [v0.3.0] CHANGELOG: record the staff file safety work
+  - 为什么：开发记录要覆盖每个提交。
+- `a551e83` [v0.3.0] Remove the dispatch, follow-up, interrupt, end and approval UI
+  - 为什么：办公室改为只看不碰：它不再替人发起、追加、中断、结束会话，也不在办公室里审批；这些都回到 Claude 里做，办公室只如实呈现。
+- `8d7241a` [v0.3.0] Remove the SDK runner, the dispatch IPC and the approval contract
+  - 为什么：界面去掉之后，后台启动和操控会话的代码、通道与类型已无人使用，留着只会增加出错和误用的可能。
+- `5e7c7ea` [v0.3.0] List sessions an earlier version started, read-only, in Settings
+  - 为什么：旧版本从办公室派出的会话不能凭空消失；在设置里只读列出，并给出在 Claude 里继续的命令。
+- `0b38e6d` [v0.3.0] Drop the dispatch settings with a settings migration
+  - 为什么：派活相关设置已无意义；用一次迁移删除，旧设置文件照常读取，退回旧版本也能正常打开。
+- `02a0fa8` [v0.3.0] Remove the dependencies only dispatching needed
+  - 为什么：这些依赖只为派活服务，去掉后安装包更小，需要跟进的第三方代码也更少。
+- `5a4afb5` [v0.3.0] Add a guard test that keeps the office read-only
+  - 为什么：用测试锁住“只看不碰”：以后任何改动若重新引入操控会话的依赖、进程或通道，测试会直接失败。
+- `721993e` [v0.3.0] Rewrite the docs for an office that only shows sessions
+  - 为什么：文档要和产品一致，不能再描述已经去掉的派活功能。
 
 ## v0.2.1 — 2026-12-18
 
