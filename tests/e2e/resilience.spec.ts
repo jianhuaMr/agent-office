@@ -104,9 +104,13 @@ const OFFICE_READY = `!!document.querySelector('[data-testid="app"][data-ready="
 
 test('a crashed main window reloads by itself; repeated crashes show the fallback page, "重新打开" restores the office', async () => {
   app = await launchApp({ env: FAST_RECOVERY });
-  const page = await app.mainWindow();
-  await waitForUi(page);
+  await app.mainWindow();
   const id = await windowIdOf(app, 'index.html');
+  // ready, checked through the main process like every later step: no Playwright command may be
+  // in flight on the page's own DevTools session when it is crashed. A reply that arrives after
+  // the crash (e.g. to the object release that follows a locator wait) trips an assertion inside
+  // Playwright and takes the whole connection down ("Target crashed").
+  await expect.poll(() => inWindow(app!, id, OFFICE_READY), { timeout: 20_000 }).toBe(true);
 
   // one crash: the office comes back by itself
   await crashWindow(app, id);
