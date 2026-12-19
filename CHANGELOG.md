@@ -149,6 +149,15 @@
 - `c016569` [v0.3.0] CHANGELOG: record the board documentation correction
 - `8e7519f` [v0.3.0] Check the wrong-token answer for a large body without racing the connection close
   - 为什么：服务器只看请求头就拒绝并关闭连接，客户端还在写大请求体时可能先收到连接重置；这项测试在 macOS 上因此偶发失败。改为只发请求头再读状态码，期望值不变。
+- `6e22d81` [v0.3.0] CHANGELOG: record the hook server test fix
+- `8e6c5e2` [v0.3.0] Staff file: count damaged entries and log how many were left out
+  - 为什么：同事档案里有个别条目损坏时，以前悄悄丢掉、不留痕迹；现在记一行数量（不含内容和完整路径），也为“只有完全完好的文件才进备份”提供判断依据。
+- `374152f` [v0.3.0] Staff store: fsync before rename; remove temp files a crash left behind
+  - 为什么：临时文件没落盘就改名，断电时可能留下半截文件；上次崩溃留下的临时文件也没人清理。
+- `5aaa044` [v0.3.0] Staff store: rolling backups; restore a damaged staff.json from the newest valid one
+  - 为什么：档案文件一旦损坏就被整个重置，名字、装扮、座位全部丢失。现在保留最近几份完好的副本，损坏时从最新的一份恢复，损坏的文件留作排查。
+- `acbdbc1` [v0.3.0] Test staff.json compatibility with 0.2.1 in both directions
+  - 为什么：升级后要能原样读出 0.2.1 的档案，新版写出的档案退回 0.2.1 也要能读；用合成数据和冻结的旧读取逻辑锁住这一点。
 
 ## v0.2.1 — 2026-12-18
 
