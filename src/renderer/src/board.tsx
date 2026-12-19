@@ -5,6 +5,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installRendererErrorReporting, RootErrorBoundary } from './ui/RootErrorBoundary';
+import { startHeartbeat } from './ui/lib/heartbeat';
 import { BoardApp } from './ui/board/BoardApp';
 import './ui/theme.css';
 
@@ -14,6 +15,7 @@ async function bootstrap(): Promise<void> {
     installOfficeApiMock({ windowKind: 'board' });
   }
   installRendererErrorReporting();
+  startHeartbeat();
   const root = document.getElementById('root');
   if (!root) throw new Error('#root element missing');
   createRoot(root).render(

@@ -50,7 +50,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
-import { RendererGuard } from './rendererGuard';
+import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
 import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, isHttpUrl, willNavigatePlan, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
@@ -64,6 +64,8 @@ const WIDGET_FALLBACK_SIZE: Size = { width: 240, height: 110 };
 /** E2E runs load the pages with `?e2e=1`: the renderer then exposes its engines for tests (ui/lib/e2e.ts). */
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const E2E_QUERY = E2E ? { e2e: '1' } : undefined;
+/** (v0.3.0) the widget's page: E2E may shorten its heartbeat (recovery.ts heartbeatTimingFromEnv) */
+const WIDGET_QUERY = E2E ? { e2e: '1', ...(HEARTBEAT_E2E ? { hb: String(HEARTBEAT_E2E.beatMs) } : {}) } : undefined;
 
 /**
  * Shared hardening for every app window: no navigation away, external links -> browser.
@@ -416,16 +418,17 @@ export class WindowManager {
     new RendererGuard({
       win,
       kind: 'widget',
-      load: () => loadRendererPage(win, 'widget', E2E_QUERY),
+      load: () => loadRendererPage(win, 'widget', WIDGET_QUERY),
       locale: () => this.deps.settings.locale(),
       closing: () => this.quitting || this.disposed || this.widget !== win,
       onFallback: () => this.showWidgetFallback(win),
+      heartbeat: true,
       onReopen: () => {
         if (!win.isDestroyed() && this.deps.settings.get().widget.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
       },
       log: this.log
     });
-    void loadRendererPage(win, 'widget', E2E_QUERY).catch((err: unknown) => {
+    void loadRendererPage(win, 'widget', WIDGET_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load widget window', err);
     });
     this.log(`widget opened at ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height} (${this.widgetAnchor}, ${resolved.form})`);

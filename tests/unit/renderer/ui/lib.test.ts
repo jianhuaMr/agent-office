@@ -198,3 +198,16 @@ describe('latestError', () => {
     ).toBe('Bash failed');
   });
 });
+
+describe('heartbeatMs (the widget and the board beat to the main process)', () => {
+  it('the default, unless an E2E page asks for a shorter one', async () => {
+    const { heartbeatMs } = await import('../../../../src/renderer/src/ui/lib/heartbeat');
+    const { RENDERER_HEARTBEAT_MS } = await import('@shared/ipc');
+    expect(heartbeatMs('?e2e=1&hb=300', true)).toBe(300);
+    expect(heartbeatMs('?hb=300', false)).toBe(RENDERER_HEARTBEAT_MS);
+    expect(heartbeatMs('?e2e=1&hb=1', true)).toBe(RENDERER_HEARTBEAT_MS);
+    expect(heartbeatMs('', true)).toBe(RENDERER_HEARTBEAT_MS);
+    // well inside the main process's limit (several beats)
+    expect(RENDERER_HEARTBEAT_MS).toBeLessThanOrEqual(10_000);
+  });
+});

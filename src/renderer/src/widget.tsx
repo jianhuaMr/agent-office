@@ -2,6 +2,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installRendererErrorReporting, RootErrorBoundary } from './ui/RootErrorBoundary';
+import { startHeartbeat } from './ui/lib/heartbeat';
 import { officeStore } from './store/store';
 import { WidgetApp } from './ui/widget/WidgetApp';
 
@@ -23,6 +24,7 @@ async function bootstrap(): Promise<void> {
     installOfficeApiMock({ windowKind: 'widget' });
   }
   installRendererErrorReporting();
+  startHeartbeat();
   const root = document.getElementById('root');
   if (!root) throw new Error('#root element missing');
   createRoot(root).render(

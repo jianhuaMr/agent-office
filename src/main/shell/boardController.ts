@@ -39,12 +39,14 @@ import {
   type DisplayInfo
 } from './board';
 import { hardenWindow } from './windows';
-import { RendererGuard } from './rendererGuard';
+import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
 import { debounce, DISPLAY_SETTLE_MS } from './windowState';
 
 const BG = '#1b1820';
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
+/** (v0.3.0) the board's page: E2E may shorten its heartbeat (recovery.ts heartbeatTimingFromEnv) */
+const BOARD_QUERY = E2E ? { e2e: '1', ...(HEARTBEAT_E2E ? { hb: String(HEARTBEAT_E2E.beatMs) } : {}) } : undefined;
 /** a connecting display sends several events and its work area settles late */
 export const BOARD_DISPLAY_DEBOUNCE_MS = DISPLAY_SETTLE_MS;
 
@@ -317,12 +319,13 @@ export class BoardController {
     new RendererGuard({
       win,
       kind: 'board',
-      load: () => loadRendererPage(win, 'board', E2E ? { e2e: '1' } : undefined),
+      load: () => loadRendererPage(win, 'board', BOARD_QUERY),
       locale: () => this.deps.settings.locale(),
       closing: () => this.quitting || this.disposed || this.win !== win,
+      heartbeat: true,
       log: this.deps.log
     });
-    void loadRendererPage(win, 'board', E2E ? { e2e: '1' } : undefined).catch((err: unknown) => {
+    void loadRendererPage(win, 'board', BOARD_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load board window', err);
     });
     this.deps.log(`board: shown on #${display.id} "${display.label}" ${rect.width}x${rect.height} at ${rect.x},${rect.y}`);

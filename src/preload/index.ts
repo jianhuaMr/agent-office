@@ -82,6 +82,7 @@ const api: OfficeAPI = {
   pastOfficeSessions: () => invoke('office:pastSessions'),
   openLogFolder: () => invoke('diagnostics:openLogFolder'),
   reportRendererError: (where, name) => send('diagnostics:rendererError', where, name),
+  heartbeat: () => send('shell:heartbeat'),
 
   onAgents: (cb) => subscribe('agents:update', cb),
   onFeed: (cb) => subscribe('feed:item', cb),

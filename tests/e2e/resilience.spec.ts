@@ -169,6 +169,26 @@ test('a crashed widget page reloads by itself; repeated crashes show the compact
   await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
 });
 
+test('a widget page stuck in a loop (no input, so never "unresponsive") is restarted by the heartbeat watchdog', async () => {
+  // beats every 300 ms; the main process gives up after 1.2 s without one (the real ones: 5 s, 30 s)
+  app = await launchApp({ env: { ...FAST_RECOVERY, AGENT_OFFICE_E2E_HEARTBEAT_MS: '300' }, settings: { widget: { enabled: true } as never } });
+  const page = await app.mainWindow();
+  await waitForUi(page);
+  await waitForLog(app, /widget opened at/);
+  const id = await windowIdOf(app, 'widget.html');
+  await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+  // a healthy page beating on time is left alone
+  await new Promise((r) => setTimeout(r, 3_000));
+  expect(readFileSync(logFile(app), 'utf8')).not.toMatch(/renderer\.hung/);
+  // the page hangs; nothing is clicked or typed
+  await inWindow(app, id, 'setTimeout(() => { for (;;) {} }, 50), true');
+  await waitForLog(app, /widget window: no heartbeat for 1200 ms; restarting its page/);
+  await waitForLog(app, /widget window: page gone .*; reloading in 200 ms \(attempt 1\)/);
+  await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+  expect(await urlOf(app, id)).toContain('widget.html');
+  expect(readFileSync(logFile(app), 'utf8')).toMatch(/error renderer\.hung widget no heartbeat for 1 s: restarting its page/);
+});
+
 test('a render error shows the panel with "重试"; the widget goes on; only the error type is logged', async () => {
   app = await launchApp({ settings: { widget: { enabled: true } as never } });
   const page = await app.mainWindow();

@@ -32,6 +32,7 @@ import { logDir, logEvent } from '../diagnostics/log';
 import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
 import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
+import { rendererHeartbeat } from './rendererGuard';
 import type { TrayAction } from './trayMenu';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
@@ -536,6 +537,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     }),
     onSend('shell:widgetDragEnd', (event) => windows.endWidgetDrag(event.sender)),
     onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height)),
+    // (v0.3.0) the widget's and the board's pages are alive (rendererGuard.ts)
+    onSend('shell:heartbeat', (event) => rendererHeartbeat(event.sender)),
     // (v0.3.0) a page caught an error (RootErrorBoundary): its type only, into the local log
     onSend('diagnostics:rendererError', (event, where, name) => {
       const kind = event.sender === windows.mainWindow?.webContents ? 'main' : event.sender === windows.widgetWindow?.webContents ? 'widget' : event.sender === board.window?.webContents ? 'board' : 'other';

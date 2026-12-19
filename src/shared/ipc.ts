@@ -168,7 +168,16 @@ export interface IpcSend {
   'shell:widgetResize': [width: number, height: number];
   /** (v0.3.0) a page caught an error: its type only (`TypeError`), for the local log */
   'diagnostics:rendererError': [where: RendererErrorWhere, name: string];
+  /**
+   * (v0.3.0) the widget and the board say they are alive, every RENDERER_HEARTBEAT_MS: a page
+   * stuck in a loop gets no input event that would make Electron report it unresponsive, so the
+   * main process restarts a page that stops beating (shell/rendererGuard.ts)
+   */
+  'shell:heartbeat': [];
 }
+
+/** (v0.3.0) how often the widget and the board send 'shell:heartbeat' */
+export const RENDERER_HEARTBEAT_MS = 5_000;
 
 /** main -> renderer push */
 export interface IpcEvents {
@@ -242,7 +251,8 @@ export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetDrag',
   'shell:widgetDragEnd',
   'shell:widgetResize',
-  'diagnostics:rendererError'
+  'diagnostics:rendererError',
+  'shell:heartbeat'
 ];
 export const EVENT_CHANNELS: EventChannel[] = [
   'agents:update',
@@ -316,6 +326,8 @@ export interface OfficeAPI {
   openLogFolder?(): Promise<void>;
   /** (v0.3.0) 'diagnostics:rendererError' (type only); optional: absent in the renderer mock */
   reportRendererError?(where: RendererErrorWhere, name: string): void;
+  /** (v0.3.0) 'shell:heartbeat' (widget, board); optional: absent in the renderer mock */
+  heartbeat?(): void;
 
   onAgents(cb: (u: AgentsUpdate) => void): Unsubscribe;
   onFeed(cb: (f: FeedItem) => void): Unsubscribe;

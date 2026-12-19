@@ -64,3 +64,47 @@ export function recoveryDelaysFromEnv(env: NodeJS.ProcessEnv): readonly number[]
   const list = env.AGENT_OFFICE_E2E_RECOVERY_DELAYS_MS.split(',').map((s) => Number(s.trim()));
   return list.length > 0 && list.every((n) => Number.isFinite(n) && n >= 0 && n <= 60_000) ? list : RECOVERY_DELAYS_MS;
 }
+
+/* ------------------------------------ heartbeat ------------------------------------ */
+
+/**
+ * (v0.3.0) A page stuck in a loop is only reported 'unresponsive' by Electron once input is sent to
+ * it, and nobody clicks the widget or the board. Their pages send a heartbeat every
+ * RENDERER_HEARTBEAT_MS (shared/ipc.ts); a page that sent none for this long while it is watched
+ * is crashed on purpose and recovered as from a crash.
+ */
+export const HEARTBEAT_LIMIT_MS = 30_000;
+/** how often the main process looks */
+export const HEARTBEAT_CHECK_MS = 5_000;
+
+export type HeartbeatVerdict = 'ok' | 'rearm' | 'hung';
+
+/**
+ * One look at a page's heartbeat at `now`.
+ * - `lastBeatAt` null: not armed (the page is loading, or is the fallback page) → 'ok'.
+ * - not `watching` (the window is hidden or minimized, throttled — its timers may be held back —
+ *   or its DevTools are open) → 'rearm': the time starts again from now, so a page shown again
+ *   has the whole limit to beat.
+ * - the previous look was long ago (the system slept, the main process was busy): the page's
+ *   timers were held up as well → 'rearm'.
+ * - otherwise 'hung' once no beat came for `limitMs`.
+ */
+export function heartbeatVerdict(i: { now: number; lastBeatAt: number | null; lastCheckAt: number; watching: boolean; checkMs?: number; limitMs?: number }): HeartbeatVerdict {
+  const checkMs = i.checkMs ?? HEARTBEAT_CHECK_MS;
+  const limitMs = i.limitMs ?? HEARTBEAT_LIMIT_MS;
+  if (i.lastBeatAt === null) return 'ok';
+  if (!i.watching) return 'rearm';
+  if (i.now - i.lastCheckAt > 2 * checkMs) return 'rearm';
+  return i.now - i.lastBeatAt > limitMs ? 'hung' : 'ok';
+}
+
+/**
+ * E2E only: `AGENT_OFFICE_E2E_HEARTBEAT_MS=500` makes the pages beat every 500 ms (passed to them
+ * as `?hb=500`) and the main process look every 500 ms and give up after 4 beats (else the defaults).
+ */
+export function heartbeatTimingFromEnv(env: NodeJS.ProcessEnv): { beatMs: number; checkMs: number; limitMs: number } | null {
+  if (env.AGENT_OFFICE_E2E !== '1' || !env.AGENT_OFFICE_E2E_HEARTBEAT_MS) return null;
+  const ms = Number(env.AGENT_OFFICE_E2E_HEARTBEAT_MS);
+  if (!Number.isFinite(ms) || ms < 50 || ms > 60_000) return null;
+  return { beatMs: ms, checkMs: ms, limitMs: 4 * ms };
+}
