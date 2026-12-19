@@ -252,6 +252,10 @@
   - 为什么：两份改动对授权请求的判断相反；统一为“先猜测、弹窗确认后才确定”，并保证信号乱序到达时结果不变。
 - `3671dab` [v0.3.0] Resilience e2e: check the main window is ready through the main process before crashing it
   - 为什么：这个测试偶尔失败：在测试工具还没收到回复时就让页面崩溃，会让整条连接断掉；改为通过主进程确认页面就绪。
+- `c68870e` [v0.3.0] CHANGELOG: record resilience, state accuracy and precise mode
+  - 为什么：开发记录要覆盖每个提交。
+- `80db984` [v0.3.0] Make the staff and acks store tests pass on Windows
+  - 为什么：一个测试按“/”截取文件夹路径，在 Windows 上不成立；另一个固定只等 80 毫秒，写盘加上落盘和备份后在慢机器上不够。断言不变。
 
 ## v0.2.1 — 2026-12-18
 
