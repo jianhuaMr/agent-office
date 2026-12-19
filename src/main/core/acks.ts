@@ -15,12 +15,16 @@
  *   outside the `DELIVERY_KEEP_HOURS` restore window anyway.
  * - Writes are debounced and atomic (tmp file + rename). `filePath: ''` keeps everything in memory
  *   (unit tests, settings store without a userData dir).
+ * - A file that exists but cannot be *read* (EACCES, EBUSY…: an antivirus, a sync client) is not a
+ *   first run: reading is retried briefly; if it still fails the store runs in memory for this run
+ *   (`unavailable`, with the error code in `loadError`) and never writes, so the ended sessions and
+ *   acknowledgements in the file are not overwritten by an empty store.
  *
  * No Electron imports.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 
 export const ACKS_FILE = 'acks.json';
 export const ACK_RETENTION_MS = 48 * 3_600_000;
@@ -42,6 +46,19 @@ export interface AckStoreOptions {
   now?: () => number;
   debounceMs?: number;
   log?: (msg: string) => void;
+  /** (tests) file reading */
+  readFile?: (path: string) => Promise<string>;
+  /** waits between read attempts of a file that exists but cannot be read */
+  retryDelaysMs?: readonly number[];
+}
+
+/** acks.json exists but cannot be read: tried again after these waits (~1 s in all) */
+export const ACKS_READ_RETRY_DELAYS_MS: readonly number[] = [100, 300, 600];
+
+/** the error code only (fs messages carry full paths) */
+function errCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && code ? code : err instanceof Error ? err.name : 'error';
 }
 
 function errMsg(err: unknown): string {
@@ -84,13 +101,19 @@ export class AckStore {
   private data: AcksFileShape;
   /** true when the file did not exist (or was unusable) at load: the first run */
   readonly firstRun: boolean;
+  /**
+   * the error code when acks.json exists but could not be read: the store runs in memory for this
+   * run and never writes (`unavailable`)
+   */
+  readonly loadError: string | undefined;
 
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = false;
   private writing: Promise<void> = Promise.resolve();
 
-  private constructor(opts: AckStoreOptions, data: AcksFileShape, firstRun: boolean) {
+  private constructor(opts: AckStoreOptions, data: AcksFileShape, firstRun: boolean, loadError?: string) {
     this.filePath = opts.filePath;
+    this.loadError = loadError;
     this.clock = opts.now ?? (() => Date.now());
     this.debounceMs = opts.debounceMs ?? DEBOUNCE_MS;
     this.log = opts.log ?? ((m: string) => console.warn(`[acks] ${m}`));
@@ -98,17 +121,34 @@ export class AckStore {
     this.firstRun = firstRun;
   }
 
-  /** Load (or create) the store. Never throws: unreadable / corrupt files start a fresh store. */
+  /**
+   * Load (or create) the store. Never throws: a corrupt file starts a fresh store; an unreadable
+   * one a fresh store in memory that is never written (`unavailable`).
+   */
   static async open(opts: AckStoreOptions): Promise<AckStore> {
     const now = (opts.now ?? (() => Date.now()))();
     const log = opts.log ?? ((m: string) => console.warn(`[acks] ${m}`));
     let data: AcksFileShape | undefined;
+    let loadError: string | undefined;
     if (opts.filePath) {
       let text: string | undefined;
-      try {
-        text = await readFile(opts.filePath, 'utf8');
-      } catch (err) {
-        if ((err as { code?: string }).code !== 'ENOENT') log(`cannot read ${opts.filePath}: ${errMsg(err)}`);
+      const read = opts.readFile ?? ((p: string) => readFile(p, 'utf8'));
+      const delays = opts.retryDelaysMs ?? ACKS_READ_RETRY_DELAYS_MS;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          text = await read(opts.filePath);
+          break;
+        } catch (err) {
+          if ((err as { code?: string }).code === 'ENOENT') break;
+          const wait = delays[attempt];
+          if (wait !== undefined) {
+            await new Promise((r) => setTimeout(r, wait));
+            continue;
+          }
+          loadError = errCode(err);
+          log(`cannot read ${basename(opts.filePath)}: ${loadError}; kept in memory for this run, the file is not written`);
+          break;
+        }
       }
       if (text !== undefined) {
         data = parseAcksFile(text);
@@ -116,10 +156,15 @@ export class AckStore {
       }
     }
     const firstRun = !data;
-    const store = new AckStore(opts, data ?? { version: 1, firstRunAt: now, acks: {} }, firstRun);
+    const store = new AckStore(opts, data ?? { version: 1, firstRunAt: now, acks: {} }, firstRun, loadError);
     store.prune(now); // schedules a write when something was dropped
     if (firstRun) store.schedule();
     return store;
+  }
+
+  /** acks.json could not be read: nothing is written this run */
+  get unavailable(): boolean {
+    return this.loadError !== undefined;
   }
 
   get firstRunAt(): number {
@@ -212,7 +257,7 @@ export class AckStore {
   }
 
   private schedule(): void {
-    if (!this.filePath) return;
+    if (!this.filePath || this.unavailable) return;
     this.pending = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -223,7 +268,7 @@ export class AckStore {
   }
 
   private async writeNow(): Promise<void> {
-    if (!this.filePath) return;
+    if (!this.filePath || this.unavailable) return;
     const text = JSON.stringify(this.toJSON(), null, 2) + '\n';
     const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
