@@ -400,6 +400,10 @@
   - 为什么：并行任务合并后统一成一个字段。
 - `716d318` [v0.3.0] Visual baseline with my figure, the room sign and the new wall line together
   - 为什么：合并后的画面重新生成基准图。
+- `27b67e2` [v0.3.0] CHANGELOG: record collaboration in the office
+  - 为什么：开发记录要覆盖每个提交。
+- `fee2cbc` [v0.3.0] Open the side panel drawer before looking at 【今天】 in e2e
+  - 为什么：macOS 测试机屏幕窄，侧栏是收起的抽屉；测试先打开再看。
 
 ## v0.2.1 — 2026-12-18
 
