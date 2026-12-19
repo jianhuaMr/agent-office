@@ -193,7 +193,13 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       const name = str(input.tool_name);
       const summary = name ? summarizeToolInput(name, input.tool_input) : undefined;
       const message = name ? (summary && summary !== name ? `${name}: ${summary}` : name) : undefined;
-      push({ type: 'waiting', reason: 'permission', certain: false, ...(message ? { message: clip(message, 300) } : {}) });
+      push({
+        type: 'waiting',
+        reason: 'permission',
+        certain: false,
+        ...(message ? { message: clip(message, 300) } : {}),
+        ...(name ? { tool: { name, ...(summary ? { summary } : {}) } } : {})
+      });
       break;
     }
     case 'Notification': {

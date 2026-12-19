@@ -223,19 +223,39 @@ describe('AgentRegistry: waiting', () => {
     s.reg.finishInitialLoad();
     s.send({ type: 'user.prompt', text: 'x' });
     s.send({ type: 'tool.start', toolUseId: 'tp', name: 'Bash', input: { command: 'npm test' } }, { source: 'hook' });
-    // another hook allows it without a dialog: only a guess, and the tool's end clears it
+    const waitFeeds = (): FeedItem[] => s.feed.filter((f) => f.kind === 'waiting');
+    // another hook allows it without a dialog: only a guess, and the tool's end clears it before
+    // the guess was ever announced (its feed item waits one reorder window)
     s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
     expect(s.get()).toMatchObject({ status: 'waiting', waiting: { reason: 'permission', certain: false } });
-    expect(s.feed.at(-1)).toMatchObject({ kind: 'waiting', params: { certain: 0 } });
+    expect(waitFeeds()).toHaveLength(0);
+    s.tick(300);
     s.send({ type: 'tool.end', toolUseId: 'tp', isError: false }, { source: 'hook' });
     expect(s.get().status).toBe('working');
+    s.tick(REGISTRY_TIMING.reorderWindowMs * 2);
+    expect(waitFeeds()).toHaveLength(0);
 
-    // the dialog shows: Notification(permission_prompt) confirms; the guess arriving after it
-    // (async hooks race) keeps the confirmed wait
+    // a guess still standing after the window is announced, as a guess (never notified)
+    s.send({ type: 'tool.start', toolUseId: 'tr', name: 'Bash', input: { command: 'npm run lint' } }, { source: 'hook' });
+    const guessAt = s.clock.t;
+    s.send({ type: 'waiting', reason: 'permission', certain: false, message: 'Bash: npm run lint' }, { source: 'hook' });
+    s.tick(REGISTRY_TIMING.reorderWindowMs - 1);
+    expect(waitFeeds()).toHaveLength(0);
+    s.tick(1);
+    expect(waitFeeds()).toEqual([expect.objectContaining({ at: guessAt, params: expect.objectContaining({ certain: 0, message: 'Bash: npm run lint' }) })]);
+    s.send({ type: 'tool.end', toolUseId: 'tr', isError: false }, { source: 'hook' });
+    s.feed.length = 0;
+
+    // the dialog shows: Notification(permission_prompt) confirms, in either order; one feed
+    // item, the certain one, and the guess arriving after it (async hooks race) keeps the
+    // confirmed wait
     s.send({ type: 'tool.start', toolUseId: 'tq', name: 'Bash', input: { command: 'rm -rf build' } }, { source: 'hook' });
+    s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
     s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm' }, { source: 'hook' });
     s.send({ type: 'waiting', reason: 'permission', certain: false }, { source: 'hook' });
     expect(s.get().waiting).toMatchObject({ reason: 'permission', certain: true, message: 'Bash: rm' });
+    s.tick(REGISTRY_TIMING.reorderWindowMs * 2);
+    expect(waitFeeds()).toEqual([expect.objectContaining({ params: expect.objectContaining({ certain: 1 }) })]);
   });
 
   it('applies the per-mode rules', () => {

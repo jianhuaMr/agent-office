@@ -353,12 +353,6 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     ).toEqual([{ ...base, type: 'tool.end', toolUseId: 'toolu_4', isError: true, denied: true, preview: 'Permission to use Edit has been denied.' }]);
   });
 
-  it('(v0.3.0) PermissionRequest → a certain permission wait naming the tool', () => {
-    expect(map({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })).toEqual([
-      { ...base, type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm -rf build' }
-    ]);
-  });
-
   it('PreToolUse TodoWrite → tool.start + todos', () => {
     const todos = [
       { content: 'Write tests', status: 'in_progress', activeForm: 'Writing tests' },
@@ -439,14 +433,20 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
   });
 
   it('PermissionRequest → a guessed permission wait (no dialog is certain yet); PermissionDenied → a refused (not failed) tool', () => {
-    // another PermissionRequest hook or a rule may allow the call without any dialog
+    // another PermissionRequest hook or a rule may allow the call without any dialog; the
+    // message names the tool, and the tool (name, input summary) pairs it with its call
     expect(map({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm test' } })).toEqual([
-      { ...base, type: 'waiting', reason: 'permission', certain: false }
+      { ...base, type: 'waiting', reason: 'permission', certain: false, message: 'Bash: npm test', tool: { name: 'Bash', summary: 'npm test' } }
     ]);
+    // a tool whose summary is its name is named alone in the message; no tool name, nothing to name
+    expect(map({ hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: {} })).toEqual([
+      { ...base, type: 'waiting', reason: 'permission', certain: false, message: 'ExitPlanMode', tool: { name: 'ExitPlanMode', summary: 'ExitPlanMode' } }
+    ]);
+    expect(map({ hook_event_name: 'PermissionRequest' })).toEqual([{ ...base, type: 'waiting', reason: 'permission', certain: false }]);
     expect(map({ hook_event_name: 'PermissionDenied', tool_name: 'Bash', tool_input: {}, tool_use_id: 'toolu_9', reason: 'denied' })).toEqual([
       { ...base, type: 'tool.end', toolUseId: 'toolu_9', isError: true, denied: true }
     ]);
-    expect(map({ hook_event_name: 'PermissionDenied', tool_name: 'Bash' })).toEqual([{ ...base, type: 'heartbeat' }]);
+    expect(map({ hook_event_name: 'PermissionDenied', tool_name: 'Bash' })).toEqual([{ ...base, type: 'heartbeat', signal: 'unknown' }]);
   });
 
   it('SubagentStart / SubagentStop → events for the subagent ref', () => {

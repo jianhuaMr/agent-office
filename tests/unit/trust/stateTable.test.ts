@@ -219,8 +219,10 @@ const SIGNALS: Record<string, Record<string, (h: H) => void>> = {
   },
   permission: {
     'hook notification': (h) =>
-      h.hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
-    'hook permission request': (h) => h.hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'make test' } })
+      h.hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' })
+  },
+  'permission.guess': {
+    hook: (h) => h.hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'make test' } })
   },
   interrupt: {
     transcript: (h) => h.user([{ type: 'text', text: '[Request interrupted by user for tool use]' }])
@@ -316,6 +318,76 @@ describe('docs/STATE-TABLE.md decision table', () => {
     if (row === 'interrupt') expect(after.counters.errors).toBe(before.counters.errors);
     if (row === 'unknown' || row === 'alive') expect(after.status).toBe(before.status);
     if (row === 'unknown') expect(after.lastActivityAt).toBe(before.lastActivityAt);
+  });
+
+  // the details §3 lists for permission.guess: the dialog confirms it; it never downgrades a
+  // certain wait; the session moving on clears it
+  describe('permission.guess (PermissionRequest) afterwards', () => {
+    const guessed = (): H => {
+      const h = harness();
+      SETUP.working!(h);
+      h.tick(5 * SEC);
+      SIGNALS['permission.guess']!.hook!(h);
+      expect(observed(h.get())).toEqual({ status: 'waiting', level: 'maybeWaiting' });
+      expect(h.get().waiting).toMatchObject({ reason: 'permission', certain: false, message: 'Bash: make test' });
+      h.tick(5 * SEC);
+      return h;
+    };
+
+    it('the dialog notice (permission) makes it certain', () => {
+      const h = guessed();
+      SIGNALS.permission!['hook notification']!(h);
+      expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+      expect(h.get().waiting?.certain).toBe(true);
+    });
+
+    it('a guess arriving after the dialog notice leaves the wait certain', () => {
+      const h = harness();
+      SETUP.waiting!(h);
+      h.tick(5 * SEC);
+      SIGNALS['permission.guess']!.hook!(h);
+      expect(observed(h.get())).toEqual({ status: 'waiting', level: 'waiting' });
+      expect(h.get().waiting?.certain).toBe(true);
+    });
+
+    it('within a reorder window, another tool or model output does not clear it (it may predate it)', () => {
+      const h = harness();
+      SETUP.working!(h);
+      h.tick(5 * SEC);
+      SIGNALS['permission.guess']!.hook!(h);
+      h.tick(SEC / 2);
+      SIGNALS['tool.start']!.hook!(h);
+      h.text('m8', 'Placeholder reply text.');
+      expect(observed(h.get())).toEqual({ status: 'waiting', level: 'maybeWaiting' });
+      // its own call's end clears it at any time
+      SIGNALS['tool.end']!.hook!(h);
+      expect(h.get().waiting).toBeUndefined();
+    });
+
+    it('a request for a call that already ended (its end overtook it) is no wait at all', () => {
+      const h = harness();
+      SETUP.working!(h);
+      h.tick(5 * SEC);
+      SIGNALS['tool.end']!.hook!(h);
+      h.tick(SEC / 2);
+      SIGNALS['permission.guess']!.hook!(h);
+      expect(observed(h.get())).toEqual({ status: 'working', level: 'working' });
+    });
+
+    it.each([
+      ['tool.end', 'transcript'],
+      ['tool.end', 'hook'],
+      ['tool.fail', 'hook'],
+      ['tool.deny', 'hook'],
+      ['tool.start', 'hook'],
+      ['assistant', 'transcript'],
+      ['stop', 'hook']
+    ])('%s (%s) clears it', (row, variant) => {
+      const h = guessed();
+      SIGNALS[row]![variant]!(h);
+      expect(h.get().status).not.toBe('waiting');
+      expect(h.get().waiting).toBeUndefined();
+    });
   });
 
   it('an agent that only sends unreadable signals is not drawn as working, but stays in the office', () => {

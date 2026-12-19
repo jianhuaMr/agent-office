@@ -94,6 +94,12 @@ export type NormalizedEventBody =
       reason: WaitingReason;
       message?: string;
       certain: boolean;
+      /**
+       * (v0.3.0) the tool the request is about, when the source names it but not its tool_use id
+       * (hook PermissionRequest): its name and `summarizeToolInput` summary, to pair it with
+       * the call it is about
+       */
+      tool?: { name: string; summary?: string };
     }
   | { type: 'waiting.cleared' }
   | { type: 'todos'; todos: TodoItem[] }

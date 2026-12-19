@@ -15,8 +15,8 @@
 | 列 | 含义 | 注意力等级（画法，见 TRUST §2.6） |
 |---|---|---|
 | `working` | 工作中，有新鲜证据 | `working`：敲键盘 |
-| `waiting` | 确定在等你（hook 通知、AskUserQuestion、授权请求） | `waiting`：举手 `!` |
-| `maybeWaiting` | 推测在等你授权（没有 hook，工具开始后转录安静了一段时间） | `maybeWaiting`：小幅举手、琥珀色 `?` |
+| `waiting` | 确定在等你（hook 通知、AskUserQuestion、弹出的授权框） | `waiting`：举手 `!` |
+| `maybeWaiting` | 推测在等你授权（没有 hook，工具开始后转录安静了一段时间；或者收到了 `PermissionRequest`，但还没确认弹出了授权框） | `maybeWaiting`：小幅举手、琥珀色 `?` |
 | `done` | 一轮刚结束，交付待看 | `delivered`：桌上的文件 |
 | `idle` | 空闲，没有待看的东西 | `calm` |
 | `unconfirmed` | 按最后的证据还在工作，但已经几分钟没有新证据 | `unconfirmed`：静坐、灰色 `?` |
@@ -35,7 +35,8 @@
 | `tool.end` | 工具成功结束（正在等它的授权时，这就是“批准了”） | 转录 `tool_result`；`PostToolUse` |
 | `tool.fail` | 工具执行了但失败 | `tool_result.is_error`；`PostToolUseFailure`（你打断正在运行的工具时，结果是 `[Request interrupted by user…]`，钩子带 `is_interrupt: true`：记为没有成功，但不计入出错数；先到的一方记了出错、后到的一方说明是打断时，出错数收回） |
 | `tool.deny` | 拒绝：工具没有执行 | 拒绝文字的 `tool_result`；拒绝文字的 `PostToolUseFailure` |
-| `permission` | 授权请求 | `Notification`（`permission_prompt`）；`PermissionRequest`（办公室不安装这个 hook，见 README；如果收到，同样处理） |
+| `permission` | 授权框弹出来了：确定在等你授权 | `Notification`（`permission_prompt`） |
+| `permission.guess` | 需要一个授权决定：可能在等你授权 | `PermissionRequest`（精准模式只在命令方式下以异步命令安装它，只看不答，见 README）。别的 hook 或规则可能直接放行、根本不弹框，所以只是推测 |
 | `interrupt` | 你打断了这一轮 | `[Request interrupted by user…]` |
 | `stop` | 一轮正常结束 | `Stop`；`end_turn` 等 |
 | `stop.error` | 一轮因错误结束 | `StopFailure`；`API Error` 合成消息 |
@@ -62,6 +63,7 @@
 | `tool.fail` | working · working | working · working | working · working | done · delivered | idle · calm | working · working | error · error | ended · offline |
 | `tool.deny` | working · working | working · working | working · working | done · delivered | idle · calm | working · working | error · error | ended · offline |
 | `permission` | waiting · waiting | waiting · waiting | waiting · waiting | waiting · waiting | waiting · waiting | waiting · waiting | waiting · waiting | ended · offline |
+| `permission.guess` | waiting · maybeWaiting | waiting · waiting | waiting · maybeWaiting | waiting · maybeWaiting | waiting · maybeWaiting | waiting · maybeWaiting | waiting · maybeWaiting | ended · offline |
 | `interrupt` | idle · calm | idle · calm | idle · calm | done · delivered | idle · calm | idle · calm | error · error | ended · offline |
 | `stop` | done · delivered | done · delivered | done · delivered | done · delivered | idle · calm | done · delivered | error · error | ended · offline |
 | `stop.error` | error · error | error · error | error · error | done · delivered | idle · calm | error · error | error · error | ended · offline |
@@ -76,7 +78,8 @@
 补充说明（表里放不下的细节，测试同样覆盖）：
 
 - `tool.end` / `tool.fail` / `tool.deny` 在一轮已经结束的列里，只把那次调用记成成功 / 失败 / 被拒绝，不重新打开这一轮。`tool.deny` 不计入出错数；`tool.fail` 计入。
-- `permission` 在一轮已结束的列里会重新打开这一轮：授权请求本身就说明会话正在一轮里。
+- `permission` 和 `permission.guess` 在一轮已结束的列里会重新打开这一轮：授权请求本身就说明会话正在一轮里。
+- `permission.guess` 画成“可能在等你”（琥珀色 `?`），不发系统通知；它在动态里只在一个乱序窗口后仍未被确认、也未被清掉时出现一次（也是推测的样子）。随后的 `permission`（`Notification` `permission_prompt`）把它变成确定的等待。它不会把一个确定的等待降成推测：`waiting` 列保持确定，晚到的 `PermissionRequest`（异步 hook 可能互相超车）也一样。它等的那个工具结束 / 失败 / 被拒绝（就是放行或拒绝了）随时清掉它；别的工具开始或结束、模型输出、进展和确定的等待一样，要在一个乱序窗口之后才清掉它（§5）；这一轮结束随时清掉它。`PermissionRequest` 到达时它说的那个工具已经在一个窗口内结束了（它的 `PostToolUse` 超车了），这个推测不出现。
 - `notify.other` 的等待画成“可能在等你”；它不会把一个确定的等待降成推测。`notify.idle` 和 `notify.other` 在一轮已结束时都不算等待（scenario 11）。
 - `interrupt` 和 `stop.error` 不产生交付、不发“完成”动态；`interrupt` 也不发“出错”动态。
 - `prompt.other` 之后模型的输出照常让员工回到“工作中”（这是自动继续的一轮），但它不算你交代的任务：不计入轮数，不发“接到新任务”，不清掉桌上的交付。
@@ -105,7 +108,7 @@
 hook 事件的时间是**到达时刻**（每个事件是一个独立的异步进程，可能互相超车）；转录事件的时间是**记录时刻**，同一个文件里顺序可靠，但比 hook 晚 1–2.5 秒才被读到，而且记录时间可能和本机时钟有小的偏差。规则：
 
 - **乱序窗口** `REGISTRY_TIMING.reorderWindowMs` = 2 秒。时间相差不到一个窗口、又来自 hook 或来自不同来源的两个信号，先后顺序不可信。
-- **等待不被窗口内的信号解除。** 确定的等待开始后一个窗口内到达的工具开始 / 其他工具结束 / 模型输出 / 进展，可能本来就在等待之前：它们不解除等待；在等待还不知道是等哪个工具时，窗口内开始的那个工具就是它等的工具。等待的那个工具自己的结束（批准 / 拒绝）、你的新提示、这一轮结束、会话结束随时都能解除。
+- **等待不被窗口内的信号解除。** 确定的等待（以及 `PermissionRequest` 的推测，它同样是一个带到达时刻的 hook 信号）开始后一个窗口内到达的工具开始 / 其他工具结束 / 模型输出 / 进展，可能本来就在等待之前：它们不解除等待；在等待还不知道是等哪个工具时，窗口内开始的那个工具就是它等的工具。等待的那个工具自己的结束（批准 / 拒绝）、你的新提示、这一轮结束、会话结束随时都能解除。
 - **一轮结束不会关掉下一轮。** 一轮结束信号如果属于上一轮（转录还没读到新的提示，或者 hook 在新提示之后一个窗口内到达、而上一轮还没收到过 hook 的结束），它只结算上一轮（交付计数、出错计数、动态），不关掉现在这一轮；同一个 hook 结束被投递两次时，第二次什么也不做。上一轮迟到的回复文字、迟到的工具结局也记到上一轮：转录在读到新提示之前的行都属于上一轮（不看它们的时间戳，因为转录的时钟可能有偏差）。
 - **已结束的一轮不被迟到的行重新打开。** 由另一个来源或 hook 结束的一轮，一个窗口内到达的模型输出 / 工具开始只补记（工具照样计数），不重新打开。
 - **重复的信号只算一次**：同一个工具的开始 / 结束、同一条消息的用量、同一轮的结束；不同来源 3 秒内报告的两条提示是同一条提示（文字可能因为展开、粘贴占位而不同），同一来源 10 秒内文字相同的两条也是。

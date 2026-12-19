@@ -238,6 +238,20 @@ const SCENARIOS: Scenario[] = [
       .finish(13_000, 'Placeholder summary: wrote out.txt.')
       .check(18_000)
   ),
+  scenario('a permission request another hook allows (no dialog)', (b) =>
+    b
+      .prompt(0, 'Placeholder task eleven b')
+      .tool(1000, 'w1', 'Write', { file_path: '/w/demo/out.txt', content: 'placeholder' })
+      .step(1100, [{ hook_event_name: 'PermissionRequest', tool_name: 'Write', tool_input: { file_path: '/w/demo/out.txt' } }], [])
+      .ok(1400, 'w1', 'Write', 'written')
+      .check(5000)
+      .tool(6000, 'w2', 'Write', { file_path: '/w/demo/out2.txt', content: 'placeholder' })
+      .step(6100, [{ hook_event_name: 'PermissionRequest', tool_name: 'Write', tool_input: { file_path: '/w/demo/out2.txt' } }], [])
+      .check(10_000)
+      .ok(30_000, 'w2', 'Write', 'written')
+      .finish(32_000, 'Placeholder summary: wrote two files.')
+      .check(37_000)
+  ),
   scenario('transcript only (no hooks): a short read-only turn', (b) => {
     // drop the hooks: the person did not enable precise mode
     b.prompt(0, 'Placeholder task twelve').text(1000, 'Placeholder plan.').tool(2000, 'r1', 'Read', { file_path: '/w/demo/a.txt' }).ok(2500, 'r1', 'Read', 'placeholder').finish(9000, 'Placeholder summary.').check(15_000);
@@ -448,5 +462,15 @@ describe('signals in any order within the reorder window end in the in-order sta
     expect(twice[0]).toMatchObject({ status: 'waiting', level: 'waiting' });
     expect(twice[0]!.feed.waiting).toBe(1);
     expect(twice[1]).toMatchObject({ status: 'done', tools: { w1: 'ok' } });
+
+    // PermissionRequest alone is a guess: cleared by the allowed call's end, never announced;
+    // one still standing is a "?" wait announced once, as a guess
+    const allowed = by('a permission request another hook allows');
+    expect(allowed[0]).toMatchObject({ status: 'working', level: 'working', tools: { w1: 'ok' } });
+    expect(allowed[0]!.waiting).toBeUndefined();
+    expect(allowed[0]!.feed.waiting).toBeUndefined();
+    expect(allowed[1]).toMatchObject({ status: 'waiting', level: 'maybeWaiting', waiting: { reason: 'permission', certain: false } });
+    expect(allowed[1]!.feed.waiting).toBe(1);
+    expect(allowed[2]).toMatchObject({ status: 'done', level: 'delivered', tools: { w1: 'ok', w2: 'ok' } });
   });
 });

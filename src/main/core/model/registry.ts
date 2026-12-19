@@ -415,6 +415,19 @@ interface AgentState {
   identity?: AgentIdentity;
   /** (WP10) a verified delivery is on its way (end time): keeps the agent like a delivery does */
   pendingDeliveryAt?: number;
+  /**
+   * (v0.3.0) the feed item of a PermissionRequest guess, held for one reorder window: the dialog
+   * notice that confirms it usually comes milliseconds later (and may overtake it), and an
+   * allowed call clears it as fast. Fed only if the guess is still standing (applyTimers).
+   */
+  guessFeed?: { at: number; params: Record<string, string | number> };
+  /**
+   * (v0.3.0) the current wait is a PermissionRequest guess (hook), about this tool when named.
+   * Like a certain wait it is a signal with an arrival time, so signals within the reorder window
+   * may predate it and do not clear it (see `holdsWindow`). Only meaningful while `waiting` is
+   * set; every `setWaiting` rewrites it.
+   */
+  hookGuess?: { tool?: { name: string; summary?: string } };
   /** (WP10) verifications of this agent run one after another (stats stay in turn order) */
   verifyChain?: Promise<void>;
 
@@ -1273,6 +1286,11 @@ export class AgentRegistry {
       const end = a.earlyEnds.get(id);
       a.earlyEnds.delete(id);
       if (end) this.recordFinishedTool(a, id, name, e, end, live);
+      // (v0.3.0) a PermissionRequest guess about this very call: it was decided (it ended)
+      const g = a.hookGuess?.tool;
+      if (end && g && a.status === 'waiting' && a.waiting?.certain === false && a.waitToolId === undefined && sameCall(a.tools.get(id) ?? { name, summary: summarizeToolInput(name, e.input) }, g)) {
+        this.clearWaiting(a, { ...e, at: Math.max(e.at, a.waitingSince) }, 'always');
+      }
       return;
     }
     // a lagging source reporting a tool of an already closed turn: (v0.3.0) record the call (it
@@ -1289,7 +1307,7 @@ export class AgentRegistry {
     const revived = this.reviveIfOffline(a, e.at, live);
     // (v0.3.0) a tool that starts within the reorder window of a certain wait may have started
     // before it (async hooks race): it does not clear the wait, it is what the wait is about
-    const beforeWait = a.status === 'waiting' && !!a.waiting?.certain && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs;
+    const beforeWait = this.holdsWindow(a) && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs;
     if (!beforeWait) this.clearWaiting(a, e, 'movedOn');
     this.openTurnIfClosed(a, e.at);
 
@@ -1307,7 +1325,8 @@ export class AgentRegistry {
       this.setStatus(a, 'working', e.at, live);
       a.activity = activity;
     } else if (beforeWait) {
-      if (a.waitToolId === undefined) a.waitToolId = id;
+      const g = a.waiting?.certain ? undefined : a.hookGuess?.tool;
+      if (a.waitToolId === undefined && (!g || sameCall(tool, g))) a.waitToolId = id;
       this.syncActivityFromOpenTools(a);
     }
 
@@ -1459,7 +1478,10 @@ export class AgentRegistry {
     this.settleTool(a, t, a.toolInputs.get(t.id), e.at, !!e.isError, denied, interrupted, e.preview, live);
     if (a.status === 'offline') return;
     this.bumpActivity(a, e.at, 'tool.end');
-    this.clearWaiting(a, e, t.id === a.waitToolId ? 'always' : 'movedOn');
+    // the end of the call the wait is about resolves it, whatever the clocks say (a transcript
+    // record can carry a time before a hook that arrived late)
+    if (t.id === a.waitToolId && a.waiting) this.clearWaiting(a, { ...e, at: Math.max(e.at, a.waitingSince) }, 'always');
+    else this.clearWaiting(a, e, 'movedOn');
     if (a.currentTool?.id === t.id) a.currentTool = undefined;
     if (a.turnOpen && (a.status === 'working' || a.status === 'waiting')) {
       if (a.status !== 'waiting') this.setStatus(a, 'working', e.at, false);
@@ -1500,6 +1522,7 @@ export class AgentRegistry {
     this.closeOpenTools(a);
     a.waiting = undefined;
     a.waitToolId = undefined;
+    a.guessFeed = undefined;
     const isError = e.reason === 'error';
     const interrupted = e.reason === 'interrupted';
     if (isError) a.counters.errors++;
@@ -1855,6 +1878,13 @@ export class AgentRegistry {
     if ((reason === 'input' || reason === 'unknown') && !a.turnOpen && a.status !== 'offline') return;
     // (v0.3.0) a request that may have come before the end of the turn (reorder window)
     if (a.status !== 'offline' && this.isStale(a, e.at, e.source)) return;
+    // (v0.3.0) a PermissionRequest guess (hook) about a call that was already decided and ended
+    // within the reorder window (async hooks: its PostToolUse overtook it): nothing to wait for
+    const hookGuess = !e.certain && reason === 'permission' && e.source === 'hook';
+    if (hookGuess) {
+      const tool = guessTool(e.tool);
+      if (tool && ![...a.open.values()].some((t) => sameCall(t, tool)) && this.recentlyEnded(a, tool, e.at)) return;
+    }
     this.bumpActivity(a, e.at, 'waiting');
     const revived = this.reviveIfOffline(a, e.at, live);
     if (live && revived) this.feedArrived(a, e.at, true);
@@ -1865,7 +1895,21 @@ export class AgentRegistry {
     if (!e.certain && a.status === 'waiting' && a.waiting?.certain) return;
     const info: WaitingInfo = { reason, certain: !!e.certain };
     if (str(e.message)) info.message = clip(e.message as string, 300);
+    if (hookGuess) {
+      const tool = guessTool(e.tool);
+      // paired with the open call it names; when none is open yet, the call that starts within
+      // the reorder window is the one (onToolStart)
+      const open = tool ? [...a.open.values()].reverse().find((t) => sameCall(t, tool)) : undefined;
+      this.setWaiting(a, info, e.at, live, tool?.name ?? a.currentTool?.name, open?.id, true, tool);
+      if (tool && !open && a.hookGuess && a.waiting === info) a.waitToolId = undefined;
+      return;
+    }
     this.setWaiting(a, info, e.at, live, a.currentTool?.name);
+  }
+
+  /** (v0.3.0) the current wait holds off signals within the reorder window (see `hookGuess`) */
+  private holdsWindow(a: AgentState): boolean {
+    return a.status === 'waiting' && !!a.waiting && (!!a.waiting.certain || !!a.hookGuess);
   }
 
   private onWaitingCleared(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting.cleared' }>): void {
@@ -1966,8 +2010,9 @@ export class AgentRegistry {
     if (signal === 'unknown') return;
     if (e.at > a.lastActivityAt) a.lastActivityAt = e.at;
     if (a.status === 'offline' || signal !== 'progress') return;
-    if (a.waiting && !a.waiting.certain && e.at >= a.waitingSince) {
+    if (a.waiting && !a.waiting.certain && e.at >= a.waitingSince && !(a.hookGuess && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs)) {
       a.waiting = undefined;
+      a.guessFeed = undefined;
       this.setStatus(a, a.turnOpen ? 'working' : 'idle', e.at, false);
       if (a.turnOpen) this.syncActivityFromOpenTools(a);
       else a.activity = 'none';
@@ -2043,9 +2088,10 @@ export class AgentRegistry {
   private clearWaiting(a: AgentState, e: NormalizedEvent, how: 'always' | 'movedOn'): void {
     if (!a.waiting) return;
     if (e.at < a.waitingSince) return; // older record (e.g. transcript lagging behind a hook)
-    if (how === 'movedOn' && a.waiting.certain && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs) return;
+    if (how === 'movedOn' && this.holdsWindow(a) && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs) return;
     a.waiting = undefined;
     a.waitToolId = undefined;
+    a.guessFeed = undefined;
     if (a.status === 'waiting') {
       if (a.turnOpen) {
         this.setStatus(a, 'working', e.at, false);
@@ -2057,11 +2103,21 @@ export class AgentRegistry {
     }
   }
 
-  private setWaiting(a: AgentState, info: WaitingInfo, at: number, live: Live, tool?: string, toolId?: string): void {
+  private setWaiting(
+    a: AgentState,
+    info: WaitingInfo,
+    at: number,
+    live: Live,
+    tool?: string,
+    toolId?: string,
+    hookGuess = false,
+    guessFor?: { name: string; summary?: string }
+  ): void {
     const prev = a.waiting;
     const wasWaiting = a.status === 'waiting';
     // (v0.3.0) a guess never replaces a certain wait (docs/STATE-TABLE.md row notify.other)
     if (wasWaiting && prev?.certain && !info.certain) return;
+    a.hookGuess = hookGuess && !info.certain ? (guessFor ? { tool: guessFor } : {}) : undefined;
     // the tool the wait is about: the one given, else the one already known for this wait, else
     // the most recent open tool that may need permission
     if (toolId !== undefined) a.waitToolId = toolId;
@@ -2075,6 +2131,9 @@ export class AgentRegistry {
       prev.reason !== info.reason ||
       (!prev.certain && info.certain);
     if (!changed) return;
+    // a held guess is superseded by a new wait (its confirmation included); the same guess
+    // reported again keeps it
+    a.guessFeed = undefined;
     this.addTimeline(
       a,
       'status',
@@ -2089,7 +2148,11 @@ export class AgentRegistry {
       const params: Record<string, string | number> = { reason: info.reason, certain: info.certain ? 1 : 0 };
       if (info.message) params.message = clipLine(info.message, 200);
       if (tool) params.tool = tool;
-      this.feed(a, 'waiting', 'warning', at, params);
+      // (v0.3.0) a PermissionRequest guess announces itself only if no confirmation follows within
+      // a reorder window: in-order (guess, then notice) and overtaken (notice, then the dropped
+      // guess) deliveries then give the same single feed item
+      if (a.hookGuess) a.guessFeed = { at, params };
+      else this.feed(a, 'waiting', 'warning', at, params);
     }
   }
 
@@ -2120,6 +2183,7 @@ export class AgentRegistry {
     this.closeOpenTools(a);
     a.waiting = undefined;
     a.waitToolId = undefined;
+    a.guessFeed = undefined;
     a.delivery = undefined; // an agent that leaves takes its unseen delivery with it
     a.pendingDeliveryAt = undefined;
     this.setStatus(a, 'offline', at, live);
@@ -2153,6 +2217,14 @@ export class AgentRegistry {
   }
 
   /** (v0.3.0) the most recent open tool that may be waiting for permission */
+  /** (v0.3.0) a call of `tool` that ended within the reorder window before `at` */
+  private recentlyEnded(a: AgentState, tool: { name: string; summary?: string }, at: number): boolean {
+    for (const t of a.tools.values()) {
+      if (t.endedAt !== undefined && at - t.endedAt < REGISTRY_TIMING.reorderWindowMs && sameCall(t, tool)) return true;
+    }
+    return false;
+  }
+
   private permissionCandidate(a: AgentState): ToolCall | undefined {
     let candidate: ToolCall | undefined;
     for (const t of a.open.values()) if (mayNeedPermission(t.name) || t.name === 'ExitPlanMode') candidate = t;
@@ -2231,6 +2303,14 @@ export class AgentRegistry {
       if (a.status === 'offline') {
         if (idleFor >= historyMs) this.removeAgent(a.id);
         continue;
+      }
+
+      // (v0.3.0) a PermissionRequest guess still standing after a reorder window is announced
+      // (as a guess: never notified, see onWaiting)
+      if (a.guessFeed && now >= a.guessFeed.at + REGISTRY_TIMING.reorderWindowMs) {
+        const g = a.guessFeed;
+        a.guessFeed = undefined;
+        if (a.status === 'waiting' && a.waiting?.certain === false) this.feed(a, 'waiting', 'warning', g.at, g.params);
       }
 
       // an unseen delivery expires after DELIVERY_KEEP_HOURS
@@ -2527,6 +2607,19 @@ function demoItems(cwd: string, candidates: readonly DeliveryCandidate[]): Deliv
 }
 
 /** (v0.3.0) a signal we cannot read: no evidence of anything but a live process */
+/** (v0.3.0) the tool a `waiting` event names (hook PermissionRequest), if well formed */
+function guessTool(t: unknown): { name: string; summary?: string } | undefined {
+  if (!t || typeof t !== 'object') return undefined;
+  const { name, summary } = t as { name?: unknown; summary?: unknown };
+  if (typeof name !== 'string' || !name) return undefined;
+  return typeof summary === 'string' && summary ? { name, summary } : { name };
+}
+
+/** (v0.3.0) a call is the one a PermissionRequest names: same tool, same input summary */
+function sameCall(t: { name: string; summary?: string }, tool: { name: string; summary?: string }): boolean {
+  return t.name === tool.name && (tool.summary === undefined || t.summary === tool.summary);
+}
+
 function isUnknownSignal(e: NormalizedEvent): boolean {
   return e.type === 'heartbeat' && e.signal === 'unknown';
 }
