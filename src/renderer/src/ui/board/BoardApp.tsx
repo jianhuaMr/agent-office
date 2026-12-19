@@ -15,7 +15,8 @@ import type { AgentSnapshot } from '@shared/types';
 import { createOfficeEngine } from '../../engine';
 import type { OfficeEngine } from '../../engine/api';
 import { connectOffice } from '../../store/bridge';
-import { createOfficeStore, type OfficeStore } from '../../store/store';
+import { BeatFeed, feedBeats } from '../../store/beats';
+import { collabRecord, createOfficeStore, type OfficeStore } from '../../store/store';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
@@ -57,6 +58,8 @@ export function BoardApp(): React.JSX.Element {
   const meSettings = useBoard((s) => s.settings.me);
   const meView = useMeView({ me: meSettings }, locale);
   const reducedMotion = useBoard((s) => s.settings.reducedMotion);
+  const collab = useBoard(collabRecord);
+  const beatFeed = useRef<BeatFeed | null>(null);
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   // invented people present: say so on the board itself, as the top bar and the widget do
   const demo = useMemo(() => demoCount(agents), [agents]);
@@ -125,6 +128,11 @@ export function BoardApp(): React.JSX.Element {
     if (staff) engineRef.current?.setStaff(staff);
   }, [staff]);
   useEffect(() => engineRef.current?.setAgents(agents), [agents]);
+  // (v0.3.0) the same beats as the main window's office, after the agents of the same update
+  useEffect(() => {
+    beatFeed.current ??= new BeatFeed();
+    feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
+  }, [collab, agents]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
   // (v0.3.0) my figure, as in the main window

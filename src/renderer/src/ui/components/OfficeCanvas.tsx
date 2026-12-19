@@ -7,8 +7,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSnapshot } from '@shared/types';
 import { createOfficeEngine } from '../../engine';
 import type { OfficeEngine } from '../../engine/api';
+import { BeatFeed, feedBeats } from '../../store/beats';
 import { presentCount } from '../../store/selectors';
-import { officeActions, useOffice } from '../../store/store';
+import { collabRecord, officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
@@ -50,6 +51,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   // (v0.3.0) my figure at my desk: name, look, at the computer or not, do-not-disturb
   const meSettings = useOffice((s) => s.settings.me);
   const meView = useMeView({ me: meSettings }, locale);
+  const collab = useOffice(collabRecord);
+  const beatFeed = useRef<BeatFeed | null>(null);
 
   const agents = useMemo(
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
@@ -144,6 +147,11 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     if (staff) engineRef.current?.setStaff(staff);
   }, [staff]);
   useEffect(() => engineRef.current?.setAgents(agents), [agents]);
+  // (v0.3.0) the record's new moments as beats, after the agents of the same update (docs/COLLAB.md §3)
+  useEffect(() => {
+    beatFeed.current ??= new BeatFeed();
+    feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
+  }, [collab, agents]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);
   useEffect(() => engineRef.current?.select(selectedId), [selectedId]);
   useEffect(() => engineRef.current?.follow(followId), [followId]);

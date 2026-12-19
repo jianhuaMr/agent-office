@@ -4,6 +4,7 @@
  */
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import { collabView, type CollabState, type CollabView } from '@shared/collab';
 import type { InitialState } from '@shared/ipc';
 import type { StaffDirectory, StaffInfo } from '@shared/staff';
 import { defaultSettings } from '@shared/settings';
@@ -124,6 +125,19 @@ export interface OfficeState extends AgentsSlice, SelectionState {
   viewCommand: ViewCommand | null;
   /** (WP12) the staff directory (`InitialState.staff` / `staff:update`); null until known */
   staff: StaffDirectory | null;
+  /**
+   * (v0.3.0) the collaboration record as the core last sent it (`AgentsUpdate.collab`, docs/COLLAB.md);
+   * null until known. Read it only through `collabView` (`collabOf` below).
+   */
+  collab: CollabState | null;
+}
+
+/** (v0.3.0) the record as held (for change detection and the beat feed, which reads it through `collabView`) */
+export const collabRecord = (s: Pick<OfficeState, 'collab'>): CollabState | null => s.collab;
+
+/** (v0.3.0) what the windows show of the collaboration record at `now`: the one selector, `collabView` */
+export function collabOf(s: Pick<OfficeState, 'collab'>, now: number): CollabView {
+  return collabView(s.collab ?? undefined, now);
 }
 
 export interface OfficeActions {
@@ -251,6 +265,7 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       ui: initialUi(persist),
       viewCommand: null,
       staff: null,
+      collab: null,
 
       init(s) {
         const sys = s.settings.locale === 'auto' ? s.locale : get().systemLocale;
@@ -263,6 +278,7 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
           loadError: null,
           appVersion: s.appVersion,
           staff: s.staff ?? get().staff,
+          collab: s.agents.collab ?? get().collab,
           settings: s.settings,
           systemLocale: sys,
           locale: resolveLocale(s.settings.locale, sys)
@@ -278,7 +294,8 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
         const next = applyAgentsUpdate(prevSlice, u);
         if (next === prevSlice) return; // stale
         const sel = reconcileSelection({ selectedId: st.selectedId, followId: st.followId }, next.agents);
-        set({ ...next, ...sel });
+        // (v0.3.0) the record comes whole, and only when it changed
+        set({ ...next, ...sel, ...(u.collab ? { collab: u.collab } : {}) });
       },
       setSettings(s) {
         set({ settings: s, locale: resolveLocale(s.locale, get().systemLocale) });
