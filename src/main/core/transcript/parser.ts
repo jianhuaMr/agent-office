@@ -54,6 +54,11 @@ export interface ParseContext {
   unknown: number;
   /** (v0.3.0) user records that were not the person asking, by kind (docs/STATE-TABLE.md §4) */
   nonHumanPrompts: number;
+  /**
+   * (v0.3.0) `progress` records of a running tool (its output so far, not a hook's): the session
+   * moved on past any permission prompt for it (docs/STATE-TABLE.md row `progress`)
+   */
+  toolProgress: number;
 }
 
 export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): ParseContext {
@@ -66,7 +71,8 @@ export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): Pars
     malformed: 0,
     ignored: 0,
     unknown: 0,
-    nonHumanPrompts: 0
+    nonHumanPrompts: 0,
+    toolProgress: 0
   };
 }
 
@@ -308,6 +314,7 @@ function parseLineUnsafe(line: string, ctx: ParseContext): NormalizedEvent[] {
       // atis-latch, file-history-snapshot, progress, ... -> no semantic content
       ctx.ignored++;
       if (!QUIET_TYPES.has(rec.type)) ctx.unknown++;
+      else if (rec.type === 'progress' && isToolProgress(rec)) ctx.toolProgress++;
       break;
   }
   return pre.length ? [...pre, ...em.out] : em.out;
@@ -318,21 +325,35 @@ export interface LineCounts {
   lines: number;
   malformed: number;
   unknown: number;
+  toolProgress: number;
 }
 
 export function lineCounts(ctx: ParseContext): LineCounts {
-  return { lines: ctx.lines, malformed: ctx.malformed, unknown: ctx.unknown };
+  return { lines: ctx.lines, malformed: ctx.malformed, unknown: ctx.unknown, toolProgress: ctx.toolProgress };
 }
 
 /**
- * (v0.3.0) What growth of the file that produced no event says (docs/STATE-TABLE.md rows `alive`
- * and `unknown`): 'unknown' when every new line was unreadable or of a record type we do not know,
- * else 'alive' (known records without content, user records that were not the person asking).
+ * (v0.3.0) What growth of the file that produced no event says (docs/STATE-TABLE.md rows `alive`,
+ * `progress` and `unknown`): 'progress' when a running tool reported output (it is past any
+ * permission prompt), 'unknown' when every new line was unreadable or of a record type we do not
+ * know, else 'alive' (known records without content, user records that were not the person
+ * asking).
  */
-export function growthSignal(ctx: ParseContext, before: LineCounts): 'alive' | 'unknown' {
+export function growthSignal(ctx: ParseContext, before: LineCounts): 'alive' | 'unknown' | 'progress' {
+  if (ctx.toolProgress > before.toolProgress) return 'progress';
   const lines = ctx.lines - before.lines;
   const notUnderstood = ctx.malformed - before.malformed + (ctx.unknown - before.unknown);
   return lines > 0 && notUnderstood >= lines ? 'unknown' : 'alive';
+}
+
+/**
+ * A `progress` record written while a tool runs (command output, a sub-agent's or MCP server's
+ * progress). Hook progress is left out: a PreToolUse hook runs before the permission prompt.
+ */
+function isToolProgress(rec: Rec): boolean {
+  const data = isRec(rec.data) ? rec.data : undefined;
+  const kind = data ? str(data.type) : undefined;
+  return kind === undefined || !kind.startsWith('hook');
 }
 
 /* ------------------------------------------------------------------------------------ */

@@ -242,10 +242,14 @@ const SIGNALS: Record<string, Record<string, (h: H) => void>> = {
   },
   alive: {
     'transcript quiet record': (h) => h.tx({ type: 'last-prompt', lastPrompt: 'Placeholder' }),
+    // a hook can run before the permission prompt: its progress says nothing about the wait
+    'transcript hook progress record': (h) => h.tx({ type: 'progress', data: { type: 'hook_progress', hookEvent: 'PreToolUse' }, toolUseID: 't1' }),
     'hook auth notice': (h) => h.hook({ hook_event_name: 'Notification', notification_type: 'auth_success', message: 'Placeholder' })
   },
   progress: {
     'transcript retry notice': (h) => h.tx({ type: 'system', subtype: 'api_error', level: 'error', retryAttempt: 1 }),
+    // output of the running tool: it got past any permission prompt
+    'transcript tool progress record': (h) => h.tx({ type: 'progress', data: { type: 'bash_progress', elapsedTimeSeconds: 3 }, toolUseID: 't1' }),
     'hook compaction': (h) => h.hook({ hook_event_name: 'PreCompact', trigger: 'auto' })
   },
   unknown: {
