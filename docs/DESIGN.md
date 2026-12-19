@@ -157,9 +157,9 @@ src/
 ### 5.3 Transcript 解析要点（已用 Claude Code 2.1.347 真实文件核对）
 
 - 位置：`<configDir>/projects/<编码后的cwd>/<sessionId>.jsonl`；子代理：`<configDir>/projects/<dir>/<sessionId>/subagents/agent-<agentId>.jsonl`，旁边有 **`agent-<agentId>.meta.json`**（实测字段：`agentType`、`description`、`toolUseId`＝父会话里 `Agent` 工具调用的 tool_use id、`model`）→ 子代理命名与父子关联**以 meta.json 为准**，读不到再退化为按时间配对。子代理 jsonl 每行带 `isSidechain: true`、`agentId`、`sessionId`（=父会话）。configDir 默认 `~/.claude`，并支持 `$CLAUDE_CONFIG_DIR` 与设置里追加多个。
-- 每行一个 JSON；`type` 常见：`user`、`assistant`、`attachment`、`ai-title`（`aiTitle`）、`custom-title`、`summary`、`last-prompt`、`system`、`queue-operation`、`tools-used` 等——**未知类型一律忽略，绝不抛错**。
+- 每行一个 JSON；`type` 常见：`user`、`assistant`、`attachment`、`ai-title`（`aiTitle`）、`custom-title`、`summary`、`last-prompt`、`system`、`queue-operation`、`tools-used` 等——**未知类型一律忽略，绝不抛错**。（0.3.0）未知类型和无法解析的行只算“看不懂的信号”（heartbeat `signal: 'unknown'`），不算工作中的证据，见 `docs/STATE-TABLE.md`。
 - `assistant`：**每个 content block 单独一行**，同一 `message.id` 的多行共享同一个 `usage` → token 统计必须按 `message.id` 去重。block 类型：`thinking`、`text`、`tool_use`（`id/name/input`）。`message.stop_reason`：`tool_use` / `end_turn` / `max_tokens` / null。
-- `user`：`message.content` 为字符串（用户 prompt）或数组（`tool_result` 块带 `tool_use_id`、`is_error`；或 `text` 块）。需过滤：`isMeta: true`、`<command-name>` / `<local-command-stdout>` / `<system-reminder>` 开头的文本、`isCompactSummary`；`[Request interrupted by user` 视为本轮中断。
+- `user`：`message.content` 为字符串（用户 prompt）或数组（`tool_result` 块带 `tool_use_id`、`is_error`；或 `text` 块）。哪些算“你输入的提示”由 `src/main/core/transcript/promptKind.ts` 的 `classifyPrompt` 统一判断（0.3.0，转录和 hook 共用；分类表见 `docs/STATE-TABLE.md` §4）：`isMeta`、命令与命令输出、系统注入、`isCompactSummary`、子代理任务、带 `sourceToolUseID` 或和 `tool_result` 同一条记录的文字、`origin.kind` / `promptSource` 表明非人类来源的都不算；同一条记录的多个文字块合成一条提示；`[Request interrupted by user` 视为本轮中断。
 - 通用字段：`sessionId`、`cwd`、`gitBranch`、`version`、`entrypoint`（`cli`/`sdk-ts`/`remote_mobile`…）、`permissionMode`（用户行上，`default`/`acceptEdits`/`plan`/`bypassPermissions`/`auto`…）、`timestamp`（ISO）、`isSidechain`、`agentId`（子代理行）。
 - 启动时：只处理 mtime 在 `historyHours` 内的文件；每个文件读**头部 64KB**（cwd/首条 prompt）+ **尾部 512KB**（当前状态/标题），作为 `historical` 事件喂给状态机（不产生通知/动态）；之后按偏移量增量读取新追加内容（处理半行）。活跃会话可在后台低优先级全量扫描以补全 token 统计（文件 < 50MB）。
 - 文件发现：轮询（1s 统计近期活跃文件大小，10s 全量重扫目录）——跨平台最稳；可叠加 `fs.watch` 加速。

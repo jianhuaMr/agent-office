@@ -328,6 +328,34 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     ]);
   });
 
+  it('(v0.3.0) UserPromptSubmit: only a prompt the person typed is a prompt (docs/STATE-TABLE.md §4)', () => {
+    const prompts = (extra: Record<string, unknown>): string[] =>
+      map({ hook_event_name: 'UserPromptSubmit', prompt: 'placeholder task', ...extra }).map((e) => e.type);
+    // typed in a terminal, or in an SDK host such as the desktop app's Code page
+    expect(prompts({ source: 'user' })).toEqual(['session.meta', 'user.prompt']);
+    expect(prompts({ source: 'sdk' })).toEqual(['session.meta', 'user.prompt']);
+    // wake-ups, system messages, slash commands: the session is alive, nobody asked
+    for (const source of ['system', 'loop_wakeup', 'schedule_wakeup', 'poll_event', 'brand_new_source']) {
+      expect(prompts({ source }), source).toEqual(['session.meta', 'heartbeat']);
+    }
+    expect(map({ hook_event_name: 'UserPromptSubmit', prompt: '/loop 5m check the build' }).at(-1)).toEqual({ ...base, type: 'heartbeat', signal: 'alive' });
+    expect(map({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>placeholder</task-notification>' }).at(-1)?.type).toBe('heartbeat');
+    // a path is not a command
+    expect(map({ hook_event_name: 'UserPromptSubmit', prompt: '/tmp/out.log is empty, why?' }).at(-1)?.type).toBe('user.prompt');
+  });
+
+  it('(v0.3.0) PostToolUseFailure with a refusal text → tool.end { denied }', () => {
+    expect(
+      map({ hook_event_name: 'PostToolUseFailure', tool_name: 'Edit', tool_input: {}, tool_use_id: 'toolu_4', error: 'Permission to use Edit has been denied.' })
+    ).toEqual([{ ...base, type: 'tool.end', toolUseId: 'toolu_4', isError: true, denied: true, preview: 'Permission to use Edit has been denied.' }]);
+  });
+
+  it('(v0.3.0) PermissionRequest → a certain permission wait naming the tool', () => {
+    expect(map({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })).toEqual([
+      { ...base, type: 'waiting', reason: 'permission', certain: true, message: 'Bash: rm -rf build' }
+    ]);
+  });
+
   it('PreToolUse TodoWrite → tool.start + todos', () => {
     const todos = [
       { content: 'Write tests', status: 'in_progress', activeForm: 'Writing tests' },
@@ -376,11 +404,13 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     expect(map({ hook_event_name: 'Notification', message: 'Server wants info', notification_type: 'elicitation_dialog' })[0]).toMatchObject({
       reason: 'question'
     });
+    // (v0.3.0) a kind we do not know is a guess, never a certain wait (STATE-TABLE row notify.other)
     expect(map({ hook_event_name: 'Notification', message: 'Something', notification_type: 'brand_new_type' })[0]).toMatchObject({
-      reason: 'unknown'
+      reason: 'unknown',
+      certain: false
     });
     expect(map({ hook_event_name: 'Notification', message: 'Signed in', notification_type: 'auth_success' })).toEqual([
-      { ...base, type: 'heartbeat' }
+      { ...base, type: 'heartbeat', signal: 'alive' }
     ]);
   });
 
@@ -424,8 +454,10 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     expect(map({ hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' })).toEqual([
       { ...base, type: 'session.end', reason: 'prompt_input_exit' }
     ]);
-    expect(map({ hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null })).toEqual([{ ...base, type: 'heartbeat' }]);
-    expect(map({ hook_event_name: 'CwdChanged' })).toEqual([{ ...base, type: 'heartbeat' }]);
+    // (v0.3.0) a compaction is progress; an event we do not know is a signal we cannot read
+    expect(map({ hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null })).toEqual([{ ...base, type: 'heartbeat', signal: 'progress' }]);
+    expect(map({ hook_event_name: 'CwdChanged' })).toEqual([{ ...base, type: 'heartbeat', signal: 'unknown' }]);
+    expect(map({ hook_event_name: 'PreToolUse', tool_name: 'Bash' })).toEqual([{ ...base, type: 'heartbeat', signal: 'unknown' }]);
   });
 
   it('rejects payloads without session_id / hook_event_name', () => {

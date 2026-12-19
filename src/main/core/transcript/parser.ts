@@ -10,6 +10,7 @@
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind, TurnEndReason } from '@shared/events';
 import { isDeniedToolResult } from '@shared/tools';
 import type { TodoItem, TokenUsage } from '@shared/types';
+import { classifyPrompt, type PromptKind, type PromptSignal } from './promptKind';
 
 export interface ParseOptions {
   /** default 'transcript' */
@@ -49,6 +50,10 @@ export interface ParseContext {
   lines: number;
   malformed: number;
   ignored: number;
+  /** records of a type this parser does not know (a subset of `ignored`) */
+  unknown: number;
+  /** (v0.3.0) user records that were not the person asking, by kind (docs/STATE-TABLE.md §4) */
+  nonHumanPrompts: number;
 }
 
 export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): ParseContext {
@@ -59,7 +64,9 @@ export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): Pars
     endedMessageIds: new Set(),
     lines: 0,
     malformed: 0,
-    ignored: 0
+    ignored: 0,
+    unknown: 0,
+    nonHumanPrompts: 0
   };
 }
 
@@ -67,22 +74,26 @@ export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): Pars
 
 type Rec = Record<string, unknown>;
 
-const IGNORED_PROMPT_PREFIXES = [
-  '<command-name>',
-  '<command-message>',
-  '<command-args>',
-  '<local-command-stdout>',
-  '<local-command-stderr>',
-  '<local-command-caveat>',
-  '<system-reminder>',
-  '<task-notification>',
-  '<bash-input>',
-  '<bash-stdout>',
-  '<bash-stderr>',
-  '<user-memory-input>',
-  'Caveat:'
-];
 const INTERRUPT_PREFIX = '[Request interrupted by user';
+/**
+ * Record types written by Claude Code that carry nothing to show (2.1.x). Any other type is a
+ * signal this parser does not understand (docs/STATE-TABLE.md row `unknown`).
+ */
+const QUIET_TYPES = new Set([
+  'last-prompt',
+  'queue-operation',
+  'tools-used',
+  'data-flow-records',
+  'api-request-route',
+  'atis-latch',
+  'file-history-snapshot',
+  'progress',
+  'pr-link',
+  'agent-name',
+  'agent-setting',
+  'tag',
+  'mode'
+]);
 const PREVIEW_MAX = 200;
 
 function isRec(v: unknown): v is Rec {
@@ -126,12 +137,9 @@ export function thinkingText(block: unknown): string | undefined {
   return oneLine(t, THINKING_TEXT_MAX);
 }
 
-/** Text the user typed (as opposed to harness-generated content). */
+/** Text the user typed (as opposed to harness-generated content), judged by the text alone. */
 export function isRealPromptText(text: string): boolean {
-  const t = text.trimStart();
-  if (!t) return false;
-  if (t.startsWith(INTERRUPT_PREFIX)) return false;
-  return !IGNORED_PROMPT_PREFIXES.some((p) => t.startsWith(p));
+  return classifyPrompt({ via: 'transcript', text }) === 'human';
 }
 
 /** Short preview of a tool_result content (string | blocks), <= 200 chars. */
@@ -299,9 +307,32 @@ function parseLineUnsafe(line: string, ctx: ParseContext): NormalizedEvent[] {
       // last-prompt, queue-operation, tools-used, data-flow-records, api-request-route,
       // atis-latch, file-history-snapshot, progress, ... -> no semantic content
       ctx.ignored++;
+      if (!QUIET_TYPES.has(rec.type)) ctx.unknown++;
       break;
   }
   return pre.length ? [...pre, ...em.out] : em.out;
+}
+
+/** Diagnostics counters before reading a batch of lines (see `growthSignal`). */
+export interface LineCounts {
+  lines: number;
+  malformed: number;
+  unknown: number;
+}
+
+export function lineCounts(ctx: ParseContext): LineCounts {
+  return { lines: ctx.lines, malformed: ctx.malformed, unknown: ctx.unknown };
+}
+
+/**
+ * (v0.3.0) What growth of the file that produced no event says (docs/STATE-TABLE.md rows `alive`
+ * and `unknown`): 'unknown' when every new line was unreadable or of a record type we do not know,
+ * else 'alive' (known records without content, user records that were not the person asking).
+ */
+export function growthSignal(ctx: ParseContext, before: LineCounts): 'alive' | 'unknown' {
+  const lines = ctx.lines - before.lines;
+  const notUnderstood = ctx.malformed - before.malformed + (ctx.unknown - before.unknown);
+  return lines > 0 && notUnderstood >= lines ? 'unknown' : 'alive';
 }
 
 /* ------------------------------------------------------------------------------------ */
@@ -363,18 +394,40 @@ function metaFromRecord(rec: Rec, ctx: ParseContext, em: Emitter): void {
   if (changed) em.push(body);
 }
 
+/** What a user record says about where its text came from (see promptKind.ts). */
+function promptSignalOf(rec: Rec, ctx: ParseContext, text: string, withToolResult: boolean): PromptSignal {
+  const sig: PromptSignal = { via: 'transcript', text };
+  if (ctx.ref.subagentId) sig.inSubagentFile = true;
+  if (rec.isMeta === true) sig.isMeta = true;
+  if (rec.isCompactSummary === true) sig.isCompactSummary = true;
+  if (rec.isVisibleInTranscriptOnly === true) sig.isVisibleInTranscriptOnly = true;
+  if (rec.isSidechain === true) sig.isSidechain = true;
+  if (withToolResult) sig.withToolResult = true;
+  const sourceTool = str(rec.sourceToolUseID);
+  if (sourceTool) sig.sourceToolUseId = sourceTool;
+  const origin = isRec(rec.origin) ? str(rec.origin.kind) : str(rec.origin);
+  if (origin) sig.originKind = origin;
+  const turnOrigin = str(rec.turnOrigin);
+  if (turnOrigin) sig.turnOrigin = turnOrigin;
+  const promptSource = str(rec.promptSource);
+  if (promptSource) sig.promptSource = promptSource;
+  return sig;
+}
+
 function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
   const msg = isRec(rec.message) ? rec.message : undefined;
   if (!msg) return;
   const content = msg.content;
-  const meta = rec.isMeta === true || rec.isCompactSummary === true || rec.isVisibleInTranscriptOnly === true;
 
   if (typeof content === 'string') {
-    handleUserText(content, ctx, em, meta);
+    handleUserText([content], rec, ctx, em, false);
   } else if (Array.isArray(content)) {
+    const texts: string[] = [];
+    let withToolResult = false;
     for (const b of content) {
       if (!isRec(b)) continue;
       if (b.type === 'tool_result') {
+        withToolResult = true;
         const id = str(b.tool_use_id);
         if (!id) continue;
         const preview = toolResultPreview(b.content);
@@ -387,9 +440,10 @@ function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
         if (body.isError && isDeniedToolResult(preview)) body.denied = true;
         em.push(body);
       } else if (b.type === 'text' && typeof b.text === 'string') {
-        handleUserText(b.text, ctx, em, meta);
+        texts.push(b.text);
       }
     }
+    if (texts.length) handleUserText(texts, rec, ctx, em, withToolResult);
   }
   // Some tools end the turn without a final assistant message (e.g. a subagent's hand-back).
   if (rec.toolEndsTurn === true) {
@@ -401,16 +455,32 @@ function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
   }
 }
 
-function handleUserText(text: string, ctx: ParseContext, em: Emitter, meta: boolean): void {
-  const t = text.trimStart();
-  if (t.startsWith(INTERRUPT_PREFIX)) {
-    ctx.pendingEnd = undefined;
-    em.push({ type: 'turn.end', reason: 'interrupted' });
+/**
+ * The text blocks of one user record: an interruption ends the turn; the rest is one prompt (a
+ * record is one message, however many blocks it has) when — and only when — the person typed it
+ * (docs/STATE-TABLE.md §4). A subagent's task is kept as its first prompt (what it was asked).
+ */
+function handleUserText(texts: string[], rec: Rec, ctx: ParseContext, em: Emitter, withToolResult: boolean): void {
+  const parts: string[] = [];
+  for (const text of texts) {
+    if (text.trimStart().startsWith(INTERRUPT_PREFIX)) {
+      ctx.pendingEnd = undefined;
+      em.push({ type: 'turn.end', reason: 'interrupted' });
+      continue;
+    }
+    if (text.trim()) parts.push(text.trim());
+  }
+  if (!parts.length) return;
+  const prompt = parts.join('\n\n');
+  const kind: PromptKind = classifyPrompt(promptSignalOf(rec, ctx, prompt, withToolResult));
+  if (kind === 'sidechain' && ctx.ref.subagentId && !ctx.meta.firstPrompt) {
+    ctx.meta.firstPrompt = prompt.slice(0, 500);
+    em.push({ type: 'session.meta', firstPrompt: ctx.meta.firstPrompt });
+  }
+  if (kind !== 'human') {
+    ctx.nonHumanPrompts++;
     return;
   }
-  if (meta || !isRealPromptText(t)) return;
-  const prompt = text.trim();
-  if (!prompt) return;
   if (!ctx.meta.firstPrompt) {
     ctx.meta.firstPrompt = prompt.slice(0, 500);
     em.push({ type: 'session.meta', firstPrompt: ctx.meta.firstPrompt });
@@ -551,12 +621,16 @@ function parseAttachment(rec: Rec, ctx: ParseContext, em: Emitter): void {
   }
   // A prompt queued while the agent was busy is delivered as an attachment.
   if (a.type === 'queued_command' && typeof a.prompt === 'string') {
-    const isMeta = a.isMeta === true || rec.isMeta === true;
-    const mode = a.commandMode;
-    if (!isMeta && (mode === undefined || mode === 'prompt') && isRealPromptText(a.prompt)) {
+    const sig: PromptSignal = { via: 'queued', text: a.prompt };
+    if (a.isMeta === true || rec.isMeta === true) sig.isMeta = true;
+    if (typeof a.commandMode === 'string') sig.commandMode = a.commandMode;
+    if (rec.isSidechain === true) sig.isSidechain = true;
+    if (ctx.ref.subagentId) sig.inSubagentFile = true;
+    if (classifyPrompt(sig) === 'human') {
       em.push({ type: 'user.prompt', text: a.prompt.trim() });
       return;
     }
+    ctx.nonHumanPrompts++;
   }
   ctx.ignored++;
 }

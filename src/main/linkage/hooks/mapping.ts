@@ -4,20 +4,26 @@
  * `ref.subagentId = agent_id` when the hook fired inside a subagent.
  *
  *   SessionStart        → session.meta (sessionStart, cwd, permissionMode, model, title)
- *   UserPromptSubmit    → session.meta (cwd, permissionMode) + user.prompt
+ *   UserPromptSubmit    → session.meta (cwd, permissionMode) + user.prompt when the person typed it
+ *                         (`classifyPrompt`, docs/STATE-TABLE.md §4); otherwise heartbeat('alive')
  *   PreToolUse          → tool.start (+ todos for TodoWrite)
  *   PostToolUse         → tool.end
- *   PostToolUseFailure  → tool.end { isError: true }
- *   Notification        → waiting { certain: true } (permission / input / question / unknown)
+ *   PostToolUseFailure  → tool.end { isError: true, denied when the text says it was refused }
+ *   PermissionRequest   → waiting { reason: 'permission', certain: true }
+ *   Notification        → waiting (permission / input / question: certain; a type we do not
+ *                         know: a guess)
  *   Stop                → turn.end('stop_hook')
  *   StopFailure         → turn.end('error')
  *   SubagentStart       → subagent.meta (subagent ref)
  *   SubagentStop        → turn.end('stop_hook') for the subagent
  *   SessionEnd          → session.end
- *   PreCompact / others → heartbeat
+ *   PreCompact          → heartbeat('progress')
+ *   others / malformed  → heartbeat('unknown')
  */
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
+import { isDeniedToolResult, summarizeToolInput } from '@shared/tools';
 import type { TodoItem, WaitingReason } from '@shared/types';
+import { classifyPrompt } from '../../core/transcript/promptKind';
 
 type Obj = Record<string, unknown>;
 
@@ -126,15 +132,21 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
         push({ type: 'session.meta', ...(cwd ? { cwd } : {}), ...(permissionMode ? { permissionMode } : {}) });
       }
       const prompt = str(input.prompt);
-      if (prompt) push({ type: 'user.prompt', text: prompt });
-      else push({ type: 'heartbeat' });
+      const source = str(input.source);
+      // only a prompt the person typed starts a turn; a wake-up, a system message or a slash
+      // command proves the session is alive and nothing more
+      if (prompt && classifyPrompt({ via: 'hook', text: prompt, ...(source ? { hookSource: source } : {}) }) === 'human') {
+        push({ type: 'user.prompt', text: prompt });
+      } else {
+        push({ type: 'heartbeat', signal: 'alive' });
+      }
       break;
     }
     case 'PreToolUse': {
       const toolUseId = str(input.tool_use_id);
       const name = str(input.tool_name);
       if (!toolUseId || !name) {
-        push({ type: 'heartbeat' });
+        push({ type: 'heartbeat', signal: 'unknown' });
         break;
       }
       push({ type: 'tool.start', toolUseId, name, input: input.tool_input });
@@ -148,19 +160,31 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
     case 'PostToolUseFailure': {
       const toolUseId = str(input.tool_use_id);
       if (!toolUseId) {
-        push({ type: 'heartbeat' });
+        push({ type: 'heartbeat', signal: 'unknown' });
         break;
       }
       const isError = event === 'PostToolUseFailure';
       const p = isError ? preview(input.error) : preview(input.tool_response);
-      push({ type: 'tool.end', toolUseId, isError, ...(p ? { preview: p } : {}) });
+      // a refusal is not a failure: the tool never ran (docs/STATE-TABLE.md row tool.deny)
+      const denied = isError && p !== undefined && isDeniedToolResult(p);
+      push({ type: 'tool.end', toolUseId, isError, ...(p ? { preview: p } : {}), ...(denied ? { denied: true } : {}) });
+      break;
+    }
+    case 'PermissionRequest': {
+      // shown to the person before they decide; carries no tool_use_id (the registry pairs it
+      // with the open tool)
+      const name = str(input.tool_name);
+      const summary = name ? summarizeToolInput(name, input.tool_input) : undefined;
+      const message = name ? (summary && summary !== name ? `${name}: ${summary}` : name) : undefined;
+      push({ type: 'waiting', reason: 'permission', certain: true, ...(message ? { message: clip(message, 300) } : {}) });
       break;
     }
     case 'Notification': {
       const message = str(input.message);
       const reason = notificationReason(str(input.notification_type), message);
-      if (reason === null) push({ type: 'heartbeat' });
-      else push({ type: 'waiting', reason, certain: true, ...(message ? { message: clip(message, 300) } : {}) });
+      // a notification of a kind we do not know is drawn as a guess, never as a certain wait
+      if (reason === null) push({ type: 'heartbeat', signal: 'alive' });
+      else push({ type: 'waiting', reason, certain: reason !== 'unknown', ...(message ? { message: clip(message, 300) } : {}) });
       break;
     }
     case 'Stop':
@@ -184,8 +208,11 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       push({ type: 'session.end', ...(reason ? { reason } : {}) });
       break;
     }
+    case 'PreCompact':
+      push({ type: 'heartbeat', signal: 'progress' });
+      break;
     default:
-      push({ type: 'heartbeat' });
+      push({ type: 'heartbeat', signal: 'unknown' });
       break;
   }
   return out;

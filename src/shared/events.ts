@@ -94,7 +94,19 @@ export type NormalizedEventBody =
   | { type: 'todos'; todos: TodoItem[] }
   | { type: 'session.end'; reason?: string }
   /** file grew / hook fired without semantic content: proves liveness */
-  | { type: 'heartbeat' };
+  | {
+      type: 'heartbeat';
+      /**
+       * (v0.3.0, docs/STATE-TABLE.md) what the signal says. 'progress' (the default when absent):
+       * the session moved on (an API retry, a compaction) — it may clear a guessed wait. 'alive':
+       * the process is alive and nothing more (records without content, a message the person did
+       * not type) — no status change. 'unknown': a signal we cannot read — keeps the agent present
+       * but is no evidence that it is working, and changes nothing else.
+       */
+      signal?: HeartbeatSignal;
+    };
+
+export type HeartbeatSignal = 'progress' | 'alive' | 'unknown';
 
 export type NormalizedEvent = EventBase & NormalizedEventBody;
 
