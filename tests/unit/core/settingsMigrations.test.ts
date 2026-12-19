@@ -1,7 +1,8 @@
 /**
  * settings.json schema version + one-time migrations: demo mode 'auto' (the old default) becomes
- * 'off' exactly once, an explicit 'on' is kept, and the file stays readable by releases that do
- * not know `schemaVersion` (they ignore unknown keys).
+ * 'off' exactly once, an explicit 'on' is kept, the dispatch settings are dropped, and the file
+ * stays readable by releases that do not know `schemaVersion` (they ignore unknown keys) — checked
+ * against the 0.2.1 sanitizer itself (./settings021.ts).
  */
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,6 +18,7 @@ import {
   type SettingsMigration
 } from '../../../src/main/core/settingsMigrations';
 import { tempDir } from './helpers';
+import * as v021 from './settings021';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -36,6 +38,7 @@ const onDisk = (file: string): Record<string, unknown> => JSON.parse(readFileSyn
 /** a settings.json as 0.2.1 writes it (no schemaVersion), demo mode at its old default */
 const V021_FILE = {
   ...defaultSettings(),
+  dispatch: { model: 'opus', permissionMode: 'acceptEdits', recentCwds: ['/work/demo-finance'], roleId: 'reviewer' },
   demoMode: 'auto',
   locale: 'zh-CN',
   hooks: { enabled: false, port: 47821, token: 'TOKEN_from_disk_0123456789', transport: 'auto' },
@@ -63,8 +66,16 @@ describe('settings migrations (pure)', () => {
 
   it('runs a migration only for files older than it', () => {
     const r = migrateSettings({ demoMode: 'auto', [SETTINGS_SCHEMA_KEY]: 1 });
-    expect(r.applied).toEqual([]);
+    expect(r.applied.map((m) => m.to)).toEqual([2]);
     expect((r.value as { demoMode: string }).demoMode).toBe('auto');
+    expect(migrateSettings({ demoMode: 'auto', [SETTINGS_SCHEMA_KEY]: 2 }).applied).toEqual([]);
+  });
+
+  it('drops the dispatch settings and nothing else', () => {
+    const raw = { demoMode: 'on', sound: true, dispatch: { model: 'opus' }, [SETTINGS_SCHEMA_KEY]: 1 };
+    expect(migrateSettings(raw).value).toEqual({ demoMode: 'on', sound: true, [SETTINGS_SCHEMA_KEY]: 1 });
+    const none = { demoMode: 'on', [SETTINGS_SCHEMA_KEY]: 1 };
+    expect(migrateSettings(none).value).toBe(none);
   });
 
   it('applies migrations in version order and never lowers a newer file version', () => {
@@ -91,16 +102,18 @@ describe('settings migrations (pure)', () => {
 });
 
 describe('settings store migration', () => {
-  it("migrates a 0.2.1 file once: 'auto' -> 'off', written back with the schema version", async () => {
+  it("migrates a 0.2.1 file once: 'auto' -> 'off', dispatch dropped, written back with the schema version", async () => {
     const file = settingsFile(V021_FILE);
     logs.length = 0;
     const s1 = await open(file);
     expect(s1.get().demoMode).toBe('off');
+    expect('dispatch' in s1.get()).toBe(false);
     // other values and the token are kept
     expect(s1.get()).toMatchObject({ locale: 'zh-CN', onboardingDone: true, hooks: { token: 'TOKEN_from_disk_0123456789' } });
-    expect(logs.some((l) => /migrated settings to schema 1/.test(l))).toBe(true);
+    expect(logs.some((l) => new RegExp(`migrated settings to schema ${SETTINGS_SCHEMA_VERSION}`).test(l))).toBe(true);
     await s1.flush();
     expect(onDisk(file)).toMatchObject({ demoMode: 'off', [SETTINGS_SCHEMA_KEY]: SETTINGS_SCHEMA_VERSION });
+    expect('dispatch' in onDisk(file)).toBe(false);
     // the schema version is a property of the file, not a setting
     expect(SETTINGS_SCHEMA_KEY in s1.get()).toBe(false);
 
@@ -136,14 +149,34 @@ describe('settings store migration', () => {
     expect(onDisk(file)[SETTINGS_SCHEMA_KEY]).toBe(SETTINGS_SCHEMA_VERSION + 5);
   });
 
-  it('the written file reads back through the plain sanitizer (what 0.2.1 runs), schemaVersion ignored', async () => {
+  it('the written file reads back through the plain sanitizer, schemaVersion ignored', async () => {
     const file = settingsFile(V021_FILE);
     const s = await open(file);
     await s.flush();
     const text = readFileSync(file, 'utf8');
-    // 0.2.1 loads with `sanitizeSettings(JSON.parse(text))`: unknown keys are dropped
-    const asOld = sanitizeSettings(JSON.parse(text));
-    expect(asOld).toEqual(s.get());
+    const again = sanitizeSettings(JSON.parse(text));
+    expect(again).toEqual(s.get());
+    expect(SETTINGS_SCHEMA_KEY in again).toBe(false);
+  });
+
+  it('downgrade: 0.2.1 loads the written file (its own sanitizer), dispatch back at its defaults', async () => {
+    const file = settingsFile(V021_FILE);
+    const s = await open(file);
+    s.update({ sound: true, widget: { enabled: true } });
+    await s.flush();
+    const text = readFileSync(file, 'utf8');
+    expect('dispatch' in JSON.parse(text)).toBe(false);
+    // 0.2.1 loads with `sanitizeSettings(JSON.parse(text))`: unknown keys dropped, missing ones defaulted
+    const asOld = v021.sanitizeSettings(JSON.parse(text));
+    const oldDefaults = v021.defaultSettings();
+    expect(Object.keys(asOld).sort()).toEqual(Object.keys(oldDefaults).sort());
+    expect(asOld.dispatch).toEqual(oldDefaults.dispatch);
     expect(SETTINGS_SCHEMA_KEY in asOld).toBe(false);
+    // everything 0.2.1 knows keeps the value this version wrote
+    const now = s.get() as unknown as Record<string, unknown>;
+    for (const k of Object.keys(oldDefaults).filter((x) => x !== 'dispatch')) expect(asOld[k], k).toEqual(now[k]);
+    // and 0.2.1 writes back what it loaded; this version reads that again without loss
+    const back = await open(settingsFile(asOld));
+    expect(back.get()).toEqual(s.get());
   });
 });

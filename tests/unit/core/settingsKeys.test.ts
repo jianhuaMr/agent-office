@@ -53,7 +53,6 @@ const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   widget: { rosterMax: 5 },
   hooks: { transport: 'http' },
   launchAtLogin: true,
-  dispatch: { model: 'opus' },
   nicknames: { 'agent-x': 'Test name' },
   onboardingDone: true,
   board: { enabled: true },

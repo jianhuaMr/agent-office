@@ -61,7 +61,7 @@ test("(v0.3.0) a 0.2.1 settings file with demo mode 'auto' is migrated to off: t
   expect(settings.demoMode).toBe('off');
   await expect
     .poll(() => JSON.parse(readFileSync(join(app!.userDataDir, 'settings.json'), 'utf8')) as Record<string, unknown>)
-    .toMatchObject({ demoMode: 'off', schemaVersion: 1 });
+    .toMatchObject({ demoMode: 'off', schemaVersion: 2 }); // 2: every migration ran (see settingsMigrations.ts)
   // 'auto' started the demo at once when the office was empty; off: nobody shows up
   await page.waitForTimeout(4000);
   expect((await agentsOf(page)).filter((a) => a.origin === 'demo')).toEqual([]);

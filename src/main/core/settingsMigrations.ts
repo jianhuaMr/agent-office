@@ -32,6 +32,19 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     to: 1,
     what: "demoMode 'auto' -> 'off'",
     apply: (raw) => (raw.demoMode === 'auto' ? { ...raw, demoMode: 'off' } : raw)
+  },
+  {
+    // v0.3.0: the office no longer starts sessions, so the dispatch dialog's remembered choices
+    // (`dispatch`: model, permission mode, recent folders, role) have nothing left to configure.
+    // Dropped from the file. 0.2.1 fills a missing `dispatch` with its defaults, so a downgrade
+    // still loads the file.
+    to: 2,
+    what: 'drop dispatch settings',
+    apply: (raw) => {
+      if (!('dispatch' in raw)) return raw;
+      const { dispatch: _dropped, ...rest } = raw;
+      return rest;
+    }
   }
 ];
 

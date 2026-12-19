@@ -21,7 +21,6 @@ export function defaultSettings(): Settings {
     widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2, form: 'office', placed: false, rosterMax: 8, awayDigest: true },
     hooks: { enabled: false, port: DEFAULT_HOOK_PORT, token: '', transport: 'auto' },
     launchAtLogin: false,
-    dispatch: { model: 'default', permissionMode: 'default', recentCwds: [], roleId: 'fullstack' },
     nicknames: {},
     onboardingDone: false,
     autoUpdate: true,
@@ -59,8 +58,6 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
   const w = (i.widget ?? {}) as Record<string, any>;
   const h = (i.hooks ?? {}) as Record<string, any>;
   const n = (i.notifications ?? {}) as Record<string, any>;
-  const dp = (i.dispatch ?? {}) as Record<string, any>;
-  const pm = dp.permissionMode;
   const bounds =
     w.bounds && typeof w.bounds === 'object' && ['x', 'y', 'width', 'height'].every((k) => typeof w.bounds[k] === 'number')
       ? { x: w.bounds.x, y: w.bounds.y, width: w.bounds.width, height: w.bounds.height }
@@ -126,13 +123,6 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
       transport: h.transport === 'auto' || h.transport === 'http' || h.transport === 'command' ? h.transport : d.hooks.transport
     },
     launchAtLogin: bool(i.launchAtLogin, d.launchAtLogin),
-    dispatch: {
-      model: typeof dp.model === 'string' && dp.model.length < 80 ? dp.model : d.dispatch.model,
-      permissionMode:
-        pm === 'default' || pm === 'acceptEdits' || pm === 'plan' || pm === 'bypassPermissions' ? pm : d.dispatch.permissionMode,
-      recentCwds: 'recentCwds' in dp ? strArr(dp.recentCwds, 5) : d.dispatch.recentCwds,
-      roleId: typeof dp.roleId === 'string' && dp.roleId.length < 64 ? dp.roleId : d.dispatch.roleId
-    },
     nicknames: nick,
     onboardingDone: bool(i.onboardingDone, d.onboardingDone),
     autoUpdate: bool(i.autoUpdate, d.autoUpdate),

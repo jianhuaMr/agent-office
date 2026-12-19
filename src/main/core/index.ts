@@ -68,7 +68,6 @@ export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'widget',
   'hooks',
   'launchAtLogin',
-  'dispatch',
   'nicknames',
   'onboardingDone',
   'board',

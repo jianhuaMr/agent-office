@@ -98,10 +98,9 @@ describe('sanitizeSettings', () => {
 
   it('deep-merges nested objects onto the base', () => {
     const base = sanitizeSettings({ widget: { enabled: true, scale: 3 }, notifications: { waiting: false } });
-    const next = sanitizeSettings({ widget: { alwaysOnTop: false }, dispatch: { model: 'opus' } }, base);
+    const next = sanitizeSettings({ widget: { alwaysOnTop: false } }, base);
     expect(next.widget).toMatchObject({ enabled: true, scale: 3, alwaysOnTop: false, clickThrough: true });
     expect(next.notifications).toEqual({ waiting: false, finished: true });
-    expect(next.dispatch).toMatchObject({ model: 'opus', permissionMode: 'default', roleId: 'fullstack' });
   });
 
   it('rejects invalid values and clamps numbers', () => {
@@ -113,7 +112,6 @@ describe('sanitizeSettings', () => {
       historyHours: Number.NaN,
       widget: { scale: 7.6, bounds: { x: 1, y: 2, width: 'w', height: 4 } },
       hooks: { port: 80, token: 'bad token!' },
-      dispatch: { permissionMode: 'yolo', recentCwds: ['/a', 3, '/b', '/c', '/d', '/e', '/f'] },
       extraConfigDirs: 'nope'
     });
     const d = defaultSettings();
@@ -126,8 +124,6 @@ describe('sanitizeSettings', () => {
     expect(s.widget.bounds).toBeUndefined();
     expect(s.hooks.port).toBe(1024);
     expect(s.hooks.token).toBe(d.hooks.token);
-    expect(s.dispatch.permissionMode).toBe('default');
-    expect(s.dispatch.recentCwds).toEqual(['/a', '/b', '/c', '/d', '/e']);
     expect(s.extraConfigDirs).toEqual([]);
   });
 

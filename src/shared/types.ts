@@ -296,9 +296,6 @@ export interface AgentsUpdate {
   stats: OfficeStats;
 }
 
-/** (0.2.1 settings only) the dispatch dialog's last permission mode; dropped by a settings migration */
-export type DispatchPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-
 /* ---------------------------- environment / hooks ---------------------------- */
 
 export interface HooksStatus {
@@ -468,12 +465,6 @@ export interface Settings {
   /** transport: 'auto' = 'command' on macOS/Linux when curl is on PATH, otherwise 'http' */
   hooks: { enabled: boolean; port: number; token: string; transport: 'auto' | HookTransport };
   launchAtLogin: boolean;
-  dispatch: {
-    model: string; // 'default'
-    permissionMode: DispatchPermissionMode;
-    recentCwds: string[];
-    roleId: string;
-  };
   /** custom names given to agents, by AgentId */
   nicknames: Record<string, string>;
   onboardingDone: boolean;

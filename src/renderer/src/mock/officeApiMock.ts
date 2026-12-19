@@ -68,8 +68,7 @@ function mockSettings(locale: Locale | undefined): Settings {
       locale: locale ?? 'zh-CN',
       onboardingDone: true,
       extraConfigDirs: [`${HOME}/work/.claude-work`],
-      hooks: { token: 'k3VqZ8mN2pRx7TfL0aWc4hYe' },
-      dispatch: { recentCwds: [PROJECTS.finance.cwd, PROJECTS.shop.cwd, PROJECTS.docs.cwd, PROJECTS.analytics.cwd], roleId: 'fullstack' }
+      hooks: { token: 'k3VqZ8mN2pRx7TfL0aWc4hYe' }
     },
     base
   );
