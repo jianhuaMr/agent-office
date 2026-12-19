@@ -451,11 +451,14 @@ describe('beats', () => {
     const { sim, a } = withColleague({ me: false });
     expect(sim.play({ kind: 'asksMe', agentId: 's1', live: false })).toBe(false);
     expect(a.script).toBe(null);
+    expect(sim.beatLog.at(-1)).toEqual({ kind: 'asksMe', agentId: 's1', live: false, played: false, settled: false });
     sim.setMe({ name: '我', seed: 1, present: false });
     expect(a.script).toBe(null);
     sim.setMe({ name: '我', seed: 1, present: true });
     expect(a.script!.def.kind).toBe('asksMe');
     expect(a.atSpot && isVisitSpot(a.spot)).toBe(true);
+    // the log says so: drawn (later), never acted out
+    expect(sim.beatLog.at(-1)).toEqual({ kind: 'asksMe', agentId: 's1', live: false, played: false, settled: true });
     // not when the request ended meanwhile
     const b = withColleague({ me: false });
     b.sim.play({ kind: 'asksMe', agentId: 's1', live: false });

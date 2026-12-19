@@ -7,10 +7,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { en } from '../../../src/renderer/src/i18n/en';
-import { zhCN } from '../../../src/renderer/src/i18n/zh-CN';
-import { spaceStrings } from '../../../src/renderer/src/engine/render/spaceText';
-import { engineStrings } from '../../../src/renderer/src/engine/text';
+
+// renderer modules, loaded at run time (this project type-checks the main side only)
+const RENDERER = '../../../src/renderer/src';
+type Locale = 'zh-CN' | 'en';
+async function load<T>(path: string): Promise<T> {
+  return (await import(/* @vite-ignore */ `${RENDERER}/${path}`)) as T;
+}
 
 const ROOT = join(__dirname, '../../..');
 /** the surfaces that draw the office and its summaries */
@@ -51,8 +54,12 @@ describe('no running totals on the office, the widget or the board', () => {
     expect(src, file).not.toMatch(DAY_STATS);
   });
 
-  it('the words of the widget, the board and the office space carry no day total', () => {
-    for (const dict of [zhCN, en] as Record<string, string>[]) {
+  it('the words of the widget, the board and the office space carry no day total', async () => {
+    const { zhCN } = await load<{ zhCN: Record<string, string> }>('i18n/zh-CN');
+    const { en } = await load<{ en: Record<string, string> }>('i18n/en');
+    const { spaceStrings } = await load<{ spaceStrings(l: Locale): Record<string, unknown> }>('engine/render/spaceText');
+    const { engineStrings } = await load<{ engineStrings(l: Locale): Record<string, unknown> }>('engine/text');
+    for (const dict of [zhCN, en]) {
       for (const [k, v] of Object.entries(dict)) {
         if (!/^(wdg|widget|board|office)\./.test(k)) continue;
         expect(`${k}: ${v}`).not.toMatch(DAY_TOTAL);
@@ -61,7 +68,7 @@ describe('no running totals on the office, the widget or the board', () => {
     for (const loc of ['zh-CN', 'en'] as const) {
       const S = spaceStrings(loc);
       for (const v of Object.values(S)) {
-        const text = typeof v === 'function' ? v(3, 2) : v;
+        const text = typeof v === 'function' ? (v as (a: number, b: number) => string)(3, 2) : String(v);
         expect(text).not.toMatch(/今日|今天|\btoday\b/i);
       }
       for (const v of Object.values(engineStrings(loc))) {

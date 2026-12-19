@@ -192,6 +192,15 @@ function carryOf(rs: RunningScript, c: Carry | undefined): Carry | null {
   return c === 'doc' && rs.notebook ? 'notebook' : c;
 }
 
+/** (v0.3.0) a beat handed to the simulation: acted out (`played`) or only its end state drawn (`settled`, maybe later) */
+interface BeatLogEntry {
+  kind: BeatMoment['kind'];
+  agentId: AgentId;
+  live: boolean;
+  played: boolean;
+  settled: boolean;
+}
+
 /** (v0.3.0) beats kept in `Simulation.beatLog` */
 const BEAT_LOG_MAX = 64;
 
@@ -1545,8 +1554,13 @@ export class OfficeSim {
   play(m: BeatMoment): boolean {
     if (this.widget) return false;
     this.pendingSettle.delete(m.agentId);
+    const entry = { kind: m.kind, agentId: m.agentId, live: m.live, played: false, settled: false };
+    this.logging = entry;
     const ok = this.startBeat(m, !m.live);
-    this.beatLog.push({ kind: m.kind, agentId: m.agentId, live: m.live, played: m.live && ok, settled: !m.live && ok });
+    this.logging = null;
+    entry.played = m.live && ok;
+    entry.settled = !m.live && ok;
+    this.beatLog.push(entry);
     if (this.beatLog.length > BEAT_LOG_MAX) this.beatLog.splice(0, this.beatLog.length - BEAT_LOG_MAX);
     return m.live && ok;
   }
@@ -1555,10 +1569,12 @@ export class OfficeSim {
    * (v0.3.0) The beats asked for, oldest first (bounded; the engine's debug state): whether each
    * was acted out (`played`) or only its end state drawn (`settled`).
    */
-  readonly beatLog: { kind: BeatMoment['kind']; agentId: AgentId; live: boolean; played: boolean; settled: boolean }[] = [];
+  readonly beatLog: BeatLogEntry[] = [];
 
   /** (v0.3.0) end states waiting for the user's figure (a request still open: it is brought to their desk) */
-  private readonly pendingSettle = new Map<AgentId, BeatMoment>();
+  private readonly pendingSettle = new Map<AgentId, { m: BeatMoment; log: BeatLogEntry | null }>();
+  /** the log entry of the beat being started (a pending end state marks it settled later) */
+  private logging: BeatLogEntry | null = null;
 
   /**
    * Start a moment's beat — or, `instant`, only draw its end state: walks are not walked (the
@@ -1578,7 +1594,7 @@ export class OfficeSim {
     const atMeSide = col.atSpot && isVisitSpot(col.spot) && !!col.script;
     if (!mayStart(def, { live: instant || m.live, level, meThere, atMeSide })) {
       const lasting = def.steps.some((st) => 'hold' in st && st.hold === 'state');
-      if (instant && lasting && !meThere && mayStart(def, { live: true, level, meThere: true, atMeSide })) this.pendingSettle.set(col.id, m);
+      if (instant && lasting && !meThere && mayStart(def, { live: true, level, meThere: true, atMeSide })) this.pendingSettle.set(col.id, { m, log: this.logging });
       return false;
     }
     // already showing it (the same request drawn again): nothing to do
@@ -1594,7 +1610,7 @@ export class OfficeSim {
     if (this.pendingSettle.size === 0) return;
     const list = [...this.pendingSettle.values()];
     this.pendingSettle.clear();
-    for (const m of list) this.startBeat(m, true);
+    for (const { m, log } of list) if (this.startBeat(m, true) && log) log.settled = true;
   }
 
   private startScript(a: Actor, def: ScriptDef, colleague: AgentId, notebook: boolean, instant = false, at?: number): void {
