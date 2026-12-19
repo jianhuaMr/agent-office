@@ -52,7 +52,7 @@ import {
 } from './windowState';
 import { RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
-import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
+import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, isHttpUrl, willNavigatePlan, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
@@ -64,15 +64,6 @@ const WIDGET_FALLBACK_SIZE: Size = { width: 240, height: 110 };
 /** E2E runs load the pages with `?e2e=1`: the renderer then exposes its engines for tests (ui/lib/e2e.ts). */
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const E2E_QUERY = E2E ? { e2e: '1' } : undefined;
-
-function isHttpUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Shared hardening for every app window: no navigation away, external links -> browser.
@@ -90,10 +81,10 @@ export function hardenWindow(win: BrowserWindow): void {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
-    if (url !== win.webContents.getURL()) {
-      event.preventDefault();
-      if (isHttpUrl(url)) void electronShell.openExternal(url);
-    }
+    const plan = willNavigatePlan(url, win.webContents.getURL());
+    if (plan === 'stay') return;
+    event.preventDefault();
+    if (plan === 'openExternal') void electronShell.openExternal(url);
   });
 }
 

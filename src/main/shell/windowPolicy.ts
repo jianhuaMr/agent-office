@@ -2,6 +2,7 @@
  * Pure window-behaviour decisions of the desktop shell (no Electron imports, unit-tested in
  * tests/unit/shell/windowPolicy.test.ts). windows.ts and index.ts apply them.
  */
+import { isReopenUrl } from './recovery';
 import type { Rect } from './windowState';
 
 export interface Point {
@@ -216,4 +217,26 @@ export function isBlockedDevShortcut(input: KeyInput, opts: { platform: NodeJS.P
   if (is('r') && !input.alt) return true; // reload, force reload (with Shift)
   if (is('i')) return mac ? input.alt && !input.shift : input.shift && !input.alt; // DevTools
   return false;
+}
+
+/** http(s) only: the links a window may hand to the system browser */
+export function isHttpUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * (v0.3.0) A window's page navigates to `url` (`will-navigate`): 'stay' (a reload of the same
+ * page), 'block' (no navigation away), or 'openExternal' (blocked, an http(s) link goes to the
+ * browser). The fallback page's "重新打开" link is the RendererGuard's to handle (it loads the
+ * real page again): never handed to the browser — from the dev server it is an http URL.
+ */
+export function willNavigatePlan(url: string, currentUrl: string): 'stay' | 'block' | 'openExternal' {
+  if (url === currentUrl) return 'stay';
+  if (isReopenUrl(url)) return 'block';
+  return isHttpUrl(url) ? 'openExternal' : 'block';
 }

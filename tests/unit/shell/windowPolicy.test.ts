@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, closeWindowAction, dragArea, isBlockedDevShortcut, LOGIN_ITEM_ARG, type KeyInput, mainCloseAction, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, closeWindowAction, dragArea, isBlockedDevShortcut, LOGIN_ITEM_ARG, type KeyInput, mainCloseAction, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp, willNavigatePlan } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -258,5 +258,22 @@ describe('isBlockedDevShortcut (v0.3.0)', () => {
       expect(isBlockedDevShortcut(k('F5'), dev)).toBe(false);
       expect(isBlockedDevShortcut(k('I', { control: true, shift: true, meta: true, alt: true }), dev)).toBe(false);
     }
+  });
+});
+
+describe('willNavigatePlan (no navigation away from a window\'s page)', () => {
+  const page = 'file:///app/out/renderer/index.html?e2e=1';
+  it('a reload of the same page stays; anything else is blocked; http(s) links go to the browser', () => {
+    expect(willNavigatePlan(page, page)).toBe('stay');
+    expect(willNavigatePlan('file:///etc/passwd', page)).toBe('block');
+    expect(willNavigatePlan('https://example.com/docs', page)).toBe('openExternal');
+    expect(willNavigatePlan('http://example.com/', page)).toBe('openExternal');
+    expect(willNavigatePlan('javascript:alert(1)', page)).toBe('block');
+  });
+
+  it('the fallback page\'s "重新打开" link is never handed to the browser (from the dev server it is http)', () => {
+    const fallback = 'http://localhost:5173/fallback.html?kind=board&lang=zh-CN';
+    expect(willNavigatePlan('http://localhost:5173/fallback.html?reopen=1', fallback)).toBe('block');
+    expect(willNavigatePlan('file:///app/out/renderer/fallback.html?reopen=1', 'file:///app/out/renderer/fallback.html?kind=main')).toBe('block');
   });
 });
