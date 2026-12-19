@@ -108,7 +108,7 @@ export interface ViewCommand {
   nonce: number;
 }
 
-export interface OfficeState extends AgentsSlice, SelectionState {
+export interface OfficeState extends Omit<AgentsSlice, 'collab'>, SelectionState {
   ready: boolean;
   loadError: string | null;
   appVersion: string;

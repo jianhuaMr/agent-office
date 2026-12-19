@@ -15,7 +15,7 @@ export function TodayPanel(): React.JSX.Element {
   const agents = useOffice((s) => s.agents);
   const locale = useOffice((s) => s.locale);
   const now = useNow(60_000); // the day turns over; times are minutes
-  const list = useMemo(() => buildToday(collab, now, agents, locale), [collab, agents, locale, now]);
+  const list = useMemo(() => buildToday(collab ?? undefined, now, agents, locale), [collab, agents, locale, now]);
 
   return (
     <section className="ao-today" aria-label={t('today.title')} data-testid="today">
