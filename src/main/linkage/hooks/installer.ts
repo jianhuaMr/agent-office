@@ -7,9 +7,10 @@
  *   http    { "type": "http", "url": "http://127.0.0.1:<port>/hooks/<token>", "timeout": 2 }
  *   command { "type": "command", "command": "<HOOK_COMMAND>", "async": true, "timeout": 5 }
  * (`matcher: "*"` only for the tool events, where it filters by tool name). `buildHookCommand`
- * is plain POSIX sh: curl reads the hook JSON from stdin, its output is discarded and the
- * command always exits 0, so Claude Code never shows an error when the office is closed. On
- * Windows Claude Code runs command hooks through Git Bash, so the same string works there.
+ * is plain POSIX sh: curl reads the hook JSON from stdin, its output is discarded, it gives up
+ * within a second when nothing listens and the command always exits 0, so Claude Code never
+ * shows an error or waits when the office is closed. On Windows Claude Code runs command hooks
+ * through Git Bash, so the same string works there.
  *
  * Rules:
  * - our entries are recognized by the current token (any port): http entries by an http(s)
@@ -123,22 +124,51 @@ export function validateHookTarget(port: number, token: string): void {
 
 // `--noproxy '*'`: an `http_proxy` in the user's environment must never receive the hook
 // payload (prompts, tool input) or the token; curl does not bypass proxies for 127.0.0.1.
-const CMD_HEAD = "curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:";
+// `--connect-timeout 1`: when nothing listens (office closed, or uninstalled with a session still
+// running) the command gives up within a second, even where a refused connection is not answered
+// at once; `-m 2` bounds a server that accepted but stalls. Output and errors go to /dev/null (a
+// missing curl too: the shell's "not found" message is redirected), `|| true` makes it exit 0.
+// Plain POSIX sh (dash, bash, the macOS /bin/sh, Git Bash on Windows): single quotes, redirections, ||.
+const CMD_HEAD = "curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:";
 const CMD_TAIL = "' >/dev/null 2>&1 || true";
 
+/**
+ * Command shapes we have written, newest first. Older ones are still recognized as ours (status,
+ * repair, removal); an install rewrites them to the newest, which makes `updateAvailable` true.
+ * - 0: 0.3.0  (`--connect-timeout 1`)
+ * - 1: 0.1.x / 0.2.x
+ * - 2: the first design of the command transport (no `--noproxy`, docs/tasks/FOLLOWUPS.md),
+ *      recognized in case a development build wrote it
+ */
+const COMMAND_FORMATS: ReadonlyArray<{ head: string; tail: string }> = [
+  { head: CMD_HEAD, tail: CMD_TAIL },
+  { head: "curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:", tail: CMD_TAIL },
+  { head: "curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:", tail: CMD_TAIL }
+];
+
 /** The POSIX sh command of a `command` hook (validates port and token). */
-export function buildHookCommand(port: number, token: string): string {
+export function buildHookCommand(port: number, token: string, format = 0): string {
   validateHookTarget(port, token);
-  return `${CMD_HEAD}${port}/hooks/${token}${CMD_TAIL}`;
+  const f = COMMAND_FORMATS[format] ?? COMMAND_FORMATS[0]!;
+  return `${f.head}${port}/hooks/${token}${f.tail}`;
 }
 
-/** Port of a command of ours (exact shape, any port, this token), or null. */
-export function ourCommandPort(command: unknown, token: string): number | null {
+/** Port and shape (index into COMMAND_FORMATS) of a command of ours with this token, or null. */
+export function ourCommandInfo(command: unknown, token: string): { port: number; format: number } | null {
   if (typeof command !== 'string' || !token) return null;
-  const tail = `/hooks/${token}${CMD_TAIL}`;
-  if (!command.startsWith(CMD_HEAD) || !command.endsWith(tail)) return null;
-  const port = command.slice(CMD_HEAD.length, command.length - tail.length);
-  return /^\d{1,5}$/.test(port) ? Number(port) : null;
+  for (let format = 0; format < COMMAND_FORMATS.length; format++) {
+    const f = COMMAND_FORMATS[format]!;
+    const tail = `/hooks/${token}${f.tail}`;
+    if (!command.startsWith(f.head) || !command.endsWith(tail)) continue;
+    const port = command.slice(f.head.length, command.length - tail.length);
+    if (/^\d{1,5}$/.test(port)) return { port: Number(port), format };
+  }
+  return null;
+}
+
+/** Port of a command of ours (any shape we wrote, any port, this token), or null. */
+export function ourCommandPort(command: unknown, token: string): number | null {
+  return ourCommandInfo(command, token)?.port ?? null;
 }
 
 /** The handler object we write for every event. */
@@ -246,8 +276,8 @@ function ourHookInfo(h: unknown, token: string): { transport: HookTransport; por
     return { transport: 'http', port: Number(u.port || (u.protocol === 'https:' ? 443 : 80)) };
   }
   if (h.type === 'command') {
-    const port = ourCommandPort(h.command, token);
-    if (port !== null) return { transport: 'command', port };
+    const info = ourCommandInfo(h.command, token);
+    if (info !== null) return { transport: 'command', port: info.port };
   }
   return null;
 }
@@ -414,7 +444,7 @@ export function applyRepair(settings: JsonObject, port: number, token: string): 
         const info = ourHookInfo(h, token);
         if (!info || info.port === port || !isObj(h)) continue;
         if (info.transport === 'http') h.url = buildHookUrl(port, token);
-        else h.command = buildHookCommand(port, token);
+        else h.command = buildHookCommand(port, token, ourCommandInfo(h.command, token)?.format ?? 0); // same shape
       }
     }
   }

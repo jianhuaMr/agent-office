@@ -10,6 +10,7 @@ import {
   OFFICE_HOOK_EVENTS,
   allowedUrlPattern,
   applyRepair,
+  ourCommandInfo,
   hookEventsFor,
   applyInstall,
   applyUninstall,
@@ -336,6 +337,9 @@ describe('HooksInstaller on a temp config dir', () => {
 /* ------------------------------- WP5b: command transport ------------------------------- */
 
 const COMMAND = (p: number): string =>
+  `curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${TOKEN}' >/dev/null 2>&1 || true`;
+/** the command 0.2.x wrote (no connect timeout): still ours */
+const COMMAND_V02 = (p: number): string =>
   `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${p}/hooks/${TOKEN}' >/dev/null 2>&1 || true`;
 const ourHandlers = (s: Record<string, any>, ev: string): any[] =>
   ((s.hooks?.[ev] ?? []) as any[]).flatMap((g) => g.hooks).filter((h: any) => isOurHookUrl(h.url, TOKEN) || ourCommandPort(h.command, TOKEN) !== null);
@@ -761,5 +765,38 @@ describe('port repair (the hook server had to move)', () => {
     expect(readFileSync(settingsFile(), 'utf8')).toBe(preview.after);
     expect(await installer.status()).toMatchObject({ installed: true, partial: false, ports: [47822] });
     expect((await installer.repair()).changed).toBe(false); // idempotent
+  });
+});
+
+describe('the 0.2.x command shape', () => {
+  /** settings.json as 0.2.x wrote it with the command transport */
+  const v02 = (p = 47821): Record<string, any> => {
+    const s = applyInstall(structuredClone(USER_SETTINGS), cmd(p)) as Record<string, any>;
+    for (const ev of OFFICE_HOOK_EVENTS) {
+      if (!(BASE_HOOK_EVENTS as readonly string[]).includes(ev)) delete s.hooks[ev];
+      else for (const g of s.hooks[ev]) for (const h of g.hooks) if (h.async) h.command = COMMAND_V02(p);
+    }
+    return s;
+  };
+
+  it('is recognized as ours (port, status), updated to the current shape only by an install', async () => {
+    expect(ourCommandInfo(COMMAND_V02(47999), TOKEN)).toEqual({ port: 47999, format: 1 });
+    expect(ourCommandInfo(COMMAND(47999), TOKEN)).toEqual({ port: 47999, format: 0 });
+    expect(ourCommandInfo(COMMAND_V02(47999).replace(" --noproxy '*'", ''), TOKEN)).toEqual({ port: 47999, format: 2 });
+    transport = 'command';
+    const text = JSON.stringify(v02(), null, 2) + '\n';
+    writeFileSync(settingsFile(), text);
+    expect(await installer.status()).toMatchObject({ installed: true, updateAvailable: true, transport: 'command', ports: [47821] });
+    await installer.install();
+    const after = read();
+    for (const ev of OFFICE_HOOK_EVENTS) expect(after.hooks[ev].flatMap((g: any) => g.hooks).filter((h: any) => h.async)).toEqual([{ type: 'command', command: COMMAND(47821), async: true, timeout: 5 }]);
+    expect(await installer.status()).toMatchObject({ installed: true, updateAvailable: false });
+  });
+
+  it('a repair keeps the shape and changes only the port; uninstall removes it', () => {
+    const s = v02();
+    const repaired = applyRepair(s, 47900, TOKEN);
+    expect(JSON.stringify(repaired)).toBe(JSON.stringify(s).replaceAll(':47821/', ':47900/'));
+    expect(applyUninstall(s, TOKEN)).toEqual(USER_SETTINGS);
   });
 });

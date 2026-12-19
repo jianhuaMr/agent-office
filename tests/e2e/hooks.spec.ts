@@ -185,7 +185,7 @@ test('command transport: the installed command delivers events through /bin/sh; 
   const token = /\/hooks\/([A-Za-z0-9_-]+)'/.exec(handler?.command ?? '')?.[1] ?? '';
   expect(handler).toEqual({
     type: 'command',
-    command: `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/hooks/${token}' >/dev/null 2>&1 || true`,
+    command: `curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/hooks/${token}' >/dev/null 2>&1 || true`,
     async: true,
     timeout: 5
   });
