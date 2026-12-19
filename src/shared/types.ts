@@ -336,7 +336,17 @@ export interface HooksStatus {
  */
 export type HookTransport = 'http' | 'command';
 
+/**
+ * (v0.3.0) What a hooks preview is for:
+ * - 'install' — install, or update an installed set (default)
+ * - 'repair'  — point the office's entries at the port the hook server listens on now; only the
+ *               port inside the office's own entries changes
+ */
+export type HooksAction = 'install' | 'repair';
+
 export interface HooksPreview {
+  /** (v0.3.0) the action this preview shows (absent = 'install') */
+  action?: HooksAction;
   settingsPath: string;
   before: string;
   after: string;

@@ -310,7 +310,7 @@ export const en: Record<MessageKey, string> = {
   'hooks.installedToast': 'Precise mode installed',
   'hooks.uninstalledToast': 'Precise mode uninstalled',
   'hooks.portChanged.title': 'The port has changed',
-  'hooks.portChanged.body': 'The hooks in settings.json still point to the old port while the local server now uses {port}, so Claude Code events can’t reach the office. Reinstall once to fix it.',
+  'hooks.portChanged.body': 'The hooks in settings.json still point to the old port while the local server now uses {port}, so Claude Code events can’t reach the office. “Repair…” shows the change first: only the port in this app’s entries becomes {port}; nothing else is touched.',
   'hooks.reinstall': 'Reinstall…',
   'hooks.transport': 'Transport',
   'hooks.transport.desc': 'Auto: “Command” when curl is available (macOS / Linux) or Git Bash is found (Windows), otherwise HTTP.',
@@ -325,6 +325,9 @@ export const en: Record<MessageKey, string> = {
   'hooks.update.body': 'Precise mode now listens to a few more events (permission requested, permission denied, stopped by an error), so states are judged more accurately. “Preview update” shows the lines to add; nothing is written until you confirm.',
   'hooks.update.preview': 'Preview update…',
   'hooks.update.apply': 'Update',
+  'hooks.repair': 'Repair',
+  'hooks.repair.open': 'Repair…',
+  'hooks.repairedToast': 'Repaired: the hooks now point to the local server’s port',
   'hooks.switch.title': 'Transport change pending',
   'hooks.switch.body': 'The installed hooks use {from}; the setting asks for {to}. Reinstall once to switch (this app’s entries are replaced in a single write).',
 

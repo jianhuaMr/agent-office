@@ -16,6 +16,7 @@ import type {
   BoardStatus,
   ClaudeEnvInfo,
   FeedItem,
+  HooksAction,
   HooksPreview,
   HooksStatus,
   Locale,
@@ -112,8 +113,11 @@ export interface IpcInvoke {
   'settings:get': { args: []; ret: Settings };
   'settings:update': { args: [patch: DeepPartial<Settings>]; ret: Settings };
   'env:get': { args: [refresh?: boolean]; ret: ClaudeEnvInfo };
-  'hooks:preview': { args: []; ret: HooksPreview };
+  /** (v0.3.0) optional `action`: what to preview (default 'install') */
+  'hooks:preview': { args: [action?: HooksAction]; ret: HooksPreview };
   'hooks:install': { args: []; ret: HooksStatus };
+  /** (v0.3.0) point the office's own hook entries at the current port (see HooksAction 'repair') */
+  'hooks:repair': { args: []; ret: HooksStatus };
   'hooks:uninstall': { args: []; ret: HooksStatus };
   'shell:pickDirectory': { args: [defaultPath?: string]; ret: string | null };
   'shell:openPath': { args: [path: string]; ret: void };
@@ -213,6 +217,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'env:get',
   'hooks:preview',
   'hooks:install',
+  'hooks:repair',
   'hooks:uninstall',
   'shell:pickDirectory',
   'shell:openPath',
@@ -278,8 +283,10 @@ export interface OfficeAPI {
   updateSettings(patch: DeepPartial<Settings>): Promise<Settings>;
   getEnv(refresh?: boolean): Promise<ClaudeEnvInfo>;
 
-  hooksPreview(): Promise<HooksPreview>;
+  hooksPreview(action?: HooksAction): Promise<HooksPreview>;
   hooksInstall(): Promise<HooksStatus>;
+  /** (v0.3.0) optional: older builds / mocks may lack it */
+  hooksRepair?(): Promise<HooksStatus>;
   hooksUninstall(): Promise<HooksStatus>;
 
   pickDirectory(defaultPath?: string): Promise<string | null>;

@@ -2,11 +2,12 @@
  * Claude linkage: CLI detection, hook server + installer, the self-check. Observe-only: nothing
  * here starts, steers or answers a Claude Code session (the office is read-only).
  *
- * IPC owned here: env:get, hooks:*, diagnostics:selfCheck, office:pastSessions (read-only)
+ * IPC owned here: env:get, hooks:* (preview / install / repair / uninstall), diagnostics:selfCheck,
+ * office:pastSessions (read-only)
  *
  * The hook server runs while precise mode is enabled (`settings.hooks.enabled`) or our
  * hooks are found in settings.json (so installed hooks never point at a dead port).
- * `~/.claude/settings.json` is only written by explicit hooks:install / hooks:uninstall.
+ * `~/.claude/settings.json` is only written by explicit hooks:install / hooks:repair / hooks:uninstall.
  *
  * E2E safety: with AGENT_OFFICE_E2E=1 no external program runs (no login-shell probe, no
  * `claude --version`): the CLI is reported as found without a version, the same on every machine.
@@ -227,7 +228,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     const port = currentPort();
     let error = st.error ?? serverError;
     if (!error && st.ports.length > 0 && server.running && !st.ports.includes(port)) {
-      error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Reinstall the hooks.`;
+      error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Repair the hooks.`;
     }
     return {
       installed: st.installed,
@@ -310,9 +311,20 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       }
       return info;
     }),
-    handle('hooks:preview', async () => {
+    handle('hooks:preview', async (_e, action) => {
+      if (action === 'repair') return installer.preview('repair'); // the entries exist already: no version gate
       await checkCliVersion();
-      return installer.preview();
+      return installer.preview('install');
+    }),
+    // (v0.3.0) the hook server moved to another port: point our own entries at it (nothing else changes)
+    handle('hooks:repair', async () => {
+      await serverOp(async () => {
+        if (!server.running) throw new Error(`HOOK_SERVER_FAILED: ${serverError ?? 'the hook server is not running'}`);
+        await installer.repair();
+      });
+      const status = await hooksStatus();
+      void notifyEnvChanged();
+      return status;
     }),
     handle('hooks:install', async () => {
       await checkCliVersion();

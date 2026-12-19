@@ -312,7 +312,7 @@ export const zhCN = {
   'hooks.installedToast': '精准模式已安装',
   'hooks.uninstalledToast': '精准模式已卸载',
   'hooks.portChanged.title': '端口已变化',
-  'hooks.portChanged.body': 'settings.json 里的 Hooks 还指向旧端口，本地服务现在用的是 {port}，Claude Code 的事件到不了办公室。重新安装一次即可修复。',
+  'hooks.portChanged.body': 'settings.json 里的 Hooks 还指向旧端口，本地服务现在用的是 {port}，Claude Code 的事件到不了办公室。点“修复…”先看改动：只把本应用条目里的端口改成 {port}，别的都不动。',
   'hooks.reinstall': '重新安装…',
   'hooks.transport': '传输方式',
   'hooks.transport.desc': '自动：macOS / Linux 上找得到 curl、Windows 上找得到 Git Bash 时用“命令”，否则用 HTTP。',
@@ -327,6 +327,9 @@ export const zhCN = {
   'hooks.update.body': '新版本的精准模式多收几种事件（请求授权、授权被拒、出错停下），状态能判断得更准。点“预览更新”能看到要加的几行，确认后才会写入。',
   'hooks.update.preview': '预览更新…',
   'hooks.update.apply': '更新',
+  'hooks.repair': '修复',
+  'hooks.repair.open': '修复…',
+  'hooks.repairedToast': '已修复：hooks 现在指向本地服务的端口',
   'hooks.switch.title': '传输方式待切换',
   'hooks.switch.body': '已安装的是{from}，设置里选的是{to}。重新安装一次即可切换（在同一次写入里替换本应用的条目）。',
 

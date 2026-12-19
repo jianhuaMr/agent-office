@@ -12,6 +12,7 @@ import type {
   AgentsUpdate,
   ClaudeEnvInfo,
   FeedItem,
+  HooksAction,
   Locale,
   Settings
 } from '@shared/types';
@@ -87,6 +88,8 @@ export interface UiState {
   drawerOpen: boolean;
   dialog: Dialog;
   hooksPreviewOpen: boolean;
+  /** (v0.3.0) what the open hooks preview is for ('install' unless opened for a repair) */
+  hooksPreviewAction: HooksAction;
   /** onboarding forced open (URL param / "show again") regardless of settings.onboardingDone */
   onboardingOpen: boolean;
   search: string;
@@ -140,7 +143,8 @@ export interface OfficeActions {
   requestView(kind: ViewCommand['kind'], id?: AgentId): void;
   openDialog(d: Exclude<Dialog, null>): void;
   closeDialog(): void;
-  setHooksPreviewOpen(open: boolean): void;
+  /** (v0.3.0) `action`: what the preview is for (default 'install') */
+  setHooksPreviewOpen(open: boolean, action?: HooksAction): void;
   setOnboardingOpen(open: boolean): void;
   setSearch(q: string): void;
   toggleGroup(key: string): void;
@@ -205,6 +209,7 @@ export function initialUi(persist = true): UiState {
     drawerOpen: false,
     dialog: null,
     hooksPreviewOpen: false,
+    hooksPreviewAction: 'install',
     onboardingOpen: false,
     search: '',
     collapsedGroups: p.collapsedGroups && typeof p.collapsedGroups === 'object' ? { ...p.collapsedGroups } : {},
@@ -330,8 +335,8 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       closeDialog() {
         setUi({ dialog: null, hooksPreviewOpen: false });
       },
-      setHooksPreviewOpen(open) {
-        setUi({ hooksPreviewOpen: open });
+      setHooksPreviewOpen(open, action = 'install') {
+        setUi(open ? { hooksPreviewOpen: true, hooksPreviewAction: action } : { hooksPreviewOpen: false });
       },
       setOnboardingOpen(open) {
         setUi({ onboardingOpen: open });

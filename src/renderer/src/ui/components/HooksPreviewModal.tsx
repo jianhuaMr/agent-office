@@ -1,4 +1,7 @@
-/** Unified diff preview of the hooks installer's settings.json change, with install/uninstall. */
+/**
+ * Unified diff preview of the hooks installer's settings.json change, with its confirm button:
+ * install (or update), or (v0.3.0) repair the port of the office's own entries.
+ */
 import { useEffect, useMemo, useState } from 'react';
 import type { HooksPreview } from '@shared/types';
 import { officeActions, useOffice } from '../../store/store';
@@ -13,20 +16,21 @@ export function HooksPreviewModal(): React.JSX.Element {
   const t = useT();
   const locale = useOffice((s) => s.locale);
   const env = useOffice((s) => s.env);
+  const action = useOffice((s) => s.ui.hooksPreviewAction);
   const [preview, setPreview] = useState<HooksPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'install' | 'uninstall' | null>(null);
+  const [busy, setBusy] = useState<'install' | 'uninstall' | 'repair' | null>(null);
 
   useEffect(() => {
     let alive = true;
-    window.office.hooksPreview().then(
+    (action === 'install' ? window.office.hooksPreview() : window.office.hooksPreview(action)).then(
       (p) => alive && setPreview(p),
       (err: unknown) => alive && setError(localizeError(err, locale))
     );
     return () => {
       alive = false;
     };
-  }, [locale]);
+  }, [locale, action]);
 
   const ops = useMemo(() => (preview ? diffLines(preview.before, preview.after) : []), [preview]);
   const hunks = useMemo(() => toHunks(ops, 3), [ops]);
@@ -36,18 +40,26 @@ export function HooksPreviewModal(): React.JSX.Element {
   // no CLI found, or no parseable version (E2E): allowed, with a warning
   const versionUnknown = !!env && !/\d+\.\d+\.\d+/.test(env.cliVersion ?? '');
 
-  const run = async (kind: 'install' | 'uninstall'): Promise<void> => {
+  const run = async (kind: 'install' | 'uninstall' | 'repair'): Promise<void> => {
     setBusy(kind);
     setError(null);
     try {
-      const status = kind === 'install' ? await window.office.hooksInstall() : await window.office.hooksUninstall();
+      const status =
+        kind === 'install'
+          ? await window.office.hooksInstall()
+          : kind === 'repair'
+            ? await (window.office.hooksRepair ?? window.office.hooksInstall)()
+            : await window.office.hooksUninstall();
       const s = officeActions();
       if (env) s.setEnv({ ...env, hooks: status });
       if (status.error) {
         setError(status.error);
         return;
       }
-      s.pushToast({ level: 'success', text: kind === 'install' ? t('hooks.installedToast') : t('hooks.uninstalledToast') });
+      s.pushToast({
+        level: 'success',
+        text: kind === 'install' ? t('hooks.installedToast') : kind === 'repair' ? t('hooks.repairedToast') : t('hooks.uninstalledToast')
+      });
       s.setHooksPreviewOpen(false);
     } catch (err) {
       setError(localizeError(err, locale));
@@ -66,22 +78,37 @@ export function HooksPreviewModal(): React.JSX.Element {
       <button type="button" className="ao-btn ghost" onClick={() => officeActions().setHooksPreviewOpen(false)}>
         {t('common.cancel')}
       </button>
-      {removable ? (
-        <button type="button" className="ao-btn" onClick={() => void run('uninstall')} disabled={busy !== null}>
-          <Icon name="trash" size={14} />
-          {t('hooks.uninstall')}
+      {action === 'repair' ? (
+        <button
+          type="button"
+          className="ao-btn primary"
+          onClick={() => void run('repair')}
+          disabled={busy !== null || !preview || hunks.length === 0}
+          data-testid="hooks-repair-confirm"
+        >
+          <Icon name="refresh" size={14} />
+          {t('hooks.repair')}
         </button>
-      ) : null}
-      <button
-        type="button"
-        className="ao-btn primary"
-        onClick={() => void run('install')}
-        disabled={busy !== null || !preview || (installed && hunks.length === 0)}
-        data-testid="hooks-install"
-      >
-        <Icon name="plug" size={14} />
-        {env?.hooks.updateAvailable ? t('hooks.update.apply') : t('hooks.install')}
-      </button>
+      ) : (
+        <>
+          {removable ? (
+            <button type="button" className="ao-btn" onClick={() => void run('uninstall')} disabled={busy !== null}>
+              <Icon name="trash" size={14} />
+              {t('hooks.uninstall')}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ao-btn primary"
+            onClick={() => void run('install')}
+            disabled={busy !== null || !preview || (installed && hunks.length === 0)}
+            data-testid="hooks-install"
+          >
+            <Icon name="plug" size={14} />
+            {env?.hooks.updateAvailable ? t('hooks.update.apply') : t('hooks.install')}
+          </button>
+        </>
+      )}
     </>
   );
 

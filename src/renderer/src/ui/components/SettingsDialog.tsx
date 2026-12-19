@@ -522,9 +522,9 @@ function HooksTab(): React.JSX.Element {
           <div>
             <b>{t('hooks.portChanged.title')}</b>
             <p>{t('hooks.portChanged.body', { port: hooks?.port ?? '?' })}</p>
-            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-reinstall">
+            <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true, 'repair')} data-testid="hooks-repair">
               <Icon name="refresh" size={14} />
-              {t('hooks.reinstall')}
+              {t('hooks.repair.open')}
             </button>
           </div>
         </div>

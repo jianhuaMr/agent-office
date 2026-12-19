@@ -57,8 +57,9 @@ const api: OfficeAPI = {
   updateSettings: (patch) => invoke('settings:update', patch),
   getEnv: (refresh) => invoke('env:get', refresh),
 
-  hooksPreview: () => invoke('hooks:preview'),
+  hooksPreview: (action) => (action === undefined ? invoke('hooks:preview') : invoke('hooks:preview', action)),
   hooksInstall: () => invoke('hooks:install'),
+  hooksRepair: () => invoke('hooks:repair'),
   hooksUninstall: () => invoke('hooks:uninstall'),
 
   pickDirectory: (defaultPath) => invoke('shell:pickDirectory', defaultPath),

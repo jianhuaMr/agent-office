@@ -397,6 +397,30 @@ export function applyInstall(settings: JsonObject, target: HookTarget): JsonObje
   return next;
 }
 
+/**
+ * Port repair: a new settings object where every handler of ours (this token, any event, any
+ * transport) delivers to `port`. Nothing else changes: no event is added or removed, no transport
+ * switched, no other key touched. Pure; throws HOOKS_TARGET_INVALID.
+ */
+export function applyRepair(settings: JsonObject, port: number, token: string): JsonObject {
+  validateHookTarget(port, token);
+  const next = clone(settings);
+  if (!isObj(next.hooks)) return next;
+  for (const groups of Object.values(next.hooks)) {
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      if (!isObj(g) || !Array.isArray(g.hooks)) continue;
+      for (const h of g.hooks) {
+        const info = ourHookInfo(h, token);
+        if (!info || info.port === port || !isObj(h)) continue;
+        if (info.transport === 'http') h.url = buildHookUrl(port, token);
+        else h.command = buildHookCommand(port, token);
+      }
+    }
+  }
+  return next;
+}
+
 /** Returns a new settings object without any of our hooks. Pure. */
 export function applyUninstall(settings: JsonObject, token: string): JsonObject {
   const next = clone(settings);
@@ -544,14 +568,40 @@ export class HooksInstaller {
     return out;
   }
 
-  /** Before/after text of an install (never writes). */
-  async preview(): Promise<HooksPreview> {
+  /** Before/after text of an install, or of a port repair (never writes). */
+  async preview(action: 'install' | 'repair' = 'install'): Promise<HooksPreview> {
     const { text, exists } = await this.read(this.settingsPath);
-    const target = await this.target();
     const style = exists ? detectJsonStyle(text) : DEFAULT_JSON_STYLE;
     const before = parseSettingsText(text);
+    if (action === 'repair') {
+      const port = this.deps.port();
+      const after = exists ? editSettingsText(text, exists, before, applyRepair(before, port, this.requireToken()), style) : '';
+      const transport = inspectHooks(before, port, this.requireToken()).transports;
+      return {
+        settingsPath: this.settingsPath,
+        before: text,
+        after,
+        creates: false,
+        action,
+        ...(transport.length === 1 ? { transport: transport[0] } : {})
+      };
+    }
+    const target = await this.target();
     const after = editSettingsText(text, exists, before, applyInstall(before, target), style);
-    return { settingsPath: this.settingsPath, before: exists ? text : '', after, creates: !exists, transport: target.transport };
+    return { settingsPath: this.settingsPath, before: exists ? text : '', after, creates: !exists, transport: target.transport, action };
+  }
+
+  /**
+   * Points our entries in the primary settings.json at the current port (after the hook server
+   * had to move): only the port inside our own entries changes. Never creates the file.
+   */
+  repair(): Promise<WriteOutcome> {
+    return this.serialize(async () => {
+      const token = this.requireToken();
+      const port = this.deps.port();
+      validateHookTarget(port, token);
+      return this.rewrite(this.settingsPath, (s) => applyRepair(s, port, token), false);
+    });
   }
 
   install(): Promise<WriteOutcome> {

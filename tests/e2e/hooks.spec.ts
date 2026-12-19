@@ -8,6 +8,8 @@
  *   switching transports in the settings page previews and reinstalls in one write.
  */
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -233,4 +235,51 @@ test('command transport: the installed command delivers events through /bin/sh; 
   expect(await runHookCommand(command, stop)).toEqual({ code: 0, stdout: '', stderr: '' });
 
   expect(pageErrors).toEqual([]);
+});
+
+test('port moved: "修复…" previews and points only our entries at the new port', async () => {
+  // something else holds the port the installed hooks point to
+  const blocker = createServer(() => undefined);
+  await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', () => resolve()));
+  const takenPort = (blocker.address() as AddressInfo).port;
+  try {
+    const token = 'e2eRepairToken_0123456789';
+    const url = `http://127.0.0.1:${takenPort}/hooks/${token}`;
+    const groups = (tool: boolean): string =>
+      `[ {${tool ? ' "matcher": "*",' : ''} "hooks": [ { "type": "http", "url": "${url}", "timeout": 2 } ] } ]`;
+    const events = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'SubagentStart', 'SubagentStop', 'PreCompact'];
+    const tool = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
+    // hand-formatted, the way a person might keep it: tabs, blank line, inline arrays
+    const original = `{\n\t"model": "sonnet",\n\n\t"hooks": {\n${events.map((e) => `\t\t"${e}": ${groups(tool.has(e))}`).join(',\n')}\n\t}\n}\n`;
+    app = await launchApp({ settings: { hooks: { enabled: true, port: takenPort, token, transport: 'http' } } });
+    const settingsPath = join(app.claudeConfigDir, 'settings.json');
+    writeFileSync(settingsPath, original);
+
+    const page = await app.mainWindow();
+    const pageErrors = collectPageErrors(page);
+    await waitForUi(page);
+    await page.getByTestId('open-settings').click();
+    await page.getByTestId('settings-tab-hooks').click();
+    // the server waited for the installed port, then moved for this run: one warning with "修复…"
+    await expect(page.getByTestId('hooks-port-mismatch')).toBeVisible({ timeout: 15_000 });
+    const env = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getEnv());
+    const newPort = env.hooks.port ?? 0;
+    expect(newPort).not.toBe(takenPort);
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original); // nothing rewritten by itself
+
+    await page.getByTestId('hooks-repair').click();
+    const modal = page.getByTestId('hooks-preview-modal');
+    await expect(modal.getByTestId('diff')).toBeVisible();
+    await expect(modal.getByTestId('hooks-install')).toHaveCount(0); // a repair, not an install
+    await modal.getByTestId('hooks-repair-confirm').click();
+    await expect(modal).toBeHidden();
+    await expect(page.getByTestId('hooks-port-mismatch')).toHaveCount(0);
+    await expect(page.getByTestId('hooks-state')).toHaveClass(/is-installed/);
+    // only the port inside our entries changed; no event added (that stays an offered update)
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original.replaceAll(`:${takenPort}/`, `:${newPort}/`));
+    await expect(page.getByTestId('hooks-update')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve) => blocker.close(() => resolve()));
+  }
 });

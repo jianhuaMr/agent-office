@@ -9,6 +9,7 @@ import {
   BASE_HOOK_EVENTS,
   OFFICE_HOOK_EVENTS,
   allowedUrlPattern,
+  applyRepair,
   hookEventsFor,
   applyInstall,
   applyUninstall,
@@ -724,5 +725,41 @@ describe('update from the 0.2.x event set (never applied by itself)', () => {
     const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-approver' }] };
     viaCmd.hooks.PermissionRequest.unshift(own);
     expect((applyInstall(viaCmd, http()) as Record<string, any>).hooks.PermissionRequest).toEqual([own]);
+  });
+});
+
+describe('port repair (the hook server had to move)', () => {
+  it('applyRepair changes only the port of our entries: no event added, no transport switched', () => {
+    const v02http = applyInstall(structuredClone(USER_SETTINGS), http(47821)) as Record<string, any>;
+    delete v02http.hooks.StopFailure; // an older set stays an older set
+    const foreign = { type: 'http', url: 'http://127.0.0.1:47821/hooks/someone_elses_token_1', timeout: 9 };
+    v02http.hooks.Stop[0].hooks.push(foreign);
+    const out = applyRepair(v02http, 47900, TOKEN) as Record<string, any>;
+    expect(JSON.stringify(out)).toBe(JSON.stringify(v02http).replaceAll(`:47821/hooks/${TOKEN}`, `:47900/hooks/${TOKEN}`));
+    expect(out.hooks.StopFailure).toBeUndefined();
+    expect(out.hooks.Stop[0].hooks).toContainEqual(foreign);
+    const viaCmd = applyInstall({}, cmd(47821));
+    expect(applyRepair(viaCmd, 47900, TOKEN)).toEqual(applyInstall({}, cmd(47900)));
+    expect(() => applyRepair(viaCmd, 80, TOKEN)).toThrow(/HOOKS_TARGET_INVALID/);
+  });
+
+  it('repair(): preview first, then the same text; only the port changes; never creates the file', async () => {
+    expect((await installer.repair()).changed).toBe(false);
+    expect(existsSync(settingsFile())).toBe(false);
+    writeFileSync(settingsFile(), '{\n    "model": "opus",\n    "env": {"A": "1"}\n}\n');
+    await installer.install();
+    const installed = readFileSync(settingsFile(), 'utf8');
+    port = 47822; // the server moved
+    expect(await installer.status()).toMatchObject({ installed: false, partial: true, ports: [47821] });
+    const preview = await installer.preview('repair');
+    expect(preview).toMatchObject({ action: 'repair', before: installed, creates: false, transport: 'http' });
+    expect(preview.after).toBe(installed.replaceAll(':47821/', ':47822/'));
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(installed); // a preview never writes
+    const res = await installer.repair();
+    expect(res.changed).toBe(true);
+    expect(res.backupPath).toBeDefined();
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(preview.after);
+    expect(await installer.status()).toMatchObject({ installed: true, partial: false, ports: [47822] });
+    expect((await installer.repair()).changed).toBe(false); // idempotent
   });
 });
