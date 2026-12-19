@@ -1546,7 +1546,7 @@ export class OfficeSim {
     const level = def.actor === 'me' ? 'calm' : col.level;
     if (!mayStart(def, { live: m.live, level, meThere, atMeSide: col.atSpot && isVisitSpot(col.spot) && !!col.script })) return false;
     // the notebook of a question carries over to what follows it
-    const notebook = def.kind === 'asksMe' ? m.reason === 'question' : (col.script?.notebook ?? false);
+    const notebook = def.bringsAsked ? m.reason === 'question' : (col.script?.notebook ?? false);
     this.startScript(actor, def, col.id, notebook);
     return true;
   }

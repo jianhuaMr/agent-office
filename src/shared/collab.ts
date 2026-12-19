@@ -43,6 +43,12 @@ export const COLLAB_KINDS: readonly CollabKind[] = [
   'awaySummary'
 ];
 
+/**
+ * The kinds the office acts out as a beat (engine/api.ts `OfficeBeat`). The others are not
+ * beats: longRun and workingWith are drawn as states, awaySummary is the widget's card.
+ */
+export type CollabBeatKind = Exclude<CollabKind, 'longRun' | 'workingWith' | 'awaySummary'>;
+
 /** 'likely' is drawn as a guess (longRun: "maybe running"); everything else rests on evidence */
 export type CollabCertainty = 'certain' | 'likely';
 

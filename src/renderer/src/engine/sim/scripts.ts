@@ -13,7 +13,7 @@
  * - real work (working, an error, a guessed wait, an unconfirmed state) always beats idle
  *   behaviour: no break, no gesture, no hanging out while the person works;
  * - a certain wait beats everything: whatever ran stops, and the person waits for the user (at the
- *   desk, or at the user's desk when the wait itself is the beat: `asksMe`);
+ *   desk, or at the user's desk when the wait itself is the beat: the asksMe script);
  * - a beat runs only under the states it was written for (`ScriptDef.under`): it is the picture of
  *   that state ("returns the approved document while working again"). When the state changes to
  *   one it was not written for, the beat is cut and the person is shown in the new state's place
@@ -21,11 +21,16 @@
  * - a moment that is not live (history, a replay, after a gap) never starts a beat.
  */
 import type { AttentionLevel } from '../../../../shared/attention';
+import type { CollabBeatKind } from '../../../../shared/collab';
 import type { OfficeBeat } from '../api';
 import type { Pose } from './director';
 
-/** the beats of the collaboration record that the office acts out */
-export type BeatKind = OfficeBeat['kind'];
+/**
+ * the beats of the collaboration record that the office acts out: the record's own kinds
+ * (src/shared/collab.ts). The office picks a script by the kind; it never names, makes or
+ * decides a moment itself.
+ */
+export type BeatKind = CollabBeatKind;
 
 /** (internal) a known colleague whose session starts: the cup goes down, then back to the desk */
 export type ScriptKind = BeatKind | 'bind';
@@ -58,33 +63,39 @@ export interface ScriptDef {
   under: readonly Driver[];
   /** it continues a beat at the user's desk: it starts only there (else the state just applies) */
   fromMeSide?: boolean;
+  /** it brings what is asked: a question's notebook in place of the document (the moment's `reason`) */
+  bringsAsked?: true;
   steps: readonly Step[];
 }
 
 /** a moment of the collaboration record, as the office receives it (api.ts `OfficeBeat`) */
 export type BeatMoment = OfficeBeat;
 
-export const SCRIPTS: Readonly<Record<ScriptKind, ScriptDef>> = {
+const TABLE: Readonly<Record<ScriptKind, Omit<ScriptDef, 'kind'>>> = {
   // ① the user walks to the colleague's desk, hands the task over, walks back
-  handover: { kind: 'handover', actor: 'me', under: ['idle', 'work', 'wait'], steps: [{ walk: 'colleagueSide' }, { hold: 900, pose: 'chat' }, { walk: 'home' }] },
+  handover: { actor: 'me', under: ['idle', 'work', 'wait'], steps: [{ walk: 'colleagueSide' }, { hold: 900, pose: 'chat' }, { walk: 'home' }] },
   // ② a certain wait: the colleague brings the document (a question: the notebook) and waits by the user
-  asksMe: { kind: 'asksMe', actor: 'colleague', under: ['wait'], steps: [{ walk: 'meSide', carry: 'doc' }, { hold: 'state', pose: 'holdFile', carry: 'doc' }] },
+  asksMe: { actor: 'colleague', under: ['wait'], bringsAsked: true, steps: [{ walk: 'meSide', carry: 'doc' }, { hold: 'state', pose: 'holdFile', carry: 'doc' }] },
   // ③ allowed and run: the document gets its ✓ and goes back with them
-  approved: { kind: 'approved', actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ hold: 600, pose: 'holdFile', carry: 'docOk' }, { walk: 'home', carry: 'docOk' }] },
+  approved: { actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ hold: 600, pose: 'holdFile', carry: 'docOk' }, { walk: 'home', carry: 'docOk' }] },
   // not run (denied or blocked by a rule: never said which): back empty-handed
-  notApproved: { kind: 'notApproved', actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ walk: 'home' }] },
+  notApproved: { actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ walk: 'home' }] },
   // the request is gone (session ended, interrupted): the grey document goes back alone
-  requestGone: { kind: 'requestGone', actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ walk: 'home', carry: 'docGrey' }] },
+  requestGone: { actor: 'colleague', under: ['work', 'idle'], fromMeSide: true, steps: [{ walk: 'home', carry: 'docGrey' }] },
   // ④ a finished turn with verified files: the result to the user's desk, a copy stays there; the
   // person's own copy is put down at their desk afterwards (the end-of-turn ritual, sim.ts)
   delivery: {
-    kind: 'delivery',
     actor: 'colleague',
     under: ['idle'],
     steps: [{ walk: 'meSide', carry: 'result' }, { hold: 700, pose: 'putDown', carry: 'result' }, { drop: 'meDesk' }, { walk: 'home' }]
   },
-  bind: { kind: 'bind', actor: 'colleague', under: ['idle', 'work'], steps: [{ hold: 500, pose: 'putDown' }, { walk: 'home' }] }
+  bind: { actor: 'colleague', under: ['idle', 'work'], steps: [{ hold: 500, pose: 'putDown' }, { walk: 'home' }] }
 };
+
+/** the scripts by kind (each knows its own kind: the key it is listed under) */
+export const SCRIPTS = Object.fromEntries(
+  (Object.keys(TABLE) as ScriptKind[]).map((kind) => [kind, { kind, ...TABLE[kind] }])
+) as Readonly<Record<ScriptKind, ScriptDef>>;
 
 /** the state driver of an attention level */
 export function driverOf(level: AttentionLevel): Driver {
@@ -116,7 +127,7 @@ function isState(c: Claim): boolean {
  * state, a beat, an idle behaviour). Returns what holds them afterwards.
  * - `beatFits`: the beat involved (the one asking, or the one running) was written for the state
  *   the person is in now. Such a beat is that state's own picture and holds whatever the rank
- *   (the certain wait's `asksMe`; the approved document carried back while working again).
+ *   (the certain wait's asksMe script; the approved document carried back while working again).
  * - A new state replaces the old one (the snapshot says what is true); a beat that does not fit
  *   it is cut.
  * - Otherwise the higher rank wins, and a tie keeps what holds.

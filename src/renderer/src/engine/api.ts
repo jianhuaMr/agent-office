@@ -4,6 +4,7 @@
  * UI (WP4) only talks to the engine through this file's types + `createOfficeEngine`
  * exported from `./index.ts`.
  */
+import type { CollabBeatKind } from '../../../shared/collab';
 import type { AppearanceOverride, StaffDirectory } from '../../../shared/staff';
 import type { AgentId, AgentSnapshot, DeliveryKind, Locale, OfficeStats } from '../../../shared/types';
 
@@ -144,7 +145,8 @@ export interface MeView {
  *                 stays there), the colleague's own copy is put down at their desk
  */
 export interface OfficeBeat {
-  kind: 'handover' | 'asksMe' | 'approved' | 'notApproved' | 'requestGone' | 'delivery';
+  /** the record's own kind (src/shared/collab.ts): the office picks the script by it, never makes one */
+  kind: CollabBeatKind;
   /** the colleague: an agent id */
   agentId: AgentId;
   /** false: history, a replay, after a gap — never acted out */
