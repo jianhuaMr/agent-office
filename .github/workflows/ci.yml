@@ -8,9 +8,13 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+  # release.yml runs this whole workflow first: nothing is packaged unless CI passes on that commit
+  workflow_call:
 
+# When called, github.workflow is the caller's name ("Release"): each release run then gets its
+# own group (run_id), so a release is never cancelled by, and never cancels, another run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.workflow == 'CI' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:

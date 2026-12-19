@@ -94,9 +94,17 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "build=$VERSION" >> "$GITHUB_OUTPUT"
 
+  # The whole CI workflow on this exact commit, first: no package (trial build or release) is
+  # built, and nothing is published, unless it passes (docs/RELEASING.md, docs/APPROVALS.md).
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   package:
     name: Package (${{ matrix.os }})
-    needs: version
+    needs: [version, ci]
     strategy:
       fail-fast: false
       matrix:
