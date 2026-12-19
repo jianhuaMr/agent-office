@@ -31,8 +31,6 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   const signal = env ? signalLevel(signalFactsFromEnv(env), now) : null;
   const signalWords = signal ? signalText(signal, t) : null;
 
-  const u = stats.today.usage;
-  const todayTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
   const panelVisible = narrow ? drawerOpen : !panelCollapsed;
 
   // each counter jumps only to its own kind: 等你 to a certain wait, 可能在等 to a guess, 出错 to an error
@@ -150,20 +148,6 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
         </span>
       ) : null}
 
-      <div
-        className="ao-tokens"
-        title={t('top.tokensTitle', {
-          input: formatCount(u.input),
-          output: formatCount(u.output),
-          cacheRead: formatCount(u.cacheRead),
-          cacheWrite: formatCount(u.cacheWrite)
-        })}
-      >
-        <Icon name="coin" size={14} />
-        <span className="ao-tokens-label">{t('top.today')}</span>
-        <b>{formatTokens(todayTokens)}</b>
-        <span className="ao-tokens-unit">tok</span>
-      </div>
 
       <div className="ao-top-actions">
         <button
