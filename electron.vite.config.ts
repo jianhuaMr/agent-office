@@ -56,7 +56,7 @@ export default defineConfig({
       }
     }
   },
-  /** Renderer: multi-page (main window, desktop widget, board on a second display, engine playground). */
+  /** Renderer: multi-page (main window, desktop widget, board on a second display, engine playground, crash fallback). */
   renderer: {
     root: r('./src/renderer'),
     resolve: { alias },
@@ -70,7 +70,9 @@ export default defineConfig({
           index: r('./src/renderer/index.html'),
           widget: r('./src/renderer/widget.html'),
           board: r('./src/renderer/board.html'),
-          playground: r('./src/renderer/playground.html')
+          playground: r('./src/renderer/playground.html'),
+          // (v0.3.0) static page shown in place of a window that keeps crashing (shell/rendererGuard.ts)
+          fallback: r('./src/renderer/fallback.html')
         }
       }
     }

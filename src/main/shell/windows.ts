@@ -50,6 +50,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
+import { RendererGuard } from './rendererGuard';
 import { bringAppForwardOnShow, dragArea, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
@@ -57,6 +58,8 @@ function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | unde
 }
 
 const BG = '#1b1820';
+/** (v0.3.0) the widget's size while it shows the static fallback card */
+const WIDGET_FALLBACK_SIZE: Size = { width: 240, height: 110 };
 /** E2E runs load the pages with `?e2e=1`: the renderer then exposes its engines for tests (ui/lib/e2e.ts). */
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const E2E_QUERY = E2E ? { e2e: '1' } : undefined;
@@ -223,6 +226,15 @@ export class WindowManager {
     });
     win.on('closed', () => {
       if (this.main === win) this.main = null;
+    });
+    // (v0.3.0) a crashed / hung / failed page is loaded again, then a static fallback page
+    new RendererGuard({
+      win,
+      kind: 'main',
+      load: () => loadRendererPage(win, 'index', E2E_QUERY),
+      locale: () => this.deps.settings.locale(),
+      closing: () => this.quitting || this.disposed,
+      log: this.log
     });
     void loadRendererPage(win, 'index', E2E_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load main window', err);
@@ -402,11 +414,36 @@ export class WindowManager {
         this.deps.onWidgetClosedOutsideApp?.();
       }
     });
+    // (v0.3.0) a crashed / hung / failed page is loaded again, then a static fallback card
+    new RendererGuard({
+      win,
+      kind: 'widget',
+      load: () => loadRendererPage(win, 'widget', E2E_QUERY),
+      locale: () => this.deps.settings.locale(),
+      closing: () => this.quitting || this.disposed || this.widget !== win,
+      onFallback: () => this.showWidgetFallback(win),
+      onReopen: () => {
+        if (!win.isDestroyed() && this.deps.settings.get().widget.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
+      },
+      log: this.log
+    });
     void loadRendererPage(win, 'widget', E2E_QUERY).catch((err: unknown) => {
       console.error('[shell] failed to load widget window', err);
     });
     this.log(`widget opened at ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height} (${this.widgetAnchor}, ${resolved.form})`);
     return win;
+  }
+
+  /**
+   * (v0.3.0) The widget shows the static fallback card: it must take clicks (its page no longer
+   * reports what is under the pointer) and be large enough for the card. The renderer sizes the
+   * window again once the real page is back.
+   */
+  private showWidgetFallback(win: BrowserWindow): void {
+    if (win.isDestroyed() || this.widget !== win) return;
+    win.setIgnoreMouseEvents(false);
+    this.contentSize = WIDGET_FALLBACK_SIZE;
+    win.setBounds(this.placedRect(this.contentSize));
   }
 
   closeWidget(): void {

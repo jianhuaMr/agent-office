@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Office</title>
+    <!--
+      (v0.3.0) Shown by the main process (shell/rendererGuard.ts) in place of a window whose page
+      crashed, hung or failed to load several times in a row. Static on purpose: no React, no
+      engine, no IPC. "重新打开" is a plain link to fallback.html?reopen=1, which the main process
+      intercepts (will-navigate) to load the real page again; it works without JavaScript too.
+      The tiny script only switches the text to English (?lang=en) and the compact layout for the
+      desktop widget (?kind=widget).
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1b1820;
+        color: #e8e2f0;
+        font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      main {
+        box-sizing: border-box;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 24px;
+        text-align: center;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+        max-width: 420px;
+        color: #b9b0c6;
+      }
+      a.btn {
+        display: inline-block;
+        padding: 6px 18px;
+        border-radius: 6px;
+        background: #6f5bd6;
+        color: #fff;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      a.btn:hover {
+        background: #8270e0;
+      }
+      /* the desktop widget: a small opaque card */
+      body.widget {
+        background: transparent;
+      }
+      body.widget main {
+        margin: 4px;
+        height: calc(100% - 8px);
+        padding: 8px 10px;
+        gap: 6px;
+        border-radius: 10px;
+        background: #1b1820;
+        font-size: 12px;
+      }
+      body.widget h1 {
+        font-size: 13px;
+      }
+      body.widget .detail {
+        display: none;
+      }
+      body.widget a.btn {
+        padding: 3px 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main data-testid="window-fallback">
+      <h1 data-i18n="title">这个窗口出了点问题</h1>
+      <p class="detail" data-i18n="body">它已经自动重新载入过几次，还是没能正常显示。你的会话不受影响，办公室在后台照常工作。</p>
+      <a class="btn" href="fallback.html?reopen=1" data-testid="window-fallback-reopen" data-i18n="reopen">重新打开</a>
+    </main>
+    <script type="module" src="./src/fallback.ts"></script>
+  </body>
+</html>

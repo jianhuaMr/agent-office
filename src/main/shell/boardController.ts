@@ -39,6 +39,7 @@ import {
   type DisplayInfo
 } from './board';
 import { hardenWindow } from './windows';
+import { RendererGuard } from './rendererGuard';
 import { debounce, DISPLAY_SETTLE_MS } from './windowState';
 
 const BG = '#1b1820';
@@ -314,6 +315,15 @@ export class BoardController {
       if (!closedByApp) this.win = null;
       // closed by the user (Cmd+W / Alt+F4) or the window manager: board mode is off
       if (boardClosedByUser({ closedByApp, quitting: this.quitting, disposed: this.disposed })) this.step({ type: 'windowClosed' });
+    });
+    // (v0.3.0) a crashed / hung / failed page is loaded again, then a static fallback page
+    new RendererGuard({
+      win,
+      kind: 'board',
+      load: () => loadRendererPage(win, 'board', E2E ? { e2e: '1' } : undefined),
+      locale: () => this.deps.settings.locale(),
+      closing: () => this.quitting || this.disposed || this.win !== win,
+      log: this.deps.log
     });
     void loadRendererPage(win, 'board', E2E ? { e2e: '1' } : undefined).catch((err: unknown) => {
       console.error('[shell] failed to load board window', err);

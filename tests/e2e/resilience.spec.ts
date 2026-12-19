@@ -2,11 +2,13 @@
  * (v0.3.0) The app never leaves a blank or dead window, and it keeps a local log:
  *   - the log file is written under <userData>/logs, redacted (no temp-dir paths, no session ids);
  *     Settings → About → self-check opens its folder.
+ *   - a crashed page is loaded again by itself; after repeated crashes the window shows a static
+ *     fallback page whose "重新打开" brings the office back (pauses shortened for the test).
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { launchApp, waitForLog, waitForUi, type LaunchedApp } from './helpers';
+import { launchApp, SCREENSHOT_DIR, waitForLog, waitForUi, type LaunchedApp } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -14,6 +16,27 @@ test.afterEach(async () => {
   await app?.close();
   app = undefined;
 });
+
+/** the pauses between reloads, shortened (the real ones are 1 s, 5 s, 15 s) */
+const FAST_RECOVERY = { AGENT_OFFICE_E2E_RECOVERY_DELAYS_MS: '200,200,200' };
+
+/** crash the page of the window whose URL contains `page` (by window id once known) */
+async function crashWindow(a: LaunchedApp, id: number): Promise<void> {
+  await a.electronApp.evaluate(({ BrowserWindow }, winId) => BrowserWindow.fromId(winId)?.webContents.forcefullyCrashRenderer(), id);
+}
+
+async function windowIdOf(a: LaunchedApp, page: string): Promise<number> {
+  const id = await a.electronApp.evaluate(
+    ({ BrowserWindow }, p) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(p))?.id ?? -1,
+    page
+  );
+  expect(id).toBeGreaterThan(0);
+  return id;
+}
+
+async function urlOf(a: LaunchedApp, id: number): Promise<string> {
+  return a.electronApp.evaluate(({ BrowserWindow }, winId) => BrowserWindow.fromId(winId)?.webContents.getURL() ?? '', id);
+}
 
 function logFile(a: LaunchedApp): string {
   return join(a.userDataDir, 'logs', 'agent-office.log');
@@ -42,4 +65,95 @@ test('the local log: written under userData/logs, redacted; the self-check opens
   await expect(page.getByTestId('selfcheck-logs-note')).toBeVisible();
   await page.getByTestId('selfcheck-open-logs').click();
   await waitForLog(app, /E2E mode: would open the log folder/);
+});
+
+/**
+ * Playwright marks a page whose renderer crashed as gone for good (the same window loads a new
+ * renderer, but the Page object stays "crashed"): pages are checked through the main process.
+ */
+async function inWindow<T>(a: LaunchedApp, id: number, script: string): Promise<T | null> {
+  return a.electronApp.evaluate(
+    async ({ BrowserWindow }, [winId, js]) => {
+      const w = BrowserWindow.fromId(winId as number);
+      if (!w || w.webContents.isCrashed() || w.webContents.isLoading()) return null;
+      try {
+        return (await w.webContents.executeJavaScript(js as string)) as unknown;
+      } catch {
+        return null;
+      }
+    },
+    [id, script] as const
+  ) as Promise<T | null>;
+}
+
+/** a screenshot of a window taken by the main process (its Page may be marked crashed) */
+async function captureWindow(a: LaunchedApp, id: number, name: string): Promise<void> {
+  const b64 = await a.electronApp.evaluate(async ({ BrowserWindow }, winId) => (await BrowserWindow.fromId(winId)!.webContents.capturePage()).toPNG().toString('base64'), id);
+  mkdirSync(join(SCREENSHOT_DIR, 'resilience'), { recursive: true });
+  writeFileSync(join(SCREENSHOT_DIR, 'resilience', `${name}.png`), Buffer.from(b64, 'base64'));
+}
+
+const OFFICE_READY = `!!document.querySelector('[data-testid="app"][data-ready="true"]')`;
+
+test('a crashed main window reloads by itself; repeated crashes show the fallback page, "重新打开" restores the office', async () => {
+  app = await launchApp({ env: FAST_RECOVERY });
+  const page = await app.mainWindow();
+  await waitForUi(page);
+  const id = await windowIdOf(app, 'index.html');
+
+  // one crash: the office comes back by itself
+  await crashWindow(app, id);
+  await waitForLog(app, /main window: page gone \(\w[\w-]*\); reloading in 200 ms \(attempt 1\)/);
+  await expect.poll(() => inWindow(app!, id, OFFICE_READY), { timeout: 20_000 }).toBe(true);
+
+  // crashing again and again within a minute: the fallback page, never a blank window
+  for (let attempt = 2; attempt <= 4; attempt++) {
+    await expect.poll(() => inWindow(app!, id, OFFICE_READY), { timeout: 20_000 }).toBe(true);
+    await crashWindow(app, id);
+    if (attempt < 4) await waitForLog(app, new RegExp(`reloading in 200 ms \\(attempt ${attempt}\\)`));
+  }
+  await waitForLog(app, /main window: page gone .*; showing the fallback page/);
+  await expect.poll(() => urlOf(app!, id)).toContain('fallback.html');
+  await expect
+    .poll(() => inWindow<string>(app!, id, `document.querySelector('[data-testid="window-fallback"]')?.textContent ?? ''`))
+    .toContain('这个窗口出了点问题');
+  expect(await inWindow(app, id, `getComputedStyle(document.body).backgroundColor`)).toBe('rgb(27, 24, 32)');
+  await captureWindow(app, id, 'main-fallback');
+
+  // "重新打开": the real page again
+  await inWindow(app, id, `document.querySelector('[data-testid="window-fallback-reopen"]').click(), true`);
+  await expect.poll(() => inWindow(app!, id, OFFICE_READY), { timeout: 20_000 }).toBe(true);
+  expect(await urlOf(app, id)).toContain('index.html');
+
+  const text = readFileSync(logFile(app), 'utf8');
+  expect(text).toMatch(/error renderer\.gone main /);
+  expect(text).toMatch(/warn renderer\.reload main attempt 1 in 200 ms/);
+  expect(text).toMatch(/error renderer\.fallback main after 4 failures/);
+  expect(text).toMatch(/info renderer\.reopen main/);
+});
+
+test('a crashed widget page reloads by itself; repeated crashes show the compact fallback card', async () => {
+  app = await launchApp({ env: FAST_RECOVERY, settings: { widget: { enabled: true } as never } });
+  const page = await app.mainWindow();
+  await waitForUi(page);
+  await waitForLog(app, /widget opened at/);
+  const id = await windowIdOf(app, 'widget.html');
+  await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+  await crashWindow(app, id);
+  await waitForLog(app, /widget window: page gone .*; reloading in 200 ms \(attempt 1\)/);
+  await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+  expect(await urlOf(app, id)).toContain('widget.html');
+
+  // repeated crashes: the compact fallback card, large enough for its text and link
+  for (let attempt = 2; attempt <= 4; attempt++) {
+    await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+    await crashWindow(app, id);
+  }
+  await waitForLog(app, /widget window: page gone .*; showing the fallback page/);
+  await expect.poll(() => inWindow<boolean>(app!, id, `document.body.classList.contains('widget') && !!document.querySelector('[data-testid="window-fallback-reopen"]')`)).toBe(true);
+  const size = await app.electronApp.evaluate(({ BrowserWindow }, winId) => BrowserWindow.fromId(winId)?.getBounds(), id);
+  expect(size).toMatchObject({ width: 240, height: 110 });
+  await captureWindow(app, id, 'widget-fallback');
+  await inWindow(app, id, `document.querySelector('[data-testid="window-fallback-reopen"]').click(), true`);
+  await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
 });
