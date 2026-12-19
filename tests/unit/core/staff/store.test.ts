@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyStaffFile, parseStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
 import { bindStaff, ensureDepartment } from '../../../../src/main/core/staff/logic';
 import { staleTempFiles } from '../../../../src/main/core/staff/backups';
@@ -35,8 +35,8 @@ describe('StaffStore', () => {
     store.changed();
     store.changed();
     expect(existsSync(filePath)).toBe(false); // debounced
-    await new Promise((r) => setTimeout(r, 80));
-    expect(existsSync(filePath)).toBe(true);
+    // the debounced write (temp file, fsync, rename) can take longer than the debounce on a slow disk
+    await vi.waitFor(() => expect(existsSync(filePath)).toBe(true), { timeout: 5_000, interval: 10 });
     expect(readdirSync(d).filter((f) => f.includes('.tmp-'))).toEqual([]);
     const back = parseStaffFile(readFileSync(filePath, 'utf8'));
     expect(back?.staff).toHaveLength(1);

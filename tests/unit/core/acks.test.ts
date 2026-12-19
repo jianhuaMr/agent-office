@@ -1,6 +1,6 @@
 /** (WP8) acks.json: first run, restore after restart, 48 h pruning, corrupt files. */
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACK_RETENTION_MS, ACKS_FILE, AckStore, parseAcksFile } from '../../../src/main/core/acks';
 import { FakeClock, tempDir } from './helpers';
@@ -144,7 +144,7 @@ describe('AckStore.flushSync (v0.3.0)', () => {
     expect(read(p)).toMatchObject({ acks: { s1: T0 - 10, s2: T0 - 5 } });
     await older;
     expect(read(p)).toMatchObject({ acks: { s1: T0 - 10, s2: T0 - 5 } });
-    const dir = p.slice(0, p.lastIndexOf('/'));
+    const dir = dirname(p);
     expect(readdirSync(dir).filter((n) => n.includes('.tmp-'))).toEqual([]);
   });
 
