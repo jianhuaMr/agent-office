@@ -146,6 +146,9 @@
 - `0a28b47` [v0.3.0] CHANGELOG: record the second round of review fixes
 - `8790361` [v0.3.0] BOARD.md: state when a deferred main-window move is applied and when it is dropped
   - 为什么：文档写的行为比代码实际做到的多：整个应用被隐藏后用程序坞或 Cmd+Tab 回来时，这次挪动会作废。文档改为如实写明并列为已知限制。
+- `c016569` [v0.3.0] CHANGELOG: record the board documentation correction
+- `8e7519f` [v0.3.0] Check the wrong-token answer for a large body without racing the connection close
+  - 为什么：服务器只看请求头就拒绝并关闭连接，客户端还在写大请求体时可能先收到连接重置；这项测试在 macOS 上因此偶发失败。改为只发请求头再读状态码，期望值不变。
 
 ## v0.2.1 — 2026-12-18
 
