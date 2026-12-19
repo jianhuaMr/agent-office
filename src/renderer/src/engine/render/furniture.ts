@@ -1891,6 +1891,9 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
       case 'exitSign':
         wall.push(exitSignItem(fd));
         break;
+      case 'roomSign':
+        drawables.push(roomSign(fd));
+        break;
       case 'sideWindow':
         wall.push(sideWindowItem(fd));
         break;
@@ -1968,6 +1971,31 @@ export function buildFurniture(world: WorldDef): BuiltFurniture {
 
 // ------------------------------------------------------------------ v0.3.0 floor: new pieces
 // None of them uses yellow or orange: amber only ever means "someone is waiting for you".
+
+/** (v0.3.0) the meeting room's sign on its west glass: a cream plate across the glass ("会议室" in screen space) */
+const ROOM_SIGN = { w: 32, h: 10 } as const;
+
+function roomSignAt(fd: FurnitureDef): { x: number; y: number } {
+  return { x: fd.tx * TILE + TILE / 2 - ROOM_SIGN.w / 2, y: fd.ty * TILE + 2 };
+}
+
+function roomSign(fd: FurnitureDef): Drawable {
+  const { x, y } = roomSignAt(fd);
+  const img = bake(ROOM_SIGN.w, ROOM_SIGN.h + 1, (p) => {
+    p.r(1, 1, ROOM_SIGN.w - 1, ROOM_SIGN.h, 'rgba(43, 29, 43, 0.35)');
+    p.rbox(0, 0, ROOM_SIGN.w - 1, ROOM_SIGN.h, PAL.cream2, O);
+    p.hl(1, ROOM_SIGN.h - 2, ROOM_SIGN.w - 3, PAL.cream0);
+  });
+  return staticDrawable(img, x, y, y + ROOM_SIGN.h);
+}
+
+/** world rect of the meeting room sign's text (engine draws "会议室" there), or null */
+export function roomSignRect(world: WorldDef): { x: number; y: number; w: number; h: number } | null {
+  const fd = world.furniture.find((f) => f.kind === 'roomSign');
+  if (!fd) return null;
+  const { x, y } = roomSignAt(fd);
+  return { x: x + 1, y, w: ROOM_SIGN.w - 3, h: ROOM_SIGN.h - 1 };
+}
 
 /** the emergency exit: a steel door in the back wall, the green running-man sign above it */
 function exitDoorItem(fd: FurnitureDef): WallItem {

@@ -16,7 +16,7 @@ import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
 import type { DeskView, FrameInfo, InfoView } from './render/frame';
 import { DELIVERY_BOX } from './render/deskItems';
-import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText, withMeNoteRect } from './render/furniture';
+import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText, roomSignRect, withMeNoteRect } from './render/furniture';
 import { infoSegments, layoutInfoCounts, type InfoLayout } from './render/infoLayout';
 import { spaceStrings, type SpaceStrings } from './render/spaceText';
 import { wallLine, wallLineChangesAt, type WallDelivery } from './render/wallLine';
@@ -2034,6 +2034,16 @@ export class Engine implements OfficeEngine {
       const px = Math.max(9 * d, Math.min(6.6 * K, 15 * d));
       drawLabel(ctx, v.temp ? S.tempGroup : v.name, this.sx(r[0] + PLATE.textX), y0, PLATE.textW * K, (r[3] - r[1]) * K, px, '#2b1d2b', true);
     }
+    // (v0.3.0) the meeting room's sign on its glass
+    const sr = this.signRect;
+    if (sr) {
+      const x0 = this.sx(sr.x);
+      const y0 = this.sy(sr.y);
+      if (x0 < this.cw && y0 < this.ch && x0 + sr.w * K > 0 && y0 + sr.h * K > 0) {
+        const px = Math.max(8 * d, Math.min(5.6 * K, 14 * d));
+        drawLabel(ctx, S.meetingRoom, x0, y0, sr.w * K, sr.h * K, px, '#2b1d2b', true);
+      }
+    }
     // (v0.3.0) "和你在做" above the note on the desk of a colleague the user works with (legible from K 2)
     if (K >= 2) {
       for (const [spot, v] of f.desks) {
@@ -2124,6 +2134,7 @@ export class Engine implements OfficeEngine {
   }
 
   private readonly infoRect = infoScreenRect(OFFICE_WORLD);
+  private readonly signRect = roomSignRect(OFFICE_WORLD);
   private readonly boardRect = rollingBoardText(OFFICE_WORLD);
 
   // ------------------------------------------------------------------ (WP8) widget HUD

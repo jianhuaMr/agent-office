@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildGrid, isWalkable, reachableFrom } from '../../../../src/renderer/src/engine/world/pathfinding';
 import { OFFICE_WORLD } from '../../../../src/renderer/src/engine/world/officeMap';
+import { roomSignRect } from '../../../../src/renderer/src/engine/render/furniture';
+import { spaceStrings } from '../../../../src/renderer/src/engine/render/spaceText';
 import { TILE, WALKABLE_TILES, type WorldDef } from '../../../../src/renderer/src/engine/world/types';
 import { WIDGET_MAX_DESKS, WIDGET_WORLD } from '../../../../src/renderer/src/engine/world/widgetMap';
 
@@ -92,6 +94,22 @@ describe('office map', () => {
     // no plants along the bottom wall
     const bottom = OFFICE_WORLD.rows - 2;
     expect(OFFICE_WORLD.furniture.filter((f) => f.kind.startsWith('plant') && f.ty + f.h - 1 >= bottom)).toEqual([]);
+  });
+
+  it('(v0.3.0) the meeting room carries a "会议室" sign on its west glass, above the doorway', () => {
+    const signs = OFFICE_WORLD.furniture.filter((f) => f.kind === 'roomSign');
+    expect(signs).toHaveLength(1);
+    const sign = signs[0]!;
+    const meeting = OFFICE_WORLD.meetingRoom!;
+    // on the glass column just west of the room, above the door rows 8-9
+    expect(OFFICE_WORLD.tiles[sign.ty]![sign.tx]).toBe('G');
+    expect(sign.tx).toBe(meeting.tx - 1);
+    expect(sign.ty).toBeLessThan(8);
+    const rect = roomSignRect(OFFICE_WORLD)!;
+    expect(rect.x).toBeLessThan(sign.tx * TILE);
+    expect(rect.x + rect.w).toBeGreaterThan((sign.tx + 1) * TILE);
+    expect(spaceStrings('zh-CN').meetingRoom).toBe('会议室');
+    expect(spaceStrings('en').meetingRoom).toBe('Meeting room');
   });
 
   it('defines the 5 areas: desks of their own pod (my seat aside), plate inside the area, rug around each pod', () => {

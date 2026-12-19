@@ -135,6 +135,7 @@ export const OFFICE_LAYOUT: OfficeLayout = {
     { id: 'rollingBoard-0', kind: 'rollingBoard', tx: 20, ty: 18, w: 2, h: 1, purpose: 'the rolling whiteboard of the temporary project group' },
     { id: 'trash-0', kind: 'trash', tx: 20, ty: 20, w: 1, h: 1, purpose: 'a bin for the desks, at the end of the long table' },
     { id: 'plantTall-2', kind: 'plantTall', tx: 36, ty: 3, w: 1, h: 1, purpose: 'greenery in the meeting room corner' },
+    { id: 'roomSign-0', kind: 'roomSign', tx: 26, ty: 6, w: 1, h: 1, block: false, purpose: 'the meeting room sign ("会议室") across its west glass' },
     { id: 'meetingTable-0', kind: 'meetingTable', tx: 28, ty: 6, w: 7, h: 2, purpose: 'the meeting table (real meetings only)' },
     { id: 'chair-21', kind: 'chair', tx: 29, ty: 5, w: 1, h: 1, block: false, facing: 'down', data: '472,94', purpose: 'meeting chair meeting:0' },
     { id: 'chair-22', kind: 'chair', tx: 29, ty: 8, w: 1, h: 1, block: false, facing: 'up', data: '472,134', purpose: 'meeting chair meeting:3' },
