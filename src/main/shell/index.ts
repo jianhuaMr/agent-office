@@ -36,6 +36,8 @@ import { closeWindowAction, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import { rendererHeartbeat } from './rendererGuard';
 import type { TrayAction } from './trayMenu';
+import { onMeState, startMe, type PowerEvent } from './me';
+import type { DndChoice } from './dnd';
 
 const log = (line: string): void => console.log(`[shell] ${line}`);
 
@@ -360,18 +362,66 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     log
   });
 
+  /* ------------------------------ me (v0.3.0) ------------------------------ */
+
+  // whether the computer is in use and do-not-disturb (me.ts). E2E: the idle time is a value the
+  // tests set (a real one grows while the test display gets no input) and power events are
+  // simulated
+  let e2eIdleSeconds = 0;
+  const e2ePower = new Map<PowerEvent, Set<() => void>>();
+  const me = startMe({
+    settings,
+    idleSeconds: () => (E2E ? e2eIdleSeconds : powerMonitor.getSystemIdleTime()),
+    onPower: (event, cb) => {
+      if (E2E) {
+        const set = e2ePower.get(event) ?? new Set();
+        set.add(cb);
+        e2ePower.set(event, set);
+        return () => set.delete(cb);
+      }
+      powerMonitor.on(event as 'suspend', cb);
+      return () => powerMonitor.off(event as 'suspend', cb);
+    },
+    log
+  });
+  let lastPresent = me.state().present;
+  const disposeMe = onMeState((state) => {
+    broadcast('me:state', state);
+    tray?.refresh();
+    if (state.present !== lastPresent) {
+      lastPresent = state.present;
+      // the "我" seat and the away summary only; never a conclusion about the sessions
+      core.registry.setMePresent?.(state.present ?? undefined);
+    }
+  });
+  core.registry.setMePresent?.(me.state().present ?? undefined);
+  if (E2E) {
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.__aoSetIdleSeconds = (sec: number) => {
+      e2eIdleSeconds = sec;
+      me.poll();
+    };
+    g.__aoMePower = (event: PowerEvent) => {
+      for (const cb of [...(e2ePower.get(event) ?? [])]) cb();
+    };
+    g.__aoMeState = () => me.state();
+  }
+
   /* ---------------------------------- tray ---------------------------------- */
 
+  const trayModel = (): ReturnType<typeof buildTrayMenuModel> =>
+    buildTrayMenuModel({
+      agents: core.registry.list(),
+      stats: core.registry.stats(),
+      locale: locale(),
+      widgetEnabled: windows.isWidgetOpen(),
+      updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined,
+      board: { phase: board.status().phase, available: board.canEnter() },
+      dnd: me.state().dnd,
+      now: Date.now()
+    });
   tray = new TrayController({
-    model: () =>
-      buildTrayMenuModel({
-        agents: core.registry.list(),
-        stats: core.registry.stats(),
-        locale: locale(),
-        widgetEnabled: windows.isWidgetOpen(),
-        updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined,
-        board: { phase: board.status().phase, available: board.canEnter() }
-      }),
+    model: trayModel,
     tooltip: () => trayTooltip(core.registry.list(), locale()),
     onAgent: (id) => showMain(id),
     onAction: (action) => runTrayAction(action),
@@ -400,10 +450,20 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       case 'quit':
         app.quit();
         break;
+      case 'dnd:hour':
+      case 'dnd:morning':
+      case 'dnd:forever':
+      case 'dnd:off':
+        me.chooseDnd(action.slice(4) as DndChoice);
+        break;
     }
   }
   // E2E: tests cannot click a native tray menu; they run its actions through this
-  if (E2E) (globalThis as unknown as Record<string, unknown>).__aoTrayAction = (a: TrayAction) => runTrayAction(a);
+  if (E2E) {
+    (globalThis as unknown as Record<string, unknown>).__aoTrayAction = (a: TrayAction) => runTrayAction(a);
+    // (v0.3.0) and read what it would show
+    (globalThis as unknown as Record<string, unknown>).__aoTrayModel = () => trayModel();
+  }
 
   const notifier = new FeedNotifier({
     settings: () => settings.get(),
@@ -530,6 +590,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       const err = await electronShell.openPath(dir);
       if (err) throw new Error(err);
     }),
+    handle('me:get', () => me.state()),
     handle('update:status', () => updater.status()),
     handle('update:check', () => updater.check()),
     handle('update:install', () => updater.install()),
@@ -621,6 +682,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposeShortcut();
       disposeAppMenu();
       away.dispose();
+      disposeMe();
+      me.dispose();
       powerMonitor.off('suspend', onSuspend);
       powerMonitor.off('resume', onResume);
       if (focusTimer) clearTimeout(focusTimer);

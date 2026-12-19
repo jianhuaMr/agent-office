@@ -103,7 +103,9 @@ const api: OfficeAPI = {
         ? invoke('board:set', on)
         : invoke('board:set', on, displayId),
   boardStatus: () => invoke('board:status'),
-  onBoardStatus: (cb) => subscribe('board:status', cb)
+  onBoardStatus: (cb) => subscribe('board:status', cb),
+  getMeState: () => invoke('me:get'),
+  onMeState: (cb) => subscribe('me:state', cb)
 };
 
 if (process.contextIsolated) {

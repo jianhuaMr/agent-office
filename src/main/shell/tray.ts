@@ -43,7 +43,9 @@ export function toMenuTemplate(
       case 'toggle':
         return { label: item.label, type: 'checkbox', checked: item.checked, enabled: item.enabled !== false, click: () => handlers.onAction(item.action) };
       case 'action':
-        return { label: item.label, click: () => handlers.onAction(item.action) };
+        return { label: item.label, enabled: item.enabled !== false, click: () => handlers.onAction(item.action) };
+      case 'submenu':
+        return { label: item.label, submenu: toMenuTemplate(item.items, handlers) };
     }
   });
 }

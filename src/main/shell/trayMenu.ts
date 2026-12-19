@@ -5,18 +5,24 @@
  */
 import { attentionOf, buildRoster, countAttention, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import { activityLabel, statusLabel } from '@shared/tools';
+import { clockText, dndUntilKind, type DndState } from '@shared/me';
 import type { AgentSnapshot, BoardPhase, Locale, OfficeStats } from '@shared/types';
 import { t } from './i18n';
 
-export type TrayAction = 'showMain' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit';
+/** (v0.3.0) the "勿扰" submenu's choices (dnd.ts `DndChoice`) */
+export type DndTrayAction = 'dnd:hour' | 'dnd:morning' | 'dnd:forever' | 'dnd:off';
+export const DND_TRAY_ACTIONS: readonly DndTrayAction[] = ['dnd:hour', 'dnd:morning', 'dnd:forever', 'dnd:off'];
+
+export type TrayAction = 'showMain' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit' | DndTrayAction;
 
 export type TrayMenuItem =
   | { kind: 'header'; label: string }
   | { kind: 'agent'; agentId: string; label: string }
   | { kind: 'more'; label: string }
   | { kind: 'separator' }
-  | { kind: 'action'; action: Exclude<TrayAction, 'toggleWidget' | 'toggleBoard'>; label: string }
-  | { kind: 'toggle'; action: 'toggleWidget' | 'toggleBoard'; label: string; checked: boolean; enabled?: boolean };
+  | { kind: 'action'; action: Exclude<TrayAction, 'toggleWidget' | 'toggleBoard'>; label: string; enabled?: boolean }
+  | { kind: 'toggle'; action: 'toggleWidget' | 'toggleBoard'; label: string; checked: boolean; enabled?: boolean }
+  | { kind: 'submenu'; label: string; items: TrayMenuItem[] };
 
 export const MAX_TRAY_AGENTS = 10;
 const LABEL_MAX = 60;
@@ -125,6 +131,31 @@ function boardItem(b: { phase: BoardPhase; available: boolean }, locale: Locale)
   };
 }
 
+/**
+ * (v0.3.0) "勿扰中（到 13:30）" — the same words in the tray and in Settings → 我 (docs/OFFICE.md
+ * §8.5); null while do-not-disturb is off.
+ */
+export function dndLine(dnd: DndState, now: number, locale: Locale): string | null {
+  if (!dnd.active) return null;
+  const kind = dndUntilKind(dnd.until, now);
+  if (kind === 'forever' || dnd.until === null) return t(locale, 'tray.dndOnForever');
+  return t(locale, kind === 'today' ? 'tray.dndOn' : 'tray.dndOnTomorrow', { time: clockText(dnd.until) });
+}
+
+/** (v0.3.0) "勿扰 ▸ 1 小时 / 到明天早上 / 直到我关掉 / 关闭" ("关闭" only while it is on) */
+function dndMenu(dnd: DndState, now: number, locale: Locale): TrayMenuItem {
+  const line = dndLine(dnd, now, locale);
+  const items: TrayMenuItem[] = [
+    ...(line ? [{ kind: 'header', label: line } as const, { kind: 'separator' } as const] : []),
+    { kind: 'action', action: 'dnd:hour', label: t(locale, 'tray.dnd.hour') },
+    { kind: 'action', action: 'dnd:morning', label: t(locale, 'tray.dnd.morning') },
+    { kind: 'action', action: 'dnd:forever', label: t(locale, 'tray.dnd.forever') },
+    { kind: 'separator' },
+    { kind: 'action', action: 'dnd:off', label: t(locale, 'tray.dnd.off'), enabled: dnd.active }
+  ];
+  return { kind: 'submenu', label: t(locale, 'tray.dnd'), items };
+}
+
 export function buildTrayMenuModel(input: {
   agents: readonly AgentSnapshot[];
   /** unused since WP8 (counts come from the attention model); kept for callers */
@@ -138,6 +169,9 @@ export function buildTrayMenuModel(input: {
    * (no item when absent)
    */
   board?: { phase: BoardPhase; available: boolean };
+  /** (v0.3.0) do-not-disturb (no line, no submenu when absent) and the time the line is written at */
+  dnd?: DndState;
+  now?: number;
 }): TrayMenuItem[] {
   const { locale } = input;
   const agents = trayAgents(input.agents);
@@ -154,6 +188,9 @@ export function buildTrayMenuModel(input: {
       })
     }
   ];
+  const now = input.now ?? Date.now();
+  const dnd = input.dnd ? dndLine(input.dnd, now, locale) : null;
+  if (dnd) items.push({ kind: 'header', label: dnd });
   const demo = demoCount(agents);
   if (demo > 0) items.push({ kind: 'header', label: t(locale, 'tray.demoHeader', { n: demo }) });
   if (agents.length === 0) {
@@ -171,6 +208,7 @@ export function buildTrayMenuModel(input: {
     { kind: 'action', action: 'showMain', label: t(locale, 'tray.showOffice') },
     { kind: 'toggle', action: 'toggleWidget', label: t(locale, 'tray.widget'), checked: input.widgetEnabled },
     ...(input.board ? [boardItem(input.board, locale)] : []),
+    ...(input.dnd ? [dndMenu(input.dnd, now, locale)] : []),
     { kind: 'separator' }
   );
   if (input.updateReadyVersion) {

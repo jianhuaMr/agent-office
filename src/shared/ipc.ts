@@ -146,6 +146,8 @@ export interface IpcInvoke {
   'office:pastSessions': { args: []; ret: PastOfficeSession[] };
   /** (v0.3.0) open the folder of the local log file (`<userData>/logs`) in the file manager */
   'diagnostics:openLogFolder': { args: []; ret: void };
+  /** (v0.3.0) "me": whether the computer is in use, do-not-disturb (src/shared/me.ts) */
+  'me:get': { args: []; ret: import('./me').MeState };
 }
 
 /** (v0.3.0) where a renderer error was caught: a React render, `window.onerror`, an unhandled rejection */
@@ -199,6 +201,8 @@ export interface IpcEvents {
   'staff:update': StaffDirectory;
   /** (v0.3.0) board mode changed (shown / waiting for its display / off) */
   'board:status': BoardStatus;
+  /** (v0.3.0) "me" changed: presence, do-not-disturb (src/shared/me.ts) */
+  'me:state': import('./me').MeState;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
@@ -244,7 +248,8 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'board:status',
   'diagnostics:selfCheck',
   'office:pastSessions',
-  'diagnostics:openLogFolder'
+  'diagnostics:openLogFolder',
+  'me:get'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -266,7 +271,8 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'ui:returned',
   'widget:anchor',
   'staff:update',
-  'board:status'
+  'board:status',
+  'me:state'
 ];
 
 export type Unsubscribe = () => void;
@@ -349,6 +355,9 @@ export interface OfficeAPI {
   setBoard?(on: boolean, displayId?: number, opts?: { auto?: boolean }): Promise<BoardStatus>;
   boardStatus?(): Promise<BoardStatus>;
   onBoardStatus?(cb: (s: BoardStatus) => void): Unsubscribe;
+  /** (v0.3.0) "me" (presence, do-not-disturb); optional: absent in the renderer mock */
+  getMeState?(): Promise<import('./me').MeState>;
+  onMeState?(cb: (s: import('./me').MeState) => void): Unsubscribe;
 }
 
 declare global {
