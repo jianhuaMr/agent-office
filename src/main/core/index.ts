@@ -125,6 +125,8 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     () => AckStore.open({ filePath: settings.filePath ? join(dirname(settings.filePath), ACKS_FILE) : '', now }),
     () => AckStore.open({ filePath: '', now })
   );
+  // (v0.3.0) acks.json exists but could not be read: in memory for this run, never written over
+  if (acks.loadError !== undefined) recordStartupIssue('acks', acks.loadError);
 
   // (WP12) the staff directory (staff.json next to settings.json; in memory when settings are)
   const home = deps.homeDir ?? safeHome();

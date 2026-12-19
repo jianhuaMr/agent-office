@@ -2,7 +2,7 @@
  * startCore wiring: config dir resolution, initial load, IPC handlers (validation and the
  * trusted-sender check), settings reactions, sink injection and dispose.
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,6 +35,7 @@ import type { CoreHandle } from '../../../src/main/contracts';
 import { STARTUP_SETTLE_MS, startCore } from '../../../src/main/core/index';
 import { StaffStore } from '../../../src/main/core/staff/store';
 import { createSettingsStore } from '../../../src/main/core/settingsStore';
+import { clearStartupIssuesForTests, startupIssues } from '../../../src/main/diagnostics/startupIssues';
 import { tempDir, waitFor } from './helpers';
 
 const trusted = { senderFrame: { url: 'file:///app/out/renderer/index.html' } };
@@ -267,6 +268,23 @@ describe('startCore', () => {
     core = await start();
     cleanups.push(() => core.dispose());
     expect(core.registry.get(SID)?.delivery).toBeUndefined();
+  });
+
+  it('(v0.3.0) an acks.json that cannot be read is recorded for the self-check and left as it is', async () => {
+    clearStartupIssuesForTests();
+    const home = tempDir('ao-core-home-');
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const userData = join(home, 'userData');
+    // a folder where the file should be: it exists, reading it fails (EISDIR) on every platform
+    mkdirSync(join(userData, 'acks.json'), { recursive: true });
+    const settings = await createSettingsStore({ filePath: join(userData, 'settings.json'), systemLocale: () => 'en-US', log: () => {}, debounceMs: 5 });
+    const core = await startCore({ settings, homeDir: home, env: {} });
+    cleanups.push(() => core.dispose());
+    expect(startupIssues()).toContainEqual({ step: 'acks', error: 'EISDIR' });
+    await core.dispose();
+    core.flushSync?.();
+    expect(statSync(join(userData, 'acks.json')).isDirectory()).toBe(true);
+    clearStartupIssuesForTests();
   });
 
   it('(WP12/WP10) staff IPC: same person after a restart, verified deliveries can be opened', async () => {
