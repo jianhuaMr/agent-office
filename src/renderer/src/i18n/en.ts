@@ -329,7 +329,10 @@ export const en: Record<MessageKey, string> = {
   'hooks.via.command': 'command',
   'hooks.via.http': 'HTTP',
   'hooks.update.title': 'Update available',
-  'hooks.update.body': 'Precise mode now listens to a few more events (permission requested, permission denied, stopped by an error), so states are judged more accurately. “Preview update” shows the lines to add; nothing is written until you confirm.',
+  'hooks.update.body.command':
+    'Precise mode now listens to a few more events (permission requested, permission denied, stopped by an error), so states are judged more accurately. Entries in the older form are rewritten too (the new form gives up within a second when the app is not running). “Preview update” shows every line added or changed; nothing is written until you confirm.',
+  'hooks.update.body.http':
+    'Precise mode now listens to a few more events (permission denied, stopped by an error), so states are judged more accurately. “Preview update” shows the lines to add; nothing is written until you confirm.',
   'hooks.update.preview': 'Preview update…',
   'hooks.update.apply': 'Update',
   'hooks.repair': 'Repair',

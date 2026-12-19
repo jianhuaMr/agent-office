@@ -543,7 +543,7 @@ function HooksTab(): React.JSX.Element {
           <Icon name="info" size={14} />
           <div>
             <b>{t('hooks.update.title')}</b>
-            <p>{t('hooks.update.body')}</p>
+            <p>{t(hooks.transport === 'http' ? 'hooks.update.body.http' : 'hooks.update.body.command')}</p>
             <button type="button" className="ao-btn sm" onClick={() => officeActions().setHooksPreviewOpen(true)} data-testid="hooks-update-preview">
               <Icon name="eye" size={14} />
               {t('hooks.update.preview')}

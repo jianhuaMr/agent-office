@@ -700,17 +700,21 @@ describe('settings.json edited in place (only our entries change)', () => {
 });
 
 describe('update from the 0.2.x event set (never applied by itself)', () => {
-  /** settings.json as 0.2.x left it: our entries for the 11 base events only */
+  /** settings.json as 0.2.x left it: our entries for the 11 base events only, commands in the 0.2.x shape */
   const v02 = (target: HookTarget): Record<string, any> => {
     const s = applyInstall(structuredClone(USER_SETTINGS), target) as Record<string, any>;
     for (const ev of OFFICE_HOOK_EVENTS) if (!(BASE_HOOK_EVENTS as readonly string[]).includes(ev)) delete s.hooks[ev];
+    const current = buildHookCommand(target.port, TOKEN);
+    for (const groups of Object.values(s.hooks) as any[])
+      for (const g of groups) for (const h of g.hooks ?? []) if (h.command === current) h.command = buildHookCommand(target.port, TOKEN, 1);
     return s;
   };
 
   for (const t of ['http', 'command'] as const) {
-    it(`${t}: installed with an update available; the preview only adds the new events; status() never writes`, async () => {
+    it(`${t}: installed with an update available; the preview shows every changed line; status() never writes`, async () => {
       transport = t;
       const text = JSON.stringify(v02(t === 'http' ? http() : cmd()), null, 2) + '\n';
+      if (t === 'command') expect(text).toContain(JSON.stringify(buildHookCommand(port, TOKEN, 1)));
       writeFileSync(settingsFile(), text);
       const st = await installer.status();
       expect(st).toMatchObject({ installed: true, updateAvailable: true, partial: false, transport: t });
@@ -718,7 +722,14 @@ describe('update from the 0.2.x event set (never applied by itself)', () => {
       expect(backups()).toEqual([]);
 
       const preview = await installer.preview();
-      expect(removedLines(text, preview.after)).toEqual([]); // additions only
+      if (t === 'http') expect(removedLines(text, preview.after)).toEqual([]); // additions only
+      else {
+        // the 11 command lines are rewritten to the shape with a connect timeout (the update text says so)
+        const removed = removedLines(text, preview.after);
+        expect(removed).toHaveLength(BASE_HOOK_EVENTS.length);
+        for (const line of removed) expect(line).toContain(JSON.stringify(buildHookCommand(port, TOKEN, 1)));
+        expect(preview.after).not.toContain(JSON.stringify(buildHookCommand(port, TOKEN, 1)));
+      }
       const added = Object.keys(JSON.parse(preview.after).hooks).filter((e) => !(e in JSON.parse(text).hooks));
       expect(added).toEqual(t === 'http' ? ['StopFailure', 'PermissionDenied'] : ['StopFailure', 'PermissionDenied', 'PermissionRequest']);
 

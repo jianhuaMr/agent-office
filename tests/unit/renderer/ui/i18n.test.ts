@@ -32,6 +32,16 @@ describe('dictionaries', () => {
     }
   });
 
+  it('the precise-mode update text says what its preview shows, per transport', () => {
+    // command: 0.2.x command lines are rewritten (connect timeout), and PermissionRequest is added
+    expect(zhCN['hooks.update.body.command']).toContain('要加和要改的每一行');
+    expect(zhCN['hooks.update.body.command']).toContain('请求授权');
+    expect(en['hooks.update.body.command']).toContain('every line added or changed');
+    // http: additions only, and never PermissionRequest (http hooks are synchronous)
+    expect(zhCN['hooks.update.body.http']).not.toContain('请求授权');
+    expect(en['hooks.update.body.http']).not.toContain('permission requested');
+  });
+
   it('carries the required product copy', () => {
     expect(zhCN['office.empty.title']).toBe('办公室还没人上班');
     expect(zhCN['about.privacyBody']).toContain('所有数据都在本地处理，不上传任何内容');

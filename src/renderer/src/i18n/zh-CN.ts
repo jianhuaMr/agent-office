@@ -331,7 +331,9 @@ export const zhCN = {
   'hooks.via.command': '命令方式',
   'hooks.via.http': 'HTTP 方式',
   'hooks.update.title': '有更新可用',
-  'hooks.update.body': '新版本的精准模式多收几种事件（请求授权、授权被拒、出错停下），状态能判断得更准。点“预览更新”能看到要加的几行，确认后才会写入。',
+  'hooks.update.body.command':
+    '新版本的精准模式多收几种事件（请求授权、授权被拒、出错停下），状态能判断得更准；旧写法的条目也会换成新写法（本应用没开时 1 秒内就放弃）。点“预览更新”能看到要加和要改的每一行，确认后才会写入。',
+  'hooks.update.body.http': '新版本的精准模式多收几种事件（授权被拒、出错停下），状态能判断得更准。点“预览更新”能看到要加的几行，确认后才会写入。',
   'hooks.update.preview': '预览更新…',
   'hooks.update.apply': '更新',
   'hooks.repair': '修复',
