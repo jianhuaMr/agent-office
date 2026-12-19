@@ -182,7 +182,7 @@ export function startMainHidden(input: StartHiddenInput): boolean {
 export interface KeyInput {
   type: string;
   key: string;
-  /** physical key (`KeyR`, `KeyI`, `F5`): the same on every keyboard layout, also with Option held on macOS */
+  /** physical key (`KeyR`, `KeyI`, `F5`); consulted only when `key` is not a Latin letter */
   code?: string;
   control: boolean;
   meta: boolean;
@@ -196,12 +196,19 @@ export interface KeyInput {
  * empty; the widget and the board have no menu that would say what happened), Cmd+Option+I
  * (macOS) / Ctrl+Shift+I and F12 open DevTools. Electron's default menu binds them on Windows and
  * Linux even with the menu bar hidden. Dev builds keep them all.
+ *
+ * A letter is matched the way the menu accelerators match it: by the character the layout types
+ * (`key`), so on Dvorak / Colemak / AZERTY the key that types `r` is caught and the physical R key
+ * (typing another letter, maybe another app shortcut) is not. Only when `key` is not a Latin
+ * letter does the physical code decide: Option on macOS turns Cmd+Option+I into `ˆ` / a dead key,
+ * and non-Latin layouts (Cyrillic, Greek, …) map accelerators to the US position of the key.
  */
 export function isBlockedDevShortcut(input: KeyInput, opts: { platform: NodeJS.Platform; isPackaged: boolean }): boolean {
   if (!opts.isPackaged || input.type !== 'keyDown') return false;
   const code = input.code ?? '';
   const key = input.key.toLowerCase();
-  const is = (letter: 'r' | 'i'): boolean => code === `Key${letter.toUpperCase()}` || (code === '' && key === letter);
+  const latin = /^[a-z]$/.test(key);
+  const is = (letter: 'r' | 'i'): boolean => (latin ? key === letter : code === `Key${letter.toUpperCase()}`);
   if (code === 'F5' || input.key === 'F5' || code === 'F12' || input.key === 'F12') return true;
   const mac = opts.platform === 'darwin';
   const mod = mac ? input.meta : input.control;

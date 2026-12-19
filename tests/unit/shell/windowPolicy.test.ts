@@ -232,6 +232,25 @@ describe('isBlockedDevShortcut (v0.3.0)', () => {
     expect(isBlockedDevShortcut({ type: 'keyDown', key: 'r', control: true, meta: false, shift: false, alt: false }, packaged('linux'))).toBe(true);
   });
 
+  it('other keyboard layouts: the key that types the letter decides, as for the menu accelerators', () => {
+    const at = (key: string, code: string, mods: Partial<KeyInput>): KeyInput => ({ ...k(key, mods), code });
+    for (const platform of ['win32', 'linux'] as const) {
+      const p = packaged(platform);
+      // Dvorak: the key labelled R sits where QWERTY has O; the physical R key types p
+      expect(isBlockedDevShortcut(at('r', 'KeyO', { control: true }), p)).toBe(true);
+      expect(isBlockedDevShortcut(at('R', 'KeyO', { control: true, shift: true }), p)).toBe(true);
+      expect(isBlockedDevShortcut(at('p', 'KeyR', { control: true }), p)).toBe(false);
+      // Colemak: I is where QWERTY has L; the physical I key types u
+      expect(isBlockedDevShortcut(at('I', 'KeyL', { control: true, shift: true }), p)).toBe(true);
+      expect(isBlockedDevShortcut(at('U', 'KeyI', { control: true, shift: true }), p)).toBe(false);
+      // a non-Latin layout types no r at all: the physical key decides (accelerators use the US position)
+      expect(isBlockedDevShortcut(at('к', 'KeyR', { control: true }), p)).toBe(true);
+      expect(isBlockedDevShortcut(at('Ш', 'KeyI', { control: true, shift: true }), p)).toBe(true);
+    }
+    // macOS with a dead key under Option: still the physical I
+    expect(isBlockedDevShortcut(at('Dead', 'KeyI', { meta: true, alt: true }), packaged('darwin'))).toBe(true);
+  });
+
   it('dev builds keep every shortcut', () => {
     for (const platform of ['win32', 'linux', 'darwin'] as const) {
       const dev = { platform, isPackaged: false };
