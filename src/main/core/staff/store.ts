@@ -2,9 +2,11 @@
  * (WP12) The only I/O of the staff directory: `<userData>/staff.json` and the `.git` probe for
  * department keys.
  *
- * - Load: missing → a fresh file (`state: 'new'`, the first run: migrate); corrupt (it does not
- *   parse, or has the wrong shape) → the bad file is kept as `staff.json.bad-<time>` and a fresh
- *   file starts (`state: 'reset'`). A file that cannot be *read* (EACCES, EBUSY, EIO… — locked by
+ * - Load: missing → a fresh file (`state: 'new'`, the first run: migrate); damaged (it does not
+ *   parse, or has the wrong shape) → a copy is kept as `staff.json.bad-<time>` (the newest
+ *   STAFF_BAD_KEEP only) and the newest valid backup is restored over it (`state: 'restored'`);
+ *   only when no backup is valid is the damaged file moved aside and a fresh file started
+ *   (`state: 'reset'`). Single damaged entries are left out, the rest is kept. A file that cannot be *read* (EACCES, EBUSY, EIO… — locked by
  *   an antivirus, a sync client, a flaky disk) is not corrupt: reading is retried briefly; if it
  *   still fails the directory runs in memory and is never saved (`state: 'unavailable'`,
  *   `readOnly`), so a real staff.json is never overwritten by one we could not read. The same
@@ -12,13 +14,26 @@
  *   schedules it); once it succeeds the store holds the file's data and is writable. Never throws.
  * - Save: debounced (1 s), atomic and durable (temp file, fsync, rename), `flush()` on quit. A
  *   crash between writing the temp file and the rename leaves staff.json as it was; the orphaned
- *   temp file is removed at the next start.
+ *   temp file is removed at the next start. Rolling backups (backups.ts): before staff.json is
+ *   replaced, the file on disk — if it validates completely — becomes `staff.json.bak-1` (the
+ *   older ones shift to bak-2 … bak-N), at most once per STAFF_BACKUP_INTERVAL_MS.
  * - `filePath: ''` keeps everything in memory (tests, no userData).
  */
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { staleTempFiles } from './backups';
+import {
+  backupDue,
+  backupFileName,
+  backupFileNames,
+  backupShiftPlan,
+  badFilesToPrune,
+  keepAsBackup,
+  pickBackup,
+  STAFF_BACKUP_COUNT,
+  STAFF_BACKUP_INTERVAL_MS,
+  staleTempFiles
+} from './backups';
 import type { GitProbe } from './departments';
 import { emptyStaffFile, parseStaffFileReport, type StaffFile } from './file';
 
@@ -39,18 +54,29 @@ export interface StaffStoreOptions {
   log?: (msg: string) => void;
   /** (tests) file reading */
   readFile?: (path: string) => Promise<string>;
-  /** (tests) every rename: moving a corrupt file aside, and the temp file → staff.json step of a write */
+  /** (tests) every rename: moving a corrupt file aside, shifting backups, the temp file → staff.json step of a write */
   rename?: (from: string, to: string) => Promise<void>;
+  /** (tests) keeping a copy of a damaged file before a backup is restored over it */
+  copyFile?: (from: string, to: string) => Promise<void>;
+  /** (tests) STAFF_BACKUP_INTERVAL_MS */
+  backupIntervalMs?: number;
   retryDelaysMs?: readonly number[];
   /** (tests) the `.git` probe */
   statGit?: (path: string) => Promise<unknown>;
   gitProbeTimeoutMs?: number;
 }
 
-export type StaffStoreState = 'loaded' | 'new' | 'reset' | 'unavailable';
+/** 'restored': the file was damaged and a backup was put in its place (like 'loaded' otherwise) */
+export type StaffStoreState = 'loaded' | 'new' | 'restored' | 'reset' | 'unavailable';
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** the error code only (fs messages carry full paths) */
+function errCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : 'error';
 }
 
 /** `staff.json.bad-20261216T140501Z` */
@@ -64,6 +90,8 @@ interface Loaded {
   state: StaffStoreState;
   /** what to log about it (failures and corrupt files) */
   message?: string;
+  /** a restored backup could not be written over the damaged file yet: save it at the next chance */
+  dirty?: boolean;
 }
 
 export class StaffStore {
@@ -77,6 +105,8 @@ export class StaffStore {
   private pending = false;
   private writing: Promise<void> = Promise.resolve();
   private disposed = false;
+  /** when the newest backup was made (undefined: not looked up yet) */
+  private lastBackupAt: number | undefined;
   private readonly statGit: (path: string) => Promise<unknown>;
   private readonly gitProbeTimeoutMs: number;
   /** `.git` stats still running (a hung one is never issued twice) */
@@ -91,6 +121,7 @@ export class StaffStore {
     this.log = opts.log ?? ((m: string) => console.warn(`[staff] ${m}`));
     this.currentData = loaded.data;
     this.currentState = loaded.state;
+    if (loaded.dirty) this.changed();
   }
 
   /** how the file was found ('new' = first run of the staff directory); changes once `recover()` succeeds */
@@ -116,8 +147,8 @@ export class StaffStore {
 
   /**
    * The file could not be read at start (`readOnly`): try once more. On success the store holds
-   * the file's data (or a fresh one, as at start: missing → 'new', corrupt → moved aside,
-   * 'reset') and is writable; returns true. Otherwise nothing changes (quietly: it is retried).
+   * the file's data (or as at start: missing → 'new', damaged → the newest valid backup,
+   * 'restored', or with none a fresh one, 'reset') and is writable; returns true. Otherwise nothing changes (quietly: it is retried).
    */
   async recover(): Promise<boolean> {
     if (!this.readOnly || this.disposed || !this.filePath) return false;
@@ -125,6 +156,7 @@ export class StaffStore {
     if (loaded.state === 'unavailable' || this.disposed) return false;
     this.currentData = loaded.data;
     this.currentState = loaded.state;
+    if (loaded.dirty) this.changed();
     this.log(loaded.message ?? `${this.filePath} can be read again; the staff directory is saved from now on`);
     return true;
   }
@@ -161,18 +193,47 @@ export class StaffStore {
       const message = parsed.dropped ? `${basename(opts.filePath)}: ${parsed.dropped} damaged entries left out, the rest is kept` : undefined;
       return { data: parsed.file, state: 'loaded', message };
     }
-    // corrupt: keep the bad file for inspection, start a fresh directory
+    // damaged: restore the newest valid backup (a copy of the damaged file is kept for diagnosis)
+    const base = basename(opts.filePath);
     const bad = badFileName(opts.filePath, now);
+    const candidates: { name: string; content: string | undefined }[] = [];
+    for (const path of backupFileNames(opts.filePath, STAFF_BACKUP_COUNT)) {
+      candidates.push({ name: path, content: await read(path).catch(() => undefined) });
+    }
+    const backup = pickBackup(candidates, parseStaffFileReport);
+    if (backup) {
+      const data = backup.parsed.file;
+      try {
+        // a copy, not a move: staff.json is never missing (a missing file would mean "first run")
+        await (opts.copyFile ?? copyFile)(opts.filePath, bad);
+      } catch (err) {
+        return {
+          data,
+          state: 'unavailable',
+          message: `${base} is damaged and cannot be copied aside (${errCode(err)}); ${basename(backup.name)} is shown but nothing is saved until it can be`
+        };
+      }
+      await pruneBadFiles(opts.filePath);
+      let dirty = false;
+      try {
+        await writeAtomic(opts.filePath, JSON.stringify(data) + '\n', opts.rename ?? rename);
+      } catch {
+        dirty = true; // staff.json is still the damaged file: the next start restores again
+      }
+      return { data, state: 'restored', dirty, message: `${base} was damaged (kept as ${basename(bad)}); restored from ${basename(backup.name)}` };
+    }
+    // no valid backup: keep the bad file for inspection, start a fresh directory
     try {
       await (opts.rename ?? rename)(opts.filePath, bad);
     } catch (err) {
       return {
         data: emptyStaffFile(now),
         state: 'unavailable',
-        message: `corrupt staff file that cannot be moved aside (${errMsg(err)}); the staff directory runs in memory and is not saved`
+        message: `${base} is damaged, has no valid backup and cannot be moved aside (${errCode(err)}); the staff directory runs in memory and is not saved`
       };
     }
-    return { data: emptyStaffFile(now), state: 'reset', message: `corrupt staff file kept as ${bad}; starting a fresh staff directory` };
+    await pruneBadFiles(opts.filePath);
+    return { data: emptyStaffFile(now), state: 'reset', message: `${base} is damaged and there is no valid backup (kept as ${basename(bad)}); starting a fresh staff directory` };
   }
 
   /** The data changed: write it (debounced). */
@@ -239,18 +300,43 @@ export class StaffStore {
   }
 
   private async writeNow(text: string): Promise<void> {
-    const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await mkdir(dirname(this.filePath), { recursive: true });
-      await writeDurable(tmp, text);
-      await (this.opts.rename ?? rename)(tmp, this.filePath);
+      await writeAtomic(this.filePath, text, this.opts.rename ?? rename, () => this.keepBackup());
     } catch (err) {
       this.log(`cannot write ${this.filePath}: ${errMsg(err)}`);
-      try {
-        await unlink(tmp);
-      } catch {
-        /* ignore */
+    }
+  }
+
+  /**
+   * Before staff.json is replaced: if a backup generation is due and the file on disk validates
+   * completely, it becomes bak-1 (older copies shift; the oldest is dropped). Never throws: a
+   * failed backup must not stop the save. Tried again after the interval, not at every save.
+   */
+  private async keepBackup(): Promise<void> {
+    const now = (this.opts.now ?? Date.now)();
+    if (this.lastBackupAt === undefined) this.lastBackupAt = await stat(backupFileName(this.filePath, 1)).then((s) => s.mtimeMs, () => undefined);
+    if (!backupDue(this.lastBackupAt, now, this.opts.backupIntervalMs ?? STAFF_BACKUP_INTERVAL_MS)) return;
+    let content: string;
+    try {
+      content = await (this.opts.readFile ?? ((p: string) => readFile(p, 'utf8')))(this.filePath);
+    } catch {
+      return; // nothing there yet (first save), or unreadable: nothing to keep
+    }
+    if (!keepAsBackup(parseStaffFileReport(content), Buffer.byteLength(content, 'utf8'))) return;
+    this.lastBackupAt = now;
+    const mv = this.opts.rename ?? rename;
+    try {
+      for (const [from, to] of backupShiftPlan(this.filePath, STAFF_BACKUP_COUNT)) {
+        try {
+          await mv(from, to);
+        } catch (err) {
+          if (errCode(err) !== 'ENOENT') throw err;
+        }
       }
+      await writeAtomic(backupFileName(this.filePath, 1), content, mv);
+    } catch (err) {
+      this.log(`cannot keep a backup of ${basename(this.filePath)} (${errCode(err)})`);
     }
   }
 }
@@ -267,6 +353,43 @@ async function writeDurable(path: string, text: string): Promise<void> {
     await fh.sync();
   } finally {
     await fh.close();
+  }
+}
+
+/**
+ * Atomic, durable replace of `path`: temp file (fsync'ed), then `beforeRename` (the backup step),
+ * then rename. On failure the temp file is removed and the error rethrown; `path` is untouched.
+ */
+async function writeAtomic(path: string, text: string, mv: (from: string, to: string) => Promise<void>, beforeRename?: () => Promise<void>): Promise<void> {
+  const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    await writeDurable(tmp, text);
+    if (beforeRename) await beforeRename();
+    await mv(tmp, path);
+  } catch (err) {
+    try {
+      await unlink(tmp);
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+}
+
+/** keep only the newest STAFF_BAD_KEEP damaged files */
+async function pruneBadFiles(filePath: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(dirname(filePath));
+  } catch {
+    return;
+  }
+  for (const n of badFilesToPrune(names, basename(filePath))) {
+    try {
+      await unlink(join(dirname(filePath), n));
+    } catch {
+      /* ignore */
+    }
   }
 }
 

@@ -2,7 +2,7 @@
  * (WP12) staff.json persistence: atomic writes, debounce, flush, corrupt files kept aside, a
  * missing file = first run. Synthetic temp dirs only.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyStaffFile, parseStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
@@ -226,11 +226,12 @@ describe('StaffStore', () => {
     const before = JSON.stringify(emptyStaffFile(T0 - 1000));
     writeFileSync(filePath, before);
     // the process "dies" right after the temp file is written: the rename never happens
-    let renames = 0;
+    let crashed = 0;
     const s = await StaffStore.open({
       filePath,
-      rename: async () => {
-        renames++;
+      rename: async (from, to) => {
+        if (to !== filePath) return renameSync(from, to);
+        crashed++;
         throw Object.assign(new Error('simulated crash'), { code: 'EIO' });
       },
       ...quiet
@@ -238,8 +239,9 @@ describe('StaffStore', () => {
     s.data.recordingSince = T0;
     s.changed();
     await s.flush();
-    expect(renames).toBe(1);
+    expect(crashed).toBe(1);
     expect(readFileSync(filePath, 'utf8')).toBe(before);
+    expect(readFileSync(`${filePath}.bak-1`, 'utf8')).toBe(before); // the backup step ran before the rename
     // a real crash cannot clean up after itself: leave a half-written temp file behind
     const orphan = `${STAFF_FILE}.tmp-4242-deadbeef`;
     writeFileSync(join(d, orphan), '{ "version": 1, "recordingSi');
@@ -248,7 +250,7 @@ describe('StaffStore', () => {
     const again = await StaffStore.open({ filePath, ...quiet });
     expect(again.state).toBe('loaded');
     expect(again.data.recordingSince).toBe(T0 - 1000);
-    expect(readdirSync(d).sort()).toEqual(['settings.json.tmp-4242-deadbeef', STAFF_FILE]);
+    expect(readdirSync(d).sort()).toEqual(['settings.json.tmp-4242-deadbeef', STAFF_FILE, `${STAFF_FILE}.bak-1`]);
   });
 
   it('a temp file left by a crashed first write is removed too (staff.json never existed)', async () => {
