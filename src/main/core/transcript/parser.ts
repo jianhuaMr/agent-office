@@ -10,7 +10,7 @@
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind, TurnEndReason } from '@shared/events';
 import { isDeniedToolResult, isInterruptedToolResult } from '@shared/tools';
 import type { TodoItem, TokenUsage } from '@shared/types';
-import { classifyPrompt, type PromptKind, type PromptSignal } from './promptKind';
+import { classifyPrompt, isContextBlock, type PromptKind, type PromptSignal } from './promptKind';
 
 export interface ParseOptions {
   /** default 'transcript' */
@@ -493,7 +493,14 @@ function handleUserText(texts: string[], rec: Rec, ctx: ParseContext, em: Emitte
     if (text.trim()) parts.push(text.trim());
   }
   if (!parts.length) return;
-  const prompt = parts.join('\n\n');
+  // (v0.3.0) context blocks around the typed text (IDE open file / selection, reminders) are not
+  // what the person asked: the prompt is the rest; a record of context blocks only is no prompt
+  const typed = parts.filter((p) => !isContextBlock(p));
+  if (!typed.length) {
+    ctx.nonHumanPrompts++;
+    return;
+  }
+  const prompt = typed.join('\n\n');
   const kind: PromptKind = classifyPrompt(promptSignalOf(rec, ctx, prompt, withToolResult));
   if (kind === 'sidechain' && ctx.ref.subagentId && !ctx.meta.firstPrompt) {
     ctx.meta.firstPrompt = prompt.slice(0, 500);

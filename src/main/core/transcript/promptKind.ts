@@ -121,6 +121,19 @@ function sourceKind(v: string | undefined): PromptKind | undefined {
   return 'unknown';
 }
 
+/** Context an IDE extension adds to a prompt as its own text block (open file, selection, ...). */
+const IDE_CONTEXT_BLOCK = /^<ide_[a-z_]+>/;
+
+/**
+ * (v0.3.0) A text block of a user record that the harness or an IDE added around the typed text
+ * (`<ide_opened_file>`, `<ide_selection>`, `<system-reminder>`, ...): it is not part of what the
+ * person asked. Judged per block, so a tag typed inside the person's own text is not affected.
+ */
+export function isContextBlock(text: string): boolean {
+  const t = text.trimStart();
+  return IDE_CONTEXT_BLOCK.test(t) || INJECTED_PREFIXES.some((x) => t.startsWith(x));
+}
+
 export function classifyPrompt(p: PromptSignal): PromptKind {
   const t = p.text.trimStart();
   if (!t.trim()) return 'empty';

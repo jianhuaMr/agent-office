@@ -129,6 +129,25 @@ describe('the parser emits a prompt only for the person (synthetic transcript li
     expect(prompts(es)).toEqual(['Placeholder part one\n\nPlaceholder part two']);
   });
 
+  it('context blocks the harness puts before the typed text are not part of the prompt', () => {
+    const ctx = createParseContext({ sessionId: 'sess-pk' });
+    const es = parseLine(
+      record({ entrypoint: 'claude-vscode' }, [
+        { type: 'text', text: '<ide_opened_file>The user opened the file /w/demo/src/a.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>' },
+        { type: 'text', text: '<ide_selection>The user selected the lines 1 to 2 from /w/demo/src/a.ts:\nplaceholder</ide_selection>' },
+        { type: 'text', text: '<system-reminder>Placeholder reminder</system-reminder>' },
+        { type: 'text', text: 'Placeholder typed request' }
+      ]),
+      ctx
+    );
+    expect(prompts(es)).toEqual(['Placeholder typed request']);
+    expect(ctx.meta.firstPrompt).toBe('Placeholder typed request');
+    // a record of context blocks only is no prompt of the person
+    expect(prompts(parse(record({}, [{ type: 'text', text: '<ide_opened_file>The user opened the file /w/demo/b.ts in the IDE.</ide_opened_file>' }])))).toEqual([]);
+    // a tag the person typed inside their text stays theirs
+    expect(prompts(parse(record({}, [{ type: 'text', text: 'Explain <ide_selection> tags' }])))).toEqual(['Explain <ide_selection> tags']);
+  });
+
   it('a line that only carries a non-human prompt reads as "alive" growth; unreadable lines as "unknown"', () => {
     const ctx = createParseContext({ sessionId: 'sess-pk' });
     let before = lineCounts(ctx);

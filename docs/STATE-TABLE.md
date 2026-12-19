@@ -86,6 +86,8 @@
 
 `src/main/core/transcript/promptKind.ts` 的 `classifyPrompt` 是唯一的分类函数，转录解析和 hook 映射共用。只有 `human` 会成为 `user.prompt`。
 
+一条用户记录里有多个文字块时，程序或 IDE 加在你输入的文字旁边的上下文块（`<ide_opened_file>`、`<ide_selection>` 等 `<ide_…>` 块，以及下表 `injected` 里列出的程序写入内容）不算提示的一部分；剩下的块合起来才拿去分类。只有上下文块的记录不是提示。
+
 | 分类 | 怎么认出来 |
 |---|---|
 | `human` | 其余情况：人类在终端、IDE、桌面版、手机远程里输入的提示；转录 `origin.kind` / `turnOrigin` 为 `human`；hook `source` 为 `user`、`sdk` 或缺省；排队后送达的提示（`queued_command`，`commandMode` 为 `prompt` 或缺省） |
