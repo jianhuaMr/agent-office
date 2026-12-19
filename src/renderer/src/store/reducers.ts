@@ -1,6 +1,7 @@
 /**
  * Pure state transitions for the renderer store (no React, no zustand, no DOM) — unit-tested.
  */
+import type { CollabState } from '@shared/collab';
 import type { AgentId, AgentSnapshot, AgentsUpdate, FeedItem, OfficeStats } from '@shared/types';
 
 export const FEED_LIMIT = 200;
@@ -13,6 +14,11 @@ export interface AgentsSlice {
   stats: OfficeStats;
   /** last applied `AgentsUpdate.seq` (-1 = nothing applied yet) */
   seq: number;
+  /**
+   * (v0.3.0) the collaboration record as last sent (an update carries it only when it changed);
+   * read it only through `collabView` (src/shared/collab.ts)
+   */
+  collab?: CollabState;
 }
 
 export function emptyStats(): OfficeStats {
@@ -69,7 +75,8 @@ export function applyAgentsUpdate(prev: AgentsSlice, u: AgentsUpdate): AgentsSli
     for (const id of u.removed) delete agents[id];
     order = order.filter((id) => id in agents);
   }
-  return { agents, order, stats: u.stats, seq: u.seq };
+  const collab = u.collab ?? prev.collab;
+  return { agents, order, stats: u.stats, seq: u.seq, ...(collab ? { collab } : {}) };
 }
 
 export interface SelectionState {

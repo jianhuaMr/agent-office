@@ -272,7 +272,8 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       },
       applyUpdate(u) {
         const st = get();
-        const prevSlice: AgentsSlice = { agents: st.agents, order: st.order, stats: st.stats, seq: st.seq };
+        // (v0.3.0) the collaboration record travels along; it is read only through collabView
+        const prevSlice: AgentsSlice = { agents: st.agents, order: st.order, stats: st.stats, seq: st.seq, ...(st.collab ? { collab: st.collab } : {}) };
         const next = applyAgentsUpdate(prevSlice, u);
         if (next === prevSlice) return; // stale
         const sel = reconcileSelection({ selectedId: st.selectedId, followId: st.followId }, next.agents);

@@ -50,6 +50,18 @@ describe('applyAgentsUpdate', () => {
     expect(s2.agents.b).toBe(s1.agents.b);
   });
 
+  it('(v0.3.0) keeps the collaboration record: replaced when an update carries it, kept when not', () => {
+    const rec1 = { seq: 1, me: { presence: 'present' as const }, moments: [] };
+    const rec2 = { seq: 2, me: { presence: 'away' as const }, moments: [] };
+    const s1 = applyAgentsUpdate(initialAgentsSlice(), { ...update(1, { full: [agent('a')] }), collab: rec1 });
+    expect(s1.collab).toBe(rec1);
+    const s2 = applyAgentsUpdate(s1, update(2, { upserts: [agent('a')] }));
+    expect(s2.collab).toBe(rec1);
+    const s3 = applyAgentsUpdate(s2, { ...update(3, {}), collab: rec2 });
+    expect(s3.collab).toBe(rec2);
+    expect(applyAgentsUpdate(initialAgentsSlice(), update(1, { full: [] }))).not.toHaveProperty('collab');
+  });
+
   it('removed ids are dropped from agents and order', () => {
     const s1 = applyAgentsUpdate(initialAgentsSlice(), update(1, { full: [agent('a'), agent('b'), agent('c')] }));
     const s2 = applyAgentsUpdate(s1, update(2, { removed: ['b'] }));

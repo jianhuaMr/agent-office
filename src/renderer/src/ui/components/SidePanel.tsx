@@ -1,6 +1,6 @@
 /**
  * Right side panel: agent list on top (compact when an agent is selected) and the detail
- * of the selected agent below. Resizable (320–520px) and collapsible on wide windows; an
+ * of the selected agent below; (v0.3.0) with nobody selected, 【今天】 below the list. Resizable (320–520px) and collapsible on wide windows; an
  * overlay drawer below 1100px.
  */
 import { useRef } from 'react';
@@ -9,6 +9,7 @@ import { useT } from '../hooks';
 import { AgentDetail } from './AgentDetail';
 import { AgentList } from './AgentList';
 import { Icon } from './Icon';
+import { TodayPanel } from './TodayPanel';
 
 export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | null {
   const t = useT();
@@ -38,7 +39,7 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
 
   const panel = (
     <aside
-      className={`ao-panel${narrow ? ' is-drawer' : ''}${selected ? ' has-selection' : ''}`}
+      className={`ao-panel${narrow ? ' is-drawer' : ''}${selected ? ' has-selection' : ' has-today'}`}
       style={narrow ? undefined : { width }}
       data-testid="side-panel"
     >
@@ -87,7 +88,12 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
         <div className="ao-panel-detail">
           <AgentDetail agent={selected} />
         </div>
-      ) : null}
+      ) : (
+        // (v0.3.0) nobody selected: 【今天】
+        <div className="ao-panel-detail ao-panel-today">
+          <TodayPanel />
+        </div>
+      )}
     </aside>
   );
 
