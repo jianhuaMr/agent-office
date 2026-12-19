@@ -2,10 +2,12 @@
 import { useMemo, useState } from 'react';
 import { formatCount, formatTokens } from '../../i18n/format';
 import { countAttention, type AttentionLevel } from '@shared/attention';
+import { signalFactsFromEnv, signalLevel } from '@shared/signal';
 import { firstAtLevel, officeRoster } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
-import { useT } from '../hooks';
+import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
+import { signalText } from '../lib/signalText';
 import { Icon, LogoMark } from './Icon';
 
 export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
@@ -22,6 +24,12 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   const panelCollapsed = useOffice((s) => s.ui.panelCollapsed);
   const drawerOpen = useOffice((s) => s.ui.drawerOpen);
   const [widgetBusy, setWidgetBusy] = useState(false);
+  // (v0.3.0) where the picture comes from: precise / estimating / not connected (the same words as
+  // the self-check card); unknown until the environment info has arrived
+  const env = useOffice((s) => s.env);
+  const now = useNow(60_000);
+  const signal = env ? signalLevel(signalFactsFromEnv(env), now) : null;
+  const signalWords = signal ? signalText(signal, t) : null;
 
   const u = stats.today.usage;
   const todayTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
@@ -125,6 +133,22 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
           </button>
         ) : null}
       </div>
+
+      {signal && signalWords ? (
+        <span
+          className={`ao-signal is-${signal}`}
+          role="img"
+          aria-label={signalWords.line}
+          title={signalWords.line}
+          data-testid="signal-light"
+          data-level={signal}
+        >
+          <span className="ao-signal-dot" aria-hidden="true" />
+          <span className="ao-signal-label" aria-hidden="true">
+            {signalWords.label}
+          </span>
+        </span>
+      ) : null}
 
       <div
         className="ao-tokens"

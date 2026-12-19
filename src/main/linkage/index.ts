@@ -32,6 +32,7 @@ import { scanTranscripts } from '../diagnostics/transcriptScan';
 import { OFFICE_SESSIONS_FILE, readOfficeSessions } from './officeSessions';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
+const HOUR_MS = 3_600_000;
 const log = (line: string): void => console.log(`[linkage] ${line}`);
 
 export { primaryConfigDir } from './claudeEnv';
@@ -70,7 +71,9 @@ function envSignature(e: ClaudeEnvInfo): string {
     h.serverRunning,
     h.port,
     h.error,
-    h.lastEventAt !== undefined,
+    // the hour of the last event: the top-bar signal light counts events of the last 24 h, so the
+    // renderer hears about new events at least hourly (not on every event)
+    h.lastEventAt === undefined ? null : Math.floor(h.lastEventAt / HOUR_MS),
     e.configDirs.map((d) => [d.path, d.exists])
   ]);
 }
@@ -115,15 +118,19 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   /** (v0.3.0) the start failure's code or type only (self-check) */
   let serverErrorCode: string | undefined;
   let firstHookSeen = false;
+  let lastHookHour = -1;
   // (v0.3.0) self-check counters: hook traffic by name / refusal reason, counts only
   const pastSessionsFile = settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '';
   const hookCounters = await HookCounters.open({ filePath: settings.filePath ? join(dirname(settings.filePath), HOOK_STATS_FILE) : '', log });
   const server = new HookServer({
     sink: core.sink,
     token: () => settings.get().hooks.token,
-    onHook: () => {
-      if (!firstHookSeen) {
+    onHook: (_name, at) => {
+      // the first event of this run, then at most once an hour (envSignature's hour bucket)
+      const hour = Math.floor(at / HOUR_MS);
+      if (!firstHookSeen || hour !== lastHookHour) {
         firstHookSeen = true;
+        lastHookHour = hour;
         void notifyEnvChanged();
       }
     },
@@ -227,6 +234,10 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   async function hooksStatus(): Promise<HooksStatus> {
     const [st, target] = await Promise.all([installer.status(), targetTransport()]);
     const port = currentPort();
+    // the last accepted event, also from before this run (hook-stats.json): the same value the
+    // self-check uses, so the top-bar light and the self-check card agree after a restart
+    const counted = hookCounters.snapshot().lastEventAt;
+    const lastEventAt = Math.max(server.lastEventAt ?? -1, counted ?? -1);
     let error = st.error ?? serverError;
     if (!error && st.ports.length > 0 && server.running && !st.ports.includes(port)) {
       error = `PORT_MISMATCH: the installed hooks point to port ${st.ports.join(', ')} but the hook server listens on ${port}. Repair the hooks.`;
@@ -237,7 +248,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       settingsPath: st.settingsPath,
       serverRunning: server.running,
       port,
-      ...(server.lastEventAt !== undefined ? { lastEventAt: server.lastEventAt } : {}),
+      ...(lastEventAt >= 0 ? { lastEventAt } : {}),
       ...(error ? { error } : {}),
       ...(st.transport && (st.installed || st.partial) ? { transport: st.transport } : {}),
       ...(st.elsewhere.length > 0 ? { otherSettingsPaths: st.elsewhere } : {}),

@@ -45,6 +45,9 @@ test('self-check: grey in a fresh profile, counts and lights follow transcripts 
   await expect(page.getByTestId('selfcheck-light-sessions')).toContainText('还没有数据');
   await expect(page.getByTestId('selfcheck-since-start')).toHaveAttribute('data-events', '0');
   await expect(page.getByTestId('selfcheck-privacy')).toBeVisible();
+  // (v0.3.0) the signal line: the same level and words as the top-bar light
+  await expect(page.getByTestId('selfcheck-signal')).toHaveAttribute('data-level', 'estimating');
+  expect(await page.getByTestId('selfcheck-signal').textContent()).toBe(await page.getByTestId('signal-light').getAttribute('title'));
 
   // a session written by the desktop app's entrance, with one sub-agent
   const cwd = join(tmpDir, 'selfcheck-project');
@@ -86,6 +89,9 @@ test('self-check: grey in a fresh profile, counts and lights follow transcripts 
       { timeout: 15_000 }
     )
     .toEqual({ sessions: 'green', entrypoints: 'green', live: 'green', waiting: 'green' });
+  await expect(page.getByTestId('selfcheck-signal')).toHaveAttribute('data-level', 'precise');
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'precise');
+  expect(await page.getByTestId('selfcheck-signal').textContent()).toBe(await page.getByTestId('signal-light').getAttribute('title'));
   const since = page.getByTestId('selfcheck-since-start');
   await expect(since).toHaveAttribute('data-events', '2');
   await expect(since).toHaveAttribute('data-rejected', '1');

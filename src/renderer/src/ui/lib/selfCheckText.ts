@@ -8,6 +8,8 @@ import { sourceI18nKey, sourceOf } from '@shared/sources';
 import { hookEventTotal, hookRejectedTotal, sessionsScanCutShort, STARTUP_STEPS, type SelfCheck, type StartupIssue, type SelfCheckDir, type SelfCheckEntrance, type SelfCheckHookCounts, type SelfCheckLights } from '@shared/selfCheck';
 import type { Locale } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
+import { signalFactsFromSelfCheck, signalLevel } from '@shared/signal';
+import { signalText } from './signalText';
 import type { MessageKey, TFunction } from '../../i18n';
 
 /** (v0.3.0) one plain-language line for a part that failed at startup ("员工名册没能读取…（EACCES）") */
@@ -114,6 +116,7 @@ export function selfCheckText(sc: SelfCheck, t: TFunction, locale: Locale, now: 
     for (const s of sc.startup) lines.push(`  ${startupLine(s, t)}`);
   }
   lines.push(`${t('sc.section.cli')}: ${sc.cli.found ? t('sc.cli.found') : t('sc.cli.notFound')}${sc.cli.version ? ` · ${t('sc.cli.version', { v: sc.cli.version })}` : ''}`);
+  lines.push(`${t('sc.signal')}: ${signalText(signalLevel(signalFactsFromSelfCheck(sc), now), t).line}`);
   lines.push(`${t('sc.text.lights')}:`);
   for (const k of LIGHT_KEYS) {
     lines.push(`  ${t(`sc.light.${k}` as MessageKey)} = ${t(`sc.state.${sc.lights[k]}` as MessageKey)} · ${lightLine(k, sc, t, locale, now)}`);

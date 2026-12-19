@@ -13,6 +13,8 @@ import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { dirLine, dirName, entranceName, LIGHT_KEYS, lightLine, selfCheckText, startupLine } from '../lib/selfCheckText';
+import { signalFactsFromSelfCheck, signalLevel } from '@shared/signal';
+import { signalText } from '../lib/signalText';
 import { Icon } from './Icon';
 
 function EntranceTable({ title, rows }: { title: string; rows: readonly SelfCheckEntrance[] }): React.JSX.Element {
@@ -109,6 +111,7 @@ export function SelfCheck(): React.JSX.Element {
   };
 
   const p = data?.precise;
+  const signal = data ? signalLevel(signalFactsFromSelfCheck(data), now) : null;
   return (
     <div className="ao-sc" data-testid="selfcheck" data-ready={data ? 'true' : 'false'}>
       <p className="ao-group-desc">{t('sc.intro')}</p>
@@ -137,6 +140,13 @@ export function SelfCheck(): React.JSX.Element {
       ) : null}
       {data ? (
         <>
+          {/* (v0.3.0) the same light and words as the main window's top bar */}
+          {signal ? (
+            <p className={`ao-sc-signal ao-signal is-${signal}`} data-testid="selfcheck-signal" data-level={signal}>
+              <span className="ao-signal-dot" aria-hidden="true" />
+              <span>{signalText(signal, t).line}</span>
+            </p>
+          ) : null}
           <ul className="ao-sc-lights" data-testid="selfcheck-lights">
             {LIGHT_KEYS.map((k) => (
               <li key={k} className={`ao-sc-light is-${data.lights[k]}`} data-testid={`selfcheck-light-${k}`} data-state={data.lights[k]}>

@@ -306,6 +306,7 @@ export interface HooksStatus {
   settingsPath: string;
   serverRunning: boolean;
   port?: number;
+  /** last accepted hook event; (v0.3.0) also from an earlier run (the self-check's hook counters) */
   lastEventAt?: number;
   error?: string;
   /** how the installed office entries deliver events (absent when not installed) */

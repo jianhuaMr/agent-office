@@ -80,6 +80,10 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
 
+  // the top-bar signal light: transcripts only so far
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'estimating');
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('title', /^估算：/);
+
   // preview: a diff, nothing written
   const preview = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksPreview());
   expect(preview.settingsPath).toBe(settingsPath);
@@ -132,6 +136,9 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   await expect(row).toHaveClass(/st-waiting/);
   await expect(row.locator('.ao-pill')).toContainText('!');
   await expect(page.getByTestId('count-waiting')).toHaveText('1');
+  // hooks installed and events arriving: the light says so (no popup, no toast)
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'precise');
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('title', /^精准：/);
   expect((await agentsOf(page)).find((x) => x.id === sessionId)?.lastPrompt).toBe('Run the test suite');
 
   // the settings dialog shows precise mode as installed
@@ -143,6 +150,7 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   const after = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksUninstall());
   expect(after.installed).toBe(false);
   expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+  await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'estimating');
 
   expect(pageErrors).toEqual([]);
 });

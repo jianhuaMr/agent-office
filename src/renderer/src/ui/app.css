@@ -88,6 +88,39 @@
 .ao-demo-short {
   display: none;
 }
+/* (v0.3.0) signal light: precise = filled dot, estimating = ring (a guess is never drawn as
+   certain), not connected = faint ring. Still, no animation: it is read, not noticed. */
+.ao-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: default;
+}
+.ao-signal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--st-offline);
+}
+.ao-signal.is-precise .ao-signal-dot {
+  border-color: var(--st-working);
+  background: var(--st-working);
+}
+.ao-signal.is-estimating .ao-signal-dot {
+  border-color: var(--text-dim);
+}
+.ao-signal.is-none {
+  opacity: 0.8;
+}
+.ao-sc-signal {
+  margin: 0 0 var(--sp-2);
+  font-size: 13px;
+  color: var(--text);
+}
 .ao-tokens {
   display: inline-flex;
   align-items: center;
@@ -2736,6 +2769,7 @@ span.ao-group-icon {
 /* ================================================================== responsive */
 @media (max-width: 1280px) {
   .ao-counter-label,
+  .ao-signal-label,
   .ao-tokens-label {
     display: none;
   }
