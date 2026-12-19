@@ -115,7 +115,7 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
   // UI rendered
   await waitForUi(page);
   await expect(page.getByTestId('topbar')).toBeVisible();
-  await expect(page.getByTestId('open-dispatch')).toContainText('派活');
+  await expect(page.getByTestId('open-team')).toContainText('团队');
   await expect(page.getByTestId('empty-office')).toBeVisible();
   await expect(page.getByTestId('count-working')).toHaveText('0');
   await expect(page.getByTestId('onboarding')).toHaveCount(0);

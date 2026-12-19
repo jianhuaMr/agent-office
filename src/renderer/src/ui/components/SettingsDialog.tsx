@@ -674,7 +674,6 @@ function AboutTab(): React.JSX.Element {
   const mod = modKey(window.office.platform);
   const alt = isMac(window.office.platform) ? '⌥' : 'Alt';
   const shortcuts: [string[], MessageKey][] = [
-    [['N'], 'shortcut.dispatch'],
     [['/'], 'shortcut.search'],
     [['F'], 'shortcut.follow'],
     [['0'], 'shortcut.reset'],

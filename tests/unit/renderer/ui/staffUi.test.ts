@@ -24,7 +24,6 @@ import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
 import { demoCellBlocked, departmentPatch, isDemoDepartment } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { habitsLine } from '../../../../src/renderer/src/ui/components/ProfilePanel';
-import { presenceKey } from '../../../../src/renderer/src/ui/components/DispatchDialog';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore } from '../../../../src/renderer/src/store/store';
 
@@ -191,18 +190,6 @@ describe('save errors (profile, wardrobe)', () => {
       expect(localizeError(wrap('staff:demo-area'), locale)).toBe(translate(locale, 'error.staffDemoArea'));
     }
     expect(translate('zh-CN', 'error.staffUnavailable')).toBe('员工记录暂时读不到，改动不会保存');
-  });
-});
-
-describe('dispatch preview', () => {
-  it('re-asks when who is here or their status changes, not on every live update', () => {
-    const a = agent('a', { status: 'working' });
-    const b = agent('b', { status: 'idle' });
-    const key = presenceKey({ a, b });
-    expect(presenceKey({ a: { ...a, lastActivityAt: NOW + 5_000, liveText: { kind: 'thinking', text: 'x', at: NOW } }, b })).toBe(key);
-    expect(presenceKey({ a: { ...a, status: 'idle' }, b })).not.toBe(key);
-    expect(presenceKey({ a })).not.toBe(key);
-    expect(presenceKey({ a, b: { ...b, status: 'offline' } })).toBe(presenceKey({ a }));
   });
 });
 

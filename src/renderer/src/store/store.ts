@@ -13,7 +13,6 @@ import type {
   ClaudeEnvInfo,
   FeedItem,
   Locale,
-  RolePreset,
   Settings
 } from '@shared/types';
 import { navigatorLocale, resolveLocale } from '../i18n';
@@ -32,7 +31,7 @@ import {
 export type SettingsTab = 'general' | 'office' | 'claude' | 'hooks' | 'widget' | 'about';
 export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'office', 'claude', 'hooks', 'widget', 'about'];
 
-export type Dialog = { kind: 'dispatch' } | { kind: 'settings'; tab: SettingsTab } | null;
+export type Dialog = { kind: 'settings'; tab: SettingsTab } | null;
 
 /**
  * (WP10/WP12) Stacked panels over the office: the team view, a profile, the wardrobe, a
@@ -115,13 +114,10 @@ export interface OfficeState extends AgentsSlice, SelectionState {
   locale: Locale;
   env: ClaudeEnvInfo | null;
   envLoading: boolean;
-  roles: RolePreset[];
   feed: FeedItem[];
   toasts: Toast[];
   ui: UiState;
   viewCommand: ViewCommand | null;
-  /** select (and focus) this agent as soon as it shows up (e.g. right after dispatch) */
-  pendingSelectId: AgentId | null;
   /** (WP12) the staff directory (`InitialState.staff` / `staff:update`); null until known */
   staff: StaffDirectory | null;
 }
@@ -133,14 +129,11 @@ export interface OfficeActions {
   setSettings(s: Settings): void;
   setEnv(e: ClaudeEnvInfo): void;
   setEnvLoading(loading: boolean): void;
-  setRoles(r: RolePreset[]): void;
   /** add a live feed item; `toast` pops an in-app toast for waiting/error/finished */
   addFeed(item: FeedItem, toast?: boolean): void;
   pushToast(t: Omit<Toast, 'id' | 'at'> & { id?: string }): void;
   dismissToast(id: string): void;
   select(id: AgentId | null, opts?: { focus?: boolean }): void;
-  /** select + focus now if known, otherwise as soon as an update brings it */
-  selectWhenAvailable(id: AgentId): void;
   setFollow(id: AgentId | null): void;
   /** follow the selected agent, or stop following */
   toggleFollow(): void;
@@ -247,12 +240,10 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       locale: resolveLocale(settings.locale, systemLocale),
       env: null,
       envLoading: false,
-      roles: [],
       feed: [],
       toasts: [],
       ui: initialUi(persist),
       viewCommand: null,
-      pendingSelectId: null,
       staff: null,
 
       init(s) {
@@ -280,18 +271,7 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
         const next = applyAgentsUpdate(prevSlice, u);
         if (next === prevSlice) return; // stale
         const sel = reconcileSelection({ selectedId: st.selectedId, followId: st.followId }, next.agents);
-        const pending = st.pendingSelectId;
-        if (pending && pending in next.agents) {
-          set({
-            ...next,
-            ...sel,
-            selectedId: pending,
-            pendingSelectId: null,
-            viewCommand: { kind: 'focus', id: pending, nonce: (st.viewCommand?.nonce ?? 0) + 1 }
-          });
-        } else {
-          set({ ...next, ...sel });
-        }
+        set({ ...next, ...sel });
       },
       setSettings(s) {
         set({ settings: s, locale: resolveLocale(s.locale, get().systemLocale) });
@@ -301,9 +281,6 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       },
       setEnvLoading(loading) {
         set({ envLoading: loading });
-      },
-      setRoles(r) {
-        set({ roles: r });
       },
       addFeed(item, toast = false) {
         const feed = pushFeed(get().feed, item);
@@ -332,12 +309,6 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
           followId,
           viewCommand: o?.focus && selectedId ? { kind: 'focus', id: selectedId, nonce: (st.viewCommand?.nonce ?? 0) + 1 } : st.viewCommand
         });
-      },
-      selectWhenAvailable(id) {
-        if (id in get().agents) {
-          get().select(id, { focus: true });
-          set({ pendingSelectId: null });
-        } else set({ pendingSelectId: id });
       },
       setFollow(id) {
         const st = get();

@@ -1,4 +1,4 @@
-/** Platform-dependent strings: shortcut labels, install commands, resume commands. */
+/** Platform-dependent strings: shortcut labels, resume commands. */
 import type { AgentSnapshot } from '@shared/types';
 import { homepage } from '../../../../../package.json';
 
@@ -13,25 +13,6 @@ export function isMac(platform: string): boolean {
 /** "⌘" on macOS, "Ctrl" elsewhere. */
 export function modKey(platform: string): string {
   return isMac(platform) ? '⌘' : 'Ctrl';
-}
-
-/** "⌘ Enter" / "Ctrl Enter". */
-export function modEnter(platform: string): string {
-  return `${modKey(platform)} Enter`;
-}
-
-export interface InstallCommands {
-  /** official native installer for this platform */
-  native: string;
-  /** npm alternative (needs Node.js 18+) */
-  npm: string;
-}
-
-export function installCommands(platform: string): InstallCommands {
-  return {
-    native: platform === 'win32' ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash',
-    npm: 'npm install -g @anthropic-ai/claude-code'
-  };
 }
 
 /** Quote a path for the user's shell. */

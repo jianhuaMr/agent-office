@@ -37,7 +37,6 @@ describe('tray menu model', () => {
       { kind: 'separator' },
       { kind: 'action', action: 'showMain', label: 'Show Office' },
       { kind: 'toggle', action: 'toggleWidget', label: 'Desktop Widget', checked: true },
-      { kind: 'action', action: 'dispatch', label: 'Dispatch Task…' },
       { kind: 'separator' },
       { kind: 'action', action: 'quit', label: 'Quit Agent Office' }
     ]);

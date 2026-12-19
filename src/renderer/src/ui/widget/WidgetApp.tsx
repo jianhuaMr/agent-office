@@ -258,12 +258,6 @@ export function WidgetApp(): React.JSX.Element {
         if (!res.ok && res.command) await window.office.copyText(res.command).catch(() => undefined);
         return res;
       },
-      approve: async (a, allow) => {
-        const req = a.waiting?.approval;
-        if (!req) return;
-        await window.office.respondApproval(a.id, req.requestId, allow ? { behavior: 'allow' } : { behavior: 'deny' });
-        setPinned(null);
-      },
       close: () => setPinned(null)
     }),
     [openMain]

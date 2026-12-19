@@ -195,17 +195,6 @@ describe('office store', () => {
     expect(store.getState().followId).toBe('c');
   });
 
-  it('selectWhenAvailable selects a dispatched agent once it arrives', () => {
-    const store = readyStore();
-    store.getState().selectWhenAvailable('new');
-    expect(store.getState().selectedId).toBeNull();
-    expect(store.getState().pendingSelectId).toBe('new');
-    store.getState().applyUpdate(update(2, { upserts: [agent('new', { origin: 'office' })] }));
-    expect(store.getState().selectedId).toBe('new');
-    expect(store.getState().pendingSelectId).toBeNull();
-    expect(store.getState().viewCommand).toMatchObject({ kind: 'focus', id: 'new' });
-  });
-
   it('addFeed toasts only toastable kinds when asked, max 3 toasts', () => {
     const store = readyStore();
     store.getState().addFeed(feed('f1', 'tool'), true);

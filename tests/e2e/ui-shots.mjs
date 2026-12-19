@@ -144,14 +144,6 @@ const SHOTS = [
     }
   ],
   [
-    'dispatch-preview',
-    '',
-    async (p) => {
-      await p.getByTestId('open-dispatch').click();
-      await p.getByTestId('dispatch-preview').filter({ hasText: /接手|招聘/ }).waitFor();
-    }
-  ],
-  [
     'detail-delivery',
     '',
     async (p) => {

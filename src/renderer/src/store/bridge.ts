@@ -42,7 +42,6 @@ export function connectOffice(api: OfficeAPI, store: StoreApi<OfficeStore>, opts
       s().setDrawerOpen(true);
       if (s().ui.panelCollapsed) s().setPanelCollapsed(false);
     }),
-    api.onOpenDispatch(() => s().openDialog({ kind: 'dispatch' })),
     api.onOpenSettings((tab) => {
       if (tab === 'hooks' || tab === 'about') s().openDialog({ kind: 'settings', tab });
     }),
@@ -78,12 +77,6 @@ export function connectOffice(api: OfficeAPI, store: StoreApi<OfficeStore>, opts
   api.getEnv().then(
     (env) => alive && s().setEnv(env),
     () => alive && s().setEnvLoading(false)
-  );
-  api.listRoles().then(
-    (roles) => alive && s().setRoles(roles),
-    () => {
-      /* roles are optional: dispatch shows no role cards */
-    }
   );
 
   return () => {

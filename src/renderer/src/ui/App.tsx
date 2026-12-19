@@ -7,7 +7,6 @@ import { connectOffice, reloadInitialState } from '../store/bridge';
 import { neighborId } from '../store/reducers';
 import { buildGroups, navigableIds } from '../store/selectors';
 import { officeActions, officeStore, useOffice } from '../store/store';
-import { DispatchDialog } from './components/DispatchDialog';
 import { FeedTicker } from './components/FeedTicker';
 import { HooksPreviewModal } from './components/HooksPreviewModal';
 import { Icon } from './components/Icon';
@@ -52,10 +51,6 @@ function useKeyboard(narrow: boolean): void {
       switch (e.key) {
         case '/':
           focusSearch(narrow);
-          break;
-        case 'n':
-        case 'N':
-          s.openDialog({ kind: 'dispatch' });
           break;
         case 'f':
         case 'F':
@@ -142,7 +137,6 @@ export function App(): React.JSX.Element {
       </div>
       <FeedTicker />
 
-      {dialog?.kind === 'dispatch' ? <DispatchDialog /> : null}
       {dialog?.kind === 'settings' ? <SettingsDialog tab={dialog.tab} /> : null}
       <Panels />
       {hooksPreviewOpen ? <HooksPreviewModal /> : null}

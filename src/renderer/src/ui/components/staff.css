@@ -862,23 +862,6 @@
   font-size: 12px;
 }
 
-/* ------------------------------------------------------------------ dispatch preview */
-
-.ao-dispatch-who {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 20px;
-  color: var(--text-2);
-  font-size: 12.5px;
-}
-.ao-dispatch-who b {
-  color: var(--text);
-}
-.ao-dispatch-who.is-pending {
-  color: var(--text-faint);
-}
-
 @media (max-width: 620px) {
   .ao-wd {
     grid-template-columns: minmax(0, 1fr);

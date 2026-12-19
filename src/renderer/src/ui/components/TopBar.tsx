@@ -144,15 +144,6 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
       <div className="ao-top-actions">
         <button
           type="button"
-          className="ao-btn primary"
-          onClick={() => officeActions().openDialog({ kind: 'dispatch' })}
-          data-testid="open-dispatch"
-        >
-          <Icon name="plus" size={14} />
-          {t('top.dispatch')}
-        </button>
-        <button
-          type="button"
           className="ao-btn"
           onClick={() => officeActions().openPanel({ kind: 'team' })}
           title={t('top.teamHint')}

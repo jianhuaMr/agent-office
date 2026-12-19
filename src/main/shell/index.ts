@@ -314,11 +314,6 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     if (win && settingsTab) windows.sendToMain('ui:openSettings', settingsTab);
   }
 
-  function openDispatch(): void {
-    if (disposed) return;
-    if (windows.showMain()) windows.sendToMain('ui:openDispatch', null);
-  }
-
   function syncWidget(): void {
     if (disposed) return;
     const want = settings.get().widget.enabled;
@@ -374,9 +369,6 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     switch (action) {
       case 'showMain':
         showMain();
-        break;
-      case 'dispatch':
-        openDispatch();
         break;
       case 'toggleWidget':
         setWidgetEnabled(!windows.isWidgetOpen());
@@ -573,7 +565,6 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   return {
     broadcast,
     showMain,
-    openDispatch,
     setWidgetEnabled,
     notify,
     async dispose() {

@@ -98,7 +98,6 @@ export interface ShellHandle {
     payload: import('../shared/ipc').IpcEvents[C]
   ): void;
   showMain(focusAgentId?: AgentId): void;
-  openDispatch(): void;
   setWidgetEnabled(enabled: boolean): boolean;
   /** OS notification; click focuses the agent */
   notify(opts: { title: string; body: string; agentId?: AgentId; silent?: boolean }): void;

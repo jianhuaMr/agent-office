@@ -1,22 +1,21 @@
 /**
- * Agent detail panel: identity header (inline rename), actions, waiting/approval card,
- * current action, todos, task, last reply (markdown-lite), stats, interns, timeline and —
- * for office agents — a message composer.
+ * Agent detail panel: identity header (inline rename), actions, waiting card, current action,
+ * todos, task, last reply (markdown-lite), stats, interns and timeline. Read-only towards the
+ * session: the office never sends it anything (the user answers in Claude itself).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deliveryKind, type AgentSnapshot, type ApprovalRequest, type Locale, type TimelineEntry, type TodoItem } from '@shared/types';
+import { deliveryKind, type AgentSnapshot, type Locale, type TimelineEntry, type TodoItem } from '@shared/types';
 import { activityLabel, statusLabel } from '@shared/tools';
 import { agentPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatClock, formatCount, formatDateTime, formatDuration, formatTokens } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
 import { toneOf } from '../../store/selectors';
-import { departmentById } from '../../store/staff';
 import { useNow, useStaffOf, useT } from '../hooks';
 import { openAgentDelivery, openRecordDelivery } from '../lib/deliveries';
 import { KindIcon } from './KindIcon';
 import { localizeError } from '../lib/errors';
-import { modEnter, resumeCommand } from '../lib/platform';
+import { resumeCommand } from '../lib/platform';
 import { AgentAvatar, Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
 import { useStaffReadOnly } from './TeamPanel';
@@ -45,24 +44,16 @@ function toastError(err: unknown, locale: Locale): void {
 
 export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Element {
   const locale = useOffice((s) => s.locale);
-  const canMessage = agent.capabilities.canMessage && agent.status !== 'offline';
   const timeline = useTimeline(agent);
-  // a pending in-app approval is pinned above the scrolling detail: its buttons stay visible
-  const pinApproval = agent.status === 'waiting' && !!agent.waiting?.approval && agent.capabilities.canApprove;
   return (
     <div className="ao-detail" data-testid="agent-detail">
-      {pinApproval ? (
-        <div className="ao-detail-pinned" data-testid="approval-pinned">
-          <WaitingCard agent={agent} locale={locale} />
-        </div>
-      ) : null}
       <div className="ao-detail-scroll">
         <DetailHeader agent={agent} locale={locale} />
         {/* (v0.2.1) the result comes before the actions: "查看成果" is what one comes for */}
         <LatestDeliveryCard agent={agent} />
         <ActionsBar agent={agent} locale={locale} />
         {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
-        {agent.status === 'waiting' && !pinApproval ? <WaitingCard agent={agent} locale={locale} /> : null}
+        {agent.status === 'waiting' ? <WaitingCard agent={agent} locale={locale} /> : null}
         {agent.status === 'working' && agent.unconfirmedSince !== undefined ? <UnconfirmedCard agent={agent} locale={locale} /> : null}
         {agent.status === 'working' && agent.unconfirmedSince === undefined ? <CurrentActionCard agent={agent} locale={locale} /> : null}
         {agent.status === 'error' ? <ErrorCard agent={agent} entries={timeline.entries} /> : null}
@@ -73,7 +64,6 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
         <InternsCard agent={agent} locale={locale} />
         <TimelineCard timeline={timeline} locale={locale} agent={agent} />
       </div>
-      {canMessage ? <Composer agent={agent} locale={locale} /> : null}
     </div>
   );
 }
@@ -292,17 +282,10 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
 
 function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element | null {
   const t = useT();
-  const [confirmStop, setConfirmStop] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => {
-    if (!confirmStop) return;
-    const timer = setTimeout(() => setConfirmStop(false), 3000);
-    return () => clearTimeout(timer);
-  }, [confirmStop]);
 
   const real = a.origin !== 'demo';
   const isMain = a.kind === 'main';
-  const live = a.status !== 'offline';
   const platform = window.office.platform;
 
   const run = async (key: string, fn: () => Promise<void>): Promise<void> => {
@@ -358,55 +341,6 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
       <button key="term" type="button" className="ao-btn sm" title={t('detail.resumeNote')} onClick={() => void resumeTerminal()} disabled={busy === 'resume'}>
         <Icon name="terminal" size={14} />
         {t('detail.resumeTerminal')}
-      </button>
-    );
-  }
-  if (a.capabilities.canInterrupt && live) {
-    buttons.push(
-      <button
-        key="int"
-        type="button"
-        className="ao-btn sm"
-        disabled={busy === 'int' || a.status !== 'working'}
-        onClick={() =>
-          void run('int', async () => {
-            await window.office.interrupt(a.id);
-            officeActions().pushToast({ level: 'info', text: t('detail.interrupted') });
-          })
-        }
-      >
-        <Icon name="pause" size={14} />
-        {t('detail.interrupt')}
-      </button>
-    );
-  }
-  if (a.origin === 'office' && isMain && live) {
-    buttons.push(
-      <button
-        key="stop"
-        type="button"
-        className={`ao-btn sm danger ao-stop-btn${confirmStop ? ' is-armed' : ''}`}
-        data-testid="detail-stop"
-        disabled={busy === 'stop'}
-        onClick={() => {
-          if (!confirmStop) {
-            setConfirmStop(true);
-            return;
-          }
-          setConfirmStop(false);
-          void run('stop', async () => {
-            await window.office.stopAgent(a.id);
-            officeActions().pushToast({ level: 'info', text: t('detail.stopped') });
-          });
-        }}
-      >
-        <Icon name="stop" size={14} />
-        {/* (v0.2.1) both labels share one cell, so arming the button never changes its width:
-            the second click lands where the first one did */}
-        <span className="ao-stop-label">
-          <span aria-hidden={confirmStop}>{t('detail.stop')}</span>
-          <span aria-hidden={!confirmStop}>{t('detail.stopConfirm')}</span>
-        </span>
       </button>
     );
   }
@@ -559,8 +493,6 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
   const t = useT();
   const w = a.waiting;
   const reason = w?.reason ?? 'unknown';
-  const approval = w?.approval;
-  const canApprove = !!approval && a.capabilities.canApprove;
   // a guessed wait is not dressed as a certain one (TRUST.md §2.4, §2.6): pale amber, "可能在等你",
   // and no reason tag (the reason itself is a guess)
   const guess = !!w && !w.certain;
@@ -574,132 +506,16 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
       </SectionTitle>
       <p className="ao-waiting-phrase">
         {w && !w.certain
-          ? maybePhrase(waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale), locale)
-          : waitingPhrase(reason, approval?.toolName ?? a.currentTool?.name, locale)}
+          ? maybePhrase(waitingPhrase(reason, a.currentTool?.name, locale), locale)
+          : waitingPhrase(reason, a.currentTool?.name, locale)}
       </p>
       {w?.message ? <ClippedText text={w.message} lines={4} className="ao-waiting-msg" /> : null}
-      {canApprove && approval ? (
-        <ApprovalBox agentId={a.id} approval={approval} locale={locale} />
-      ) : (
-        <p className="ao-hint">
-          <Icon name="info" size={14} />
-          {w && !w.certain ? t('detail.uncertain') : t('detail.waitingCli')}
-        </p>
-      )}
+      <p className="ao-hint">
+        <Icon name="info" size={14} />
+        {w && !w.certain ? t('detail.uncertain') : t('detail.waitingCli')}
+      </p>
       {w && !w.certain ? <PreciseHint /> : null}
     </Card>
-  );
-}
-
-function prettyJson(v: unknown): string {
-  try {
-    const s = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
-    return s.length > 6000 ? `${s.slice(0, 6000)}\n…` : s;
-  } catch {
-    return String(v);
-  }
-}
-
-function ApprovalBox({ agentId, approval, locale }: { agentId: string; approval: ApprovalRequest; locale: Locale }): React.JSX.Element {
-  const t = useT();
-  const [showInput, setShowInput] = useState(false);
-  const [denying, setDenying] = useState(false);
-  const [reason, setReason] = useState('');
-  const [sent, setSent] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const json = useMemo(() => prettyJson(approval.input), [approval.input]);
-
-  useEffect(() => {
-    // a new request id resets the box
-    setSent(null);
-    setDenying(false);
-    setReason('');
-    setShowInput(false);
-  }, [approval.requestId]);
-
-  const respond = async (decision: Parameters<typeof window.office.respondApproval>[2], label: string): Promise<void> => {
-    setBusy(true);
-    try {
-      await window.office.respondApproval(agentId, approval.requestId, decision);
-      setSent(label);
-    } catch (err) {
-      toastError(err, locale);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="ao-approval" data-testid="approval">
-      <div className="ao-approval-head">
-        <span className="ao-approval-tool">
-          <Icon name="terminal" size={14} />
-          {t('approval.title', { tool: approval.toolName })}
-        </span>
-      </div>
-      <div className="ao-approval-summary" title={approval.summary}>
-        <code>{approval.summary}</code>
-      </div>
-      <button type="button" className="ao-disclosure" aria-expanded={showInput} onClick={() => setShowInput((v) => !v)}>
-        <Icon name={showInput ? 'chevronDown' : 'chevronRight'} size={14} />
-        {showInput ? t('approval.hideInput') : t('approval.showInput')}
-      </button>
-      {showInput ? <pre className="ao-json">{json}</pre> : null}
-
-      {sent ? (
-        <div className="ao-approval-sent">
-          <Icon name="check" size={14} />
-          {t('approval.sent')} · {sent}
-        </div>
-      ) : denying ? (
-        <div className="ao-deny-box">
-          <input
-            className="ao-input"
-            value={reason}
-            data-autofocus
-            autoFocus
-            maxLength={500}
-            placeholder={t('approval.denyReason')}
-            aria-label={t('approval.denyReason')}
-            onChange={(e) => setReason(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void respond({ behavior: 'deny', message: reason.trim() || undefined }, t('approval.deny'));
-              if (e.key === 'Escape') {
-                e.stopPropagation();
-                setDenying(false);
-              }
-            }}
-          />
-          <div className="ao-approval-buttons">
-            <button type="button" className="ao-btn ghost sm" onClick={() => setDenying(false)}>
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              className="ao-btn danger sm"
-              disabled={busy}
-              onClick={() => void respond({ behavior: 'deny', message: reason.trim() || undefined }, t('approval.deny'))}
-            >
-              {t('approval.confirmDeny')}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="ao-approval-buttons">
-          <button type="button" className="ao-btn approve" disabled={busy} onClick={() => void respond({ behavior: 'allow' }, t('approval.allow'))} data-testid="approve">
-            <Icon name="check" size={14} />
-            {t('approval.allow')}
-          </button>
-          <button type="button" className="ao-btn" disabled={busy} onClick={() => void respond({ behavior: 'allow', always: true }, t('approval.always'))}>
-            {t('approval.always')}
-          </button>
-          <button type="button" className="ao-btn ghost danger-text" disabled={busy} onClick={() => setDenying(true)}>
-            <Icon name="close" size={14} />
-            {t('approval.deny')}
-          </button>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -1045,78 +861,5 @@ function TimelineRow({
         )}
       </div>
     </li>
-  );
-}
-
-/* ------------------------------------------------------------------ composer */
-
-function Composer({ agent, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element {
-  const t = useT();
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
-  const shortcut = modEnter(window.office.platform);
-  // (v0.2.1) who receives the message is written out above the box, with the department
-  const staff = useStaffOf(agent);
-  const dept = useOffice((s) => departmentById(s.staff, agent.departmentId ?? staff?.departmentId));
-
-  useEffect(() => setText(''), [agent.id]);
-
-  const send = async (): Promise<void> => {
-    const msg = text.trim();
-    if (!msg || sending) return;
-    setSending(true);
-    try {
-      await window.office.sendMessage(agent.id, msg);
-      setText('');
-    } catch (err) {
-      toastError(err, locale);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  return (
-    <form
-      className="ao-composer"
-      data-testid="composer"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void send();
-      }}
-    >
-      <div className="ao-composer-to" data-testid="composer-to">
-        <AgentAvatar agent={agent} size={18} />
-        <span>{dept ? t('composer.toDept', { name: agent.displayName, dept: dept.name }) : t('composer.to', { name: agent.displayName })}</span>
-      </div>
-      <textarea
-        className="ao-input"
-        rows={2}
-        value={text}
-        disabled={sending}
-        maxLength={20000}
-        placeholder={t('composer.placeholder', { name: agent.displayName })}
-        aria-label={t('composer.placeholder', { name: agent.displayName })}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-      />
-      <div className="ao-composer-bar">
-        <span className="ao-kbd-hint">{t('composer.hint', { shortcut })}</span>
-        <button
-          type="submit"
-          className="ao-btn primary sm"
-          disabled={sending || !text.trim()}
-          title={t('composer.hint', { shortcut })}
-          data-testid="composer-send"
-        >
-          <Icon name="send" size={14} />
-          {sending ? t('composer.sending') : t('composer.send')}
-        </button>
-      </div>
-    </form>
   );
 }

@@ -8,7 +8,7 @@ import { activityLabel, statusLabel } from '@shared/tools';
 import type { AgentSnapshot, BoardPhase, Locale, OfficeStats } from '@shared/types';
 import { t } from './i18n';
 
-export type TrayAction = 'showMain' | 'dispatch' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit';
+export type TrayAction = 'showMain' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit';
 
 export type TrayMenuItem =
   | { kind: 'header'; label: string }
@@ -171,7 +171,6 @@ export function buildTrayMenuModel(input: {
     { kind: 'action', action: 'showMain', label: t(locale, 'tray.showOffice') },
     { kind: 'toggle', action: 'toggleWidget', label: t(locale, 'tray.widget'), checked: input.widgetEnabled },
     ...(input.board ? [boardItem(input.board, locale)] : []),
-    { kind: 'action', action: 'dispatch', label: t(locale, 'tray.dispatch') },
     { kind: 'separator' }
   );
   if (input.updateReadyVersion) {

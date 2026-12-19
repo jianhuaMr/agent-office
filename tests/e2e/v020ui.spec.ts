@@ -5,7 +5,6 @@
  *  - renaming a person in the profile renames them in the office and in the list
  *  - a wardrobe change is saved to the directory
  *  - moving a department on the 2×2 map swaps the two areas
- *  - the dispatch dialog says who would take the task (no name field any more)
  */
 import { expect, test, type Page } from '@playwright/test';
 import type { StaffDirectory } from '../../src/shared/staff';
@@ -25,7 +24,7 @@ async function staffOf(page: Page): Promise<StaffDirectory> {
 }
 
 async function startDemo(): Promise<Page> {
-  app = await launchApp({ settings: { dispatch: { model: 'default', permissionMode: 'default', recentCwds: [FINANCE], roleId: 'fullstack' } } });
+  app = await launchApp();
   const page = await app.mainWindow();
   await waitForUi(page);
   await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ demoMode: 'on' }));
@@ -105,11 +104,4 @@ test('moving a department on the map swaps the two areas', async () => {
   await page.getByTestId(`dept-cell-${target}`).click();
   await expect.poll(async () => (await staffOf(page)).departments.find((d) => d.id === fin.id)?.area, { timeout: 5_000 }).toBe(target);
   if (holder) expect((await staffOf(page)).departments.find((d) => d.id === holder.id)?.area).toBe(fin.area);
-});
-
-test('the dispatch dialog previews who takes the task', async () => {
-  const page = await startDemo();
-  await page.getByTestId('open-dispatch').click();
-  await expect(page.locator('#ao-dispatch-name')).toHaveCount(0);
-  await expect(page.getByTestId('dispatch-preview')).toContainText(/接手|招聘/, { timeout: 5_000 });
 });

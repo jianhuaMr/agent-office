@@ -87,7 +87,7 @@ const STRINGS: Record<Locale, Strings> = {
     toReview: '交付待看',
     idle: '空闲',
     calm: '大家都在休息',
-    empty: '办公室空着，等你派活',
+    empty: '办公室空着',
     foldedNeed: (n) => `${n} 人等你`,
     foldedMaybe: (n) => `${n} 人可能在等你`,
     foldedError: (n) => `${n} 人出错`

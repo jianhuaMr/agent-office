@@ -5,7 +5,7 @@ import { Markdown } from '../../../../src/renderer/src/ui/components/Markdown';
 import { isKnownCode, localizeError, parseError } from '../../../../src/renderer/src/ui/lib/errors';
 import { diffLines, diffStats, hunkHeader, splitLines, toHunks, unifiedDiff, type DiffOp } from '../../../../src/renderer/src/ui/lib/lineDiff';
 import { inlineText, parseInline, parseMarkdown } from '../../../../src/renderer/src/ui/lib/markdownLite';
-import { installCommands, otherHooksPaths, prettyPath, resumeCommand, shellQuote } from '../../../../src/renderer/src/ui/lib/platform';
+import { otherHooksPaths, prettyPath, resumeCommand, shellQuote } from '../../../../src/renderer/src/ui/lib/platform';
 import { latestError } from '../../../../src/renderer/src/ui/lib/timeline';
 import { zhCN } from '../../../../src/renderer/src/i18n/zh-CN';
 
@@ -162,12 +162,6 @@ describe('platform helpers', () => {
       "Set-Location -LiteralPath 'C:\\Bob''s code'; claude --resume abc-123"
     );
     expect(shellQuote('/plain/path', 'linux')).toBe("'/plain/path'");
-  });
-
-  it('install commands per platform', () => {
-    expect(installCommands('win32').native).toContain('install.ps1');
-    expect(installCommands('darwin').native).toContain('install.sh');
-    expect(installCommands('linux').npm).toBe('npm install -g @anthropic-ai/claude-code');
   });
 
   it('otherHooksPaths: the other settings files with office hooks, shortened like settingsPath, once each', () => {

@@ -22,8 +22,7 @@ function applyNow(store: StoreApi<OfficeStore>, p: MockParams): void {
     }
   }
   const d = p.dialog;
-  if (d === 'dispatch') s.openDialog({ kind: 'dispatch' });
-  else if (d === 'onboarding') s.setOnboardingOpen(true);
+  if (d === 'onboarding') s.setOnboardingOpen(true);
   else if (d === 'hooksPreview') {
     s.openDialog({ kind: 'settings', tab: 'hooks' });
     s.setHooksPreviewOpen(true);

@@ -238,10 +238,6 @@ function EmptyOffice(): React.JSX.Element {
             <Icon name="sparkle" size={14} />
             {t('office.empty.demo')}
           </button>
-          <button type="button" className="ao-btn" onClick={() => officeActions().openDialog({ kind: 'dispatch' })}>
-            <Icon name="plus" size={14} />
-            {t('office.empty.dispatch')}
-          </button>
           <button type="button" className="ao-btn ghost" onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'claude' })}>
             <Icon name="plug" size={14} />
             {t('office.empty.howto')}

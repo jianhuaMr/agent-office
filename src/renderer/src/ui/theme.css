@@ -142,7 +142,6 @@ h3 {
 .ao-md,
 .ao-detail-title,
 .ao-clip-text,
-.ao-json,
 .ao-diff,
 code,
 .tl-text,
@@ -572,19 +571,6 @@ input[type='number'].ao-input::-webkit-inner-spin-button {
   min-width: 34px;
   padding: 0 8px;
   font-size: 12px;
-}
-
-.ao-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.ao-check input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--danger);
 }
 
 /* ---------- misc ---------- */
