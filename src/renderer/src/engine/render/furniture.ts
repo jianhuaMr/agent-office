@@ -192,7 +192,43 @@ function drawDeskTop(g: CanvasRenderingContext2D, d: DeskGeom, f: FrameInfo): vo
       if (!top && f.occ.has(d.spot.id)) drawTray(g, sl.delivery);
       else drawDelivery(g, v.delivery.kind, v.delivery.count, sl.delivery, { big: true });
     }
+    if (v.withMe) {
+      // (v0.3.0) "和你在做": a pale note stuck to the monitor's corner while its person works with the user
+      const [nx, ny] = withMeNoteAt(x, y, top);
+      g.globalAlpha = v.withMe;
+      g.drawImage(withMeNote(), nx, ny);
+      g.globalAlpha = 1;
+    }
   }
+}
+
+let noteSprite: HTMLCanvasElement | null = null;
+
+/** (v0.3.0) the "和你在做" note: a small pale teal paper (never amber: nobody waits) */
+function withMeNote(): HTMLCanvasElement {
+  noteSprite ??= bake(5, 5, (p) => {
+    p.r(0, 0, 5, 5, '#3f7f7b').r(1, 1, 3, 3, '#d4f0ec');
+    p.hl(1, 2, 3, '#8fc9c3');
+    p.px(4, 0, '#d4f0ec');
+  });
+  return noteSprite;
+}
+
+/** top-left of the "和你在做" note on a desk at (x, y): the monitor's top corner, towards the aisle */
+function withMeNoteAt(x: number, y: number, top: boolean): [number, number] {
+  return top ? [x + 19, y + 4] : [x + 19, y - 8];
+}
+
+/** (v0.3.0) world rect [x, y, w, h] of the "和你在做" note on a pod desk (its label is drawn above it) */
+export function withMeNoteRect(world: WorldDef, spotId: string): [number, number, number, number] | null {
+  for (const pod of world.pods) {
+    const i = pod.desks.indexOf(spotId);
+    if (i < 0) continue;
+    const d = podDeskGeom(pod, i);
+    const [nx, ny] = withMeNoteAt(d.x, d.y, d.top);
+    return [nx, ny, 5, 5];
+  }
+  return null;
 }
 
 /** the owner's things on a desk (and the old accent mug of a desk without a person) */

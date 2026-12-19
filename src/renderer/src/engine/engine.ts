@@ -3,6 +3,7 @@
  * frame loop. Implements the `OfficeEngine` contract from ./api.ts.
  */
 import { attentionOf, buildRoster, countAttention, needsMe, type AttentionLevel } from '../../../shared/attention';
+import { collabView, workingWithEnds, type CollabState, type CollabView } from '../../../shared/collab';
 import { LEGEND_COLOR } from '../../../shared/legend';
 import { deliveryKind, type AgentId, type AgentSnapshot, type Locale, type OfficeStats } from '../../../shared/types';
 import { deskItemsOf, TEMP_AREA, type StaffDirectory, type StaffInfo } from '../../../shared/staff';
@@ -15,9 +16,10 @@ import { ACCENTS } from './core/palette';
 import { hashString } from './core/rng';
 import type { DeskView, FrameInfo, InfoView } from './render/frame';
 import { DELIVERY_BOX } from './render/deskItems';
-import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText } from './render/furniture';
+import { deliveryAnchor, deskRect, infoScreenRect, PLATE, rollingBoardText, withMeNoteRect } from './render/furniture';
 import { infoSegments, layoutInfoCounts, type InfoLayout } from './render/infoLayout';
 import { spaceStrings, type SpaceStrings } from './render/spaceText';
+import { wallLine, wallLineChangesAt, type WallDelivery } from './render/wallLine';
 import {
   drawBadge,
   drawChip,
@@ -80,6 +82,8 @@ const RAF_LEAD_MS = 17;
  * (FRAME_SLACK_MS), a timer that fires early and an animation frame's timestamp before its callback
  */
 const MINUTE_LAG_MS = 50;
+/** (v0.3.0) the "和你在做" note on a desk fades this long after working together ends */
+const WITH_ME_FADE_MS = 2000;
 /**
  * (v0.3.0) a frame that threw is tried again after this pause, doubled on every throw in a row up
  * to FRAME_RETRY_MAX_MS; changes that come in meanwhile do not make it try sooner
@@ -264,6 +268,10 @@ export class Engine implements OfficeEngine {
   private listLen = -1;
   private stats: OfficeStats | null = null;
   private latest: readonly AgentSnapshot[] = [];
+  /** (v0.3.0) the collaboration record (setCollab), read through `collabView` only */
+  private collab: CollabState | null = null;
+  /** (v0.3.0) wall time at which the wall screen's line or a desk's "和你在做" note changes by itself */
+  private wallAt = Infinity;
 
   // scratch (no per-frame allocation)
   private readonly vis = newVisual();
@@ -338,7 +346,7 @@ export class Engine implements OfficeEngine {
       areas: world.areas.map(() => null),
       meetingLights: false,
       meetingReports: [],
-      info: { waiting: 0, error: 0, maybe: 0, working: 0, today: null, latest: null },
+      info: { waiting: 0, error: 0, maybe: 0, working: 0, line: null },
       spaceVersion: 0
     };
     this.frame.roomT = 0;
@@ -476,6 +484,17 @@ export class Engine implements OfficeEngine {
   /** (v0.3.0) what `setMe` was last given (debug state) */
   private meView: MeView | null = null;
 
+  /**
+   * (v0.3.0) the collaboration record (api.ts `setCollab`): the wall screen's line and the
+   * "和你在做" note on a colleague's desk
+   */
+  setCollab(state: CollabState | null): void {
+    if (this.destroyed || state === this.collab) return;
+    this.collab = state;
+    this.refreshSpace();
+    this.invalidate('state');
+  }
+
   /** (v0.3.0) act out a moment of the collaboration record (api.ts `beat`) */
   beat(moment: OfficeBeat): boolean {
     if (this.destroyed) return false;
@@ -516,7 +535,6 @@ export class Engine implements OfficeEngine {
   setStats(stats: OfficeStats): void {
     this.stats = stats;
     this.frame.stats = stats;
-    this.refreshInfo();
     this.invalidate('state');
   }
 
@@ -1388,7 +1406,7 @@ export class Engine implements OfficeEngine {
     // the next minute: daylight, the city lights, "N 分钟" texts. Aimed a little past it: a wake
     // counts as due a few ms early, and a frame painted just before the minute would show the old
     // one and leave the new one to a second frame (the minute is in the scene signature)
-    nextIn = Math.min(nextIn, (Math.floor(wall / 60_000) + 1) * 60_000 + MINUTE_LAG_MS - wall, this.textAt - wall);
+    nextIn = Math.min(nextIn, (Math.floor(wall / 60_000) + 1) * 60_000 + MINUTE_LAG_MS - wall, this.textAt - wall, this.wallAt - wall);
     d.nextAt = ts + Math.max(0, nextIn);
     return d;
   }
@@ -1527,6 +1545,9 @@ export class Engine implements OfficeEngine {
         v.delivery = { agentId: md.agentId, kind: deliveryKind(d), count: d.items?.length ?? 0 };
       }
     }
+    const view = collabView(this.collab ?? undefined, this.now());
+    this.wallAt = Infinity;
+    if (this.scene === 'office') this.markWithMe(view);
     // departments in the areas
     const areas = f.areas;
     for (let i = 0; i < areas.length; i++) areas[i] = null;
@@ -1560,7 +1581,29 @@ export class Engine implements OfficeEngine {
       }
     }
     f.spaceVersion++;
-    this.refreshInfo();
+    this.refreshInfo(view);
+  }
+
+  /**
+   * (v0.3.0) The "和你在做" note on the desk of each colleague the user works with right now; after
+   * the moment ends it fades for a moment (at once with reduced motion).
+   */
+  private markWithMe(view: CollabView): void {
+    const now = this.now();
+    const seat = this.sim.seating;
+    const desks = this.frame.desks;
+    const put = (id: AgentId, alpha: number): void => {
+      const home = seat.homeOf(id);
+      const v = home ? desks.get(home.id) : undefined;
+      if (v && alpha > (v.withMe ?? 0)) v.withMe = alpha;
+    };
+    for (const [id, endAt] of workingWithEnds(view)) {
+      if (endAt === undefined) put(id, 1);
+      else if (!this.reduced && now - endAt < WITH_ME_FADE_MS && now >= endAt) {
+        put(id, 1 - (now - endAt) / WITH_ME_FADE_MS);
+        this.wallAt = Math.min(this.wallAt, now + 250);
+      }
+    }
   }
 
   private readonly presentStaff = new Set<string>();
@@ -1581,8 +1624,11 @@ export class Engine implements OfficeEngine {
     return out;
   }
 
-  /** (WP11) the wall info screen: counts from the shared attention levels, today's deliveries */
-  private refreshInfo(): void {
+  /**
+   * (WP11) the wall info screen: counts of right now from the shared attention levels; (v0.3.0)
+   * below them one line about the user and the team (wallLine.ts), never a running total
+   */
+  private refreshInfo(view: CollabView): void {
     const info = this.frame.info;
     const c = countAttention(this.roster);
     // errors are their own red count: the top bar's 等你 does not include them
@@ -1590,26 +1636,37 @@ export class Engine implements OfficeEngine {
     info.error = c.error;
     info.maybe = c.maybeWaiting;
     info.working = c.working;
-    info.today = this.stats?.today.deliveries ?? null;
-    // the newest deliverable: on a desk right now, or in a person's record
-    let at = 0;
-    let line: string | null = null;
-    const S = spaceStrings(this.locale);
+    const now = this.now();
+    const latest = this.latestDelivery();
+    const names = this.nameOf;
+    info.line = this.scene === 'office' ? wallLine(view, names, latest, now, spaceStrings(this.locale)) : null;
+    if (this.scene === 'office') this.wallAt = Math.min(this.wallAt, wallLineChangesAt(view, latest, now));
+  }
+
+  /** a colleague's name as the office shows it (null: not on the floor) */
+  private readonly nameOf = (id: AgentId): string | null => {
+    const a = this.sim.actors.get(id);
+    return a && !a.hidden ? a.snap.displayName : null;
+  };
+
+  /** the newest delivery with files verified on disk: on a desk right now, or in a person's record */
+  private latestDelivery(): WallDelivery | null {
+    let out: WallDelivery | null = null;
     for (const a of this.latest) {
       const d = a.delivery;
-      if (!d || a.kind === 'subagent' || d.at <= at) continue;
-      at = d.at;
-      line = `${a.displayName} · ${d.items?.[0]?.name ?? S.note}`;
+      const file = d?.items?.[0]?.name;
+      if (!d || !file || a.kind === 'subagent' || (out && d.at <= out.at)) continue;
+      out = { name: a.displayName, file, at: d.at };
     }
     if (this.staff) {
       for (const st of this.staff.staff) {
         const r = st.recent[0];
-        if (!r || r.at <= at) continue;
-        at = r.at;
-        line = `${st.name} · ${r.items?.[0]?.name ?? S.note}`;
+        const file = r?.items?.[0]?.name;
+        if (!r || !file || (out && r.at <= out.at)) continue;
+        out = { name: st.name, file, at: r.at };
       }
     }
-    info.latest = line;
+    return out;
   }
 
   private refreshBoard(): void {
@@ -1640,7 +1697,7 @@ export class Engine implements OfficeEngine {
     const now = this.now();
     f.now = now;
     const sec = Math.floor(now / 1000);
-    if (sec !== this.lastSecond) {
+    if (sec !== this.lastSecond || now >= this.wallAt) {
       this.lastSecond = sec;
       f.hour = localHour(now);
       this.refreshSpace();
@@ -1977,7 +2034,30 @@ export class Engine implements OfficeEngine {
       const px = Math.max(9 * d, Math.min(6.6 * K, 15 * d));
       drawLabel(ctx, v.temp ? S.tempGroup : v.name, this.sx(r[0] + PLATE.textX), y0, PLATE.textW * K, (r[3] - r[1]) * K, px, '#2b1d2b', true);
     }
-    // the info screen: "等你 N · 工作中 N · 今日交付 N", "出错 N" and "可能 N" apart, the newest deliverable
+    // (v0.3.0) "和你在做" above the note on the desk of a colleague the user works with (legible from K 2)
+    if (K >= 2) {
+      for (const [spot, v] of f.desks) {
+        if (!v.withMe) continue;
+        const r = withMeNoteRect(this.sim.world, spot);
+        if (!r) continue;
+        const px = Math.max(8 * d, Math.min(3.4 * K, 11 * d));
+        ctx.font = font(px, true);
+        const w = Math.ceil(ctx.measureText(S.withMe).width + px * 0.8);
+        const h = Math.ceil(px * 1.45);
+        const x0 = Math.round(this.sx(r[0] + r[2] / 2) - w / 2);
+        const y0 = Math.round(this.sy(r[1]) - h - d);
+        if (x0 > this.cw || y0 > this.ch || x0 + w < 0 || y0 + h < 0) continue;
+        // a pale teal tag (never amber: nobody waits)
+        ctx.globalAlpha = v.withMe;
+        ctx.fillStyle = '#2f6f6a';
+        ctx.fillRect(x0, y0, w, h);
+        ctx.fillStyle = '#e3f4f1';
+        ctx.fillRect(x0 + d, y0 + d, w - 2 * d, h - 2 * d);
+        drawLabel(ctx, S.withMe, x0, y0, w, h, px, '#2f6f6a', true);
+        ctx.globalAlpha = 1;
+      }
+    }
+    // the info screen: "等你 N · 工作中 N", "出错 N" and "可能 N" apart; (v0.3.0) the wall line below
     const ir = this.infoRect;
     if (ir) {
       const x0 = this.sx(ir.x);
@@ -2006,7 +2086,8 @@ export class Engine implements OfficeEngine {
             ctx.fillText(it.text, lx + it.dx, ly);
           }
         }
-        drawLabel(ctx, info.latest ?? S.nothingYet, x0 + pad, y0 + h * 0.52, w - 2 * pad, h * 0.4, px * 0.92, info.latest ? LEGEND_COLOR.delivered : '#8a8796', false);
+        // (v0.3.0) one line about the user and the team, or nothing (never a running total)
+        if (info.line) drawLabel(ctx, info.line.text, x0 + pad, y0 + h * 0.52, w - 2 * pad, h * 0.4, px * 0.92, info.line.color, false);
         ctx.restore();
       }
     }

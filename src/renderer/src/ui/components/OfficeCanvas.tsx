@@ -150,6 +150,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   // (v0.3.0) the record's new moments as beats, after the agents of the same update (docs/COLLAB.md §3)
   useEffect(() => {
     beatFeed.current ??= new BeatFeed();
+    engineRef.current?.setCollab?.(collab);
     feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
   }, [collab, agents]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);

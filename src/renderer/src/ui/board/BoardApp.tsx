@@ -131,6 +131,7 @@ export function BoardApp(): React.JSX.Element {
   // (v0.3.0) the same beats as the main window's office, after the agents of the same update
   useEffect(() => {
     beatFeed.current ??= new BeatFeed();
+    engineRef.current?.setCollab?.(collab);
     feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
   }, [collab, agents]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);

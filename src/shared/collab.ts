@@ -80,6 +80,16 @@ export function workingWithLatest(view: CollabView): AgentId[] {
     .map((m) => m.agentId as AgentId);
 }
 
+/**
+ * Every colleague the person works or worked with, and when that ended (undefined: still going);
+ * the latest moment per colleague. The office fades the desk note after the end.
+ */
+export function workingWithEnds(view: CollabView): Map<AgentId, number | undefined> {
+  const out = new Map<AgentId, number | undefined>();
+  for (const m of view.history) if (m.kind === 'workingWith' && m.agentId) out.set(m.agentId, m.endAt);
+  return out;
+}
+
 function latestExchange(m: CollabMoment): number {
   return m.evidence.reduce((t, e) => Math.max(t, e.at), m.startAt);
 }

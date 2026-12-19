@@ -4,7 +4,8 @@
  * No React / DOM, unit-tested (tests/unit/renderer/ui/widgetModel.test.ts).
  */
 import { buildRoster, countAttention, needsMe, type AttentionCounts, type AttentionLevel, type RosterEntry } from '@shared/attention';
-import { deliveryKind, type AgentSnapshot, type Delivery, type Locale, type WidgetAnchor, type WidgetForm } from '@shared/types';
+import { deliveryKind, type AgentId, type AgentSnapshot, type Delivery, type Locale, type WidgetAnchor, type WidgetForm } from '@shared/types';
+import { awayDigestIds } from '@shared/collab';
 import { KIND_PRIORITY, type DeliveryKind } from '@shared/delivery';
 import type { FigurePose } from '../../engine/api';
 import { activityPhrase, agentPhrase, lastSeenPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
@@ -379,18 +380,18 @@ export interface AwayDigest {
 
 /**
  * "While you were away" (§7): deliveries made since `since`, everyone who needs the user now,
- * and who is still working. Null when there is nothing to report.
+ * and who is still working. Null when there is nothing to report. (v0.3.0) The lists come from
+ * the shared `awayDigestIds`, the same function the collaboration record's away summary (and
+ * the wall screen's "你不在时：…") is made with.
  */
 export function awayDigest(agents: readonly AgentSnapshot[], since: number, awayMs: number, now: number): AwayDigest | null {
-  const entries = buildRoster(agents);
-  const delivered = entries.filter((e) => e.level === 'delivered' && (e.agent.delivery?.at ?? 0) >= since);
-  const waiting = entries.filter((e) => e.level === 'waiting');
-  const maybe = entries.filter((e) => e.level === 'maybeWaiting');
-  const errors = entries.filter((e) => e.level === 'error');
-  const working = entries.filter((e) => e.level === 'working');
-  if (delivered.length + waiting.length + maybe.length + errors.length + working.length === 0) return null;
+  const ids = awayDigestIds(agents, since);
+  if (!ids) return null;
+  const byId = new Map(buildRoster(agents).map((e) => [e.agent.id, e]));
+  const pick = (list: readonly AgentId[]): RosterEntry[] => list.map((id) => byId.get(id)).filter((e): e is RosterEntry => e !== undefined);
+  const waiting = pick(ids.waiting);
   const longestWaitMs = waiting.reduce((m, e) => Math.max(m, now - e.since), 0);
-  return { awayMs, delivered, waiting, maybe, errors, working, longestWaitMs };
+  return { awayMs, delivered: pick(ids.finished), waiting, maybe: pick(ids.maybe), errors: pick(ids.errors), working: pick(ids.working), longestWaitMs };
 }
 
 /* ------------------------------------------------------------------ pinned card dismissal */

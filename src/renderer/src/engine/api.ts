@@ -4,7 +4,7 @@
  * UI (WP4) only talks to the engine through this file's types + `createOfficeEngine`
  * exported from `./index.ts`.
  */
-import type { CollabBeatKind } from '../../../shared/collab';
+import type { CollabBeatKind, CollabState } from '../../../shared/collab';
 import type { AppearanceOverride, StaffDirectory } from '../../../shared/staff';
 import type { AgentId, AgentSnapshot, DeliveryKind, Locale, OfficeStats } from '../../../shared/types';
 
@@ -110,6 +110,13 @@ export interface OfficeEngine {
    * lies on the user's desk) — when the user's figure is not there yet, as soon as it is.
    */
   beat?(moment: OfficeBeat): boolean;
+  /**
+   * (v0.3.0) The collaboration record (`AgentsUpdate.collab`; the engine reads it through
+   * `collabView` only): the wall screen's second line ("你不在时：…", "我 ↔ 花花", "刚完成：…") and
+   * the "和你在做" note on the desk of a colleague the user works with. Optional; the widget gets
+   * none (it shows states only).
+   */
+  setCollab?(state: CollabState | null): void;
   /** current scale in CSS px per world px, the unit `setOptions({ scale })` accepts (also after
    *  an 'auto' fit); any float (snapped as described at `EngineOptions.scale`). The UI zooms by
    *  multiplying it: `setOptions({ scale: getScale() * 1.2 })` (or `/ 1.2`); the engine clamps.

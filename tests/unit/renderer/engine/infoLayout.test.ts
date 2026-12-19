@@ -27,19 +27,21 @@ function screen(K: number): { w: number; h: number; pxMax: number; pxMin: number
   return { w, h, pxMax: Math.max(8, Math.min(5.4 * K, 16)), pxMin: 8 };
 }
 
-const info = (o: Partial<InfoView>): InfoView => ({ waiting: 0, error: 0, maybe: 0, working: 0, today: 0, latest: null, ...o });
+const info = (o: Partial<InfoView>): InfoView => ({ waiting: 0, error: 0, maybe: 0, working: 0, line: null, ...o });
 
 describe('info screen count line', () => {
   it('errors are their own red segment, shown only when there are some; 等你 never includes them', () => {
     const S = spaceStrings('zh-CN');
-    const none = infoSegments(info({ waiting: 0, error: 0, working: 3, today: 2 }), S);
+    const none = infoSegments(info({ waiting: 0, error: 0, working: 3 }), S);
     expect(none.map((s) => s.text)).toEqual(['等你 0', '工作中 3']);
     expect(none[0]!.color).not.toBe(LEGEND_COLOR.waiting);
-    const some = infoSegments(info({ waiting: 0, error: 2, maybe: 1, working: 3, today: 2 }), S);
+    const some = infoSegments(info({ waiting: 0, error: 2, maybe: 1, working: 3 }), S);
     expect(some.map((s) => s.text)).toEqual(['等你 0', '出错 2', '可能 1', '工作中 3']);
     // no running total on the wall: only counts of right now
     for (const segs of [none, some]) expect(segs.some((s) => s.text.includes('今日'))).toBe(false);
-    expect(infoSegments(info({ today: 27 }), spaceStrings('en')).some((s) => s.text.includes('27'))).toBe(false);
+    // (v0.3.0) the wall keeps no total at all: no field and no words for one
+    expect(Object.keys(info({}))).not.toContain('today');
+    for (const loc of ['zh-CN', 'en'] as const) expect(Object.values(spaceStrings(loc)).filter((v) => typeof v === 'string').join('|')).not.toMatch(/今日|今天|today/i);
     expect(some[1]!.color).toBe(LEGEND_COLOR.error);
     expect(some[0]!.color).not.toBe(LEGEND_COLOR.waiting);
     expect(infoSegments(info({ waiting: 1 }), S)[0]!.color).toBe(LEGEND_COLOR.waiting);
@@ -47,12 +49,12 @@ describe('info screen count line', () => {
   });
 
   const cases: [string, InfoView][] = [
-    ['small counts', info({ waiting: 1, working: 3, today: 7 })],
-    ['two-digit counts', info({ waiting: 12, working: 15, today: 27 })],
-    ['maybe', info({ waiting: 12, maybe: 4, working: 15, today: 27 })],
-    ['error', info({ waiting: 12, error: 3, working: 15, today: 27 })],
-    ['everything', info({ waiting: 12, error: 13, maybe: 14, working: 15, today: 27 })],
-    ['no stats', info({ waiting: 2, working: 1, today: null })]
+    ['small counts', info({ waiting: 1, working: 3 })],
+    ['two-digit counts', info({ waiting: 12, working: 15 })],
+    ['maybe', info({ waiting: 12, maybe: 4, working: 15 })],
+    ['error', info({ waiting: 12, error: 3, working: 15 })],
+    ['everything', info({ waiting: 12, error: 13, maybe: 14, working: 15 })],
+    ['no stats', info({ waiting: 2, working: 1 })]
   ];
 
   for (const locale of ['zh-CN', 'en'] as const) {
@@ -97,7 +99,7 @@ describe('info screen count line', () => {
 
   it('on a tiny screen it leaves out working before it would cut a number', () => {
     const S = spaceStrings('en');
-    const segs = infoSegments(info({ waiting: 12, error: 3, working: 15, today: 27 }), S);
+    const segs = infoSegments(info({ waiting: 12, error: 3, working: 15 }), S);
     const L = layoutInfoCounts(segs, { w: 70, h: 9 }, 8, 8, measure);
     const shown = L.lines.flatMap((l) => l.items.map((i) => i.text)).filter((t) => t !== ' · ');
     expect(L.dropped).toBeGreaterThan(0);
@@ -108,7 +110,7 @@ describe('info screen count line', () => {
 
   it('prefers one line with smaller type over two lines', () => {
     const S = spaceStrings('zh-CN');
-    const segs = infoSegments(info({ waiting: 1, working: 3, today: 7 }), S);
+    const segs = infoSegments(info({ waiting: 1, working: 3 }), S);
     const sc = screen(2.37);
     const L = layoutInfoCounts(segs, sc, sc.pxMax, sc.pxMin, measure);
     expect(L.lines.length).toBe(1);
@@ -117,7 +119,7 @@ describe('info screen count line', () => {
 
   it('wraps onto two lines rather than shrinking one line to the minimum on a big screen', () => {
     const S = spaceStrings('zh-CN');
-    const segs = infoSegments(info({ waiting: 12, error: 13, maybe: 14, working: 15, today: 27 }), S);
+    const segs = infoSegments(info({ waiting: 12, error: 13, maybe: 14, working: 15 }), S);
     const sc = screen(2.37);
     const L = layoutInfoCounts(segs, sc, sc.pxMax, sc.pxMin, measure);
     expect(L.lines.length).toBe(2);

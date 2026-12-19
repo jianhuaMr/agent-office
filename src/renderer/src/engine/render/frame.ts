@@ -4,6 +4,7 @@ import type { DepartmentTheme, DeskItem } from '../../../../shared/staff';
 import type { AgentId, OfficeStats, TodoItem } from '../../../../shared/types';
 import type { Lighting } from '../core/daynight';
 import type { Actor } from '../sim/sim';
+import type { WallLine } from './wallLine';
 
 export interface FrameInfo {
   /** sim time (ms) — drives animations */
@@ -69,6 +70,11 @@ export interface DeskView {
   delivery: DeskDelivery | null;
   /** an overflow standing desk (Seating's `extra:` places, not in the map): where its person stands */
   stand?: { x: number; y: number };
+  /**
+   * (v0.3.0) the "和你在做" note: its person works with the user right now (the collaboration
+   * record's workingWith). 0..1 opacity: 1 while it lasts, fading out for a moment after it ends
+   */
+  withMe?: number;
 }
 
 /** (WP11) the department working in an area */
@@ -82,7 +88,10 @@ export interface AreaView {
   members: readonly string[];
 }
 
-/** (WP11) the wall info screen: "等你 N · 出错 N · 可能 N · 工作中 N · 今日交付 N" + the latest deliverable */
+/**
+ * (WP11) the wall info screen: "等你 N · 出错 N · 可能 N · 工作中 N" (counts of right now only) and,
+ * (v0.3.0) below, one line about the user and the team (wallLine.ts) or nothing
+ */
 export interface InfoView {
   /** needs me for sure (the top bar's 等你); errors are counted apart */
   waiting: number;
@@ -90,10 +99,8 @@ export interface InfoView {
   error: number;
   maybe: number;
   working: number;
-  /** null: not known (no stats) */
-  today: number | null;
-  /** "花花 · 12月对账表.xlsx" (null: nothing delivered yet) */
-  latest: string | null;
+  /** "刚完成：花花 · 12月对账表.xlsx", "我 ↔ 花花", "你不在时：…" or null (an empty line) */
+  line: WallLine | null;
 }
 
 export interface Drawable {
