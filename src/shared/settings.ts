@@ -15,7 +15,9 @@ export function defaultSettings(): Settings {
     doneHoldSeconds: 20,
     restingAfterMinutes: 5,
     demoMode: 'off',
-    notifications: { waiting: true, finished: true },
+    // (v0.3.0) "finished a turn" is off by default: an unseen delivery is never a to-do. Only the
+    // default changes: a stored value (every settings file from 0.2.x holds one) is kept
+    notifications: { waiting: true, finished: false },
     sound: false,
     reducedMotion: false,
     widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2, form: 'office', placed: false, rosterMax: 8, awayDigest: true },

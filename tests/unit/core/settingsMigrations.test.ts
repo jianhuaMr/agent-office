@@ -40,6 +40,8 @@ const V021_FILE = {
   ...defaultSettings(),
   dispatch: { model: 'opus', permissionMode: 'acceptEdits', recentCwds: ['/work/demo-finance'], roleId: 'reviewer' },
   demoMode: 'auto',
+  // 0.2.1 wrote every key, its notification defaults included
+  notifications: { waiting: true, finished: true },
   locale: 'zh-CN',
   hooks: { enabled: false, port: 47821, token: 'TOKEN_from_disk_0123456789', transport: 'auto' },
   onboardingDone: true
@@ -138,6 +140,23 @@ describe('settings store migration', () => {
     expect(s.get().demoMode).toBe('off');
     await s.flush();
     expect(onDisk(file)).toMatchObject({ demoMode: 'off', [SETTINGS_SCHEMA_KEY]: SETTINGS_SCHEMA_VERSION });
+  });
+
+  it('(v0.3.0) "finished a turn" notifications: off for a new install, a stored choice is kept, no migration', async () => {
+    // the file cannot tell a chosen `true` from 0.2.1's default `true` (it writes every key), so
+    // only the default for a missing key changes
+    expect(defaultSettings().notifications).toEqual({ waiting: true, finished: false });
+    const fresh = await open(settingsFile());
+    expect(fresh.get().notifications.finished).toBe(false);
+    const old = await open(settingsFile(V021_FILE));
+    expect(old.get().notifications).toEqual({ waiting: true, finished: true });
+    const chosenOff = await open(settingsFile({ ...V021_FILE, notifications: { waiting: false, finished: false } }));
+    expect(chosenOff.get().notifications).toEqual({ waiting: false, finished: false });
+    // a file without the key (hand-edited, or any older writer) gets the new default
+    const { notifications: _n, ...noKey } = V021_FILE;
+    const missing = await open(settingsFile(noKey));
+    expect(missing.get().notifications).toEqual({ waiting: true, finished: false });
+    expect(SETTINGS_MIGRATIONS.some((m) => /notif/i.test(m.what))).toBe(false);
   });
 
   it('a file from a newer release is not migrated and keeps its version', async () => {

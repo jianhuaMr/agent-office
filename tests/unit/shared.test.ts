@@ -100,7 +100,7 @@ describe('sanitizeSettings', () => {
     const base = sanitizeSettings({ widget: { enabled: true, scale: 3 }, notifications: { waiting: false } });
     const next = sanitizeSettings({ widget: { alwaysOnTop: false } }, base);
     expect(next.widget).toMatchObject({ enabled: true, scale: 3, alwaysOnTop: false, clickThrough: true });
-    expect(next.notifications).toEqual({ waiting: false, finished: true });
+    expect(next.notifications).toEqual({ waiting: false, finished: false });
   });
 
   it('rejects invalid values and clamps numbers', () => {
