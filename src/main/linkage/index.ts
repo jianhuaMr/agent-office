@@ -26,7 +26,7 @@ import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport
 import { HookServer } from './hooks/server';
 import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
 import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
-import { issueCode, recordStartupIssue, startupIssues } from '../diagnostics/startupIssues';
+import { clearStartupIssue, issueCode, recordStartupIssue, startupIssues } from '../diagnostics/startupIssues';
 import { scanTranscripts } from '../diagnostics/transcriptScan';
 import { OFFICE_SESSIONS_FILE, readOfficeSessions } from './officeSessions';
 
@@ -195,6 +195,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       const port = await server.start(wanted, 10, installed.includes(wanted) ? { busyRetries: 5, busyRetryDelayMs: 500 } : {});
       serverError = undefined;
       serverErrorCode = undefined;
+      // started after failing at startup (install, a port or settings change, a later sync):
+      // the self-check stops saying there are no live signals
+      clearStartupIssue('hooks');
       if (port !== wanted) log(`hook port ${wanted} is busy, using ${port} for this run`);
     } catch (err) {
       serverError = errorMessage(err);

@@ -74,6 +74,8 @@ export interface StaffServiceOptions {
   uncertainRetryMs?: number;
   /** pauses between background reads of a staff.json that could not be read (the last repeats) */
   recoverDelaysMs?: readonly number[];
+  /** (v0.3.0) a staff.json that could not be read has been read after all (it is saved again) */
+  onRecovered?: () => void;
   log?: (msg: string) => void;
 }
 
@@ -400,6 +402,7 @@ export class StaffService implements StaffHooks {
           this.reconcile();
         }
         this.changed();
+        this.opts.onRecovered?.();
         return true;
       })
       .catch((err: unknown) => {

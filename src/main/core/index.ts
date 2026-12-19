@@ -26,7 +26,7 @@ import { STAFF_FILE } from './staff/file';
 import { StaffService } from './staff/service';
 import { StaffStore } from './staff/store';
 import { systemTempDirs } from './staff/departments';
-import { recordStartupIssue, softStep } from '../diagnostics/startupIssues';
+import { clearStartupIssue, recordStartupIssue, softStep } from '../diagnostics/startupIssues';
 
 const TICK_MS = 1000;
 /** boot waits at most this long for the initial transcript load before showing windows */
@@ -139,7 +139,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     locale: () => settings.locale(),
     nicknames: () => settings.get().nicknames,
     env: { homeDir: home, tmpDirs: tempDirs(), platform: process.platform },
-    now
+    now,
+    // the self-check stops saying that changes are not saved
+    onRecovered: () => clearStartupIssue('staff')
   });
 
   const registry = new AgentRegistry({

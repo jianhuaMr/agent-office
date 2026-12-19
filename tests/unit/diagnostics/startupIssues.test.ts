@@ -3,7 +3,7 @@
  * recorded with its code or type only, its fallback is used, and the steps after it still run.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { clearStartupIssuesForTests, issueCode, recordStartupIssue, softStep, softStepSync, startupIssues } from '../../../src/main/diagnostics/startupIssues';
+import { clearStartupIssue, clearStartupIssuesForTests, issueCode, recordStartupIssue, softStep, softStepSync, startupIssues } from '../../../src/main/diagnostics/startupIssues';
 
 afterEach(() => clearStartupIssuesForTests());
 
@@ -64,5 +64,18 @@ describe('softStep', () => {
     recordStartupIssue('hooks', Object.assign(new Error('x'), { code: 'EADDRINUSE' }));
     recordStartupIssue('hooks', new Error('later'));
     expect(startupIssues()).toEqual([{ step: 'hooks', error: 'EADDRINUSE' }]);
+  });
+
+  it('a step that works again later in the run is no longer listed; the others stay', () => {
+    recordStartupIssue('staff', 'unavailable');
+    recordStartupIssue('hooks', Object.assign(new Error('x'), { code: 'EADDRINUSE' }));
+    clearStartupIssue('staff');
+    expect(startupIssues()).toEqual([{ step: 'hooks', error: 'EADDRINUSE' }]);
+    clearStartupIssue('staff'); // nothing recorded: nothing happens
+    clearStartupIssue('hooks');
+    expect(startupIssues()).toEqual([]);
+    // failing again afterwards is recorded again
+    recordStartupIssue('hooks', 'error');
+    expect(startupIssues()).toEqual([{ step: 'hooks', error: 'error' }]);
   });
 });

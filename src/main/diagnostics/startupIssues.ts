@@ -2,7 +2,10 @@
  * (v0.3.0) Startup steps that failed but did not stop the app. The office starts in parts
  * (settings, staff directory, transcript watcher, hook server, tray, board, …): a part that fails
  * is recorded here, logged (`startup.failed <step> <error type>`) and the rest starts anyway. The
- * self-check card shows one plain-language line per recorded step (`SelfCheck.startup`).
+ * self-check card shows one plain-language line per recorded step (`SelfCheck.startup`). A part
+ * that recovers later in the run (the staff directory read again in the background, the hook
+ * server started by a later sync) clears its line (`clearStartupIssue`): the card never keeps
+ * saying something that has stopped being true.
  *
  * Only the step and the error's code or type are kept (`EACCES`, `TypeError`, `corrupt`): never a
  * message (fs messages carry full paths). No Electron imports.
@@ -27,6 +30,13 @@ export function recordStartupIssue(step: StartupStep, err: unknown): void {
   logEvent('error', 'startup.failed', `${step} ${error}`);
   console.warn(`[startup] ${step} failed (${error}); the rest of the app starts anyway`);
   if (!issues.has(step)) issues.set(step, { step, error });
+}
+
+/** A step that failed at startup works now (logged once as `startup.recovered <step>`). */
+export function clearStartupIssue(step: StartupStep): void {
+  if (!issues.delete(step)) return;
+  logEvent('info', 'startup.recovered', step);
+  console.log(`[startup] ${step} works again`);
 }
 
 export function startupIssues(): StartupIssue[] {

@@ -53,6 +53,7 @@ async function boot(
     replay?: (b: Boot) => void;
     readFile?: (p: string) => Promise<string>;
     recoverDelaysMs?: number[];
+    onRecovered?: () => void;
     hasGitEntry?: (dir: string) => Promise<boolean | 'unknown'>;
   } = {}
 ): Promise<Boot> {
@@ -74,7 +75,8 @@ async function boot(
     emitIntervalMs: 0,
     hasGitEntry: opts.hasGitEntry ?? (async (d) => REPOS.includes(d)),
     log: () => {},
-    ...(opts.recoverDelaysMs ? { recoverDelaysMs: opts.recoverDelaysMs } : {})
+    ...(opts.recoverDelaysMs ? { recoverDelaysMs: opts.recoverDelaysMs } : {}),
+    ...(opts.onRecovered ? { onRecovered: opts.onRecovered } : {})
   });
   services.push(staff);
   const reg = new AgentRegistry({
@@ -309,10 +311,12 @@ describe('StaffService with the registry', () => {
       if (locked-- > 0) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
       return readFileSync(p, 'utf8');
     };
-    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: flaky, recoverDelaysMs: [5, 20] });
+    let recovered = 0; // (v0.3.0) the self-check's "changes are not saved" line is cleared through this
+    const b = await boot(ud, T0 + 5 * MIN, { replay: (x) => history(x, T0), readFile: flaky, recoverDelaysMs: [5, 20], onRecovered: () => recovered++ });
     const pushed: boolean[] = [];
     b.staff.onChange((d) => pushed.push(d.readOnly === true));
     expect(b.staff.directory().readOnly).toBe(true);
+    expect(recovered).toBe(0);
     expect(b.reg.get('sess-a')!.staffId).toBeUndefined();
     b.send({ type: 'session.meta', cwd: '/work/demo-docs' }, { session: 'live' });
     b.send({ type: 'user.prompt', text: 'now' }, { session: 'live' });
@@ -320,6 +324,7 @@ describe('StaffService with the registry', () => {
 
     await waitFor(() => b.staff.directory().readOnly === undefined);
     expect(reads).toBeGreaterThanOrEqual(4);
+    expect(recovered).toBe(1);
     await bound(b, 'live');
     expect(b.reg.get('sess-a')!.staffId).toBe(pa); // the persisted person, not a new hire
     const dir = b.staff.directory();
