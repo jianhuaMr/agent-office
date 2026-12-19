@@ -40,7 +40,7 @@ function clip(s: string, n: number): string {
 
 function waitingDetail(a: AgentSnapshot, locale: Locale): string {
   let detail = statusLabel('waiting', locale);
-  const tool = a.waiting?.approval?.toolName ?? a.currentTool?.name;
+  const tool = a.currentTool?.name;
   if (tool) detail += ` · ${tool}`;
   return detail;
 }
@@ -56,7 +56,7 @@ export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pic
       break;
     case 'maybeWaiting': {
       // (WP9) a guess says it is a guess (TRUST.md §2.4)
-      const tool = ref.waiting?.approval?.toolName ?? ref.currentTool?.name;
+      const tool = ref.currentTool?.name;
       detail = t(locale, 'tray.maybeDetail') + (tool ? ` · ${tool}` : '');
       break;
     }

@@ -3,18 +3,11 @@
  * (see the delivery report for the fixing commits) and must keep passing.
  */
 import { describe, expect, it } from 'vitest';
-import type { Options, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { attentionOf } from '@shared/attention';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind } from '@shared/events';
-import { defaultSettings } from '@shared/settings';
 import type { FeedItem } from '@shared/types';
 import { AgentRegistry } from '../../../src/main/core/model/registry';
 import { createParseContext, parseLine } from '../../../src/main/core/transcript/parser';
-import { AsyncQueue } from '../../../src/main/linkage/asyncQueue';
-import { OfficeAgentRunner, type RunnerQuery } from '../../../src/main/linkage/sdkRunner';
 import { FakeClock } from '../core/helpers';
 
 const T0 = Date.parse('2026-12-14T10:00:00.000Z');
@@ -96,13 +89,13 @@ describe('TRUST §1 root cause 2: refused / failed edits counted as changes', ()
 describe('TRUST §1 root cause 3: "session ended" but the agent comes back thinking', () => {
   it('after session.end, late transcript lines (assistant / tool / waiting) do not revive it; a new prompt does', () => {
     const { send, tick, get, feed } = setup();
-    send({ type: 'session.meta', cwd: '/w/proj', origin: 'office' }, 'sdk');
-    send({ type: 'user.prompt', text: 'reconcile december' }, 'sdk');
+    send({ type: 'session.meta', cwd: '/w/proj', sessionStart: true }, 'hook');
+    send({ type: 'user.prompt', text: 'reconcile december' }, 'hook');
     send({ type: 'tool.start', toolUseId: 'e1', name: 'Edit', input: { file_path: '/w/proj/a.csv' } }, 'transcript');
-    send({ type: 'waiting', reason: 'permission', certain: true }, 'sdk');
+    send({ type: 'waiting', reason: 'permission', certain: true }, 'hook');
     tick(5 * SEC);
-    send({ type: 'turn.end', reason: 'interrupted' }, 'sdk');
-    send({ type: 'session.end', reason: 'stopped' }, 'sdk');
+    send({ type: 'turn.end', reason: 'interrupted' }, 'hook');
+    send({ type: 'session.end', reason: 'other' }, 'hook');
     expect(get().status).toBe('offline');
     feed.length = 0;
     // the CLI got the refusal before it was killed and wrote a few more lines
@@ -133,71 +126,5 @@ describe('TRUST §1 root cause 4: "still working" minutes after the evidence sto
     tick(2 * SEC);
     expect(get().unconfirmedSince).toBe(T0 + 3 * MIN);
     expect(attentionOf(get())).toBe('unconfirmed');
-  });
-});
-
-/* ------------------------------------------------------------------ runner */
-
-class FakeQuery implements RunnerQuery {
-  readonly out = new AsyncQueue<SDKMessage>();
-  closed = false;
-  constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>) {
-    void (async () => {
-      for await (const _ of prompt) void _;
-    })();
-  }
-  async *[Symbol.asyncIterator](): AsyncIterator<SDKMessage> {
-    for await (const m of this.out) yield m;
-  }
-  async interrupt(): Promise<void> {}
-  close(): void {
-    this.closed = true;
-    this.out.close();
-  }
-}
-
-describe('TRUST §1 root cause 3 (runner): stop() settled the approval before killing the CLI', () => {
-  it('aborts the process first, then settles the pending approval with an interrupting denial; closes the turn before session.end', async () => {
-    const events: NormalizedEvent[] = [];
-    const queries: FakeQuery[] = [];
-    const cwd = mkdtempSync(join(tmpdir(), 'ao-wp9-'));
-    let n = 0;
-    const runner = new OfficeAgentRunner({
-      sink: { emit: (e) => events.push(e), emitMany: (es) => events.push(...es) },
-      settings: { get: () => defaultSettings(), update: () => defaultSettings() },
-      loadSdk: async () => ({
-        query: ({ prompt, options }) => {
-          const q = new FakeQuery(options ?? {}, prompt);
-          queries.push(q);
-          return q;
-        }
-      }),
-      resolveLaunch: async () => ({}),
-      now: () => T0,
-      randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
-      log: () => {}
-    });
-    const { agentId } = await runner.dispatch({ prompt: 'x', cwd, permissionMode: 'default' });
-    const q = queries[0]!;
-    // observe, synchronously, the moment the runner settles the pending approval
-    const signal = new AbortController().signal;
-    let processAbortedAtSettle: boolean | undefined;
-    const remove = signal.removeEventListener.bind(signal);
-    signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
-      processAbortedAtSettle = q.options.abortController?.signal.aborted === true && q.closed;
-      remove(...args);
-    }) as typeof signal.removeEventListener;
-    const pending = q.options.canUseTool!('Edit', { file_path: '/x' }, { signal, toolUseID: 'toolu_1', requestId: 'r' } as never) as Promise<PermissionResult>;
-    await new Promise((r) => setTimeout(r, 0));
-    events.length = 0;
-    await runner.stop(agentId);
-    expect(processAbortedAtSettle).toBe(true);
-    await expect(pending).resolves.toMatchObject({ behavior: 'deny', interrupt: true });
-    expect(events.map((e) => (e.type === 'session.meta' ? `process ${String(e.processRunning)}` : e.type))).toEqual([
-      'process false',
-      'turn.end',
-      'session.end'
-    ]);
-    expect(events[1]).toMatchObject({ reason: 'interrupted' });
   });
 });

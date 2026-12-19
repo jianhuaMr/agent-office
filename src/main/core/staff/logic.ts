@@ -341,13 +341,6 @@ export function bindStaff(file: StaffFile, q: BindQuery, occupied: ReadonlySet<s
   return { staff, hired };
 }
 
-/** Who would take a new session in a department now (dispatch preview): undefined = a new hire. */
-export function nextFreeStaff(file: StaffFile, departmentId: string, occupied: ReadonlySet<string>): StoredStaff | undefined {
-  return file.staff
-    .filter((s) => s.departmentId === departmentId && s.kind === 'staff' && !occupied.has(s.id))
-    .sort((a, b) => a.slot - b.slot)[0];
-}
-
 /* ------------------------------------------------------------------ stats */
 
 /**
@@ -651,7 +644,7 @@ export interface MigrationAgent {
   agentId: AgentId;
   departmentId: string;
   createdAt: number;
-  /** the name the user knows today (nickname, dispatch name or generated) */
+  /** the name the user knows today (nickname or generated) */
   displayName: string;
   avatarSeed: number;
   /** settings.nicknames entry, if any */

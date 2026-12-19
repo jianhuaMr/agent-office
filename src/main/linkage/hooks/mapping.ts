@@ -1,5 +1,5 @@
 /**
- * Pure mapping: Claude Code hook inputs (`*HookInput` in the Agent SDK's sdk.d.ts) →
+ * Pure mapping: Claude Code hook inputs (`*HookInput` in the Agent SDK's sdk.d.ts, 0.3.x) →
  * `NormalizedEvent`s with `source: 'hook'`, `ref.sessionId = session_id` and
  * `ref.subagentId = agent_id` when the hook fired inside a subagent.
  *
@@ -17,8 +17,7 @@
  *   PreCompact / others → heartbeat
  */
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
-import type { WaitingReason } from '@shared/types';
-import { sanitizeTodos, toolResultPreview } from '../sdkEvents';
+import type { TodoItem, WaitingReason } from '@shared/types';
 
 type Obj = Record<string, unknown>;
 
@@ -30,6 +29,36 @@ function str(v: unknown): string | undefined {
 }
 function clip(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
+}
+
+/** TodoWrite's `todos` input, valid items only (content and activeForm <= 500 chars). */
+export function sanitizeTodos(v: unknown): TodoItem[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: TodoItem[] = [];
+  for (const t of v) {
+    if (!isObj(t)) continue;
+    const content = str(t.content);
+    const status = t.status;
+    if (!content || (status !== 'pending' && status !== 'in_progress' && status !== 'completed')) continue;
+    const activeForm = str(t.activeForm);
+    out.push({ content: clip(content, 500), status, ...(activeForm ? { activeForm: clip(activeForm, 500) } : {}) });
+  }
+  return out;
+}
+
+/** Text preview of a tool result (string or content blocks), whitespace collapsed, <= n chars. */
+export function toolResultPreview(content: unknown, n = 200): string | undefined {
+  let text: string | undefined;
+  if (typeof content === 'string') text = content;
+  else if (Array.isArray(content)) {
+    text = content
+      .map((b) => (isObj(b) && b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (!text) return undefined;
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one ? clip(one, n) : undefined;
 }
 
 /** Waiting reason for a Notification hook (`notification_type` first, then the message text). */

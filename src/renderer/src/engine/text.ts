@@ -26,7 +26,6 @@ interface Strings {
   unconfirmed: string;
   silentFor: (d: string) => string;
   lastAt: (x: string) => string;
-  processRunning: string;
   error: string;
   delivered: string;
   /** (v0.2.0) name tag word for an unseen delivery: the legend's word (wdg.level.delivered) */
@@ -81,7 +80,6 @@ const STRINGS: Record<Locale, Strings> = {
     unconfirmed: '暂时无法确认',
     silentFor: (d) => `已 ${d}没有新动静`,
     lastAt: (x) => `（最后在：${x}）`,
-    processRunning: '进程仍在运行',
     error: '出错了',
     delivered: '交付了',
     toReview: '交付待看',
@@ -129,7 +127,6 @@ const STRINGS: Record<Locale, Strings> = {
     unconfirmed: 'Unconfirmed',
     silentFor: (d) => `no new activity for ${d}`,
     lastAt: (x) => ` (last: ${x})`,
-    processRunning: 'process still running',
     error: 'hit an error',
     delivered: 'delivered',
     toReview: 'To review',
@@ -260,7 +257,6 @@ export function unconfirmedLine(a: AgentSnapshot, nowMs: number, locale: Locale,
   let line = `${S.unconfirmed} · ${S.silentFor(S.min(m))}`;
   if (!full) return line;
   line += S.lastAt(lastActivityPhrase(a, locale));
-  if (a.processRunning) line += ` · ${S.processRunning}`;
   return line;
 }
 
@@ -272,7 +268,7 @@ export function workingLine(a: AgentSnapshot, nowMs: number, locale: Locale): st
 
 /** what the agent waits for: waiting.message, else the current tool summary, else '' */
 export function waitingDetail(a: AgentSnapshot): string {
-  return oneLine(a.waiting?.approval?.summary ? `${a.waiting.approval.toolName} ${a.waiting.approval.summary}` : a.waiting?.message || a.currentTool?.summary || '');
+  return oneLine(a.waiting?.message || a.currentTool?.summary || '');
 }
 
 /**

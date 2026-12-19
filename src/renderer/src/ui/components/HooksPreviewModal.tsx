@@ -33,7 +33,7 @@ export function HooksPreviewModal(): React.JSX.Element {
   const stats = useMemo(() => diffStats(ops), [ops]);
   const installed = !!env?.hooks.installed;
   const removable = !!env && (env.hooks.installed || env.hooks.partial);
-  // no CLI found, or no parseable version (scripted E2E SDK): allowed, with a warning
+  // no CLI found, or no parseable version (E2E): allowed, with a warning
   const versionUnknown = !!env && !/\d+\.\d+\.\d+/.test(env.cliVersion ?? '');
 
   const run = async (kind: 'install' | 'uninstall'): Promise<void> => {

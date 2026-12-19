@@ -12,7 +12,12 @@ export type { DeliveryItem, DeliveryKind } from './delivery';
  *  subagent:      `${sessionId}/${subagentId}` */
 export type AgentId = string;
 
-export type AgentOrigin = 'cli' | 'office' | 'demo';
+/**
+ * Where the agent comes from: a Claude Code session on this computer, or the demo. (Up to 0.2.1
+ * there was also 'office', a session the office itself started; it is gone with dispatching, and
+ * such sessions now show up like any other from their transcripts.)
+ */
+export type AgentOrigin = 'cli' | 'demo';
 export type AgentKind = 'main' | 'subagent';
 
 /** Coarse status: drives position in the office, badges, notifications. */
@@ -79,16 +84,6 @@ export interface ProjectInfo {
   gitBranch?: string;
 }
 
-export interface ApprovalRequest {
-  requestId: string;
-  toolName: string;
-  /** short summary of what the tool wants to do */
-  summary: string;
-  /** tool input (may be truncated for transport) */
-  input: unknown;
-  createdAt: number;
-}
-
 export type WaitingReason = 'permission' | 'question' | 'input' | 'unknown';
 
 export interface WaitingInfo {
@@ -96,8 +91,6 @@ export interface WaitingInfo {
   message?: string;
   /** false when inferred heuristically (render "?" instead of "!") */
   certain: boolean;
-  /** present only for office agents whose tool call awaits approval in the app */
-  approval?: ApprovalRequest;
 }
 
 export interface AgentCounters {
@@ -106,13 +99,6 @@ export interface AgentCounters {
   commands: number;
   errors: number;
   turns: number;
-}
-
-export interface AgentCapabilities {
-  /** can receive follow-up messages from the app (office agents) */
-  canMessage: boolean;
-  canInterrupt: boolean;
-  canApprove: boolean;
 }
 
 export interface AgentSnapshot {
@@ -126,7 +112,7 @@ export interface AgentSnapshot {
   displayName: string;
   /** 32-bit unsigned seed; the engine derives appearance from it deterministically */
   avatarSeed: number;
-  /** role preset id (office agents) or subagent_type (subagents) */
+  /** subagent_type (subagents) */
   role?: string;
   project: ProjectInfo;
   /** ai-title / custom title / subagent description */
@@ -143,16 +129,11 @@ export interface AgentSnapshot {
   statusSince: number;
   /**
    * (WP9) Set while `status === 'working'` but the newest evidence (transcript growth, hook
-   * event, SDK message — the agent's own or one of its subagents') is older than the staleness
+   * event — the agent's own or one of its subagents') is older than the staleness
    * threshold (docs/TRUST.md §2.3): the epoch ms the threshold was crossed. Cleared by any new
    * evidence. Attention level 'unconfirmed': the UI must not claim the agent is doing anything.
    */
   unconfirmedSince?: number;
-  /**
-   * (WP9) Office agents only: whether the Claude Code process the office started for this agent
-   * is still running — a fact the "unconfirmed" text may add ("the process is still running").
-   */
-  processRunning?: boolean;
   /**
    * (WP12) The persistent person this agent is (docs/OFFICE.md §1.2): `StaffDirectory.staff[].id`.
    * When set, `displayName` is that person's name and `avatarSeed` their seed. Absent for agents
@@ -189,7 +170,6 @@ export interface AgentSnapshot {
   lastActivityAt: number;
   /** epoch ms when the current/last turn started */
   turnStartedAt?: number;
-  capabilities: AgentCapabilities;
   claudeVersion?: string;
   /** 'cli' | 'sdk-ts' | 'claude-vscode' | 'remote_mobile' | ... */
   entrypoint?: string;
@@ -200,7 +180,7 @@ export interface AgentSnapshot {
 export interface LiveText {
   text: string;
   kind: 'thinking' | 'text';
-  /** epoch ms of the transcript line / stream event it came from */
+  /** epoch ms of the transcript line / hook event it came from */
   at: number;
 }
 
@@ -239,7 +219,7 @@ export function deliveryKind(d: Pick<Delivery, 'kind' | 'items'>): DeliveryKind 
 /** hours an unacknowledged delivery keeps its agent in the office (see `AgentSnapshot.delivery`) */
 export const DELIVERY_KEEP_HOURS = 12;
 
-export type TimelineKind = 'prompt' | 'text' | 'tool' | 'status' | 'subagent' | 'error' | 'approval';
+export type TimelineKind = 'prompt' | 'text' | 'tool' | 'status' | 'subagent' | 'error';
 
 export interface TimelineEntry {
   id: string;
@@ -316,36 +296,8 @@ export interface AgentsUpdate {
   stats: OfficeStats;
 }
 
-/* ---------------------------- dispatch (office agents) ---------------------------- */
-
+/** (0.2.1 settings only) the dispatch dialog's last permission mode; dropped by a settings migration */
 export type DispatchPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-
-export interface DispatchSpec {
-  prompt: string;
-  cwd: string;
-  roleId?: string;
-  /** 'default' | 'opus' | 'sonnet' | 'haiku' | full model id */
-  model?: string;
-  permissionMode: DispatchPermissionMode;
-  /** custom display name */
-  name?: string;
-}
-
-export type ApprovalDecision =
-  | { behavior: 'allow'; /** allow this tool for the rest of the session */ always?: boolean }
-  | { behavior: 'deny'; message?: string };
-
-export interface RolePreset {
-  id: string;
-  name: { 'zh-CN': string; en: string };
-  description: { 'zh-CN': string; en: string };
-  /** appended to the Claude Code system prompt */
-  systemPromptAppend: string;
-  /** optional tool allow-list hint; undefined = all */
-  allowedTools?: string[];
-  /** preferred shirt color index for the avatar (0..15) */
-  colorHint?: number;
-}
 
 /* ---------------------------- environment / hooks ---------------------------- */
 
@@ -402,8 +354,6 @@ export interface ClaudeEnvInfo {
   cliFound: boolean;
   cliPath?: string;
   cliVersion?: string;
-  sdkAvailable: boolean;
-  sdkError?: string;
   configDirs: ConfigDirInfo[];
   hooks: HooksStatus;
   platform: string;
@@ -504,7 +454,7 @@ export interface Settings {
   locale: LocaleSetting;
   /** extra config dirs besides ~/.claude and $CLAUDE_CONFIG_DIR */
   extraConfigDirs: string[];
-  /** override for the claude executable used by dispatch */
+  /** override for the claude executable (the version check of precise mode, "continue in terminal") */
   claudeExecutablePath?: string;
   activeWindowMinutes: number; // default 30
   historyHours: number; // default 24

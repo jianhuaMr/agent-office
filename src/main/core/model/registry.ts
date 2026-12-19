@@ -11,7 +11,6 @@ import { agentIdOf, type AgentRef, type NormalizedEvent, type NormalizedEventTyp
 import { classifyTool, mayNeedPermission, summarizeToolInput } from '@shared/tools';
 import type {
   AgentActivity,
-  AgentCapabilities,
   AgentCounters,
   AgentId,
   AgentKind,
@@ -76,7 +75,7 @@ export const REGISTRY_TIMING = {
   /** a subagent leaves this long after its final turn.end without further growth */
   subagentOfflineMs: 15_000,
   /**
-   * a CERTAIN wait (hook Notification, AskUserQuestion, in-app approval) keeps the agent in
+   * a CERTAIN wait (hook Notification, AskUserQuestion) keeps the agent in
    * the office for max(this, 4 × activeWindowMinutes) — the user may just be away
    */
   certainWaitOfflineMinMs: 120 * 60_000,
@@ -310,7 +309,6 @@ interface AgentState {
   origin: AgentOrigin;
   parentId?: AgentId;
   generatedName: string;
-  metaName?: string;
   avatarSeed: number;
   role?: string;
   project: ProjectInfo;
@@ -339,8 +337,8 @@ interface AgentState {
   /** event time the last turn was closed (turn.end / session.end / inactivity) */
   turnClosedAt?: number;
   /**
-   * (WP9) Event time the session ENDED (session.end: office "end", SessionEnd hook, the dispatch
-   * process exiting) — as opposed to going offline for inactivity. While set, only a later
+   * (WP9) Event time the session ENDED (session.end: the SessionEnd hook) — as opposed to going
+   * offline for inactivity. While set, only a later
    * `user.prompt` or a session (re)start brings the agent back (docs/TRUST.md §2.2).
    */
   endedAt?: number;
@@ -348,8 +346,6 @@ interface AgentState {
   endApplied?: number;
   /** (WP9) see AgentSnapshot.unconfirmedSince */
   unconfirmedSince?: number;
-  /** (WP9) see AgentSnapshot.processRunning (office agents) */
-  processRunning?: boolean;
   claudeVersion?: string;
   entrypoint?: string;
   configDir?: string;
@@ -616,10 +612,10 @@ export class AgentRegistry {
   setLocale(locale: Locale): void {
     if (locale === this.locale) return;
     this.locale = locale;
-    // re-generate in arrival order, keeping names unique (nicknames / meta names are fixed)
+    // re-generate in arrival order, keeping names unique (nicknames are fixed)
     const taken = new Set<string>();
     for (const a of this.agents.values()) {
-      const fixed = this.nicknames[a.id] ?? a.metaName;
+      const fixed = this.nicknames[a.id];
       if (fixed) taken.add(fixed);
     }
     for (const a of this.agents.values()) {
@@ -845,7 +841,7 @@ export class AgentRegistry {
 
     // (WP9) every event of the session is evidence it is alive (TRUST.md §2.3) — except its end
     // and the runner's "process stopped" bookkeeping
-    if (ev.type !== 'session.end' && !(ev.type === 'session.meta' && ev.processRunning === false) && at > a.lastActivityAt) {
+    if (ev.type !== 'session.end' && at > a.lastActivityAt) {
       a.lastActivityAt = at;
     }
     if (ev.configDir && !a.configDir) a.configDir = ev.configDir;
@@ -879,7 +875,7 @@ export class AgentRegistry {
       cwd: a.project.cwd,
       avatarSeed: a.avatarSeed,
       displayName: this.nameOf(a),
-      baseName: this.nicknames[a.id] ?? a.metaName ?? a.generatedName
+      baseName: this.nicknames[a.id] ?? a.generatedName
     };
     if (a.role) p.role = a.role;
     if (a.parentId) p.parentId = a.parentId;
@@ -959,7 +955,7 @@ export class AgentRegistry {
     const isSub = !!e.ref.subagentId;
     const parentId = isSub ? e.ref.sessionId : undefined;
     const parent = parentId ? this.agents.get(parentId) : undefined;
-    let origin: AgentOrigin = e.source === 'demo' ? 'demo' : e.source === 'sdk' ? 'office' : 'cli';
+    let origin: AgentOrigin = e.source === 'demo' ? 'demo' : 'cli';
     if (parent) origin = parent.origin;
     const a: AgentState = {
       id,
@@ -1069,12 +1065,9 @@ export class AgentRegistry {
     if (str(e.permissionMode)) a.permissionMode = e.permissionMode;
     if (str(e.title)) a.title = clip(e.title as string, 200);
     if (str(e.firstPrompt) && !a.firstPrompt) a.firstPrompt = clip(e.firstPrompt as string, 500);
-    if (str(e.role)) a.role = e.role;
-    if (str(e.displayName)) a.metaName = clip(e.displayName as string, 40);
-    if (typeof e.processRunning === 'boolean') a.processRunning = e.processRunning;
-    const origin = e.origin ?? (e.source === 'sdk' ? 'office' : e.source === 'demo' ? 'demo' : undefined);
+    const origin = e.origin ?? (e.source === 'demo' ? 'demo' : undefined);
     if (origin) this.mergeOrigin(a, origin);
-    // (WP9) the session (re)started (SessionStart hook, office dispatch / resume): it is back
+    // (WP9) the session (re)started (SessionStart hook: startup / resume / clear): it is back
     if (e.sessionStart === true && a.kind === 'main' && a.status === 'offline' && e.at >= a.statusSince) {
       a.endedAt = undefined;
       this.bumpActivity(a, e.at, 'session.meta');
@@ -1084,9 +1077,8 @@ export class AgentRegistry {
   }
 
   private mergeOrigin(a: AgentState, origin: AgentOrigin): void {
-    if (a.origin === 'office') return; // never downgrade office agents
-    if (origin === 'office' || origin === 'demo') a.origin = origin;
-    else if (a.origin !== 'demo') a.origin = origin;
+    // a demo agent stays a demo agent
+    if (origin === 'demo' || a.origin !== 'demo') a.origin = origin;
   }
 
   private onSubagentMeta(a: AgentState, e: Extract<NormalizedEvent, { type: 'subagent.meta' }>): void {
@@ -1209,7 +1201,7 @@ export class AgentRegistry {
       this.linkChildrenOf(a);
     }
 
-    if (name === 'AskUserQuestion' && !a.waiting?.approval) {
+    if (name === 'AskUserQuestion') {
       // the CLI shows the question and blocks until the user answers
       this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name);
     } else if (a.status !== 'waiting') {
@@ -1217,7 +1209,7 @@ export class AgentRegistry {
       a.activity = activity;
     }
 
-    // (WP9) no "edited X" here: the tool has only been proposed (it may still await approval,
+    // (WP9) no "edited X" here: the tool has only been proposed (it may still await permission,
     // be refused or fail). The edit feed and the counts follow a successful tool.end.
     if (live && revived) this.feedArrived(a, e.at, true);
   }
@@ -1603,20 +1595,15 @@ export class AgentRegistry {
     // (WP9, TRUST.md §4 scenario 11) "waiting for your input" after the turn already ended is the
     // CLI's idle reminder (Notification `idle_prompt`), not a request: the finished turn already
     // says so (delivered / idle). It must never turn into a wait, let alone a permission wait.
-    if (e.reason === 'input' && !a.turnOpen && !e.approval) return;
+    if (e.reason === 'input' && !a.turnOpen) return;
     this.bumpActivity(a, e.at, 'waiting');
     const revived = this.reviveIfOffline(a, e.at, live);
     if (live && revived) this.feedArrived(a, e.at, true);
     const reason: WaitingReason =
       e.reason === 'permission' || e.reason === 'question' || e.reason === 'input' ? e.reason : 'unknown';
-    // (v0.2.1) an office approval in the UI is the request itself: a second report of the same
-    // wait without one (the Notification hook in precise mode, the transcript) neither replaces
-    // it (the approve / deny buttons would turn into "go back to the terminal") nor announces it again
-    if (a.status === 'waiting' && a.waiting?.approval && !e.approval) return;
     const info: WaitingInfo = { reason, certain: !!e.certain };
     if (str(e.message)) info.message = clip(e.message as string, 300);
-    if (e.approval) info.approval = e.approval;
-    this.setWaiting(a, info, e.at, live, e.approval?.toolName ?? a.currentTool?.name);
+    this.setWaiting(a, info, e.at, live, a.currentTool?.name);
   }
 
   private onWaitingCleared(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting.cleared' }>): void {
@@ -1771,12 +1758,10 @@ export class AgentRegistry {
 
   /**
    * Clear the current waiting state if `e` is newer than it.
-   * Approval waits (office agents) only clear on explicit events.
    */
   private clearWaiting(a: AgentState, e: NormalizedEvent, explicit: boolean): void {
     if (!a.waiting) return;
     if (e.at < a.waitingSince) return; // older record (e.g. transcript lagging behind a hook)
-    if (a.waiting.approval && !explicit) return;
     a.waiting = undefined;
     if (a.status === 'waiting') {
       if (a.turnOpen) {
@@ -1799,27 +1784,19 @@ export class AgentRegistry {
       !wasWaiting ||
       !prev ||
       prev.reason !== info.reason ||
-      (!prev.certain && info.certain) ||
-      prev.approval?.requestId !== info.approval?.requestId;
+      (!prev.certain && info.certain);
     if (!changed) return;
-    // (v0.2.1) the office's own approval for a wait already announced with certainty (the
-    // Notification hook can come first): the buttons arrive, the user is not told a second time
-    const sameWait = wasWaiting && !!prev?.certain && !prev.approval && !!info.approval && prev.reason === info.reason;
-    if (info.approval) {
-      this.addTimeline(a, 'approval', `${info.approval.toolName}: ${clipLine(info.approval.summary, 200)}`, at);
-    } else {
-      this.addTimeline(
-        a,
-        'status',
-        `waiting (${info.reason}${info.certain ? '' : '?'})${info.message ? `: ${clipLine(info.message, 200)}` : ''}`,
-        at,
-        undefined,
-        'waiting',
-        // (WP9) a guessed wait is history as a guess, never as "等你处理" (TRUST §2.4)
-        !info.certain
-      );
-    }
-    if (live && !sameWait) {
+    this.addTimeline(
+      a,
+      'status',
+      `waiting (${info.reason}${info.certain ? '' : '?'})${info.message ? `: ${clipLine(info.message, 200)}` : ''}`,
+      at,
+      undefined,
+      'waiting',
+      // (WP9) a guessed wait is history as a guess, never as "等你处理" (TRUST §2.4)
+      !info.certain
+    );
+    if (live) {
       const params: Record<string, string | number> = { reason: info.reason, certain: info.certain ? 1 : 0 };
       if (info.message) params.message = clipLine(info.message, 200);
       if (tool) params.tool = tool;
@@ -2136,7 +2113,7 @@ export class AgentRegistry {
   /* -------------------------------- snapshots -------------------------------- */
 
   private nameOf(a: AgentState): string {
-    return a.identity?.name ?? this.nicknames[a.id] ?? a.metaName ?? a.generatedName;
+    return a.identity?.name ?? this.nicknames[a.id] ?? a.generatedName;
   }
 
   /** Names in use by the agents present (generated + effective), for unique generated names. */
@@ -2167,8 +2144,6 @@ export class AgentRegistry {
 
   private snapshot(a: AgentState): AgentSnapshot {
     if (a.snapCache) return a.snapCache;
-    const office = a.origin === 'office' && a.kind === 'main';
-    const capabilities: AgentCapabilities = { canMessage: office, canInterrupt: office, canApprove: office };
     const s: AgentSnapshot = {
       id: a.id,
       sessionId: a.ref.sessionId,
@@ -2183,8 +2158,7 @@ export class AgentRegistry {
       usage: { ...a.usage },
       counters: { ...a.counters },
       createdAt: a.createdAt,
-      lastActivityAt: a.lastActivityAt,
-      capabilities
+      lastActivityAt: a.lastActivityAt
     };
     if (a.ref.subagentId) s.subagentId = a.ref.subagentId;
     if (a.parentId) s.parentId = a.parentId;
@@ -2205,7 +2179,6 @@ export class AgentRegistry {
     if (a.configDir) s.configDir = a.configDir;
     if (a.liveText) s.liveText = { ...a.liveText };
     if (a.unconfirmedSince !== undefined && a.status === 'working') s.unconfirmedSince = a.unconfirmedSince;
-    if (a.processRunning !== undefined && a.origin === 'office' && a.kind === 'main') s.processRunning = a.processRunning;
     if (a.identity) {
       s.staffId = a.identity.staffId;
       s.departmentId = a.identity.departmentId;

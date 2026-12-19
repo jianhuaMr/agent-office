@@ -1,50 +1,40 @@
 {
- "title": "Office 'end' during a pending approval; late transcript lines do not revive it; a new prompt does",
- "session": "00000000-0000-4000-8000-000000000004",
+ "title": "The session ends during a permission wait; late transcript lines do not revive it; a new prompt does",
+ "session": "scn-04",
  "steps": [
   {
    "t": 0,
-   "office": {
-    "do": "dispatch",
+   "hook": {
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+   }
+  },
+  {
+   "t": 0,
+   "hook": {
+    "hook_event_name": "UserPromptSubmit",
     "prompt": "Placeholder task"
    }
   },
   {
    "t": 2,
-   "office": {
-    "do": "sdk",
-    "message": {
-     "type": "assistant",
-     "message": {
-      "id": "msg_04a",
-      "role": "assistant",
-      "content": [
-       {
-        "type": "tool_use",
-        "id": "toolu_04",
-        "name": "Edit",
-        "input": {
-         "file_path": "/w/demo/src/a.ts",
-         "old_string": "one",
-         "new_string": "two"
-        }
-       }
-      ]
-     }
+   "hook": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_use_id": "toolu_04",
+    "tool_input": {
+     "file_path": "/w/demo/src/a.ts",
+     "old_string": "one",
+     "new_string": "two"
     }
    }
   },
   {
    "t": 3,
-   "office": {
-    "do": "approval",
-    "tool": "Edit",
-    "input": {
-     "file_path": "/w/demo/src/a.ts",
-     "old_string": "one",
-     "new_string": "two"
-    },
-    "id": "toolu_04"
+   "hook": {
+    "hook_event_name": "Notification",
+    "notification_type": "permission_prompt",
+    "message": "Claude needs your permission to use Edit"
    }
   },
   {
@@ -60,9 +50,11 @@
   },
   {
    "t": 10,
-   "office": {
-    "do": "stop"
-   }
+   "hook": {
+    "hook_event_name": "SessionEnd",
+    "reason": "prompt_input_exit"
+   },
+   "note": "the user quits the CLI while it asks"
   },
   {
    "t": 11,

@@ -182,7 +182,7 @@ describe('timeline (WP9)', () => {
     expect(toolRowNote('awaiting', guess)?.key).toBe('tl.maybeAwaitingApproval');
   });
 
-  it('the awaited tool is the newest open tool of the live turn (the one the approval names)', () => {
+  it('the awaited tool is the newest open tool of the live turn', () => {
     const tool = (name: string, endedAt?: number) => ({ name, activity: 'run', summary: name, startedAt: NOW, ...(endedAt ? { endedAt } : {}) });
     const entries = [
       { id: 'old', at: NOW - 600_000, kind: 'tool', tool: tool('Bash') },
@@ -192,8 +192,6 @@ describe('timeline (WP9)', () => {
     ] as unknown as TimelineEntry[];
     const turn = { status: 'waiting' as const, turnStartedAt: NOW - 60_000 };
     expect(awaitingToolEntry(entries, { ...turn, waiting: { reason: 'permission', certain: true } })).toBe('edit');
-    const named = { reason: 'permission' as const, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: '', input: {}, createdAt: NOW } };
-    expect(awaitingToolEntry(entries, { ...turn, waiting: named })).toBe('bash');
     expect(awaitingToolEntry(entries, { ...turn, status: 'working' })).toBeUndefined();
     expect(awaitingToolEntry(entries, { ...turn, waiting: { reason: 'question', certain: true } })).toBeUndefined();
   });

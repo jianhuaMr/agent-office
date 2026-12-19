@@ -9,7 +9,7 @@
  *
  * Each module registers its own IPC handlers (see ../shared/ipc.ts for the channel list):
  *   core    : office:getInitialState, agents:*, settings:*
- *   linkage : env:get, dispatch:*, hooks:*
+ *   linkage : env:get, hooks:*, diagnostics:selfCheck
  *   shell   : shell:*
  * and core's update/feed streams are broadcast to every window by shell.
  */
@@ -70,7 +70,7 @@ export interface StaffView {
 
 export interface CoreHandle {
   settings: SettingsStore;
-  /** inject events from other sources (hooks, sdk). Marks nothing by itself. */
+  /** inject events from other sources (hooks). Marks nothing by itself. */
   sink: EventSink;
   registry: RegistryView;
   /** (WP12) optional for older test doubles */

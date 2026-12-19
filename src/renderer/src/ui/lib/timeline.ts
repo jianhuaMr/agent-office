@@ -35,8 +35,7 @@ export function toolRowState(
 
 /**
  * The open tool an agent waiting for permission is asking about: the newest open tool of the live
- * turn (the one named by the approval request, when there is one). Undefined when not waiting for
- * permission. `entries` in any order.
+ * turn. Undefined when not waiting for permission. `entries` in any order.
  */
 export function awaitingToolEntry(
   entries: readonly TimelineEntry[],
@@ -44,11 +43,9 @@ export function awaitingToolEntry(
 ): string | undefined {
   if (agent.status !== 'waiting' || agent.waiting?.reason !== 'permission') return undefined;
   const since = agent.turnStartedAt ?? 0;
-  const want = agent.waiting.approval?.toolName;
   let best: TimelineEntry | undefined;
   for (const e of entries) {
     if (!e.tool || e.tool.endedAt || e.at < since) continue;
-    if (want && e.tool.name !== want) continue;
     if (!best || e.at >= best.at) best = e;
   }
   return best?.id;

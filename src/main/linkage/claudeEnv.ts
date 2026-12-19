@@ -1,7 +1,6 @@
 /**
- * The environment Claude Code runs in, as far as the office decides it: which config dir
- * (CLAUDE_CONFIG_DIR) precise mode writes into and which one dispatched sessions use. Pure, so
- * the rule "hooks, watching and dispatch all use the same config dir" is unit-tested.
+ * Which Claude Code config dir (CLAUDE_CONFIG_DIR) precise mode writes into. Pure, so the rule
+ * "hooks and watching use the same config dir" is unit-tested.
  */
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -27,18 +26,6 @@ export function primaryConfigDir(env: NodeJS.ProcessEnv = process.env, home = ho
 export function claudeEnvFor(processEnv: NodeJS.ProcessEnv, shellConfigDir: string | undefined, home = homedir()): NodeJS.ProcessEnv {
   if (!shellConfigDir) return processEnv;
   return { ...processEnv, CLAUDE_CONFIG_DIR: primaryConfigDir({ CLAUDE_CONFIG_DIR: shellConfigDir }, home) };
-}
-
-/**
- * Base environment of a session the office dispatches (the SDK's Claude Code child): built from
- * the same environment hooks and watching use, so the child reads the settings.json precise mode
- * wrote, logs in with the same account dir and writes its transcript where "continue in
- * terminal" (a login shell with the same CLAUDE_CONFIG_DIR) looks for it.
- */
-export function dispatchBaseEnv(claudeEnv: NodeJS.ProcessEnv, clientApp: string): NodeJS.ProcessEnv {
-  const base: NodeJS.ProcessEnv = { ...claudeEnv, CLAUDE_AGENT_SDK_CLIENT_APP: clientApp };
-  delete base.ELECTRON_RUN_AS_NODE;
-  return base;
 }
 
 /**

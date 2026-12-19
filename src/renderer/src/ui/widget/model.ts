@@ -213,7 +213,7 @@ export function refAgent(e: Pick<RosterEntry, 'agent' | 'urgentChild'>): AgentSn
 }
 
 function waitingWhat(a: AgentSnapshot, locale: Locale): string {
-  const tool = a.waiting?.approval?.toolName ?? a.currentTool?.name;
+  const tool = a.currentTool?.name;
   return waitingPhrase(a.waiting?.reason ?? 'unknown', tool, locale);
 }
 
@@ -229,13 +229,12 @@ export function activityWithElapsed(a: AgentSnapshot, now: number, locale: Local
 }
 
 /**
- * (WP9) docs/TRUST.md §2.3: "暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）", plus
- * "进程仍在运行" for office agents whose process the office knows still runs. Never "正在 X".
+ * (WP9) docs/TRUST.md §2.3: "暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）".
+ * Never "正在 X".
  */
 export function unconfirmedText(a: AgentSnapshot, now: number, locale: Locale): string {
   const last = lastSeenPhrase(a, locale);
-  const line = translate(locale, 'wdg.unconfirmed', { time: minutesLabel(Math.max(60_000, now - a.lastActivityAt), locale), last });
-  return a.processRunning ? `${line} · ${translate(locale, 'wdg.processRunning')}` : line;
+  return translate(locale, 'wdg.unconfirmed', { time: minutesLabel(Math.max(60_000, now - a.lastActivityAt), locale), last });
 }
 
 /** One-line status of a card / list row (docs/WIDGET.md §1.2, §2.2). */
@@ -331,8 +330,6 @@ export function deliveryFacts(d: Delivery, locale: Locale): string[] {
 export function waitingDetail(a: AgentSnapshot, locale: Locale): string | null {
   const want = (tool: string, what: string): string =>
     tool === 'Bash' ? translate(locale, 'wdg.wantsRun', { what: clip(what, 120) }) : translate(locale, 'wdg.wantsTo', { tool, what: clip(what, 120) });
-  const ap = a.waiting?.approval;
-  if (ap) return want(ap.toolName, ap.summary);
   const tool = a.currentTool;
   if (tool?.summary && a.waiting?.reason === 'permission') return want(tool.name, tool.summary);
   if (a.waiting?.message) return clip(a.waiting.message, 160);

@@ -1,59 +1,37 @@
 /**
- * Claude linkage: CLI detection, SDK dispatch runner, role presets, hook server + installer.
+ * Claude linkage: CLI detection, hook server + installer, the self-check. Observe-only: nothing
+ * here starts, steers or answers a Claude Code session (the office is read-only).
  *
- * IPC owned here: env:get, dispatch:*, hooks:*
+ * IPC owned here: env:get, hooks:*, diagnostics:selfCheck
  *
  * The hook server runs while precise mode is enabled (`settings.hooks.enabled`) or our
  * hooks are found in settings.json (so installed hooks never point at a dead port).
  * `~/.claude/settings.json` is only written by explicit hooks:install / hooks:uninstall.
  *
- * E2E safety: with AGENT_OFFICE_E2E=1 dispatch uses a scripted fake SDK (no Claude Code
- * process, no credentials) unless AGENT_OFFICE_E2E_REAL_SDK=1.
+ * E2E safety: with AGENT_OFFICE_E2E=1 no external program runs (no login-shell probe, no
+ * `claude --version`): the CLI is reported as found without a version, the same on every machine.
  */
 import { randomBytes } from 'node:crypto';
-import { constants as fsConstants, existsSync, promises as fsp } from 'node:fs';
-import { createRequire } from 'node:module';
+import { constants as fsConstants, promises as fsp } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app } from 'electron';
 import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
-import { loadAgentSdk, probeAgentSdk } from '../sdk';
 import { shellConfigDirOverride } from '../core/configDirs';
 import { setResumeClaudePath } from '../shell/terminal';
-import { claudeEnvFor, dispatchBaseEnv, otherHookConfigDirs, primaryConfigDir } from './claudeEnv';
-import { ClaudeLocator, sdkLaunchOptions, type ClaudeCliInfo } from './claudeLocator';
+import { claudeEnvFor, otherHookConfigDirs, primaryConfigDir } from './claudeEnv';
+import { ClaudeLocator, type ClaudeCliInfo } from './claudeLocator';
 import { HooksInstaller, chooseHookPort, hooksVersionError, resolveHookTransport } from './hooks/installer';
 import { HookServer } from './hooks/server';
 import { classifyHook, HOOK_STATS_FILE, HookCounters } from '../diagnostics/hookCounters';
 import { appFacts, buildSelfCheck } from '../diagnostics/selfCheck';
 import { scanTranscripts } from '../diagnostics/transcriptScan';
-import { OFFICE_SESSIONS_FILE, openOfficeSessionLog } from './officeSessions';
-import { listRoles } from './roles';
-import { createScriptedSdk } from './scriptedSdk';
-import { OfficeAgentRunner, codedError, type LaunchOptions, type SdkModule } from './sdkRunner';
 
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const log = (line: string): void => console.log(`[linkage] ${line}`);
 
 export { primaryConfigDir } from './claudeEnv';
-
-/** Dev only: the SDK's own platform CLI package (not shipped in packaged builds). */
-function sdkBundledCli(): string | undefined {
-  if (app.isPackaged) return undefined;
-  try {
-    const sdkEntry = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk');
-    const scope = dirname(dirname(sdkEntry)); // node_modules/@anthropic-ai
-    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
-    for (const suffix of ['', '-musl']) {
-      const p = join(scope, `claude-agent-sdk-${process.platform}-${process.arch}${suffix}`, exe);
-      if (existsSync(p)) return p;
-    }
-  } catch {
-    /* not resolvable */
-  }
-  return undefined;
-}
 
 /** Is an executable `name` in one of the `delimiter`-separated directories? */
 async function onPath(name: string, pathList: string, delimiter: string): Promise<boolean> {
@@ -80,7 +58,6 @@ function envSignature(e: ClaudeEnvInfo): string {
     e.cliFound,
     e.cliPath,
     e.cliVersion,
-    e.sdkAvailable,
     h.installed,
     h.partial,
     h.transport,
@@ -101,26 +78,25 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
 
   const locator = new ClaudeLocator({
     overridePath: () => settings.get().claudeExecutablePath,
-    sdkBundledCli,
     electronExecPath: process.execPath
   });
-  // Scripted E2E dispatch never starts Claude Code: skip the probes (login shell, `claude
-  // --version`) and report the scripted SDK as the CLI, so E2E runs are the same on every machine.
-  const scripted = E2E && process.env.AGENT_OFFICE_E2E_REAL_SDK !== '1';
-  const SCRIPTED_CLI: ClaudeCliInfo = { found: true, path: 'scripted E2E SDK (no Claude Code process)' };
+  // E2E runs no external program: skip the probes (login shell, `claude --version`) and report
+  // the CLI as found without a version, so E2E runs are the same on every machine.
+  const noProbes = E2E;
+  const E2E_CLI: ClaudeCliInfo = { found: true, path: 'E2E (no Claude Code probe)' };
   // "continue in terminal" (macOS) runs the CLI found here rather than a bare `claude`, which a
-  // Terminal window opened by the app may resolve differently (never the dev-only SDK copy)
+  // Terminal window opened by the app may resolve differently
   const rememberCli = (info: ClaudeCliInfo): ClaudeCliInfo => {
-    setResumeClaudePath(info.found && info.source !== 'sdk-bundled' ? info.path : undefined);
+    setResumeClaudePath(info.found ? info.path : undefined);
     return info;
   };
   const locateCli = (refresh?: boolean): Promise<ClaudeCliInfo> =>
-    scripted ? Promise.resolve(SCRIPTED_CLI) : (refresh ? locator.refresh() : locator.locate()).then(rememberCli);
-  if (!scripted) void locateCli(); // warm the cache (login-shell PATH probe + `claude --version`)
+    noProbes ? Promise.resolve(E2E_CLI) : (refresh ? locator.refresh() : locator.locate()).then(rememberCli);
+  if (!noProbes) void locateCli(); // warm the cache (login-shell PATH probe + `claude --version`)
 
-  // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives and which dispatched
-  // sessions run with (see below); `shellConfigDir` settles once the login-shell probe has
-  const shellConfigDir: Promise<string | undefined> = scripted
+  // the environment whose CLAUDE_CONFIG_DIR says where settings.json lives (see below);
+  // `shellConfigDir` settles once the login-shell probe has
+  const shellConfigDir: Promise<string | undefined> = noProbes
     ? Promise.resolve(undefined)
     : locator
         .shellEnv()
@@ -155,8 +131,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   const currentPort = (): number => server.port ?? settings.get().hooks.port;
 
   // 'auto' transport: the async curl command when Claude Code can run it, otherwise http.
-  // macOS/Linux: curl on the PATH Claude Code sees (login-shell PATH; the process PATH in scripted
-  // E2E runs). Windows: Git Bash, found the way Claude Code finds it (Git for Windows ships curl).
+  // macOS/Linux: curl on the PATH Claude Code sees (login-shell PATH; the process PATH in E2E
+  // runs). Windows: Git Bash, found the way Claude Code finds it (Git for Windows ships curl).
   let commandProbe: Promise<boolean> | undefined;
   const commandRunnable = (): Promise<boolean> => {
     commandProbe ??= (async () => {
@@ -166,7 +142,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
         return bash !== undefined;
       }
       if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
-      const pathList = scripted ? (process.env.PATH ?? '') : await locator.searchPath();
+      const pathList = noProbes ? (process.env.PATH ?? '') : await locator.searchPath();
       return onPath('curl', pathList, ':');
     })();
     return commandProbe;
@@ -186,10 +162,10 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     transport: targetTransport
   });
 
-  /** Precise mode needs Claude Code >= 2.1.75; an unknown version (no CLI, scripted E2E SDK) is allowed. */
+  /** Precise mode needs Claude Code >= 2.1.75; an unknown version (no CLI, E2E) is allowed. */
   async function checkCliVersion(): Promise<void> {
     const cli = await locateCli(false);
-    const tooOld = hooksVersionError(cli.found && !scripted ? cli.version : undefined);
+    const tooOld = hooksVersionError(cli.found && !noProbes ? cli.version : undefined);
     if (tooOld) throw new Error(tooOld);
   }
 
@@ -256,69 +232,15 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     };
   }
 
-  /* ------------------------------ dispatch runner ------------------------------ */
-
-  if (scripted) log('E2E mode: dispatch uses the scripted SDK (no Claude Code process is started)');
-
-  const loadSdk = async (): Promise<SdkModule> => {
-    if (scripted) return createScriptedSdk();
-    try {
-      const sdk = await loadAgentSdk();
-      return { query: sdk.query };
-    } catch (err) {
-      throw codedError('SDK_LOAD_FAILED', `Could not load the Claude Agent SDK: ${errorMessage(err)}`);
-    }
-  };
-
-  const resolveLaunch = async ({ onStderr }: { onStderr: (chunk: string) => void }): Promise<LaunchOptions> => {
-    if (scripted) return {};
-    let info = await locator.locate();
-    if (!info.found) info = await locator.refresh(); // maybe installed since the last probe
-    if (!info.found || !info.launch) {
-      void notifyEnvChanged();
-      throw codedError(
-        'CLI_NOT_FOUND',
-        info.error ?? 'Claude Code CLI (claude) was not found. Install Claude Code or set its path in Settings.'
-      );
-    }
-    // the same CLAUDE_CONFIG_DIR as hooks and watching (not bare process.env): wait for the probe
-    const base = dispatchBaseEnv(claudeEnvFor(process.env, await shellConfigDir), `agent-office/${app.getVersion()}`);
-    const env = await locator.childEnv(base);
-    return { ...sdkLaunchOptions(info.launch, { onStderr }), env };
-  };
-
-  // (v0.2.1) which sessions the office dispatched, for the version that removes dispatch
-  const officeSessions = openOfficeSessionLog({ filePath: settings.filePath ? join(dirname(settings.filePath), OFFICE_SESSIONS_FILE) : '', log });
-  const runner = new OfficeAgentRunner({
-    sink: core.sink,
-    settings,
-    loadSdk,
-    resolveLaunch,
-    isKnownAgent: (id) => core.registry.get(id) !== undefined,
-    // (WP9) the registry's view of the turn: a process exit closes it as an error (TRUST §2.2)
-    turnOpen: (id) => {
-      const st = core.registry.get(id)?.status;
-      return st === 'working' || st === 'waiting';
-    },
-    onDispatched: (rec) => void officeSessions.record(rec),
-    log
-  });
-
   /* ------------------------------ env info ------------------------------ */
 
   async function env(refresh?: boolean): Promise<ClaudeEnvInfo> {
     if (refresh) commandProbe = undefined;
-    const [cli, sdk, hooks] = await Promise.all([
-      locateCli(refresh),
-      probeAgentSdk(),
-      hooksStatus()
-    ]);
+    const [cli, hooks] = await Promise.all([locateCli(refresh), hooksStatus()]);
     return {
       cliFound: cli.found,
       ...(cli.path ? { cliPath: cli.path } : {}),
       ...(cli.version ? { cliVersion: cli.version } : {}),
-      sdkAvailable: sdk.available,
-      ...(sdk.error ? { sdkError: sdk.error } : {}),
       configDirs: core.configDirStats().map((d) => ({ path: d.path, exists: d.exists, sessionCount: d.sessionCount })),
       hooks,
       platform: process.platform,
@@ -376,12 +298,6 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       }
       return info;
     }),
-    handle('dispatch:roles', () => listRoles()),
-    handle('dispatch:start', (_e, spec) => runner.dispatch(spec)),
-    handle('dispatch:send', (_e, agentId, text) => runner.send(agentId, text)),
-    handle('dispatch:interrupt', (_e, agentId) => runner.interrupt(agentId)),
-    handle('dispatch:stop', (_e, agentId) => runner.stop(agentId)),
-    handle('dispatch:approve', (_e, agentId, requestId, decision) => runner.respond(agentId, requestId, decision)),
     handle('hooks:preview', async () => {
       await checkCliVersion();
       return installer.preview();
@@ -446,7 +362,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
   // in our environment. The login-shell probe (already running for the PATH, once per launch, in
   // the background — startup never waits for it) reports it; when it applies, the watched dirs
   // and the settings.json precise mode uses follow it, without a restart.
-  if (!scripted) {
+  if (!noProbes) {
     void shellConfigDir.then(async (dir) => {
       if (!dir || disposed) return;
       claudeEnv = claudeEnvFor(process.env, dir);
@@ -467,7 +383,6 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       disposed = true;
       offSettings();
       disposeIpc();
-      runner.disposeAll();
       await server.stop().catch(() => undefined);
       await hookCounters.dispose();
     }

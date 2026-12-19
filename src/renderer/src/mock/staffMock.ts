@@ -2,13 +2,13 @@
  * (WP10/WP12) The staff side of the browser mock: the synthetic directory of
  * `buildDemoDirectory` made live — name / title / wardrobe and department edits apply in memory
  * and are pushed as `staff:update`, deliveries the user has seen stay in each person's history,
- * the dispatch preview names who would take a task, and `delivery:open` checks a path the way
+ * and `delivery:open` checks a path the way
  * the main process does (only verified files of that delivery or history; code is only
  * revealed; `demo://` files never open). Everything here is invented and never persisted.
  */
 import { canOpenWithDefaultApp } from '@shared/delivery';
 import { buildDemoDirectory, type DemoStaffResult } from '@shared/demoStaff';
-import type { DeliveryRef, DepartmentPatch, StaffPatch, StaffPreview } from '@shared/ipc';
+import type { DeliveryRef, DepartmentPatch, StaffPatch } from '@shared/ipc';
 import {
   autoTheme,
   autoTitle,
@@ -96,7 +96,7 @@ export class StaffMock {
       // "present" = in the office right now; an agent that clocked out is not
       if (agent?.status === 'offline') delete s.presentAgentId;
       if (agent && s.kind === 'staff' && agent.createdAt > this.openedAt) {
-        // hired just now (a dispatched task): nothing invented, the record starts today
+        // hired just now (a new session): nothing invented, the record starts today
         s.hiredAt = agent.createdAt;
         s.workDays = 1;
         s.recent = [];
@@ -267,19 +267,6 @@ export class StaffMock {
       this.areas = areas;
     }
     return this.push(true);
-  }
-
-  /* ------------------------------------------------------------ dispatch preview */
-
-  preview(cwd: string): StaffPreview {
-    const key = cwd.replace(/[\\/]+$/, '');
-    const dir = this.directory();
-    const d = dir.departments.find((x) => key === x.projectKey || key.startsWith(`${x.projectKey}/`));
-    if (!d) return { departmentName: key.split(/[\\/]/).filter(Boolean).pop() ?? key };
-    const free = dir.staff
-      .filter((s) => s.departmentId === d.id && s.kind === 'staff' && !s.presentAgentId)
-      .sort((a, b) => a.slot - b.slot)[0];
-    return free ? { departmentName: d.name, staffName: free.name } : { departmentName: d.name };
   }
 
   /* ------------------------------------------------------------ delivery:open */

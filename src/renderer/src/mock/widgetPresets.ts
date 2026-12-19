@@ -135,17 +135,14 @@ function agentFrom(spec: Spec, i: number, now: number, english: boolean): AgentS
       return makeFakeAgent(
         {
           ...base,
-          origin: 'office',
           status: 'waiting',
           activity: 'running',
           title: english ? 'Publish 0.4.0 to npm' : '发布 0.4.0 到 npm',
           currentTool: tool('Bash', { command: 'npm publish --access public' }, since),
-          capabilities: { canMessage: true, canInterrupt: true, canApprove: true },
           waiting: {
             reason: 'permission',
             certain: true,
-            message: english ? 'Claude wants to run: npm publish --access public' : 'Claude 想要运行：npm publish --access public',
-            approval: { requestId: `req-${id}`, toolName: 'Bash', summary: 'npm publish --access public', input: { command: 'npm publish --access public' }, createdAt: since }
+            message: english ? 'Claude wants to run: npm publish --access public' : 'Claude 想要运行：npm publish --access public'
           }
         },
         now

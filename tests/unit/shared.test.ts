@@ -165,8 +165,8 @@ describe('preload helpers', () => {
   });
 
   it('strips Electron remote-method prefixes from errors', () => {
-    const e = cleanIpcError(new Error("Error invoking remote method 'dispatch:start': Error: dispatch is not implemented yet"));
-    expect(e.message).toBe('dispatch is not implemented yet');
+    const e = cleanIpcError(new Error("Error invoking remote method 'staff:edit': Error: NOT_FOUND: no such staff member"));
+    expect(e.message).toBe('NOT_FOUND: no such staff member');
     expect(cleanIpcError(new Error("Error invoking remote method 'x': TypeError: bad")).message).toBe('bad');
     expect(cleanIpcError('plain').message).toBe('plain');
   });

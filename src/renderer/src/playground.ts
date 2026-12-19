@@ -200,13 +200,11 @@ function showcase(): AgentSnapshot[] {
       status: 'waiting',
       age: 15,
       extra: {
-        origin: 'office',
-        capabilities: { canMessage: true, canInterrupt: true, canApprove: true },
+        currentTool: { id: 'sc-approval-t', name: 'Edit', activity: 'writing', summary: 'src/main/index.ts', startedAt: clock() - 15_000 },
         waiting: {
           reason: 'permission',
           certain: true,
-          message: 'Edit src/main/index.ts',
-          approval: { requestId: 'req-1', toolName: 'Edit', summary: 'src/main/index.ts', input: {}, createdAt: clock() - 15_000 }
+          message: 'Edit src/main/index.ts'
         }
       }
     })

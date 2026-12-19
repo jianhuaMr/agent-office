@@ -309,15 +309,6 @@ function ClaudeTab(): React.JSX.Element {
             </dd>
             <dt>{t('settings.cli.version')}</dt>
             <dd>{env?.cliVersion ?? '—'}</dd>
-            <dt>{t('settings.sdk')}</dt>
-            <dd>
-              {env ? (
-                <StatusLine ok={env.sdkAvailable}>{env.sdkAvailable ? t('settings.sdk.ok') : t('settings.sdk.fail')}</StatusLine>
-              ) : (
-                '—'
-              )}
-              {env && !env.sdkAvailable && env.sdkError ? <div className="ao-mono-small">{env.sdkError}</div> : null}
-            </dd>
           </dl>
         </div>
         <SettingRow label={t('settings.cli.override')} description={t('settings.cli.override.desc')} htmlFor="set-cli">

@@ -22,7 +22,6 @@ function agent(over: Partial<AgentSnapshot> = {}): AgentSnapshot {
     counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 1 },
     createdAt: 0,
     lastActivityAt: 0,
-    capabilities: { canMessage: false, canInterrupt: false, canApprove: false },
     ...over
   };
 }

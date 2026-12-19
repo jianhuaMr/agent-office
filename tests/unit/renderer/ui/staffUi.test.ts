@@ -310,14 +310,6 @@ describe('mock directory (browser mock)', () => {
     expect(mock.editDepartment(fin.id, { name: '财'.repeat(40) }).departments.find((x) => x.id === fin.id)?.name).toHaveLength(40);
     expect(() => mock.editDepartment(fin.id, { name: '财'.repeat(41) })).toThrow(/too long/);
   });
-
-  it('dispatch preview: a free person of the department, or a new hire', () => {
-    const { mock } = make([agent('a', { status: 'working' })]);
-    const p = mock.preview(FIN);
-    expect(p.departmentName).toBeTruthy();
-    expect(p.staffName).toBeTruthy();
-    expect(mock.preview('/work/brand-new').staffName).toBeUndefined();
-  });
 });
 
 describe('mock read-only directory', () => {

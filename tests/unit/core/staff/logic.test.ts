@@ -17,7 +17,6 @@ import {
   isGeneratedName,
   localDayKey,
   migrate,
-  nextFreeStaff,
   pruneFile,
   recordActivity,
   recordTurn,
@@ -191,8 +190,10 @@ describe('binding', () => {
     const x = bindStaff(file, { agentId: 'a', departmentId: fin, kind: 'staff', seed: 1 }, new Set(), T0).staff;
     const y = bindStaff(file, { agentId: 'b', departmentId: docs, kind: 'staff', seed: 2 }, new Set([x.id]), T0).staff;
     expect([x.slot, y.slot]).toEqual([0, 0]);
-    expect(nextFreeStaff(file, fin, new Set([x.id]))).toBeUndefined();
-    expect(nextFreeStaff(file, fin, new Set())).toBe(x);
+    // a busy seat is not given away (a new session hires), a free one is taken again
+    expect(bindStaff(structuredClone(file), { agentId: 'c', departmentId: fin, kind: 'staff', seed: 3 }, new Set([x.id]), T0).hired).toBe(true);
+    const again = bindStaff(structuredClone(file), { agentId: 'c', departmentId: fin, kind: 'staff', seed: 3 }, new Set(), T0);
+    expect([again.hired, again.staff.id]).toEqual([false, x.id]);
   });
 
   it('interns: per department and subagent type, the smallest free intern seat', () => {
@@ -206,7 +207,7 @@ describe('binding', () => {
     // later: a new Explore subagent alone is the same Explore intern as always
     expect(bindStaff(file, { agentId: 's2/y1', departmentId: d, kind: 'intern', internType: 'Explore', seed: 9 }, new Set(), T0 + DAY_MS).staff).toBe(e1);
     // interns never take a staff seat
-    expect(nextFreeStaff(file, d, new Set())).toBeUndefined();
+    expect(bindStaff(structuredClone(file), { agentId: 's3', departmentId: d, kind: 'staff', seed: 10 }, new Set(), T0).hired).toBe(true);
   });
 });
 
@@ -500,7 +501,7 @@ describe('migration', () => {
 });
 
 describe('migration (WP12): names stay unique', () => {
-  it('clashing nicknames / dispatch names: the first keeps it, the next gets a visible suffix', () => {
+  it('clashing nicknames: the first keeps it, the next gets a visible suffix', () => {
     const { file, dept } = setup();
     const fin = dept('/work/demo-finance');
     const docs = dept('/work/demo-docs');

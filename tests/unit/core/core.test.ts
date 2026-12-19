@@ -141,13 +141,12 @@ describe('startCore', () => {
 
   it('accepts events from other modules through the sink', async () => {
     const { core } = await boot({ withSession: false });
-    core.sink.emit({ type: 'session.meta', origin: 'office', role: 'reviewer', displayName: 'Ada', ref: { sessionId: 'office-1' }, at: Date.now(), source: 'sdk' });
+    core.sink.emit({ type: 'session.meta', sessionStart: true, ref: { sessionId: 'hook-1' }, at: Date.now(), source: 'hook' });
     core.sink.emitMany([
-      { type: 'user.prompt', text: 'Review PR', ref: { sessionId: 'office-1' }, at: Date.now(), source: 'sdk' },
-      { type: 'waiting', reason: 'permission', certain: true, ref: { sessionId: 'office-1' }, at: Date.now(), source: 'sdk' }
+      { type: 'user.prompt', text: 'Review PR', ref: { sessionId: 'hook-1' }, at: Date.now(), source: 'hook' },
+      { type: 'waiting', reason: 'permission', certain: true, ref: { sessionId: 'hook-1' }, at: Date.now(), source: 'hook' }
     ]);
-    expect(core.registry.get('office-1')).toMatchObject({ origin: 'office', status: 'waiting', displayName: 'Ada' });
-    expect(core.registry.get('office-1')?.capabilities.canApprove).toBe(true);
+    expect(core.registry.get('hook-1')).toMatchObject({ origin: 'cli', status: 'waiting', lastPrompt: 'Review PR' });
   });
 
   it('watches added extra config dirs and forgets removed ones', async () => {
@@ -301,9 +300,6 @@ describe('startCore', () => {
     await expect(invoke('staff:edit', staffId, { evil: 1 })).rejects.toThrow(/unknown/);
     await expect(invoke('departments:edit', 'nope', { pinned: true })).rejects.toThrow(/NOT_FOUND|department/);
     await expect(invoke('departments:edit', st.staff?.departments[0]?.id, { theme: 'space' })).rejects.toThrow(/theme/);
-    await expect(invoke('staff:preview', 5)).rejects.toThrow(/cwd/);
-    expect(await invoke('staff:preview', join(work, 'sub'))).toEqual({ departmentName: 'demo-ledger' });
-    expect(((await invoke('staff:get')) as StaffDirectory).departments).toHaveLength(1); // preview persists nothing
     expect(await invoke('staff:edit', staffId, { title: 'Ledger keeper' })).toMatchObject({ id: staffId, title: 'Ledger keeper' });
 
     // a verified deliverable, opened through delivery:open

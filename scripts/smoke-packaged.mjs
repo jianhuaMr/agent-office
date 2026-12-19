@@ -15,8 +15,7 @@
  * Isolation (the same mechanism as tests/e2e/helpers.ts `launchApp`): the app runs in E2E mode
  * (AGENT_OFFICE_E2E=1) with a temp userData (AGENT_OFFICE_USER_DATA) and a temp
  * CLAUDE_CONFIG_DIR, so it reads and writes nothing outside one temp directory, watches no real
- * ~/.claude, starts no external program and uses the scripted fake SDK. The temp directory is
- * removed at the end.
+ * ~/.claude and starts no external program. The temp directory is removed at the end.
  *
  * Assertions, in order (the first failure ends the run with exit code 1):
  *  1. the main process logs its boot line (`[agent-office] booted`, printed in E2E mode);

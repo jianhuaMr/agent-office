@@ -1,15 +1,9 @@
 /**
  * Source-agnostic events consumed by the AgentRegistry (main process).
- * Produced by: TranscriptSource (jsonl), HookServer (http hooks), SdkRunner (Agent SDK), DemoSource.
+ * Produced by: TranscriptSource (jsonl), HookServer (http hooks), DemoSource.
  * Owned by the architect.
  */
-import type {
-  AgentOrigin,
-  ApprovalRequest,
-  TodoItem,
-  TokenUsage,
-  WaitingReason
-} from './types';
+import type { AgentOrigin, TodoItem, TokenUsage, WaitingReason } from './types';
 
 export interface AgentRef {
   sessionId: string;
@@ -17,7 +11,7 @@ export interface AgentRef {
   subagentId?: string;
 }
 
-export type SourceKind = 'transcript' | 'hook' | 'sdk' | 'demo';
+export type SourceKind = 'transcript' | 'hook' | 'demo';
 
 export interface EventBase {
   ref: AgentRef;
@@ -51,19 +45,12 @@ export type NormalizedEventBody =
       title?: string;
       firstPrompt?: string;
       origin?: AgentOrigin;
-      role?: string;
-      displayName?: string;
       /**
-       * (WP9) the session (re)started: the SessionStart hook (startup / resume / clear) or an
-       * office dispatch / resume. With `user.prompt` the only thing that brings back an agent
-       * whose session ended (docs/TRUST.md §2.2).
+       * (WP9) the session (re)started: the SessionStart hook (startup / resume / clear). With
+       * `user.prompt` the only thing that brings back an agent whose session ended
+       * (docs/TRUST.md §2.2).
        */
       sessionStart?: boolean;
-      /**
-       * (WP9) office agents: whether the Claude Code process the office started is running
-       * (bookkeeping from the dispatch runner, not evidence of work by itself).
-       */
-      processRunning?: boolean;
     }
   | {
       type: 'subagent.meta';
@@ -102,7 +89,6 @@ export type NormalizedEventBody =
       reason: WaitingReason;
       message?: string;
       certain: boolean;
-      approval?: ApprovalRequest;
     }
   | { type: 'waiting.cleared' }
   | { type: 'todos'; todos: TodoItem[] }

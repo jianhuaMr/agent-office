@@ -21,6 +21,11 @@ const T0 = Date.parse('2026-12-17T09:00:00.000Z');
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+
+/** the folder's department key is resolved (a git probe), so binding a session there is synchronous */
+function knowFolder(staff: StaffService, cwd: string): Promise<unknown> {
+  return (staff as unknown as { resolveKey(c: string): Promise<unknown> }).resolveKey(cwd);
+}
 const REPOS = ['/work/demo-finance', '/work/demo-docs'];
 
 const dirs: string[] = [];
@@ -193,7 +198,7 @@ describe('StaffService with the registry', () => {
     const log: Ev[] = [...turn('sess-a', T0 + MIN, true), ...turn('sess-b', T0 + 45 * MIN, true), ...turn('sess-a', T0 + 100 * MIN)];
 
     const first = await boot(ud, T0);
-    await first.staff.preview('/work/demo-finance'); // the folder is known: binding is synchronous
+    await knowFolder(first.staff, '/work/demo-finance'); // the folder is known: binding is synchronous
     for (const e of log) {
       first.clock.t = e.at;
       first.reg.tick(e.at);
@@ -230,7 +235,7 @@ describe('StaffService with the registry', () => {
   it('(WP12) a returning session whose person another present session holds is announced as its new person', async () => {
     const ud = userData();
     const first = await boot(ud, T0);
-    await first.staff.preview('/work/demo-finance');
+    await knowFolder(first.staff, '/work/demo-finance');
     first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
     first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
     const p = first.reg.get('old')!.staffId!;
@@ -351,7 +356,7 @@ describe('StaffService with the registry', () => {
     it(`(WP12) a returning session never announced as the held person: ${variant === 'ask' ? 'first event is a question' : 'back in a folder not resolved yet'}`, async () => {
       const ud = userData();
       const first = await boot(ud, T0);
-      await first.staff.preview('/work/demo-finance');
+      await knowFolder(first.staff, '/work/demo-finance');
       first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
       first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
       const p = first.reg.get('old')!.staffId!;
@@ -393,7 +398,7 @@ describe('StaffService with the registry', () => {
   it('(WP12) a returning session in another folder not resolved yet goes without a person until it is, never the held one', async () => {
     const ud = userData();
     const first = await boot(ud, T0);
-    await first.staff.preview('/work/demo-finance');
+    await knowFolder(first.staff, '/work/demo-finance');
     first.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'old' });
     first.send({ type: 'user.prompt', text: 'one' }, { session: 'old' });
     const p = first.reg.get('old')!.staffId!;
@@ -421,7 +426,7 @@ describe('StaffService with the registry', () => {
 
   it('(WP12) two sessions present at once on one person: the later arrival gets another seat', async () => {
     const b = await boot(userData(), T0);
-    await b.staff.preview('/work/demo-finance');
+    await knowFolder(b.staff, '/work/demo-finance');
     b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p1' });
     b.send({ type: 'user.prompt', text: 'one' }, { session: 'p1' });
     b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'p2' });
@@ -513,28 +518,11 @@ describe('StaffService with the registry', () => {
     expect(() => b.staff.renameAgent('nobody', 'x')).toThrow(/NOT_FOUND/);
   });
 
-  it('preview: who takes a dispatched task, without writing anything', async () => {
-    const ud = userData();
-    const b = await boot(ud, T0);
-    expect(await b.staff.preview('/work/demo-finance/sub')).toEqual({ departmentName: 'demo-finance' });
-    b.send({ type: 'session.meta', cwd: '/work/demo-finance' }, { session: 'z' });
-    b.send({ type: 'user.prompt', text: 'hi' }, { session: 'z' });
-    await bound(b, 'z');
-    const name = b.reg.get('z')!.displayName;
-    // z is in the office: the next session would be a new hire
-    expect(await b.staff.preview('/work/demo-finance')).toEqual({ departmentName: 'demo-finance' });
-    b.staff.editDepartment(b.reg.get('z')!.departmentId, { name: '财务部' });
-    b.send({ type: 'session.end' }, { session: 'z' });
-    b.staff.reconcile();
-    expect(await b.staff.preview('/work/demo-finance/x')).toEqual({ departmentName: '财务部', staffName: name });
-    await expect(b.staff.preview(42)).rejects.toThrow(/INVALID_ARGS/);
-  });
-
   it('demo agents get an in-memory directory; edits stay in memory', async () => {
     const ud = userData();
     const b = await boot(ud, T0);
     const o = { session: 'demo-1', source: 'demo' as const };
-    b.send({ type: 'session.meta', cwd: '/work/finance-reports', displayName: '阿青' }, o);
+    b.send({ type: 'session.meta', cwd: '/work/finance-reports' }, o);
     b.send({ type: 'user.prompt', text: 'demo work' }, o);
     b.staff.reconcile();
     const a = b.reg.get('demo-1')!;
@@ -607,10 +595,6 @@ describe('StaffService with the registry', () => {
 
   it('(WP12) home, Desktop and Downloads share one temporary group: seats bounded by concurrency, not folders', async () => {
     const b = await boot(userData(), T0);
-    expect(await b.staff.preview('/home/u/Downloads/a')).toEqual({ departmentName: '临时项目组' });
-    b.locale.value = 'en';
-    expect(await b.staff.preview('/home/u/Desktop/b')).toEqual({ departmentName: 'Temporary projects' });
-    b.locale.value = 'zh-CN';
     b.send({ type: 'session.meta', cwd: '/home/u/Downloads/a' }, { session: 't1' });
     b.send({ type: 'user.prompt', text: 'one' }, { session: 't1' });
     b.send({ type: 'session.meta', cwd: '/home/u/Desktop/b' }, { session: 't2' });
@@ -632,6 +616,8 @@ describe('StaffService with the registry', () => {
     const dir = b.staff.directory();
     expect(dir.departments).toEqual([expect.objectContaining({ id: 'd-temporary', name: '临时项目组', area: 4, temporary: true })]);
     expect(dir.staff.map((p) => p.id)).toEqual([p1, p2]);
+    b.locale.value = 'en';
+    expect(b.staff.directory().departments.map((d) => d.name)).toEqual(['Temporary projects']);
   });
 
   it('(WP12) migration: per-folder temporary departments of an older file fold into the shared group', async () => {

@@ -131,7 +131,7 @@ describe('markdown-lite', () => {
 
 describe('errors', () => {
   it('parses code prefixes from rejected IPC promises', () => {
-    expect(parseError(new Error('CLI_NOT_FOUND: claude was not found'))).toEqual({ code: 'CLI_NOT_FOUND', detail: 'claude was not found' });
+    expect(parseError(new Error('NOT_FOUND: no such staff member'))).toEqual({ code: 'NOT_FOUND', detail: 'no such staff member' });
     expect(parseError('Error: CWD_INVALID: /nope')).toEqual({ code: 'CWD_INVALID', detail: '/nope' });
     expect(parseError(new Error('plain failure')).code).toBeNull();
     expect(isKnownCode('BUSY')).toBe(true);
@@ -139,8 +139,8 @@ describe('errors', () => {
   });
 
   it('localizes known codes and keeps unknown messages', () => {
-    expect(localizeError(new Error('CLI_NOT_FOUND: x'), 'zh-CN')).toBe(zhCN['error.CLI_NOT_FOUND']);
-    for (const code of ['SDK_LOAD_FAILED', 'CWD_INVALID', 'NOT_FOUND', 'NOT_OFFICE_AGENT', 'BUSY'] as const) {
+    expect(localizeError(new Error('CWD_INVALID: x'), 'zh-CN')).toBe(zhCN['error.CWD_INVALID']);
+    for (const code of ['CWD_INVALID', 'NOT_FOUND', 'BUSY'] as const) {
       expect(localizeError(new Error(`${code}: detail`), 'en').length).toBeGreaterThan(0);
     }
     expect(localizeError(new Error('disk full'), 'en')).toContain('disk full');

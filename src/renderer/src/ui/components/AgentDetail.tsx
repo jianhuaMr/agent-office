@@ -672,8 +672,7 @@ const TL_ICON: Record<TimelineEntry['kind'], IconName> = {
   tool: 'gear',
   status: 'dot',
   subagent: 'user',
-  error: 'warning',
-  approval: 'lock'
+  error: 'warning'
 };
 
 function useTimeline(agent: AgentSnapshot): { entries: TimelineEntry[] | null; failed: boolean } {

@@ -8,7 +8,8 @@
  * - `firstRunAt` is set the first time the file is created (or when it is unreadable / corrupt):
  *   every turn that ended before it counts as seen, so the very first launch does not greet the
  *   user with a document in every hand.
- * - `ended` (v0.2.0, optional): when a session ended (SessionEnd hook, office end, dispatch exit).
+ * - `ended` (v0.2.0, optional): when a session ended (SessionEnd hook; up to 0.2.1 also the
+ *   office's end button and a dispatched process exiting).
  *   Transcripts carry no session end, so without it the replay after a restart would bring an
  *   ended session back into the office (TRUST.md §2.2 "ended means ended").
  * - acks and ends older than `ACK_RETENTION_MS` (48 h) are dropped: by then every turn they cover is far

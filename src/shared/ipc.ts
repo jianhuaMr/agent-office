@@ -12,16 +12,13 @@ import type { AppearanceOverride, DepartmentTheme, StaffDirectory, StaffInfo } f
 import type {
   AgentId,
   AgentsUpdate,
-  ApprovalDecision,
   BoardDisplayOption,
   BoardStatus,
   ClaudeEnvInfo,
-  DispatchSpec,
   FeedItem,
   HooksPreview,
   HooksStatus,
   Locale,
-  RolePreset,
   Settings,
   TimelineEntry,
   UpdateStatus
@@ -75,13 +72,6 @@ export interface DeliveryRef {
  */
 export type DeliveryOpenError = 'delivery:not-allowed' | 'delivery:not-found' | 'delivery:demo' | 'delivery:open-failed';
 
-/** (WP12) who would take a dispatched task in `cwd` (the dispatch dialog's preview) */
-export interface StaffPreview {
-  departmentName: string;
-  /** absent = a new person would be hired */
-  staffName?: string;
-}
-
 export interface ResumeResult {
   ok: boolean;
   /** the shell command that resumes the session (also useful for copy-to-clipboard) */
@@ -105,18 +95,11 @@ export interface IpcInvoke {
   'staff:get': { args: []; ret: StaffDirectory };
   'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
   'departments:edit': { args: [departmentId: string, patch: DepartmentPatch]; ret: StaffDirectory };
-  'staff:preview': { args: [cwd: string]; ret: StaffPreview };
   /** (WP10) open / reveal a verified deliverable (validated in main, docs/OFFICE.md §2.5) */
   'delivery:open': { args: [ref: DeliveryRef, path: string, action: 'open' | 'reveal']; ret: void };
   'settings:get': { args: []; ret: Settings };
   'settings:update': { args: [patch: DeepPartial<Settings>]; ret: Settings };
   'env:get': { args: [refresh?: boolean]; ret: ClaudeEnvInfo };
-  'dispatch:roles': { args: []; ret: RolePreset[] };
-  'dispatch:start': { args: [spec: DispatchSpec]; ret: { agentId: AgentId } };
-  'dispatch:send': { args: [agentId: AgentId, text: string]; ret: void };
-  'dispatch:interrupt': { args: [agentId: AgentId]; ret: void };
-  'dispatch:stop': { args: [agentId: AgentId]; ret: void };
-  'dispatch:approve': { args: [agentId: AgentId, requestId: string, decision: ApprovalDecision]; ret: void };
   'hooks:preview': { args: []; ret: HooksPreview };
   'hooks:install': { args: []; ret: HooksStatus };
   'hooks:uninstall': { args: []; ret: HooksStatus };
@@ -170,8 +153,6 @@ export interface IpcEvents {
   'env:changed': ClaudeEnvInfo;
   /** tray / notification / widget asked the main window to focus an agent */
   'ui:focusAgent': AgentId;
-  /** tray asked to open the dispatch dialog */
-  'ui:openDispatch': null;
   /** (WP9) the widget asked the main window to open a settings tab (ShowMainOptions.settingsTab) */
   'ui:openSettings': ShowMainSettingsTab;
   'update:status': UpdateStatus;
@@ -205,17 +186,10 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'staff:get',
   'staff:edit',
   'departments:edit',
-  'staff:preview',
   'delivery:open',
   'settings:get',
   'settings:update',
   'env:get',
-  'dispatch:roles',
-  'dispatch:start',
-  'dispatch:send',
-  'dispatch:interrupt',
-  'dispatch:stop',
-  'dispatch:approve',
   'hooks:preview',
   'hooks:install',
   'hooks:uninstall',
@@ -247,7 +221,6 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'settings:changed',
   'env:changed',
   'ui:focusAgent',
-  'ui:openDispatch',
   'ui:openSettings',
   'update:status',
   'ui:returned',
@@ -274,21 +247,12 @@ export interface OfficeAPI {
   editStaff(staffId: string, patch: StaffPatch): Promise<StaffInfo>;
   /** (WP12) */
   editDepartment(departmentId: string, patch: DepartmentPatch): Promise<StaffDirectory>;
-  /** (WP12) */
-  previewStaff(cwd: string): Promise<StaffPreview>;
   /** (WP10) rejects with a `DeliveryOpenError` code in the message */
   openDelivery(ref: DeliveryRef, path: string, action: 'open' | 'reveal'): Promise<void>;
 
   getSettings(): Promise<Settings>;
   updateSettings(patch: DeepPartial<Settings>): Promise<Settings>;
   getEnv(refresh?: boolean): Promise<ClaudeEnvInfo>;
-
-  listRoles(): Promise<RolePreset[]>;
-  dispatch(spec: DispatchSpec): Promise<{ agentId: AgentId }>;
-  sendMessage(agentId: AgentId, text: string): Promise<void>;
-  interrupt(agentId: AgentId): Promise<void>;
-  stopAgent(agentId: AgentId): Promise<void>;
-  respondApproval(agentId: AgentId, requestId: string, decision: ApprovalDecision): Promise<void>;
 
   hooksPreview(): Promise<HooksPreview>;
   hooksInstall(): Promise<HooksStatus>;
@@ -321,7 +285,6 @@ export interface OfficeAPI {
   onSettings(cb: (s: Settings) => void): Unsubscribe;
   onEnv(cb: (e: ClaudeEnvInfo) => void): Unsubscribe;
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
-  onOpenDispatch(cb: () => void): Unsubscribe;
   /** (WP9) */
   onOpenSettings(cb: (tab: ShowMainSettingsTab) => void): Unsubscribe;
   onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;

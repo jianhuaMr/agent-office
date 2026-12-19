@@ -9,7 +9,7 @@
  *                                  no blocking dialogs, boot diagnostics on stdout, console
  *                                  mirrored to globalThis.__agentOfficeLogs (see ./e2e.ts);
  *                                  only $CLAUDE_CONFIG_DIR is watched (not ~/.claude),
- *                                  dispatch uses a scripted fake SDK, no external programs
+ *                                  no external programs (no CLI / login-shell probes)
  *   ELECTRON_DISABLE_SANDBOX=1     (Electron's own) same as --no-sandbox; needed as root on Linux
  */
 import { resolve, join } from 'node:path';
@@ -20,7 +20,6 @@ import { startCore } from './core';
 import { startShell } from './shell';
 import { startLinkage } from './linkage';
 import { errorMessage } from './ipc';
-import { probeAgentSdk } from './sdk';
 import { e2eClock, installE2EHooks } from './e2e';
 import { beforeQuitPlan, handlesSystemShutdown, type QuitState } from './quitPolicy';
 
@@ -50,7 +49,7 @@ if (process.env.AGENT_OFFICE_USER_DATA) {
  * No network traffic of our own: Chromium's component updater (Widevine CDM, CRLSets, …)
  * and its other background services would otherwise contact Google endpoints on their own
  * (blocked by corporate proxies, surprising for a local-only app). The only sockets the app
- * opens are the hook server on 127.0.0.1 and — for dispatch — the user's own `claude` CLI.
+ * opens are the hook server on 127.0.0.1 (and the update check, when it is on).
  * (Spellcheck dictionary downloads are cancelled below.)
  */
 for (const sw of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) {
@@ -93,8 +92,6 @@ async function boot(): Promise<void> {
 
   if (DEV || E2E) {
     log(`booted (version ${app.getVersion()}, electron ${process.versions.electron}, userData ${app.getPath('userData')})`);
-    const sdk = await probeAgentSdk();
-    log(`agent-sdk query: ${sdk.queryType}${sdk.error ? ` (error: ${sdk.error})` : ''}`);
   }
 }
 

@@ -153,7 +153,7 @@ export function resolveHookTransport(
 
 /**
  * Version gate: `CLI_TOO_OLD:2.1.75` when the first `x.y.z` of `cliVersion` is older than
- * MIN_HOOKS_CLI_VERSION; an unknown version (no CLI found, scripted E2E SDK) passes.
+ * MIN_HOOKS_CLI_VERSION; an unknown version (no CLI found, E2E) passes.
  */
 export function hooksVersionError(cliVersion: string | undefined): string | undefined {
   const m = /(\d+)\.(\d+)\.(\d+)/.exec(cliVersion ?? '');

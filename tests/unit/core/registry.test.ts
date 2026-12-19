@@ -298,7 +298,7 @@ describe('AgentRegistry: waiting', () => {
     expect(u.get().status).toBe('offline');
   });
 
-  it('certain waits are cleared by newer events only; approvals only explicitly', () => {
+  it('certain waits are cleared by newer events or an explicit clear only', () => {
     const s = setup();
     s.reg.finishInitialLoad();
     s.send({ type: 'user.prompt', text: 'x' });
@@ -315,43 +315,10 @@ describe('AgentRegistry: waiting', () => {
     s.send({ type: 'tool.end', toolUseId: 'w1', isError: false }, { source: 'hook' });
     expect(s.get().status).toBe('working');
 
-    const approval = { requestId: 'r1', toolName: 'Edit', summary: 'src/a.ts', input: {}, createdAt: s.clock.t };
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval }, { source: 'sdk' });
-    s.clock.advance(1 * SEC);
-    s.send({ type: 'assistant.thinking' }, { source: 'sdk' });
-    s.send({ type: 'tool.start', toolUseId: 'e1', name: 'Edit', input: {} }, { source: 'sdk' });
-    expect(s.get().waiting?.approval?.requestId).toBe('r1');
-    expect(s.reg.timeline('s1').some((t) => t.kind === 'approval')).toBe(true);
-    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
-    expect(s.get()).toMatchObject({ status: 'working', activity: 'writing' });
-  });
-
-  it('an office approval is not replaced or announced again by a second report of the same wait', () => {
-    const s = setup();
-    s.reg.finishInitialLoad();
-    s.send({ type: 'user.prompt', text: 'x' }, { source: 'sdk' });
-    const waits = (): number => s.feed.filter((f) => f.kind === 'waiting').length;
-    const approval = { requestId: 'r1', toolName: 'Bash', summary: 'npm test', input: {}, createdAt: s.clock.t };
-    // the office asks first, the Notification hook reports the same wait right after
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval }, { source: 'sdk' });
-    s.clock.advance(1 * SEC);
-    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Claude needs your permission to use Bash' }, { source: 'hook' });
-    expect(s.get().waiting?.approval?.requestId).toBe('r1');
-    expect(waits()).toBe(1);
-    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Edit: src/a.ts' }, { source: 'hook' });
+    expect(s.get().status).toBe('waiting');
+    s.send({ type: 'waiting.cleared' }, { source: 'demo' });
     expect(s.get().status).toBe('working');
-
-    // the hook comes first this time: the office's buttons arrive without a second announcement
-    s.clock.advance(5 * SEC);
-    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Claude needs your permission to use Bash' }, { source: 'hook' });
-    expect(waits()).toBe(2);
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval: { ...approval, requestId: 'r2' } }, { source: 'sdk' });
-    expect(s.get().waiting?.approval?.requestId).toBe('r2');
-    expect(waits()).toBe(2);
-    // a different request is a new wait
-    s.send({ type: 'waiting.cleared' }, { source: 'sdk' });
-    s.send({ type: 'waiting', reason: 'permission', certain: true, approval: { ...approval, requestId: 'r3' } }, { source: 'sdk' });
-    expect(waits()).toBe(3);
   });
 });
 
@@ -372,7 +339,7 @@ describe('AgentRegistry: idempotency across sources', () => {
     expect(get().counters.errors).toBe(1);
     const u = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 };
     send({ type: 'usage', messageId: 'm1', usage: u });
-    send({ type: 'usage', messageId: 'm1', usage: u }, { source: 'sdk' });
+    send({ type: 'usage', messageId: 'm1', usage: u }, { source: 'hook' });
     send({ type: 'usage', messageId: 'm2', usage: u });
     expect(get().usage).toEqual({ input: 20, output: 40, cacheRead: 60, cacheWrite: 80 });
     clock.advance(11 * SEC);
@@ -434,26 +401,25 @@ describe('AgentRegistry: idempotency across sources', () => {
   });
 });
 
-describe('AgentRegistry: origin & capabilities', () => {
-  it('merges origins and never downgrades office agents', () => {
+describe('AgentRegistry: origin', () => {
+  it('merges origins and never turns a demo agent into a real one; subagents inherit', () => {
     const { send, get } = setup();
     send({ type: 'user.prompt', text: 'x' });
     expect(get().origin).toBe('cli');
-    expect(get().capabilities).toEqual({ canMessage: false, canInterrupt: false, canApprove: false });
-    send({ type: 'session.meta', origin: 'office', role: 'reviewer', displayName: 'Ada' }, { source: 'sdk' });
-    expect(get()).toMatchObject({ origin: 'office', role: 'reviewer', displayName: 'Ada' });
-    expect(get().capabilities).toEqual({ canMessage: true, canInterrupt: true, canApprove: true });
+    send({ type: 'session.meta', origin: 'demo' });
+    expect(get().origin).toBe('demo');
     send({ type: 'session.meta', cwd: '/x', origin: 'cli' });
-    expect(get().origin).toBe('office');
+    expect(get().origin).toBe('demo');
     send({ type: 'subagent.meta', description: 'helper' }, { sub: 'k1' });
-    expect(get('s1/k1')).toMatchObject({ origin: 'office', kind: 'subagent' });
-    expect(get('s1/k1').capabilities).toEqual({ canMessage: false, canInterrupt: false, canApprove: false });
+    expect(get('s1/k1')).toMatchObject({ origin: 'demo', kind: 'subagent' });
   });
 
-  it('sdk events create office agents; demo events demo agents', () => {
+  it('hook and transcript events create cli agents; demo events demo agents', () => {
     const { send, get } = setup();
-    send({ type: 'user.prompt', text: 'x' }, { source: 'sdk', session: 'o1' });
-    expect(get('o1').origin).toBe('office');
+    send({ type: 'user.prompt', text: 'x' }, { source: 'hook', session: 'h1' });
+    expect(get('h1').origin).toBe('cli');
+    send({ type: 'user.prompt', text: 'x' }, { source: 'transcript', session: 't1' });
+    expect(get('t1').origin).toBe('cli');
     send({ type: 'session.meta', origin: 'demo' }, { source: 'demo', session: 'd1' });
     expect(get('d1').origin).toBe('demo');
   });
@@ -663,7 +629,7 @@ describe('AgentRegistry: updates', () => {
 });
 
 describe('AgentRegistry: names, projects, timeline, feed', () => {
-  it('names: generated per locale, meta name, nickname override', () => {
+  it('names: generated per locale, nickname override', () => {
     const s = setup();
     s.send({ type: 'user.prompt', text: 'x' });
     expect(s.get().displayName).toBe(displayNameFor('s1', 'en'));
@@ -673,8 +639,7 @@ describe('AgentRegistry: names, projects, timeline, feed', () => {
     s.reg.setNicknames({ s1: 'Boss' });
     expect(s.get().displayName).toBe('Boss');
     s.reg.setNicknames({});
-    s.send({ type: 'session.meta', displayName: 'Office Ann' }, { source: 'sdk' });
-    expect(s.get().displayName).toBe('Office Ann');
+    expect(s.get().displayName).toBe(displayNameFor('s1', 'zh-CN'));
   });
 
   it('name pools are big, distinct and deterministic', () => {

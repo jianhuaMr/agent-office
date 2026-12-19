@@ -1,6 +1,4 @@
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   ClaudeLocator,
   commonClaudeLocations,
@@ -12,11 +10,9 @@ import {
   parseCmdShimTarget,
   parseShellPath,
   parseVersion,
-  sdkLaunchOptions,
   type LocatorFs,
   type RunCommand,
-  type RunResult,
-  type SpawnFn
+  type RunResult
 } from '../../../src/main/linkage/claudeLocator';
 
 /** In-memory file system: `files` maps path → head text; `links` maps path → realpath. */
@@ -203,18 +199,7 @@ describe('ClaudeLocator (posix)', () => {
     expect((await loc2.locate()).path).toBe('/env/prefix/bin/claude');
   });
 
-  it('uses the SDK-bundled CLI as a last resort, then reports not found', async () => {
-    const fs = fakeFs({ '/sdk/claude': NATIVE });
-    const loc = new ClaudeLocator({
-      platform: 'linux',
-      env: { PATH: '' },
-      homeDir: HOME,
-      fs,
-      run: posixRun(),
-      sdkBundledCli: () => '/sdk/claude'
-    });
-    expect((await loc.locate()).source).toBe('sdk-bundled');
-
+  it('reports not found when nothing is installed', async () => {
     const none = new ClaudeLocator({ platform: 'linux', env: { PATH: '' }, homeDir: HOME, fs: fakeFs({}), run: posixRun() });
     const info = await none.locate();
     expect(info.found).toBe(false);
@@ -477,71 +462,6 @@ describe('ClaudeLocator.findGitBash (win32, mirrors Claude Code)', () => {
     const loc = new ClaudeLocator({ platform: 'linux', env: { PATH: '/usr/bin', CLAUDE_CODE_GIT_BASH_PATH: '/usr/bin/bash' }, homeDir: HOME, fs, run: fakeRun(() => ({ code: 1 })) });
     expect(await loc.findGitBash()).toBeUndefined();
     expect(fs.probes).toEqual([]);
-  });
-});
-
-class FakeChild extends EventEmitter {
-  stdin = new PassThrough();
-  stdout = new PassThrough();
-  stderr = new PassThrough();
-  killed = false;
-  exitCode: number | null = null;
-  kill() {
-    this.killed = true;
-    return true;
-  }
-}
-
-describe('sdkLaunchOptions', () => {
-  it('native: only pathToClaudeCodeExecutable', () => {
-    expect(sdkLaunchOptions({ kind: 'native', path: '/bin/claude' })).toEqual({ pathToClaudeCodeExecutable: '/bin/claude' });
-  });
-
-  it('node: custom spawner runs the script with the absolute runtime and normalises args', () => {
-    const calls: Array<{ cmd: string; args: readonly string[]; opts: Record<string, unknown> }> = [];
-    const child = new FakeChild();
-    const spawn = vi.fn((cmd: string, args: readonly string[], opts: Record<string, unknown>) => {
-      calls.push({ cmd, args, opts });
-      return child;
-    }) as unknown as SpawnFn;
-    const stderr: string[] = [];
-    const launch = { kind: 'node' as const, script: '/lib/cli.js', runtime: '/usr/bin/node', runtimeIsElectron: false };
-    const opts = sdkLaunchOptions(launch, { spawn, onStderr: (c) => stderr.push(c) });
-    expect(opts.pathToClaudeCodeExecutable).toBe('/lib/cli.js');
-    expect(opts.executable).toBe('node');
-    const signal = new AbortController().signal;
-
-    // SDK form for *.js entries: command 'node', args [script, ...]
-    const proc = opts.spawnClaudeCodeProcess!({
-      command: 'node',
-      args: ['/lib/cli.js', '--output-format', 'stream-json'],
-      cwd: '/work',
-      env: { PATH: '/usr/bin' },
-      signal
-    });
-    expect(proc).toBe(child);
-    expect(calls[0]?.cmd).toBe('/usr/bin/node');
-    expect(calls[0]?.args).toEqual(['/lib/cli.js', '--output-format', 'stream-json']);
-    expect(calls[0]?.opts).toMatchObject({ cwd: '/work', env: { PATH: '/usr/bin' }, stdio: ['pipe', 'pipe', 'pipe'], signal, windowsHide: true });
-
-    // SDK form for extension-less scripts: command = script, args = cli args only
-    opts.spawnClaudeCodeProcess!({ command: '/lib/cli.js', args: ['--verbose'], env: {}, signal });
-    expect(calls[1]?.args).toEqual(['/lib/cli.js', '--verbose']);
-    expect(calls[1]?.opts.cwd).toBeUndefined();
-
-    child.stderr.write('warning: something\n');
-    expect(stderr.join('')).toContain('warning: something');
-  });
-
-  it('node via Electron: adds ELECTRON_RUN_AS_NODE to the child env', () => {
-    let env: Record<string, unknown> | undefined;
-    const spawn = ((_: string, __: readonly string[], opts: { env: Record<string, unknown> }) => {
-      env = opts.env;
-      return new FakeChild();
-    }) as unknown as SpawnFn;
-    const opts = sdkLaunchOptions({ kind: 'node', script: '/s.js', runtime: '/app/electron', runtimeIsElectron: true }, { spawn });
-    opts.spawnClaudeCodeProcess!({ command: 'node', args: ['/s.js'], env: { A: '1' }, signal: new AbortController().signal });
-    expect(env).toEqual({ A: '1', ELECTRON_RUN_AS_NODE: '1' });
   });
 });
 

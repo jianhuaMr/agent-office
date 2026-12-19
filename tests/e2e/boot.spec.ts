@@ -50,7 +50,9 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
   expect(api.type).toBe('object');
   expect(api.windowKind).toBe('main');
   expect(api.platform).toBe(process.platform);
-  expect(api.keys).toEqual(expect.arrayContaining(['getInitialState', 'dispatch', 'hooksInstall', 'onAgents', 'onOpenDispatch']));
+  expect(api.keys).toEqual(expect.arrayContaining(['getInitialState', 'hooksInstall', 'onAgents', 'resumeInTerminal']));
+  // the office is read-only: nothing on the bridge starts, messages, stops or approves a session
+  expect(api.keys.filter((k) => /^(dispatch|sendMessage|interrupt|stop|respond|approve|deny|listRoles|onOpenDispatch)/.test(k))).toEqual([]);
 
   // invoke round trip: seeded settings, empty office (demo off, empty config dir)
   const state = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getInitialState());
@@ -77,22 +79,19 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
   const missing = join(app.tmpDir, 'does-not-exist');
   const err = await page.evaluate(
     (cwd) =>
-      (globalThis as unknown as OfficeWindow).office.dispatch({ prompt: 'x', cwd, permissionMode: 'default' }).then(
+      (globalThis as unknown as OfficeWindow).office.openPath(cwd).then(
         () => 'resolved',
         (e: unknown) => (e instanceof Error ? e.message : String(e))
       ),
     missing
   );
-  expect(err).toMatch(/^CWD_INVALID:/);
+  expect(err).toMatch(/^NOT_FOUND:/);
 
-  // E2E isolation: only the temp config dir is watched (never ~/.claude); the SDK loads;
-  // dispatch is scripted, so no CLI probe runs
+  // E2E isolation: only the temp config dir is watched (never ~/.claude); no CLI probe runs
   const env = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getEnv());
-  expect(env.sdkAvailable).toBe(true);
   expect(env.configDirs.map((d) => d.path)).toEqual([app.claudeConfigDir]);
   expect(env.cliFound).toBe(true);
-  expect(env.cliPath).toMatch(/scripted/);
-  await waitForLog(app, /agent-sdk query: function/);
+  expect(env.cliPath).toMatch(/E2E/);
   await waitForLog(app, /E2E mode: not watching ~\/\.claude/);
 
   // no background network: Chromium switches are in place
@@ -102,7 +101,7 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
   expect(switches).toEqual([true, true]);
 
   // web permissions are denied (local pages need none); copying still works through IPC;
-  // scripted E2E reports no CLI version (the precise-mode version gate treats it as unknown)
+  // E2E reports no CLI version (the precise-mode version gate treats it as unknown)
   expect(env.cliVersion).toBeUndefined();
   const perms = await page.evaluate(async () => {
     const g = globalThis as unknown as { Notification: { permission: string; requestPermission(): Promise<string> } };

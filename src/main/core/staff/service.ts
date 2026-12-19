@@ -19,11 +19,10 @@
  */
 import { buildDemoDirectory, type DemoStaffResult } from '@shared/demoStaff';
 import type { DeliveryItem } from '@shared/delivery';
-import type { StaffPreview } from '@shared/ipc';
 import { PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
 import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
 import type { AgentIdentity, AgentPresence, StaffHooks, TurnOutcome } from '../model/identity';
-import { findDepartmentKey, normalizeDir, TEMP_PROJECT_KEY, type DepartmentKey, type DepartmentKeyEnv, type GitProbe } from './departments';
+import { findDepartmentKey, normalizeDir, type DepartmentKey, type DepartmentKeyEnv, type GitProbe } from './departments';
 import { emptyStaffFile, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 import {
   assignArea,
@@ -37,11 +36,9 @@ import {
   findStaff,
   localDayKey,
   migrate,
-  nextFreeStaff,
   DAY_MS,
   foldTemporaryDepartments,
   pruneFile,
-  TEMP_DEPARTMENT_NAME,
   turnCountable,
   recordActivity,
   recordTurn,
@@ -95,7 +92,6 @@ const RECOVER_ON_DEMAND_MS = 1_000;
 const ACTIVITY_SAVE_MS = 60_000;
 const PENDING_MAX = 500;
 const MAX_ID = 512;
-const MAX_PATH = 4096;
 const DEMO_PREFIX = 'demo-';
 
 interface DemoState {
@@ -418,19 +414,6 @@ export class StaffService implements StaffHooks {
     const sid = this.bound.get(agentId) ?? this.demo?.result.byAgent[agentId]?.staffId;
     if (!sid) throw new Error('NOT_FOUND: this agent has no staff identity yet');
     this.edit(sid, { name: name && name.trim() ? name : null });
-  }
-
-  /** `staff:preview(cwd)`: who would take a dispatched task there. No side effects on disk. */
-  async preview(cwd: unknown): Promise<StaffPreview> {
-    if (typeof cwd !== 'string' || !cwd.trim() || cwd.length > MAX_PATH) throw new Error('INVALID_ARGS: invalid cwd');
-    const key = await this.resolveKey(cwd);
-    const d = departmentByKey(this.file, key.projectKey);
-    const locale = this.opts.locale();
-    if (!d) return { departmentName: key.projectKey === TEMP_PROJECT_KEY ? TEMP_DEPARTMENT_NAME[locale] : key.folderName };
-    const occupied = new Set(this.presentMap.keys());
-    const s = nextFreeStaff(this.file, d.id, occupied);
-    const name = departmentName(d, locale);
-    return s ? { departmentName: name, staffName: staffName(s, locale) } : { departmentName: name };
   }
 
   /** the verified files of a person's recent deliveries (delivery:open) */

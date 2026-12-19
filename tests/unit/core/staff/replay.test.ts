@@ -16,6 +16,11 @@ import { StaffStore } from '../../../../src/main/core/staff/store';
 import { FakeClock, tempDir } from '../helpers';
 
 const T0 = Date.parse('2026-12-17T09:00:00.000Z');
+
+/** the folder's department key is resolved (a git probe), so binding a session there is synchronous */
+function knowFolder(staff: StaffService, cwd: string): Promise<unknown> {
+  return (staff as unknown as { resolveKey(c: string): Promise<unknown> }).resolveKey(cwd);
+}
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const REPO = '/work/demo-finance';
@@ -137,7 +142,7 @@ describe('replay, acknowledgements and the staff directory', () => {
     const hook = (body: NormalizedEventBody, session: string, at: number): void =>
       first.reg.ingest({ ...body, ref: { sessionId: session }, at, source: 'hook' } as NormalizedEvent);
     const T = T0 + 2 * MIN;
-    await first.staff.preview(REPO); // the folder is known: binding is synchronous
+    await knowFolder(first.staff, REPO); // the folder is known: binding is synchronous
     hook({ type: 'session.meta', cwd: REPO, sessionStart: true }, 'old', T0);
     hook({ type: 'user.prompt', text: 'placeholder task' }, 'old', T0);
     clock.t = T;
@@ -182,7 +187,7 @@ describe('replay, acknowledgements and the staff directory', () => {
     const ud = userData();
     const clock = new FakeClock(T0);
     const first = await boot(ud, clock);
-    await first.staff.preview(REPO);
+    await knowFolder(first.staff, REPO);
     const log: Ev[] = [];
     const ev = (e: Ev): void => {
       log.push(e);

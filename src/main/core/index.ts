@@ -2,8 +2,8 @@
  * Data core (WP1): settings -> config dirs -> TranscriptSource + DemoSource -> AgentRegistry.
  *
  * IPC owned here: office:getInitialState, agents:timeline, agents:rename, agents:acknowledge,
- * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit / staff:preview,
- * (WP10) delivery:open. Other modules inject hook / SDK events through `CoreHandle.sink`.
+ * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit,
+ * (WP10) delivery:open. Other modules inject hook events through `CoreHandle.sink`.
  */
 import { app, shell } from 'electron';
 import { realpathSync } from 'node:fs';
@@ -283,7 +283,6 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     handle('staff:get', () => staff.directory()),
     handle('staff:edit', (_e, staffId, patch) => staff.edit(staffId, patch)),
     handle('departments:edit', (_e, departmentId, patch) => staff.editDepartment(departmentId, patch)),
-    handle('staff:preview', (_e, cwd) => staff.preview(cwd)),
     handle('delivery:open', (_e, ref, path, action) =>
       openDelivery(ref, path, action, {
         // the current delivery, and the one just acknowledged (its card stays open, §2.5)

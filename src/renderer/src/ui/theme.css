@@ -384,8 +384,7 @@ code,
   background: color-mix(in srgb, var(--c) 13%, transparent);
   clip-path: var(--notch-2);
 }
-.ao-badge.tone-accent,
-.ao-badge.origin-office {
+.ao-badge.tone-accent {
   --c: var(--accent);
 }
 .ao-badge.tone-teal {

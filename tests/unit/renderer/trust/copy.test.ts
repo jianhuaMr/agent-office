@@ -43,12 +43,6 @@ describe('unconfirmed copy', () => {
     }
   });
 
-  it('office agents whose process still runs say so', () => {
-    const [e] = buildRoster([unconfirmed({ origin: 'office', processRunning: true })]);
-    expect(statusLine(e!, NOW, 'zh-CN')).toBe('暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test） · 进程仍在运行');
-    expect(statusLine(e!, NOW, 'en')).toMatch(/^Unconfirmed · no new activity for 6 min \(last: running npm test\) · process still running$/);
-  });
-
   it('the calm pill counts unconfirmed agents apart from the working ones', () => {
     const c = countAttention(buildRoster([unconfirmed(), makeFakeAgent({ id: 'w', status: 'working', activity: 'writing' }, NOW)]));
     expect(pillText(c, 'zh-CN')).toEqual({ hot: false, text: '1 人工作中 · 1 人暂时无法确认' });

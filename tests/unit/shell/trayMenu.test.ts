@@ -80,7 +80,8 @@ describe('tray menu model', () => {
       kind: 'subagent',
       parentId: parent.id,
       displayName: '豆芽',
-      waiting: { reason: 'permission', since: 0, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: 'ls', input: {}, createdAt: 0 } }
+      waiting: { reason: 'permission', certain: true },
+      currentTool: { id: 't', name: 'Bash', activity: 'running', summary: 'ls', startedAt: 0 }
     } as Partial<AgentSnapshot>);
     const items = buildTrayMenuModel({ agents: [parent, kid], locale: 'en', widgetEnabled: false });
     const agents = items.filter((i) => i.kind === 'agent');
@@ -119,7 +120,8 @@ describe('tray menu model', () => {
 
     const wait = agent('waiting', {
       displayName: 'Bob',
-      waiting: { reason: 'permission', since: 0, certain: true, approval: { requestId: 'r', toolName: 'Bash', summary: 'ls', input: { command: 'ls' }, createdAt: 0 } }
+      waiting: { reason: 'permission', certain: true },
+      currentTool: { id: 't', name: 'Bash', activity: 'running', summary: 'ls', startedAt: 0 }
     } as Partial<AgentSnapshot>);
     expect(agentMenuLabel(wait, 'en')).toBe('! Bob — Needs you · Bash');
 

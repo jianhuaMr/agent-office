@@ -1,28 +1,26 @@
 /**
- * Finds the user's Claude Code CLI and works out how the Agent SDK must launch it.
+ * Finds the user's Claude Code CLI and its version (shown in Settings and the self-check, checked
+ * before precise mode is installed; "continue in terminal" on macOS runs the path found here).
  *
  * Search order: settings override → PATH (process PATH merged with the login-shell PATH,
  * because GUI apps on macOS/Linux do not inherit it) → common install locations → npm
- * global prefix → (dev only) the SDK's own platform package.
+ * global prefix.
  *
- * How the result is handed to the SDK (see `sdkLaunchOptions`):
- *   - native binary (macOS/Linux `claude`, Windows `claude.exe`, shell-script launchers):
- *       `pathToClaudeCodeExecutable: <path>` — the SDK spawns it directly.
+ * How `claude --version` is run (see `resolveLaunch`):
+ *   - native binary (macOS/Linux `claude`, Windows `claude.exe`, shell-script launchers): directly;
  *   - JavaScript entry (npm `cli.js` reached through a symlink, a `#!/usr/bin/env node`
- *     script, or a Windows `claude.cmd` npm shim whose target we parse):
- *       `pathToClaudeCodeExecutable: <script>`, `executable: 'node'` and a
- *       `spawnClaudeCodeProcess` that runs the script with an absolute Node binary
- *       (falling back to Electron itself with ELECTRON_RUN_AS_NODE=1).
+ *     script, or a Windows `claude.cmd` npm shim whose target we parse): with an absolute Node
+ *     binary (falling back to Electron itself with ELECTRON_RUN_AS_NODE=1).
+ * Nothing else is ever started with the CLI: the office never runs a Claude Code session.
  *
  * No Electron imports: every process/file-system access is injectable for tests.
  */
 import { spawn as nodeSpawn } from 'node:child_process';
-import type { SpawnOptions as SdkSpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 
-export type CliSource = 'settings' | 'path' | 'common' | 'npm-prefix' | 'sdk-bundled';
+export type CliSource = 'settings' | 'path' | 'common' | 'npm-prefix';
 
 export type CliLaunch =
   | { kind: 'native'; path: string }
@@ -70,8 +68,6 @@ export interface LocatorDeps {
   run?: RunCommand;
   /** settings override (`settings.claudeExecutablePath`) */
   overridePath?: () => string | undefined;
-  /** dev only: the SDK's bundled platform CLI, if present */
-  sdkBundledCli?: () => string | undefined;
   /** Electron binary that can execute JS with ELECTRON_RUN_AS_NODE=1 (fallback runtime) */
   electronExecPath?: string;
   /** login-shell probe timeout (ms), default 8000 (it never blocks the UI: it runs once, in the background) */
@@ -567,9 +563,6 @@ export class ClaudeLocator {
       if (await this.fs.isFile(candidate)) return this.describe(candidate, 'npm-prefix');
     }
 
-    const bundled = this.deps.sdkBundledCli?.();
-    if (bundled && (await this.fs.isFile(bundled))) return this.describe(bundled, 'sdk-bundled');
-
     return { found: false, error: 'Claude Code CLI (claude) was not found on PATH or in the usual install locations.' };
   }
 
@@ -587,7 +580,7 @@ export class ClaudeLocator {
     return { found: true, path, source, launch, ...(version ? { version } : {}) };
   }
 
-  /** Decides how the SDK must start the CLI found at `path`. */
+  /** Decides how `claude --version` must start the CLI found at `path`. */
   async resolveLaunch(path: string): Promise<CliLaunch> {
     let real = path;
     try {
@@ -646,45 +639,4 @@ export class ClaudeLocator {
           });
     return parseVersion(res.stdout) ?? parseVersion(res.stderr);
   }
-}
-
-/** The subset of SDK `Options` that tells it how to start Claude Code. */
-export interface CliLaunchOptions {
-  pathToClaudeCodeExecutable?: string;
-  executable?: 'node';
-  spawnClaudeCodeProcess?: (o: SdkSpawnOptions) => SpawnedProcess;
-}
-
-export type SpawnFn = typeof nodeSpawn;
-
-/**
- * SDK options for a resolved launch. `onStderr` receives the child's stderr when we spawn
- * it ourselves (the SDK's own `stderr` option only covers its built-in spawn).
- */
-export function sdkLaunchOptions(
-  launch: CliLaunch,
-  opts: { spawn?: SpawnFn; onStderr?: (chunk: string) => void } = {}
-): CliLaunchOptions {
-  if (launch.kind === 'native') return { pathToClaudeCodeExecutable: launch.path };
-  const spawnFn = opts.spawn ?? nodeSpawn;
-  return {
-    pathToClaudeCodeExecutable: launch.script,
-    executable: 'node',
-    spawnClaudeCodeProcess: (o) => {
-      // The SDK passes `command: 'node', args: [script, ...cliArgs]` for *.js entries and
-      // `command: script, args: cliArgs` for extension-less scripts: normalise both.
-      const args = o.command === launch.script ? [launch.script, ...o.args] : o.args;
-      const env = launch.runtimeIsElectron ? { ...o.env, ELECTRON_RUN_AS_NODE: '1' } : o.env;
-      const child = spawnFn(launch.runtime, args, {
-        ...(o.cwd ? { cwd: o.cwd } : {}),
-        env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        signal: o.signal,
-        windowsHide: true
-      });
-      child.stderr?.setEncoding('utf8');
-      child.stderr?.on('data', (chunk: string) => opts.onStderr?.(chunk));
-      return child as SpawnedProcess;
-    }
-  };
 }

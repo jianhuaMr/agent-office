@@ -162,7 +162,7 @@ test('command transport: the installed command delivers events through /bin/sh; 
   await expect(transportGroup.getByRole('radio', { name: '自动' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('hooks-transport-note')).toHaveAttribute('data-transport', 'command');
 
-  // preview (version unknown in scripted E2E → warning) → install
+  // preview (version unknown in E2E → warning) → install
   await page.getByTestId('hooks-preview').click();
   const modal = page.getByTestId('hooks-preview-modal');
   await expect(modal.getByTestId('diff-transport')).toHaveAttribute('data-transport', 'command');
