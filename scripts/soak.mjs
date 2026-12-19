@@ -9,26 +9,29 @@
  * instead of new ones piling up.
  *
  * Every --interval seconds it samples `app.getAppMetrics()` (working set of every app process,
- * cumulative CPU seconds) and the engines' debug counters (frames painted, loop wakes; the
+ * cumulative CPU seconds), the private memory of every app process where the platform gives it
+ * (Linux: RssAnon from /proc; Windows: privateBytes) and the engines' debug counters (frames painted, loop wakes; the
  * E2E-only `__aoEngine` / `__aoWidgetEngine` hooks). At the end it prints start/end numbers and
  * fails (exit code 1) on a breach of the limits below; see docs/SOAK.md for why they are what
  * they are.
  *
  * Usage (after `npm run build`):
- *   node scripts/soak.mjs [--minutes 20] [--interval 10] [--lanes 2] [--idle 180] [--settle 90] [--speed 4]
+ *   node scripts/soak.mjs [--minutes 60] [--interval 10] [--lanes 2] [--idle 180] [--settle 90] [--speed 4]
  *   xvfb-run -a -s "-screen 0 1920x1080x24" node scripts/soak.mjs --minutes 480   # Linux without a display
  *
  * Limits (all overridable):
  *   --max-rss-mb <n>      total working set of all app processes, any sample        (default 1500)
- *   --max-slope-mb-h <n>  growth of the total working set, least squares over the samples
- *                         after the warm-up (default 30 MB per hour)
- *   --warmup <min>        samples before this are left out of the slope (default 5, at most
- *                         a third of the run)
+ *   --max-slope-mb-h <n>  growth of the total private memory (the working set where the platform
+ *                         has no private figure: macOS), least squares over the later half of
+ *                         the run (default 30 MB per hour)
+ *   --warmup <min>        the slope never starts before this (default 5)
  *   --max-cpu-pct <n>     CPU time of all app processes ÷ wall time, whole run       (default 40)
  *   --max-idle-fps <n>    main-window frames per second during the quiet phases   (default 12.5:
- *                         the fixtures leave agents waiting or failed, whose rings pulse at the
- *                         12 fps ambient rate; a static office drawing nothing is checked by the
- *                         engine e2e spec)
+ *                         quiet is not still: the fixtures leave agents waiting, failed or
+ *                         delivered, idle people get up for a coffee (walking: 30 fps), breathe
+ *                         and blink; long waits and naps step on the 4 fps slow clock instead of
+ *                         holding the 12 fps ambient tier; a static office drawing nothing is
+ *                         checked by the engine e2e spec)
  *   --max-fps <n>         main-window frames per second over the whole run           (default 31)
  *   --demo                demo agents on as well (more motion)
  *   --json <file>         also write every sample and the summary to this file
@@ -38,22 +41,23 @@
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron as electron } from '@playwright/test';
+import { growth, privateKB, slope } from './lib/soak-stats.mjs';
 
 /** @typedef {import('@playwright/test').Page} Page */
 /** @typedef {{ frames: number, ticks: number, tier: string, actors: number }} EngineCounters */
-/** @typedef {{ t: number, phase: 'busy' | 'settling' | 'quiet', rssMB: number, byType: Record<string, number>, cpuS: number, main: EngineCounters | null, widget: EngineCounters | null, heapMB: number | null }} Sample */
+/** @typedef {{ t: number, phase: 'busy' | 'settling' | 'quiet', rssMB: number, privMB: number | null, byType: Record<string, number>, privByType: Record<string, number> | null, cpuS: number, main: EngineCounters | null, widget: EngineCounters | null, heapMB: number | null }} Sample */
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = join(ROOT, 'fixtures', 'transcripts');
 const { values: v } = parseArgs({
   options: {
-    minutes: { type: 'string', default: '20' },
+    minutes: { type: 'string', default: '60' },
     interval: { type: 'string', default: '10' },
     lanes: { type: 'string', default: '2' },
     pool: { type: 'string', default: '3' },
@@ -72,14 +76,14 @@ const { values: v } = parseArgs({
 });
 /** @param {string | undefined} s @param {number} d @param {number} [min] */
 const num = (s, d, min = 0) => Math.max(min, Number.isFinite(Number(s)) ? Number(s) : d);
-const MINUTES = num(v.minutes, 20, 0.5);
+const MINUTES = num(v.minutes, 60, 0.5);
 const INTERVAL_S = num(v.interval, 10, 1);
 const LANES = Math.round(num(v.lanes, 2, 1));
 const POOL = Math.round(num(v.pool, 3, 1));
 const IDLE_S = num(v.idle, 180, 0);
 const SETTLE_S = Math.min(num(v.settle, 90, 0), IDLE_S);
 const SPEED = num(v.speed, 4, 0.1);
-const WARMUP_MIN = Math.min(num(v.warmup, 5), MINUTES / 3);
+const WARMUP_MIN = num(v.warmup, 5);
 const LIMITS = {
   rssMB: num(v['max-rss-mb'], 1500),
   slopeMBh: num(v['max-slope-mb-h'], 30),
@@ -97,6 +101,14 @@ const SOURCES = [
   join(FIXTURES, 'api-error.jsonl')
 ];
 
+/** /proc/<pid>/status of an app process (linux), null when gone @param {number} pid */
+function procStatus(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/status`, 'utf8');
+  } catch {
+    return null;
+  }
+}
 /** @param {number} ms */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now();
@@ -153,7 +165,7 @@ function replay(src, session) {
   return new Promise((done) => {
     const child = spawn(
       process.execPath,
-      [join(ROOT, 'scripts', 'replay.mjs'), '--src', src, '--config', configDir, '--session', session, '--speed', String(SPEED), '--max-gap', '3', '--quiet'],
+      [join(ROOT, 'scripts', 'replay.mjs'), '--src', src, '--config', configDir, '--session', session, '--speed', String(SPEED), '--max-gap', '3', '--quiet', '--fresh-ids'],
       {
         cwd: ROOT,
         stdio: 'ignore'
@@ -242,18 +254,29 @@ try {
     const metrics = await app.evaluate(({ app: a }) =>
       a.getAppMetrics().map((m) => ({
         type: m.type,
+        pid: m.pid,
         mem: m.memory.workingSetSize,
+        privateBytes: m.memory.privateBytes,
         cpu: m.cpu.cumulativeCPUUsage ?? 0
       }))
     );
     /** @type {Record<string, number>} */
     const byType = {};
+    /** @type {Record<string, number> | null} */
+    let privByType = {};
     let rssKB = 0;
+    let privKB = 0;
     let cpuS = 0;
     for (const m of metrics) {
       byType[m.type] = Math.round(((byType[m.type] ?? 0) + m.mem / 1024) * 10) / 10;
       rssKB += m.mem;
       cpuS += m.cpu;
+      const priv = privateKB(process.platform, m, process.platform === 'linux' ? procStatus(m.pid) : null);
+      if (priv === null || !privByType) privByType = null;
+      else {
+        privByType[m.type] = Math.round(((privByType[m.type] ?? 0) + priv / 1024) * 10) / 10;
+        privKB += priv;
+      }
     }
     const heap = await main
       .evaluate(() => {
@@ -266,7 +289,9 @@ try {
       t: Math.round(elapsedS()),
       phase,
       rssMB: Math.round(rssKB / 102.4) / 10,
+      privMB: privByType ? Math.round(privKB / 102.4) / 10 : null,
       byType,
+      privByType,
       cpuS: Math.round(cpuS * 10) / 10,
       main: await engine(main, '__aoEngine'),
       widget: await engine(widget, '__aoWidgetEngine'),
@@ -274,7 +299,7 @@ try {
     };
     samples.push(s);
     console.log(
-      `${clock(s.t)} ${s.phase.padEnd(8)} rss ${String(s.rssMB).padStart(7)} MB  cpu ${String(s.cpuS).padStart(7)} s  ` +
+      `${clock(s.t)} ${s.phase.padEnd(8)} rss ${String(s.rssMB).padStart(7)} MB  private ${String(s.privMB ?? '-').padStart(6)} MB  cpu ${String(s.cpuS).padStart(7)} s  ` +
         `main frames ${s.main?.frames ?? '-'} (${s.main?.tier ?? '-'}, ${s.main?.actors ?? '-'} actors)  widget frames ${s.widget?.frames ?? '-'} (${s.widget?.tier ?? '-'})  heap ${s.heapMB ?? '-'} MB`
     );
     if (s.rssMB > LIMITS.rssMB) {
@@ -303,24 +328,15 @@ if (!first || !last || samples.length < 3) {
   console.error('soak: too few samples');
   process.exit(1);
 }
-/** least squares slope (y per second) @param {[number, number][]} pts */
-function slope(pts) {
-  const n = pts.length;
-  if (n < 2) return 0;
-  const mx = pts.reduce((a, p) => a + p[0], 0) / n;
-  const my = pts.reduce((a, p) => a + p[1], 0) / n;
-  let sxy = 0;
-  let sxx = 0;
-  for (const [x, y] of pts) {
-    sxy += (x - mx) * (y - my);
-    sxx += (x - mx) ** 2;
-  }
-  return sxx > 0 ? sxy / sxx : 0;
-}
-const steady = samples.filter((s) => s.t >= WARMUP_MIN * 60);
-const slopeMBh = Math.round(slope(steady.map((s) => [s.t, s.rssMB])) * 3600 * 10) / 10;
+const mem = growth(samples, WARMUP_MIN * 60);
+const steady = samples.filter((s) => s.t >= mem.fromS);
 const heapPts = steady.filter((s) => s.heapMB !== null).map((s) => /** @type {[number, number]} */ ([s.t, /** @type {number} */ (s.heapMB)]));
 const heapSlopeMBh = Math.round(slope(heapPts) * 3600 * 10) / 10;
+/** least squares slope over the whole run after the warm-up, for information @param {(s: Sample) => number | null} y */
+const wholeSlope = (y) => {
+  const pts = /** @type {[number, number][]} */ (samples.filter((s) => s.t >= WARMUP_MIN * 60 && y(s) !== null).map((s) => [s.t, y(s)]));
+  return Math.round(slope(pts) * 3600 * 10) / 10;
+};
 const wallS = last.t - first.t;
 const cpuS = Math.round((last.cpuS - first.cpuS) * 10) / 10;
 const cpuPct = wallS > 0 ? Math.round((cpuS / wallS) * 1000) / 10 : 0;
@@ -354,10 +370,19 @@ const summary = {
     start: first.rssMB,
     end: last.rssMB,
     peak: peakRss,
-    slopeMBh,
+    slopeMBh: mem.wsSlopeMBh,
+    wholeSlopeMBh: wholeSlope((s) => s.rssMB),
     byTypeStart: first.byType,
     byTypeEnd: last.byType
   },
+  privateMB: {
+    start: first.privMB,
+    end: last.privMB,
+    wholeSlopeMBh: wholeSlope((s) => s.privMB),
+    byTypeStart: first.privByType,
+    byTypeEnd: last.privByType
+  },
+  growth: mem,
   heapMB: { start: first.heapMB, end: last.heapMB, slopeMBh: heapSlopeMBh },
   cpu: { seconds: cpuS, avgPct: cpuPct },
   main: {
@@ -379,7 +404,8 @@ const summary = {
 const breaches = [];
 if (failure) breaches.push(failure);
 if (peakRss > LIMITS.rssMB && !failure) breaches.push(`peak working set ${peakRss} MB > ${LIMITS.rssMB} MB`);
-if (steady.length >= 3 && slopeMBh > LIMITS.slopeMBh) breaches.push(`working set grows ${slopeMBh} MB/h > ${LIMITS.slopeMBh} MB/h after the warm-up`);
+if (steady.length >= 3 && mem.slopeMBh > LIMITS.slopeMBh)
+  breaches.push(`${mem.basis} memory grows ${mem.slopeMBh} MB/h > ${LIMITS.slopeMBh} MB/h over the later half of the run (from ${clock(mem.fromS).trim()})`);
 if (cpuPct > LIMITS.cpuPct) breaches.push(`CPU ${cpuPct} % > ${LIMITS.cpuPct} %`);
 if (summary.main.fps !== null && summary.main.fps > LIMITS.fps) breaches.push(`main window ${summary.main.fps} fps > ${LIMITS.fps} fps`);
 if (summary.main.idle && summary.main.idle.fps > LIMITS.idleFps) breaches.push(`main window ${summary.main.idle.fps} fps while quiet > ${LIMITS.idleFps} fps`);
@@ -387,7 +413,12 @@ if (summary.main.idle && summary.main.idle.fps > LIMITS.idleFps) breaches.push(`
 if (v.json) writeFileSync(resolve(v.json), JSON.stringify({ summary, breaches, samples }, null, 2));
 console.log('\nsummary');
 console.log(`  run            ${summary.minutes} min, ${summary.samples} samples, ${cycles} activity cycles`);
-console.log(`  working set    start ${first.rssMB} MB, end ${last.rssMB} MB, peak ${peakRss} MB, slope ${slopeMBh} MB/h (after ${WARMUP_MIN} min warm-up)`);
+console.log(
+  `  working set    start ${first.rssMB} MB, end ${last.rssMB} MB, peak ${peakRss} MB, slope ${mem.wsSlopeMBh} MB/h later half (${summary.rssMB.wholeSlopeMBh} MB/h after the ${WARMUP_MIN} min warm-up)`
+);
+if (first.privMB !== null || last.privMB !== null)
+  console.log(`  private        start ${first.privMB ?? '-'} MB, end ${last.privMB ?? '-'} MB, ${summary.privateMB.wholeSlopeMBh} MB/h after the warm-up`);
+console.log(`  growth         ${mem.slopeMBh} MB/h of ${mem.basis} memory over the later half (from ${clock(mem.fromS).trim()}, ${mem.samples} samples)`);
 console.log(`  JS heap (main) start ${first.heapMB ?? '-'} MB, end ${last.heapMB ?? '-'} MB, slope ${heapSlopeMBh} MB/h`);
 console.log(`  CPU            ${cpuS} s over ${wallS} s (${cpuPct} % of one core, all processes)`);
 for (const which of /** @type {const} */ (['main', 'widget'])) {
