@@ -333,7 +333,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     stats: () => registry.stats(),
     fullUpdate: () => registry.fullUpdate(),
     onUpdate: (cb) => registry.onUpdate(cb),
-    onFeed: (cb) => registry.onFeed(cb)
+    onFeed: (cb) => registry.onFeed(cb),
+    collab: () => registry.collabState(),
+    setMePresent: (present) => registry.setMePresent(present)
   };
 
   return {

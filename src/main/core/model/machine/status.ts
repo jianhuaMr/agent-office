@@ -122,6 +122,7 @@ export class StatusLayer extends RegistryStore {
     a.turnOpen = false;
     a.turnClosedAt = Math.max(a.turnClosedAt ?? at, at);
     this.closeOpenTools(a);
+    this.collab.waitGone(a, 'went.offline', at, undefined, live);
     a.waiting = undefined;
     a.waitToolId = undefined;
     a.guessFeed = undefined;

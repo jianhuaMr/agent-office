@@ -25,6 +25,7 @@ import type { AgentState, TurnWork } from '../agentState';
 import { DEFAULT_THRESHOLDS, type AgentRegistryOptions, type DeliveryAcks, type RegistryThresholds, type TimerFns } from '../config';
 import { clipLine, localMidnight, nextLocalMidnight, zeroUsage } from '../helpers';
 import type { DeliveryVerifier, StaffHooks } from '../identity';
+import { CollabRecorder } from '../collab';
 import { feedText, presenceOf, snapshotOf, statsOf } from '../view';
 import { CLAUDE_CODE_DIALECT } from '../../sources/claudeCodeDialect';
 import type { SourceDialect } from '../../sources/sessionSource';
@@ -47,6 +48,14 @@ export class RegistryStore {
   protected nicknames: Record<string, string>;
 
   protected readonly agents = new Map<AgentId, AgentState>();
+  /** (v0.3.0) layer (c): the collaboration record, made from the transitions reported to it */
+  protected readonly collab = new CollabRecorder(
+    () => this.clock(),
+    () => {
+      this.collabDirty = true;
+      this.scheduleFlush();
+    }
+  );
   /** sessionId -> last time a hook event was seen */
   protected readonly hookSeen = new Map<string, number>();
 
@@ -61,6 +70,8 @@ export class RegistryStore {
   protected readonly dirty = new Set<AgentId>();
   protected readonly removed = new Set<AgentId>();
   protected statsDirty = false;
+  /** (v0.3.0) the collaboration record changed since the last update */
+  protected collabDirty = false;
   protected flushHandle: unknown = undefined;
   protected lastFlushAt = Number.NEGATIVE_INFINITY;
   protected readonly updateListeners = new Set<(u: AgentsUpdate) => void>();
@@ -105,7 +116,7 @@ export class RegistryStore {
       this.timers.clearTimeout(this.flushHandle);
       this.flushHandle = undefined;
     }
-    if (this.dirty.size === 0 && this.removed.size === 0 && !this.statsDirty) return;
+    if (this.dirty.size === 0 && this.removed.size === 0 && !this.statsDirty && !this.collabDirty) return;
     const upserts: AgentSnapshot[] = [];
     for (const id of this.dirty) {
       const a = this.agents.get(id);
@@ -115,11 +126,14 @@ export class RegistryStore {
     this.dirty.clear();
     this.removed.clear();
     this.statsDirty = false;
+    const collabChanged = this.collabDirty;
+    this.collabDirty = false;
     this.seq++;
     this.lastFlushAt = this.clock();
     const update: AgentsUpdate = { seq: this.seq, stats: this.stats() };
     if (upserts.length) update.upserts = upserts;
     if (removed.length) update.removed = removed;
+    if (collabChanged) update.collab = this.collab.state();
     for (const cb of [...this.updateListeners]) {
       try {
         cb(update);
@@ -200,6 +214,7 @@ export class RegistryStore {
     this.dirty.delete(id);
     this.removed.add(id);
     this.statsDirty = true;
+    this.collab.forget(id, this.clock());
     if (a.parentId) {
       const parent = this.agents.get(a.parentId);
       const d = parent?.delegations.find((x) => x.childId === id);

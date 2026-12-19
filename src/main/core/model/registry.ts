@@ -5,6 +5,7 @@
  *
  *   signal intake              intake.ts      admit, order, de-duplicate (reorder window)
  *   per-session state machine  machine/*.ts   follows docs/STATE-TABLE.md
+ *   collaboration record       collab.ts      what happened between the person and a colleague
  *   view model                 view.ts        snapshots, stats, presence for the windows
  *
  * PURE TS: no Node/Electron imports (the renderer may reuse this module for browser
@@ -13,6 +14,7 @@
 import type { AgentId, AgentsUpdate, AgentSnapshot, FeedItem, Locale, TimelineEntry } from '@shared/types';
 import type { NormalizedEvent } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
+import { awayDigestIds, type CollabState } from '@shared/collab';
 import type { AgentState } from './agentState';
 import { DEFAULT_THRESHOLDS, SEEN_DELIVERY_OPEN_MS, type RegistryThresholds } from './config';
 import type { AgentIdentity, AgentPresence } from './identity';
@@ -108,7 +110,21 @@ export class AgentRegistry extends SessionMachine {
   }
 
   fullUpdate(): AgentsUpdate {
-    return { seq: this.seq, full: this.list(), stats: this.stats() };
+    return { seq: this.seq, full: this.list(), stats: this.stats(), collab: this.collab.state() };
+  }
+
+  /** (v0.3.0) the collaboration record (docs/COLLAB.md); read it through `collabView` */
+  collabState(): CollabState {
+    return this.collab.state();
+  }
+
+  /**
+   * (v0.3.0) Whether the person is at the computer ("computer in use", from the shell; undefined:
+   * cannot tell). Only the "我" seat and the away summary use it; it never says anything about
+   * the colleagues' work.
+   */
+  setMePresent(present: boolean | undefined, at: number = this.clock()): void {
+    this.collab.setPresence(present, at, (since) => awayDigestIds(this.list(), since));
   }
 
   onUpdate(cb: (u: AgentsUpdate) => void): () => void {

@@ -190,5 +190,10 @@ export class SessionMachine extends LifecycleLayer {
       if (a.status === 'working') this.applyPermissionHeuristic(a, now, live);
       this.refreshUnconfirmed(a, now);
     }
+    // (v0.3.0) layer (c): "maybe running" after an allowed long call, fading back-and-forth
+    this.collab.tick(now, live, (id) => {
+      const a = this.agents.get(id);
+      return a?.waiting && a.waitToolId !== undefined ? a.tools.get(a.waitToolId)?.activity : undefined;
+    });
   }
 }

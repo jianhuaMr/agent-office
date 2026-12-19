@@ -26,10 +26,11 @@ export class WorkLayer extends StatusLayer {
    * verified on disk first (docs/OFFICE.md §2.4); the delivery is published once, when the
    * verification is done (<= 1 s), never as an empty one that changes afterwards.
    */
-  protected deliver(a: AgentState, at: number, work?: TurnWork, recordOnly = false): void {
+  protected deliver(a: AgentState, at: number, work?: TurnWork, recordOnly = false, live = false): void {
     if (a.kind !== 'main') return;
     const w = work ?? a.work ?? (a.work = newWork(a.turnStartedAt ?? at));
     w.endedAt = at;
+    if (live) w.endLive = true;
     if (!w.text && w.files.length === 0 && w.writes.size === 0) {
       // nothing to show yet; a reply that arrives late (transcript behind the Stop hook) delivers
       w.emptyEnd = true;
@@ -128,6 +129,8 @@ export class WorkLayer extends StatusLayer {
       a.delivery = d;
       w.publishedAt = at;
       this.markDirty(a);
+      // (v0.3.0) collaboration record: handed in, with files verified on disk
+      this.collab.delivered(a, at, d.items?.length ?? 0, w.endLive === true);
     };
 
     if (a.origin === 'demo') return apply(finish(demoItems(a.project.cwd, this.candidatesOf(w, at))));

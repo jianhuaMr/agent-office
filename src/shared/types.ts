@@ -294,6 +294,11 @@ export interface AgentsUpdate {
   upserts?: AgentSnapshot[];
   removed?: AgentId[];
   stats: OfficeStats;
+  /**
+   * (v0.3.0) the collaboration record (docs/COLLAB.md), whole, when it changed since the last
+   * update (always in a full update). Read it only through `collabView` (src/shared/collab.ts).
+   */
+  collab?: import('./collab').CollabState;
 }
 
 /* ---------------------------- environment / hooks ---------------------------- */

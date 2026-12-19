@@ -58,7 +58,7 @@ export class ToolLayer extends WaitLayer {
 
     if (this.dialect.isQuestionTool(name)) {
       // the CLI shows the question and blocks until the user answers
-      this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name, id);
+      this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name, id, false, undefined, e.source);
     } else if (a.status !== 'waiting') {
       this.setStatus(a, 'working', e.at, live);
       a.activity = activity;
@@ -218,7 +218,12 @@ export class ToolLayer extends WaitLayer {
     this.bumpActivity(a, e.at, 'tool.end');
     // the end of the call the wait is about resolves it, whatever the clocks say (a transcript
     // record can carry a time before a hook that arrived late)
-    if (t.id === a.waitToolId && a.waiting) this.clearWaiting(a, { ...e, at: Math.max(e.at, a.waitingSince) }, 'always');
+    if (t.id === a.waitToolId && a.waiting) {
+      // (v0.3.0) collaboration record: the asked call's own result says how the request ended
+      const outcome = denied ? 'notRun' : interrupted ? 'stopped' : a.waiting.reason === 'question' ? 'answered' : 'ran';
+      this.collab.resolved(a, outcome, Math.max(e.at, a.waitingSince), e.source, live);
+      this.clearWaiting(a, { ...e, at: Math.max(e.at, a.waitingSince) }, 'always');
+    }
     else this.clearWaiting(a, e, 'movedOn');
     if (a.currentTool?.id === t.id) a.currentTool = undefined;
     if (a.turnOpen && (a.status === 'working' || a.status === 'waiting')) {

@@ -23,6 +23,8 @@ export class TurnLayer extends ToolLayer {
     if (verdict === 'stale') return;
     this.bumpActivity(a, e.at, 'user.prompt');
     const revived = this.reviveIfOffline(a, e.at, live);
+    // (v0.3.0) the person handed work over (the intake lets only typed prompts through)
+    this.collab.handover(a, e.at, e.source, live);
     this.clearWaiting(a, e, 'always');
     this.closeOpenTools(a);
     // (v0.3.0) the replaced unit of work: its end / late reply may still arrive (STATE-TABLE §5)
@@ -104,6 +106,7 @@ export class TurnLayer extends ToolLayer {
     a.turnClosedAt = e.at;
     a.turnClosedBy = e.source;
     this.closeOpenTools(a);
+    this.collab.waitGone(a, e.reason === 'interrupted' ? 'turn.interrupted' : 'turn.ended', e.at, e.source, live);
     a.waiting = undefined;
     a.waitToolId = undefined;
     a.guessFeed = undefined;
@@ -133,7 +136,7 @@ export class TurnLayer extends ToolLayer {
       }
     }
     if (!isError && e.reason !== 'interrupted') {
-      this.deliver(a, e.at);
+      this.deliver(a, e.at, undefined, false, live);
       // (WP12) an intern handing in its report: one more task in its profile
       if (a.kind === 'subagent' && a.origin !== 'demo' && this.staff) {
         const staff = this.staff;

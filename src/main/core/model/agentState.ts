@@ -64,6 +64,8 @@ export interface TurnWork {
   verifyGen: number;
   /** (WP10) end time of the delivery of this work last shown */
   publishedAt?: number;
+  /** (v0.3.0) its end was seen as it happened (not replayed): its delivery may be acted out */
+  endLive?: boolean;
 }
 
 /**

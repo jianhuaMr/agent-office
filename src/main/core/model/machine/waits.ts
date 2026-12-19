@@ -4,7 +4,7 @@
  * ends a wait (docs/STATE-TABLE.md principle 5, rows permission / permission.guess / notify.* /
  * progress). PURE TS.
  */
-import type { NormalizedEvent } from '@shared/events';
+import type { NormalizedEvent, SourceKind } from '@shared/events';
 import type { ToolCall, WaitingInfo, WaitingReason } from '@shared/types';
 import type { AgentState, Live } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
@@ -46,11 +46,11 @@ export class WaitLayer extends WorkLayer {
       // paired with the open call it names; when none is open yet, the call that starts within
       // the reorder window is the one (onToolStart)
       const open = tool ? [...a.open.values()].reverse().find((t) => sameCall(t, tool)) : undefined;
-      this.setWaiting(a, info, e.at, live, tool?.name ?? a.currentTool?.name, open?.id, true, tool);
+      this.setWaiting(a, info, e.at, live, tool?.name ?? a.currentTool?.name, open?.id, true, tool, e.source);
       if (tool && !open && a.hookGuess && a.waiting === info) a.waitToolId = undefined;
       return;
     }
-    this.setWaiting(a, info, e.at, live, a.currentTool?.name);
+    this.setWaiting(a, info, e.at, live, a.currentTool?.name, undefined, false, undefined, e.source);
   }
 
   protected onWaitingCleared(a: AgentState, e: Extract<NormalizedEvent, { type: 'waiting.cleared' }>): void {
@@ -87,6 +87,7 @@ export class WaitLayer extends WorkLayer {
     if (!a.waiting) return;
     if (e.at < a.waitingSince) return; // older record (e.g. transcript lagging behind a hook)
     if (how === 'movedOn' && holdsWindow(a) && e.at < a.waitingSince + REGISTRY_TIMING.reorderWindowMs) return;
+    this.collab.waitCleared(a, e.at);
     a.waiting = undefined;
     a.waitToolId = undefined;
     a.guessFeed = undefined;
@@ -109,7 +110,8 @@ export class WaitLayer extends WorkLayer {
     tool?: string,
     toolId?: string,
     hookGuess = false,
-    guessFor?: { name: string; summary?: string }
+    guessFor?: { name: string; summary?: string },
+    source?: SourceKind
   ): void {
     const prev = a.waiting;
     const wasWaiting = a.status === 'waiting';
@@ -123,6 +125,9 @@ export class WaitLayer extends WorkLayer {
     a.waiting = info;
     if (!(wasWaiting && prev?.certain && info.certain)) a.waitingSince = info.certain ? at : Math.min(at, a.lastActivityAt);
     this.setStatus(a, 'waiting', at, live, undefined, true);
+    // (v0.3.0) collaboration record: only a certain request for the person is a moment
+    if (info.certain && (info.reason === 'permission' || info.reason === 'question')) this.collab.asks(a, info.reason, at, source ?? 'unknown', live);
+    else if (info.certain) this.collab.waitCleared(a, at);
     const changed =
       !wasWaiting ||
       !prev ||

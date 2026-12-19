@@ -186,6 +186,7 @@ export class LifecycleLayer extends TurnLayer {
     if (a.kind === 'main' && a.turnOpen && a.work && a.turnStartedAt !== undefined) {
       a.prev = { work: a.work, startedAt: a.turnStartedAt, replacedAt: e.at, open: true, endedBy: new Map() };
     }
+    this.collab.waitGone(a, 'session.ended', e.at, e.source, live);
     this.goOffline(a, e.at, live);
     this.markEnded(a, e.at);
     this.recordAck(a, dropped);

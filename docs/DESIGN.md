@@ -176,7 +176,8 @@ src/
 - （0.3.0）代码分层，都在 `src/main/core/model/`，新功能加在外层，不往状态机里塞：
   1. **信号进门** `intake.ts`：校验事件、标记“正在发生 / 回放历史”、乱序窗口与去重规则（`docs/STATE-TABLE.md` §5）；
   2. **每个会话的状态** `machine/`：严格按 `docs/STATE-TABLE.md` 的决策表，按关注点拆成几个小文件（`store` → `status` → `work` → `waits` → `tools` → `turns` → `lifecycle` → `index`）；
-  3. **画面数据** `view.ts`：快照、统计、给员工档案的在场信息；`registry.ts` 只是对外的入口。
+  3. **协作记录** `collab.ts`：你和每位同事之间发生过什么（交给他、来找你、点了头、拿给你看……），只在这里生成，所有窗口只通过 `collabView` 读，见 [`docs/COLLAB.md`](COLLAB.md)；
+  4. **画面数据** `view.ts`：快照、统计、给员工档案的在场信息；`registry.ts` 只是对外的入口。
 - （0.3.0）来源接缝：Claude Code 特有的东西（配置目录与转录文件位置、hook 名称、提示来源字段）都在 `SessionSource` 后面（`src/main/core/sources/`，hook 这一路由 `src/main/linkage/hooks` 接收、用同一套分类映射）；状态核心只吃 `NormalizedEvent`，需要知道的几个工具名和权限模式由来源的 `SourceDialect` 告诉它，状态机里不写任何工具名（`tests/unit/core/sessionSource.test.ts` 检查）。只改结构，目前只有这一个来源。
 
 ### 5.5 安全

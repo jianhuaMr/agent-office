@@ -64,6 +64,16 @@ export interface RegistryView {
   onUpdate(cb: (u: AgentsUpdate) => void): Disposer;
   /** live (non-historical) feed items */
   onFeed(cb: (f: FeedItem) => void): Disposer;
+  /**
+   * (v0.3.0) the collaboration record (docs/COLLAB.md), read through `collabView`
+   * (src/shared/collab.ts). Optional for older test doubles.
+   */
+  collab?(): import('../shared/collab').CollabState;
+  /**
+   * (v0.3.0) whether the person is at the computer ("computer in use"; undefined: cannot tell).
+   * Fed by the shell; never used to conclude anything about the sessions. Optional for older test doubles.
+   */
+  setMePresent?(present: boolean | undefined): void;
 }
 
 /** (WP12) the staff directory as other main modules see it */
