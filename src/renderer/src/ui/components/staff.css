@@ -879,3 +879,27 @@
 .ao-pf-title:disabled {
   cursor: default;
 }
+
+/* (v0.3.0) Settings → 我: my wardrobe inside the settings page, the quiet-time range */
+.ao-me-wardrobe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+.ao-me-wardrobe .ao-wd {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.ao-me-wardrobe-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ao-time-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ao-time-range .ao-time {
+  width: 112px;
+}

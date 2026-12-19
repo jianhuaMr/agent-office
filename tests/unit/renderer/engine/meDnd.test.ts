@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { ACCESSORY_COLORS, appearanceFor, appearanceKey } from '../../../../src/renderer/src/engine/core/appearance';
 import { PAL } from '../../../../src/renderer/src/engine/core/palette';
 import { DND_HEADPHONES, meLook } from '../../../../src/renderer/src/engine/sim/presence';
-import { meViewOf } from '../../../../src/renderer/src/ui/lib/me';
+import { dndLine } from '../../../../src/main/shell/trayMenu';
+import { dndText, meViewOf } from '../../../../src/renderer/src/ui/lib/me';
 
 const SEED = 0x6d65;
 
@@ -51,5 +52,22 @@ describe('the view the windows give the engine (ui/lib/me.ts)', () => {
     const dnd = { active: true, until: null, source: 'manual' } as const;
     expect(meViewOf({}, { present: false, dnd }, 'zh-CN')).toMatchObject({ present: false, dnd: true });
     expect(meViewOf({}, { present: true, dnd }, 'zh-CN')).toMatchObject({ present: true, dnd: true });
+  });
+});
+
+describe('Settings → 我 says what the tray says', () => {
+  const at = (h: number, m = 0, day = 14): number => new Date(2026, 0, day, h, m).getTime();
+  const cases = [
+    { active: false, until: null, source: null },
+    { active: true, until: at(13, 30), source: 'schedule' },
+    { active: true, until: at(8, 0, 15), source: 'manual' },
+    { active: true, until: null, source: 'manual' }
+  ] as const;
+
+  it('the same line in both locales (main and renderer dictionaries)', () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      for (const dnd of cases) expect(dndText(dnd, at(10), locale)).toBe(dndLine(dnd, at(10), locale));
+    }
+    expect(dndText(cases[1], at(10), 'zh-CN')).toBe('勿扰中（到 13:30）');
   });
 });

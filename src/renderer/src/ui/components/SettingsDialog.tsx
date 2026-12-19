@@ -17,9 +17,11 @@ import { SelfCheck } from './SelfCheck';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
 import { BoardSettingsGroup } from '../board/BoardSettings';
+import { MeTab } from './MeSettings';
 
 const TAB_ICON: Record<SettingsTab, IconName> = {
   general: 'gear',
+  me: 'shirt',
   office: 'door',
   claude: 'terminal',
   hooks: 'plug',
@@ -90,6 +92,7 @@ export function SettingsDialog({ tab }: { tab: SettingsTab }): React.JSX.Element
         </nav>
         <div className="ao-tab-panel" role="tabpanel">
           {tab === 'general' ? <GeneralTab /> : null}
+          {tab === 'me' ? <MeTab /> : null}
           {tab === 'office' ? <OfficeTab /> : null}
           {tab === 'claude' ? <ClaudeTab /> : null}
           {tab === 'hooks' ? <HooksTab /> : null}

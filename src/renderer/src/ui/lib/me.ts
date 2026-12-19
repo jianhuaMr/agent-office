@@ -4,7 +4,7 @@
  * window's office and the board use it; the widget draws no figure for me.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_ME_STATE, meShownPresent, type MeState } from '@shared/me';
+import { clockText, DEFAULT_ME_STATE, dndUntilKind, meShownPresent, type DndState, type MeState } from '@shared/me';
 import type { Locale, Settings } from '@shared/types';
 import type { MeView } from '../../engine/api';
 import { translate } from '../../i18n';
@@ -18,6 +18,14 @@ export function meViewOf(settings: Pick<Settings, 'me'>, state: MeState, locale:
     present: meShownPresent(state),
     dnd: state.dnd.active
   };
+}
+
+/** "勿扰中（到 13:30）" — the tray's words (src/main/shell/trayMenu.ts `dndLine`); null while off */
+export function dndText(dnd: DndState, now: number, locale: Locale): string | null {
+  if (!dnd.active) return null;
+  const kind = dndUntilKind(dnd.until, now);
+  if (kind === 'forever' || dnd.until === null) return translate(locale, 'me.dndOnForever');
+  return translate(locale, kind === 'today' ? 'me.dndOn' : 'me.dndOnTomorrow', { time: clockText(dnd.until) });
 }
 
 /** the main process's MeState, kept current ('me:state'); DEFAULT_ME_STATE without a main process (mock) */

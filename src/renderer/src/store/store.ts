@@ -29,8 +29,9 @@ import {
   type SelectionState
 } from './reducers';
 
-export type SettingsTab = 'general' | 'office' | 'claude' | 'hooks' | 'widget' | 'about';
-export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'office', 'claude', 'hooks', 'widget', 'about'];
+/** (v0.3.0) 'me': Settings → 我 (ui/components/MeSettings.tsx) */
+export type SettingsTab = 'general' | 'me' | 'office' | 'claude' | 'hooks' | 'widget' | 'about';
+export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'me', 'office', 'claude', 'hooks', 'widget', 'about'];
 
 export type Dialog = { kind: 'settings'; tab: SettingsTab } | null;
 

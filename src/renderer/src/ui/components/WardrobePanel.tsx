@@ -113,55 +113,77 @@ export function WardrobePanel({ staffId, level }: { staffId: string; level: 1 | 
   return (
     <Modal title={t('wd.title', { name: staff.name })} icon="shirt" onClose={close} width={640} level={level} footer={footer} className="ao-wardrobe" testId="wardrobe">
       <StaffReadOnlyNote />
-      <div className="ao-wd">
-        <div className="ao-wd-preview" data-testid="wardrobe-preview">
-          <div className="ao-wd-stage">
-            <figure>
-              <Figure seed={staff.seed} pose="idle" height={112} appearance={preview} marker={false} />
-              <figcaption>{t('wd.idle')}</figcaption>
-            </figure>
-            <figure>
-              <Figure seed={staff.seed} pose="work" height={112} appearance={preview} marker={false} />
-              <figcaption>{t('wd.work')}</figcaption>
-            </figure>
-          </div>
-          <div className="ao-wd-portrait">
-            <Avatar seed={staff.seed} size={48} appearance={preview} />
-            <span>{staff.name}</span>
-          </div>
+      <WardrobeEditor seed={staff.seed} name={staff.name} look={look} onLook={setLook} />
+    </Modal>
+  );
+}
+
+/**
+ * (v0.3.0) The wardrobe itself: the live preview (at ease, at work, the portrait) and one row per
+ * dimension. Used by a person's wardrobe panel and by Settings → 我 (my own figure).
+ */
+export function WardrobeEditor({
+  seed,
+  name,
+  look,
+  onLook
+}: {
+  seed: number;
+  name: string;
+  look: AppearanceOverride;
+  onLook: (next: AppearanceOverride) => void;
+}): React.JSX.Element {
+  const t = useT();
+  const preview = useMemo(() => (Object.keys(look).length ? look : undefined), [look]);
+  return (
+    <div className="ao-wd">
+      <div className="ao-wd-preview" data-testid="wardrobe-preview">
+        <div className="ao-wd-stage">
+          <figure>
+            <Figure seed={seed} pose="idle" height={112} appearance={preview} marker={false} />
+            <figcaption>{t('wd.idle')}</figcaption>
+          </figure>
+          <figure>
+            <Figure seed={seed} pose="work" height={112} appearance={preview} marker={false} />
+            <figcaption>{t('wd.work')}</figcaption>
+          </figure>
         </div>
-        <div className="ao-wd-rows">
-          {WARDROBE_DIMS.map((dim) => {
-            const v = look[dim];
-            const sw = swatchOf(dim, v);
-            return (
-              <div className="ao-wd-row" key={dim} data-dim={dim}>
-                <span className="ao-wd-label">{t(`wd.${dim}` as MessageKey)}</span>
-                <button type="button" className="ao-icon-btn sm" aria-label={`${t(`wd.${dim}` as MessageKey)} · ${t('wd.prev')}`} onClick={() => setLook((l) => stepChoice(l, dim, -1))}>
-                  <Icon name="chevronLeft" size={14} />
-                </button>
-                <span className={`ao-wd-value${v === undefined ? ' is-natural' : ''}`} data-testid={`wardrobe-${dim}`}>
-                  {sw ? <i className="ao-wd-swatch" style={{ background: sw }} /> : null}
-                  {valueLabel(dim, v, t)}
-                </span>
-                <button
-                  type="button"
-                  className="ao-icon-btn sm"
-                  aria-label={`${t(`wd.${dim}` as MessageKey)} · ${t('wd.next')}`}
-                  data-testid={`wardrobe-next-${dim}`}
-                  onClick={() => setLook((l) => stepChoice(l, dim, 1))}
-                >
-                  <Icon name="chevronRight" size={14} />
-                </button>
-              </div>
-            );
-          })}
-          <p className="ao-hint ao-wd-skin">
-            <Icon name="info" size={14} />
-            {t('wd.skin')}
-          </p>
+        <div className="ao-wd-portrait">
+          <Avatar seed={seed} size={48} appearance={preview} />
+          <span>{name}</span>
         </div>
       </div>
-    </Modal>
+      <div className="ao-wd-rows">
+        {WARDROBE_DIMS.map((dim) => {
+          const v = look[dim];
+          const sw = swatchOf(dim, v);
+          return (
+            <div className="ao-wd-row" key={dim} data-dim={dim}>
+              <span className="ao-wd-label">{t(`wd.${dim}` as MessageKey)}</span>
+              <button type="button" className="ao-icon-btn sm" aria-label={`${t(`wd.${dim}` as MessageKey)} · ${t('wd.prev')}`} onClick={() => onLook(stepChoice(look, dim, -1))}>
+                <Icon name="chevronLeft" size={14} />
+              </button>
+              <span className={`ao-wd-value${v === undefined ? ' is-natural' : ''}`} data-testid={`wardrobe-${dim}`}>
+                {sw ? <i className="ao-wd-swatch" style={{ background: sw }} /> : null}
+                {valueLabel(dim, v, t)}
+              </span>
+              <button
+                type="button"
+                className="ao-icon-btn sm"
+                aria-label={`${t(`wd.${dim}` as MessageKey)} · ${t('wd.next')}`}
+                data-testid={`wardrobe-next-${dim}`}
+                onClick={() => onLook(stepChoice(look, dim, 1))}
+              >
+                <Icon name="chevronRight" size={14} />
+              </button>
+            </div>
+          );
+        })}
+        <p className="ao-hint ao-wd-skin">
+          <Icon name="info" size={14} />
+          {t('wd.skin')}
+        </p>
+      </div>
+    </div>
   );
 }
