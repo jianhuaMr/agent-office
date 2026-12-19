@@ -12,6 +12,8 @@ export interface FakeLoop {
   rafs: Map<number, (ts: number) => void>;
   /** context method calls, by name */
   calls: Map<string, number>;
+  /** the images passed to drawImage, in order (any context; clear it between frames) */
+  drawn: unknown[];
   /** run the pending animation frames at the current loop time */
   frame(): void;
   /** move the loop clock forward by ms, running due timers; no frames */
@@ -21,6 +23,9 @@ export interface FakeLoop {
   restore(): void;
 }
 
+/** what drawImage was given, by the contexts made from this module */
+let drawnSink: unknown[] | null = null;
+
 function fakeContext(calls: Map<string, number>, canvas: unknown): CanvasRenderingContext2D {
   const props: Record<string, unknown> = { canvas };
   const handler: ProxyHandler<Record<string, unknown>> = {
@@ -29,6 +34,7 @@ function fakeContext(calls: Map<string, number>, canvas: unknown): CanvasRenderi
       if (key in target) return target[key];
       return (...args: unknown[]) => {
         calls.set(key, (calls.get(key) ?? 0) + 1);
+        if (key === 'drawImage') drawnSink?.push(args[0]);
         switch (key) {
           case 'measureText':
             return { width: String(args[0] ?? '').length * 5, actualBoundingBoxAscent: 6, actualBoundingBoxDescent: 2 };
@@ -86,6 +92,8 @@ export function installFakeDom(): FakeLoop {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
   const calls = new Map<string, number>();
   const rafs = new Map<number, (ts: number) => void>();
+  const drawn: unknown[] = [];
+  drawnSink = drawn;
   let id = 0;
   const loop: FakeLoop = {
     get now() {
@@ -93,6 +101,7 @@ export function installFakeDom(): FakeLoop {
     },
     rafs,
     calls,
+    drawn,
     frame() {
       const due = [...rafs.values()];
       rafs.clear();
@@ -107,6 +116,7 @@ export function installFakeDom(): FakeLoop {
       loop.frame();
     },
     restore() {
+      drawnSink = null;
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }

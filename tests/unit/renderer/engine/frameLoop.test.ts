@@ -5,6 +5,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Engine, FRAME_RETRY_MAX_MS } from '../../../../src/renderer/src/engine/engine';
+import type { AgentSnapshot } from '@shared/types';
+import { spritesFor } from '../../../../src/renderer/src/engine/render/characters';
+import { isLongWait, newVisual, resolveVisual } from '../../../../src/renderer/src/engine/render/scene';
+import type { Actor } from '../../../../src/renderer/src/engine/sim/sim';
 import { fakeCanvas, installFakeDom, type FakeLoop } from './fakeDom';
 
 let loop: FakeLoop;
@@ -129,6 +133,58 @@ describe('frame loop', () => {
     await runCatching(loop.now + 1_000, thrown);
     expect(reported).toHaveLength(2);
     expect(reported[1]).toBeInstanceOf(RangeError);
+  });
+
+  it("a long wait's sprite is drawn on the slow clock of sim time, the frame the loop declared (not the frozen room clock)", async () => {
+    loop = installFakeDom();
+    const T0 = Date.UTC(2026, 0, 15, 17, 40, 10);
+    const now = (): number => T0 + loop.now;
+    engine = new Engine({ canvas: fakeCanvas(loop.calls, 800, 600), scene: 'office', locale: 'zh-CN', now, seed: 7 });
+    const agent: AgentSnapshot = {
+      id: 'w1',
+      sessionId: 'w1',
+      kind: 'main',
+      origin: 'cli',
+      displayName: 'w1',
+      avatarSeed: 4242,
+      project: { key: '/work/demo-a', cwd: '/work/demo-a', name: 'demo-a' },
+      status: 'waiting',
+      activity: 'none',
+      statusSince: T0 - 10 * 60_000,
+      waiting: { reason: 'permission', certain: true },
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 },
+      createdAt: T0 - 20 * 60_000,
+      lastActivityAt: T0 - 10 * 60_000
+    };
+    engine.setAgents([agent]);
+    const thrown: unknown[] = [];
+    // walks in and sits down; then only the long wait moves (the room is at rest)
+    await runCatching(60_000, thrown);
+    expect(thrown).toEqual([]);
+    const internals = engine as unknown as { sim: { time: number; actors: Map<string, Actor> }; roomLive: boolean };
+    const a = internals.sim.actors.get('w1')!;
+    expect(a.atSpot).toBe(true);
+    expect(isLongWait(a, internals.sim.time)).toBe(true);
+    expect(internals.roomLive).toBe(false);
+    const sprites = spritesFor(a.app, a.accent);
+    let checked = 0;
+    const until = loop.now + 10_000;
+    while (loop.now < until) {
+      if (loop.rafs.size > 0) {
+        await loop.advance(RAF_LATE_MS);
+        const frames = engine.debugState().frames;
+        loop.drawn.length = 0;
+        frameCatching(thrown);
+        if (engine.debugState().frames === frames) continue;
+        const v = resolveVisual(a, false, newVisual(), false, false, internals.sim.time);
+        expect(loop.drawn).toContain(sprites.framed(v.anim, v.fi, v.flip));
+        checked++;
+      } else await vi.advanceTimersToNextTimerAsync();
+    }
+    expect(thrown).toEqual([]);
+    // the slow clock steps 4 times a second: frames were painted and each one checked
+    expect(checked).toBeGreaterThan(10);
   });
 });
 

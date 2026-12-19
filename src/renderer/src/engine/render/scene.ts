@@ -701,7 +701,7 @@ export class SceneRenderer {
         // (WP11) the halo goes right under its person: over the chair and the floor around
         // them, under whatever stands in front
         this.drawHalo(g, a);
-        this.drawActor(g, a, f, a.id === selected, a.id === hovered);
+        this.drawActor(g, a, f, liveT, a.id === selected, a.id === hovered);
       }
     }
     // (WP11) the meeting room rests in the dark while unused (its glass keeps the reflections)
@@ -747,8 +747,13 @@ export class SceneRenderer {
     g.globalAlpha = 1;
   }
 
-  private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, selected: boolean, hovered: boolean): void {
-    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget, f.t);
+  /**
+   * `simT`: sim time. `f.t` is the room's clock while the room is drawn (frozen at rest, the focus
+   * time in focus mode); a sprite on the slow clock steps on sim time, as loop/activity.ts declares
+   * its next frame — on the room's clock the frame painted would not be the one declared.
+   */
+  private drawActor(g: CanvasRenderingContext2D, a: Actor, f: FrameInfo, simT: number, selected: boolean, hovered: boolean): void {
+    const v = resolveVisual(a, f.reduced, this.vis, f.focus, this.widget, simT);
     const sp = spritesFor(a.app, a.accent);
     const x = Math.round(a.x);
     const y = Math.round(a.y);
