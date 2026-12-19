@@ -55,6 +55,11 @@ export interface ParseContext {
   /** (v0.3.0) user records that were not the person asking, by kind (docs/STATE-TABLE.md §4) */
   nonHumanPrompts: number;
   /**
+   * (v0.3.0) of those, prompts from a source we do not recognise: a signal not understood, like
+   * an unknown record type (docs/STATE-TABLE.md §4 row unknown)
+   */
+  unknownPrompts: number;
+  /**
    * (v0.3.0) `progress` records of a running tool (its output so far, not a hook's): the session
    * moved on past any permission prompt for it (docs/STATE-TABLE.md row `progress`)
    */
@@ -72,6 +77,7 @@ export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): Pars
     ignored: 0,
     unknown: 0,
     nonHumanPrompts: 0,
+    unknownPrompts: 0,
     toolProgress: 0
   };
 }
@@ -325,24 +331,25 @@ export interface LineCounts {
   lines: number;
   malformed: number;
   unknown: number;
+  unknownPrompts: number;
   toolProgress: number;
 }
 
 export function lineCounts(ctx: ParseContext): LineCounts {
-  return { lines: ctx.lines, malformed: ctx.malformed, unknown: ctx.unknown, toolProgress: ctx.toolProgress };
+  return { lines: ctx.lines, malformed: ctx.malformed, unknown: ctx.unknown, unknownPrompts: ctx.unknownPrompts, toolProgress: ctx.toolProgress };
 }
 
 /**
  * (v0.3.0) What growth of the file that produced no event says (docs/STATE-TABLE.md rows `alive`,
  * `progress` and `unknown`): 'progress' when a running tool reported output (it is past any
- * permission prompt), 'unknown' when every new line was unreadable or of a record type we do not
- * know, else 'alive' (known records without content, user records that were not the person
+ * permission prompt), 'unknown' when every new line was unreadable, of a record type we do not
+ * know or a prompt from a source we do not recognise, else 'alive' (known records without content, user records that were not the person
  * asking).
  */
 export function growthSignal(ctx: ParseContext, before: LineCounts): 'alive' | 'unknown' | 'progress' {
   if (ctx.toolProgress > before.toolProgress) return 'progress';
   const lines = ctx.lines - before.lines;
-  const notUnderstood = ctx.malformed - before.malformed + (ctx.unknown - before.unknown);
+  const notUnderstood = ctx.malformed - before.malformed + (ctx.unknown - before.unknown) + (ctx.unknownPrompts - before.unknownPrompts);
   return lines > 0 && notUnderstood >= lines ? 'unknown' : 'alive';
 }
 
@@ -508,6 +515,7 @@ function handleUserText(texts: string[], rec: Rec, ctx: ParseContext, em: Emitte
   }
   if (kind !== 'human') {
     ctx.nonHumanPrompts++;
+    if (kind === 'unknown') ctx.unknownPrompts++;
     return;
   }
   if (!ctx.meta.firstPrompt) {
@@ -655,11 +663,13 @@ function parseAttachment(rec: Rec, ctx: ParseContext, em: Emitter): void {
     if (typeof a.commandMode === 'string') sig.commandMode = a.commandMode;
     if (rec.isSidechain === true) sig.isSidechain = true;
     if (ctx.ref.subagentId) sig.inSubagentFile = true;
-    if (classifyPrompt(sig) === 'human') {
+    const kind = classifyPrompt(sig);
+    if (kind === 'human') {
       em.push({ type: 'user.prompt', text: a.prompt.trim() });
       return;
     }
     ctx.nonHumanPrompts++;
+    if (kind === 'unknown') ctx.unknownPrompts++;
   }
   ctx.ignored++;
 }

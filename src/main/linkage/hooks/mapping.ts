@@ -5,7 +5,8 @@
  *
  *   SessionStart        → session.meta (sessionStart, cwd, permissionMode, model, title)
  *   UserPromptSubmit    → session.meta (cwd, permissionMode) + user.prompt when the person typed it
- *                         (`classifyPrompt`, docs/STATE-TABLE.md §4); otherwise heartbeat('alive')
+ *                         (`classifyPrompt`, docs/STATE-TABLE.md §4); otherwise heartbeat('alive'),
+ *                         or heartbeat('unknown') for a source we do not recognise
  *   PreToolUse          → tool.start (+ todos for TodoWrite)
  *   PostToolUse         → tool.end
  *   PostToolUseFailure  → tool.end { isError: true, denied when the text says it was refused,
@@ -129,18 +130,18 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       break;
     }
     case 'UserPromptSubmit': {
-      if (!agentId && (cwd || permissionMode)) {
-        push({ type: 'session.meta', ...(cwd ? { cwd } : {}), ...(permissionMode ? { permissionMode } : {}) });
-      }
       const prompt = str(input.prompt);
       const source = str(input.source);
       // only a prompt the person typed starts a turn; a wake-up, a system message or a slash
-      // command proves the session is alive and nothing more
-      if (prompt && classifyPrompt({ via: 'hook', text: prompt, ...(source ? { hookSource: source } : {}) }) === 'human') {
-        push({ type: 'user.prompt', text: prompt });
-      } else {
-        push({ type: 'heartbeat', signal: 'alive' });
+      // command proves the session is alive and nothing more; a prompt from a source we do not
+      // recognise is not even evidence of work (docs/STATE-TABLE.md §4 row unknown), so it
+      // carries no session details either (any event but an unknown one counts as activity)
+      const kind = prompt ? classifyPrompt({ via: 'hook', text: prompt, ...(source ? { hookSource: source } : {}) }) : undefined;
+      if (kind !== 'unknown' && !agentId && (cwd || permissionMode)) {
+        push({ type: 'session.meta', ...(cwd ? { cwd } : {}), ...(permissionMode ? { permissionMode } : {}) });
       }
+      if (kind === 'human') push({ type: 'user.prompt', text: prompt! });
+      else push({ type: 'heartbeat', signal: kind === 'unknown' ? 'unknown' : 'alive' });
       break;
     }
     case 'PreToolUse': {

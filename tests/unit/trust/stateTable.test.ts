@@ -255,7 +255,12 @@ const SIGNALS: Record<string, Record<string, (h: H) => void>> = {
   unknown: {
     'transcript unreadable line': (h) => h.raw('{"type":"assistant","message":'),
     'transcript unknown record': (h) => h.tx({ type: 'brand-new-record-type', payload: 1 }),
-    'hook unknown event': (h) => h.hook({ hook_event_name: 'BrandNewHookEvent' })
+    'hook unknown event': (h) => h.hook({ hook_event_name: 'BrandNewHookEvent' }),
+    // a prompt from a source we do not recognise (docs/STATE-TABLE.md §4 row unknown)
+    'transcript prompt of unknown origin': (h) => h.user('Placeholder from somewhere', { origin: { kind: 'brand-new-origin' } }),
+    'transcript queued command of unknown mode': (h) =>
+      h.tx({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'Placeholder wake-up', commandMode: 'brand-new-mode' } }),
+    'hook prompt of unknown source': (h) => h.hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Placeholder from somewhere', source: 'brand_new_source' })
   }
 };
 

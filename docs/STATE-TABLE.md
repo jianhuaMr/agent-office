@@ -42,9 +42,9 @@
 | `notify.idle` | 空闲提醒（“Claude is waiting for your input”） | `Notification`（`idle_prompt`） |
 | `notify.other` | 类型不明的通知 | `Notification`（不认识的类型） |
 | `session.end` | 会话结束 | `SessionEnd` |
-| `alive` | 有动静但没有内容 | 转录增长了，但只是已知的无内容记录或非人类提示 |
+| `alive` | 有动静但没有内容 | 转录增长了，但只是已知的无内容记录或非人类提示（来源认不出的提示除外）；hook 报告的非人类提示 |
 | `progress` | 会话在往前走，但没有可显示的内容 | API 重试提示、上下文压缩、`PreCompact`、正在运行的工具写出的进度记录（钩子的进度记录除外：钩子可能在权限提示之前运行） |
-| `unknown` | 看不懂的信号 | 无法解析的行、不认识的记录类型、不认识的 hook 事件 |
+| `unknown` | 看不懂的信号 | 无法解析的行、不认识的记录类型、不认识的 hook 事件、来源认不出的提示（见 §4） |
 
 ## 3. 决策表
 
@@ -98,7 +98,7 @@
 | `sidechain` | 子代理收到的任务（子代理文件，或 `isSidechain: true`）：只记作子代理的任务说明，不算提示 |
 | `compaction` | 上下文压缩摘要（`isCompactSummary` / `isVisibleInTranscriptOnly`） |
 | `automation` | 定时、循环、轮询唤醒（hook `source` 为 `loop_wakeup` / `schedule_wakeup` / `poll_event`）；后台任务通知（`<task-notification>`、`origin.kind` 为 `task-notification`）；其他会话发来的消息（`origin.kind` 为 `peer`）；排队命令里非 `prompt` 的模式 |
-| `unknown` | 认不出的来源（不认识的 `origin.kind` / hook `source`）：按“看不懂的信号”处理，不算你交代的任务 |
+| `unknown` | 认不出的来源（不认识的 `origin.kind` / hook `source`，排队命令里不认识的模式）：按“看不懂的信号”处理（表里的 `unknown` 行），不算你交代的任务，也不算在工作的证据 |
 
 ## 5. 乱序、重复、时钟偏差
 

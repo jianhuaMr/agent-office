@@ -335,9 +335,12 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     expect(prompts({ source: 'user' })).toEqual(['session.meta', 'user.prompt']);
     expect(prompts({ source: 'sdk' })).toEqual(['session.meta', 'user.prompt']);
     // wake-ups, system messages, slash commands: the session is alive, nobody asked
-    for (const source of ['system', 'loop_wakeup', 'schedule_wakeup', 'poll_event', 'brand_new_source']) {
+    for (const source of ['system', 'loop_wakeup', 'schedule_wakeup', 'poll_event']) {
       expect(prompts({ source }), source).toEqual(['session.meta', 'heartbeat']);
+      expect(map({ hook_event_name: 'UserPromptSubmit', prompt: 'placeholder task', source }).at(-1), source).toEqual({ ...base, type: 'heartbeat', signal: 'alive' });
     }
+    // a source we do not recognise: a signal we cannot read, not evidence of work
+    expect(map({ hook_event_name: 'UserPromptSubmit', prompt: 'placeholder task', source: 'brand_new_source' })).toEqual([{ ...base, type: 'heartbeat', signal: 'unknown' }]);
     expect(map({ hook_event_name: 'UserPromptSubmit', prompt: '/loop 5m check the build' }).at(-1)).toEqual({ ...base, type: 'heartbeat', signal: 'alive' });
     expect(map({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>placeholder</task-notification>' }).at(-1)?.type).toBe('heartbeat');
     // a path is not a command

@@ -161,6 +161,19 @@ describe('the parser emits a prompt only for the person (synthetic transcript li
     parseLine(JSON.stringify({ type: 'brand-new-record', timestamp: TS }), ctx);
     parseLine(JSON.stringify({ type: 'last-prompt', timestamp: TS }), ctx);
     expect(growthSignal(ctx, before)).toBe('alive');
+    // a prompt from a source we do not recognise is a signal we do not understand
+    before = lineCounts(ctx);
+    expect(signals(parseLine(record({ origin: { kind: 'brand-new-origin' } }, 'Placeholder'), ctx))).toEqual([]);
+    expect(growthSignal(ctx, before)).toBe('unknown');
+    before = lineCounts(ctx);
+    parseLine(JSON.stringify({ type: 'attachment', timestamp: TS, attachment: { type: 'queued_command', prompt: 'Placeholder', commandMode: 'brand-new-mode' } }), ctx);
+    expect(growthSignal(ctx, before)).toBe('unknown');
+  });
+
+  it('a hook prompt from a source we do not recognise is an "unknown" heartbeat', () => {
+    const es = mapHookInput({ session_id: 'sess-pk', cwd: '/w/demo', hook_event_name: 'UserPromptSubmit', prompt: 'Placeholder', source: 'brand_new_source' }, Date.parse(TS));
+    expect(es).toMatchObject([{ type: 'heartbeat', signal: 'unknown' }]);
+    expect(es).toHaveLength(1);
   });
 });
 
