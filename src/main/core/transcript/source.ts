@@ -9,8 +9,8 @@
  * Polling only (portable and correct on its own):
  *   fast tick (1s)  : stat "hot" files (modified within activeWindowMinutes) and read what
  *                     was appended; stat recently active directories to pick up new
- *                     sessions/subagents quickly (a directory's mtime changes when an entry
- *                     is added); flush deferred turn ends; emit heartbeats for growth
+ *                     sessions/subagents quickly, rechecking recent directory mtimes that
+ *                     may cover multiple writes; flush deferred turn ends; emit heartbeats for growth
  *                     without semantic content.
  *   slow tick (10s) : full rescan of every project dir; stat all tracked files.
  * Files older than historyHours are ignored. The initial load emits `historical` events.
@@ -71,12 +71,17 @@ interface TrackedFile {
 interface DirInfo {
   configDir: string;
   mtimeMs: number;
+  recheck: boolean;
   /** last time something changed in it (clock) */
   activeAt: number;
   kind: 'root' | 'project' | 'subagents';
   /** subagents dirs */
   sessionId?: string;
 }
+
+// Multiple entries can be created in one filesystem tick. Allow for second-resolution
+// timestamps and remember the risk at scan time, even if the next poll is much later.
+const mayShareTick = (now: number, mtimeMs: number): boolean => Math.abs(now - mtimeMs) < 1000;
 
 const isEnoent = (err: unknown): boolean =>
   !!err && typeof err === 'object' && ((err as { code?: string }).code === 'ENOENT' || (err as { code?: string }).code === 'ENOTDIR');
@@ -282,7 +287,13 @@ export class TranscriptSource {
     }
     const now = this.clock();
     const prev = this.dirInfo.get(root);
-    this.dirInfo.set(root, { configDir, mtimeMs: st.mtimeMs, activeAt: prev?.activeAt ?? now, kind: 'root' });
+    this.dirInfo.set(root, {
+      configDir,
+      mtimeMs: st.mtimeMs,
+      recheck: mayShareTick(now, st.mtimeMs),
+      activeAt: prev?.activeAt ?? now,
+      kind: 'root'
+    });
     const entries = await safeReaddir(root);
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
@@ -298,9 +309,10 @@ export class TranscriptSource {
       if (isEnoent(err)) this.dirInfo.delete(path);
       return;
     }
-    if (st.mtimeMs === d.mtimeMs) return;
+    if (st.mtimeMs === d.mtimeMs && !d.recheck) return;
     if (d.kind === 'root') {
       d.mtimeMs = st.mtimeMs;
+      d.recheck = mayShareTick(this.clock(), st.mtimeMs);
       const entries = await safeReaddir(path);
       for (const ent of entries) {
         if (!ent.isDirectory()) continue;
@@ -327,6 +339,7 @@ export class TranscriptSource {
     this.dirInfo.set(pdir, {
       configDir,
       mtimeMs: st.mtimeMs,
+      recheck: mayShareTick(now, st.mtimeMs),
       activeAt: changed && prev ? now : (prev?.activeAt ?? st.mtimeMs),
       kind: 'project'
     });
@@ -380,6 +393,7 @@ export class TranscriptSource {
     this.dirInfo.set(sdir, {
       configDir,
       mtimeMs: st.mtimeMs,
+      recheck: mayShareTick(now, st.mtimeMs),
       activeAt: changed && prev ? now : (prev?.activeAt ?? st.mtimeMs),
       kind: 'subagents',
       sessionId

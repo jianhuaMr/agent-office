@@ -151,6 +151,41 @@ describe('TranscriptSource', () => {
     expect(ofType(s.take(), 'turn.end')).toMatchObject([{ reason: 'end_turn' }]);
   });
 
+  it('discovers repeated additions with identical directory mtimes on the first fast tick', async () => {
+    const stamp = new Date(Math.floor(Date.now() / 1000) * 1000);
+    let now = stamp.getTime();
+    const s = setup({ now: () => now });
+    const projects = join(s.config, 'projects');
+    const helpers = join(s.project, SID, 'subagents');
+    const restoreTimes = () => {
+      for (const path of [projects, s.project, helpers]) utimesSync(path, stamp, stamp);
+    };
+    mkdirSync(helpers, { recursive: true });
+    writeFileSync(s.main(), userLine(SID, 'parent', now));
+    restoreTimes();
+    await s.source.start();
+    s.take();
+
+    for (const n of [1, 2]) {
+      const project = join(projects, `-home-dev-new-${n}`);
+      mkdirSync(project);
+      writeFileSync(s.main(`local-${n}`), userLine(`local-${n}`, 'local', now));
+      writeFileSync(join(project, `other-${n}.jsonl`), userLine(`other-${n}`, 'other', now));
+      writeFileSync(join(helpers, `agent-help${n}.jsonl`), userLine(SID, 'task', now));
+      restoreTimes();
+      // The last write can share the prior scan's timestamp even when the next poll is much later.
+      if (n === 2) now += 2000;
+      await s.source.pollFast();
+      const events = s.take();
+      expect(ofType(events, 'user.prompt').map((e) => e.ref.sessionId).sort()).toEqual([`local-${n}`, `other-${n}`]);
+      expect(ofType(events, 'session.meta').filter((e) => e.firstPrompt && e.ref.subagentId).map((e) => e.ref.subagentId))
+        .toEqual([`help${n}`]);
+    }
+    await s.source.pollFast();
+    expect(s.take()).toEqual([]);
+    expect(s.logs).toEqual([]);
+  });
+
   it('discovers new sessions, new project dirs and late subagent dirs on the fast tick', async () => {
     const s = setup();
     writeFileSync(s.main(), userLine(SID, 'parent', Date.now() - 2000));
