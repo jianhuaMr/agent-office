@@ -259,8 +259,19 @@ test('(v0.3.0) on-demand frames: a static office paints nothing, a change is pai
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await setWindowSize(app, page, 1280, 800);
+  const size = await setWindowSize(app, page, 1280, 800);
 
+  // The window reaches its requested size before ResizeObserver updates the backing store.
+  // 'rest' is also the initial tier, before the first state update has been painted.
+  const canvas = page.getByTestId('office-canvas');
+  const canvasSized = () => canvas.evaluate((el) => {
+    const c = el as unknown as { width: number; height: number; getBoundingClientRect(): { width: number; height: number } };
+    const { devicePixelRatio } = globalThis as unknown as { devicePixelRatio: number };
+    const rect = c.getBoundingClientRect();
+    return c.width === Math.round(rect.width * devicePixelRatio) && c.height === Math.round(rect.height * devicePixelRatio);
+  });
+  await expect.poll(canvasSized, { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await engineState(page))?.wakes.state, { timeout: 10_000 }).toBeGreaterThan(0);
   // a static scene settles to rest within a few seconds …
   await expect.poll(async () => (await engineState(page))?.tier, { timeout: 10_000 }).toBe('rest');
   const s0 = (await engineState(page))!;
@@ -277,12 +288,16 @@ test('(v0.3.0) on-demand frames: a static office paints nothing, a change is pai
   // a change from outside is painted on the next frame: zoom in, fit again
   await page.getByRole('button', { name: '放大' }).click();
   await expect.poll(async () => (await engineState(page))!.frames, { timeout: 2000 }).toBeGreaterThan(s1.frames);
+  await expect.poll(async () => (await engineState(page))?.auto, { timeout: 2000 }).toBe(false);
   await page.getByRole('button', { name: '适应窗口' }).click();
   await expect.poll(async () => (await engineState(page))?.auto).toBe(true);
   // a resize too
-  const f1 = (await engineState(page))!.frames;
-  await setWindowSize(app, page, 1200, 760);
+  const { frames: f1, wakes } = (await engineState(page))!;
+  // On a small display two large requests can be clamped to the same size.
+  await setWindowSize(app, page, Math.max(960, size.width - 80), Math.max(600, size.height - 40));
   await expect.poll(async () => (await engineState(page))!.frames, { timeout: 2000 }).toBeGreaterThan(f1);
+  await expect.poll(async () => (await engineState(page))!.wakes.resize, { timeout: 2000 }).toBeGreaterThan(wakes.resize);
+  await expect.poll(canvasSized, { timeout: 2000 }).toBe(true);
   await expect.poll(async () => (await engineState(page))?.tier, { timeout: 10_000 }).toBe('rest');
 
   // someone arrives: the arrival is painted, the walk runs at most at the motion cap (30 fps)
