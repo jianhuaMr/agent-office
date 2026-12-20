@@ -22,6 +22,7 @@ import type { OfficeEngine } from '../../engine/api';
 import { connectOffice } from '../../store/bridge';
 import { officeStore, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
+import { dndText, useMeState } from '../lib/me';
 import { readWidgetDevParams } from './devParams';
 import { attachDrag } from './drag';
 import { PillBody, RosterBody } from './forms';
@@ -92,6 +93,8 @@ export function WidgetApp(): React.JSX.Element {
   // (WP9) precise mode known to be off (hooks not installed): guessed waits say how to make them certain
   const preciseOff = useOffice((s) => s.env?.hooks.installed === false);
   const now = useNow(1000);
+  const { dnd } = useMeState();
+  const quietLine = dndText(dnd, now, locale);
 
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   const entries = useMemo(() => buildRoster(agents), [agents]);
@@ -576,6 +579,11 @@ export function WidgetApp(): React.JSX.Element {
             </span>
           ) : null}
         </div>
+        {quietLine ? (
+          <span className="ao-wdnd" data-testid="widget-dnd">
+            {quietLine}
+          </span>
+        ) : null}
         {overlay || !dragActive ? (
           <div
             className="ao-woverlay-slot"

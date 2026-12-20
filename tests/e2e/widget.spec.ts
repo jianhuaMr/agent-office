@@ -11,6 +11,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { MeState } from '../../src/shared/me';
 import { agentsOf, collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
@@ -28,6 +29,7 @@ interface Bounds {
 }
 
 type MainGlobals = {
+  __aoSetMeState: (state: MeState) => void;
   __aoLastWidgetMenu?: string[];
   __aoWidgetMenuAction?: (a: unknown) => void;
   __aoSimulateReturn?: (awayMs: number) => void;
@@ -108,6 +110,49 @@ test('widget window toggles from the top bar; first enable on one display is the
 
   expect(pageErrors).toEqual([]);
   expect(widgetErrors).toEqual([]);
+});
+
+test('all widget forms show the tray DND line on launch and follow changes without covering the body', async () => {
+  const now = Date.now();
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(8, 0, 0, 0);
+  app = await launchApp({
+    settings: {
+      widget: ROSTER_WIDGET,
+      dnd: { until: tomorrow.getTime(), schedule: { enabled: false, start: '12:00', end: '13:30' } }
+    }
+  });
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const widget = await widgetPage(app.electronApp);
+  // Keep "tomorrow" on the same side of midnight across form and language changes.
+  await widget.clock.setFixedTime(now);
+  const line = widget.getByTestId('widget-dnd');
+  for (const form of ['roster', 'office', 'pill'] as const) {
+    await main.evaluate((form) => (globalThis as unknown as OfficeWindow).office.updateSettings({ widget: { form } }), form);
+    await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', form);
+    await expect(line).toHaveText('勿扰中（到明天 08:00）');
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await expect(line).toHaveCSS('pointer-events', 'none');
+    // The native window resizes asynchronously. Measure both edges in the same frame.
+    const gap = await widget.locator('.ao-wbody, .ao-wdnd').evaluateAll(([body, label]) =>
+      body!.getBoundingClientRect().top - label!.getBoundingClientRect().bottom
+    );
+    expect(gap).toBeGreaterThanOrEqual(0);
+    if (process.env.AO_P2_SHOTS) await widget.screenshot({ path: join(process.env.AO_P2_SHOTS, `dnd-${form}.png`), omitBackground: true });
+  }
+  await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ locale: 'en' }));
+  await expect(line).toHaveText('Do not disturb (until tomorrow 08:00)');
+  const mainApp = app.electronApp;
+  const setQuiet = (active: boolean): Promise<void> =>
+    mainApp.evaluate((_e, on) => {
+      (globalThis as unknown as MainGlobals).__aoSetMeState({ present: false, dnd: { active: on, until: null, source: on ? 'manual' : null } });
+    }, active);
+  await setQuiet(true);
+  await expect(line).toHaveText('Do not disturb (until you turn it off)');
+  await setQuiet(false);
+  await expect(line).toHaveCount(0);
 });
 
 test('form switch in Settings: form + card room, anchored corner unchanged; the menu offers the form switch too', async () => {

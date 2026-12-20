@@ -68,6 +68,18 @@ body {
   flex: none;
   position: relative;
 }
+/* Between the body and the cards, on the inside of whichever edge is anchored. */
+.ao-wdnd {
+  flex: none;
+  padding: 3px 9px;
+  clip-path: var(--notch);
+  background: var(--panel);
+  color: #c6d9fc;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
 /* demo mode on: a small "演示" tag on the body (never takes the pointer) */
 .ao-wdemo {
   position: absolute;
