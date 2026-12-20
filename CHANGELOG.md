@@ -420,6 +420,12 @@
   - 为什么：单独使用挂件时也能看到通知暂缓到什么时候，提示不挡住同事和卡片。
 - `3774021` [v0.3.0] Wait for the resting figure to arrive before testing click and follow
   - 为什么：休息状态生效时人物可能还在路上，等到位并重新取坐标才能点中同一位同事。
+- `2b875b8` [v0.3.0] CHANGELOG: record colleague wording, widget DND and interaction checks
+  - 为什么：开发记录要覆盖每个提交。
+- `40a3386` [v0.3.0] Recheck recent transcript directories on fast polls
+  - 为什么：连续新增的目录项可能共用修改时间，快轮询复核刚写入的目录才能及时发现新会话、项目和帮手。
+- `6a48d84` [v0.3.0] Count pending frame reasons when a resize paints at startup
+  - 为什么：首次动画帧前调整窗口大小时，同步绘制也应记录启动和状态变化，避免漏记或重复请求启动帧。
 
 ## v0.2.1 — 2026-12-18
 
