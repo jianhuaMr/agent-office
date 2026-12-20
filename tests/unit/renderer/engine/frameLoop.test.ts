@@ -40,6 +40,18 @@ async function runUntil(until: number): Promise<void> {
 
 
 describe('frame loop', () => {
+  it.each([false, true])('counts startup once even after settling (resize before first animation frame: %s)', async (resize) => {
+    loop = installFakeDom();
+    const canvas = fakeCanvas(loop.calls, 800, 600);
+    engine = new Engine({ canvas, scene: 'office', locale: 'zh-CN' });
+    if (resize) {
+      Object.assign(canvas, { clientWidth: 900 });
+      engine.resize();
+    }
+    await runUntil(5000);
+    expect(engine.debugState().wakes.start).toBe(1);
+  });
+
   // a timer wakes the loop a few ms early and the animation frame follows up to a vsync later: a
   // wake lands just before or just after the planned moment
   it.each([0, 2, 12, 16])('an empty office at rest paints each new minute (daylight, "N 分钟") exactly once (animation frames %i ms late)', async (late) => {

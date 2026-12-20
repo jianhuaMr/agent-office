@@ -144,10 +144,14 @@ export class FrameScheduler {
    * pointer): it is counted, and whatever was owed is on screen with it
    */
   paintedOutside(now: number, reason: WakeReason): void {
+    this.recordPaint(now, this.pending | BIT[reason]);
+  }
+
+  private recordPaint(now: number, mask: number): void {
     this.pending = 0;
     this.lastPaint = now;
     this.counters.frames++;
-    this.counters.byReason[reason]++;
+    for (const r of WAKE_REASONS) if (mask & BIT[r]) this.counters.byReason[r]++;
   }
 
   /** a frame is owed: the loop must wake now (not at its planned time) */
@@ -190,12 +194,7 @@ export class FrameScheduler {
       if (due && since >= ambientDt - FRAME_SLACK_MS) mask |= BIT.deadline;
     }
     const paint = mask !== 0;
-    if (paint) {
-      this.lastPaint = now;
-      this.pending = 0;
-      this.counters.frames++;
-      for (const r of WAKE_REASONS) if (mask & BIT[r]) this.counters.byReason[r]++;
-    }
+    if (paint) this.recordPaint(now, mask);
     const base = this.lastPaint;
     let next: number;
     let tier: FrameTier;

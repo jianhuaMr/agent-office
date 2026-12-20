@@ -356,8 +356,8 @@ export class Engine implements OfficeEngine {
     this.bindInput();
     this.docHidden = typeof document !== 'undefined' && document.hidden;
     this.sched.setVisible(!this.docHidden);
+    // The scheduler already owes 'start'. The first resize paints it, or it waits until visible.
     this.resize();
-    this.invalidate('start');
   }
 
   // ------------------------------------------------------------------ public API

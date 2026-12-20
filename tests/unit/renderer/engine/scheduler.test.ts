@@ -177,6 +177,15 @@ describe('nextBoundary', () => {
 });
 
 describe('a frame painted outside the loop (resize, drag, zoom)', () => {
+  it('counts each pending reason once when the first resize paints before the loop', () => {
+    const s = new FrameScheduler(RATES);
+    s.invalidate('state');
+    s.invalidate('resize');
+    s.paintedOutside(0, 'resize');
+    expect(s.counters).toMatchObject({ frames: 1, ticks: 0, byReason: { start: 1, state: 1, resize: 1 } });
+    expect(s.decide(100, STILL, false).paint).toBe(false);
+  });
+
   it('is counted with its reason and leaves nothing owed: the next wake paints nothing', () => {
     const s = new FrameScheduler(RATES);
     const still: FrameDemand = { motion: false, ambient: false, nextAt: Infinity };
