@@ -49,6 +49,7 @@ interface EngineDebug {
   roomLive: boolean;
   wakes: Record<'start' | 'state' | 'input' | 'resize' | 'visibility' | 'options' | 'motion' | 'ambient' | 'change' | 'deadline', number>;
   actors: number;
+  people: { id: string; atSpot: boolean; hidden: boolean }[];
   hour: number;
   darkness: number;
   /** native scene size in world px (the office map; it changed size in v0.2.0) */
@@ -97,11 +98,23 @@ function canvasStats(page: Page, selector: string): Promise<{ variance: number; 
   }, selector);
 }
 
-/** Page coordinates of an agent's centre on the office canvas (from the engine's agentScreenRect). */
-async function agentPoint(page: Page, id: string): Promise<{ x: number; y: number } | null> {
+/** The snapshot says "resting" while the figure can still be walking to the sofa. */
+async function waitForRestingFigure(page: Page): Promise<void> {
+  await expect
+    .poll(async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.status, { timeout: 15_000 })
+    .toBe('resting');
+  await expect
+    .poll(async () => (await engineState(page))?.people.find((p) => p.id === 'demo-sleepy'))
+    .toMatchObject({ atSpot: true, hidden: false });
+}
+
+/** Read the current canvas and figure together again after the drawer closes. */
+async function sleepyPoint(page: Page): Promise<{ x: number; y: number }> {
   const box = await page.getByTestId('office-canvas').boundingBox();
-  const r = await page.evaluate((agentId) => (globalThis as unknown as E2EWindow).__aoEngine?.agentScreenRect(agentId) ?? null, id);
-  return box && r ? { x: box.x + r.x + r.width / 2, y: box.y + r.y + r.height * 0.6 } : null;
+  const r = await page.evaluate(() => (globalThis as unknown as E2EWindow).__aoEngine?.agentScreenRect('demo-sleepy') ?? null);
+  expect(box).not.toBeNull();
+  expect(r).not.toBeNull();
+  return { x: box!.x + r!.x + r!.width / 2, y: box!.y + r!.y + r!.height * 0.6 };
 }
 
 test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced motion, idle while hidden', async () => {
@@ -113,11 +126,7 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   const size = await setWindowSize(app, page, 1440, 900);
 
   await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
-  // let the demo agents settle at their desks / sofa
-  await expect
-    .poll(async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.status, { timeout: 15_000 })
-    .toBe('resting');
-  await page.waitForTimeout(2500);
+  await waitForRestingFigure(page);
 
   // not blank, and it fills the canvas (FOLLOWUPS 23: no 1x office in a sea of margins)
   const stats = await canvasStats(page, '[data-testid="office-canvas"]');
@@ -141,8 +150,7 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await closeRosterDrawer(page);
 
   // canvas → list (the resting agent does not walk around; a narrow window opens the drawer on the row)
-  const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
-  expect(sleepy).not.toBeNull();
+  const sleepy = await sleepyPoint(page);
   await page.mouse.move(sleepy.x, sleepy.y);
   await expect.poll(async () => (await engineState(page))?.hovered).toBe('demo-sleepy');
   // the resting agent has just finished a sheet: a click on the person only selects (OFFICE.md §2.5)
@@ -156,7 +164,8 @@ test('office engine: auto-fit, selection both ways, hover, follow, zoom, reduced
   await closeRosterDrawer(page);
 
   // double-click → activate → the camera follows the agent; the delivery is still unseen
-  await page.mouse.dblclick(sleepy.x, sleepy.y);
+  const target = await sleepyPoint(page);
+  await page.mouse.dblclick(target.x, target.y);
   await expect.poll(async () => (await engineState(page))?.followId).toBe('demo-sleepy');
   await expect(page.getByTestId('delivery-card')).toHaveCount(0);
   expect((await deliveryOf())?.at).toBe(delivered!.at);
@@ -314,15 +323,11 @@ test('narrow window (a small display): the roster is a drawer; a click on a pers
   await expect(page.getByTestId('toggle-panel')).toHaveAttribute('aria-pressed', 'false');
 
   await expect.poll(async () => (await engineState(page))?.actors ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
-  await expect
-    .poll(async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.status, { timeout: 15_000 })
-    .toBe('resting');
-  await page.waitForTimeout(2500);
+  await waitForRestingFigure(page);
   const drawer = page.locator('.ao-panel.is-drawer');
 
   // a click on a person selects them and opens the drawer on their row and detail
-  const sleepy = (await agentPoint(page, 'demo-sleepy'))!;
-  expect(sleepy).not.toBeNull();
+  const sleepy = await sleepyPoint(page);
   await page.mouse.click(sleepy.x, sleepy.y);
   await expect.poll(async () => (await engineState(page))?.selected).toBe('demo-sleepy');
   await expect(drawer).toBeVisible();
@@ -332,7 +337,8 @@ test('narrow window (a small display): the roster is a drawer; a click on a pers
 
   // a double-click on a person follows them: the drawer does not open over the canvas in between
   await closeRosterDrawer(page);
-  await page.mouse.dblclick(sleepy.x, sleepy.y);
+  const target = await sleepyPoint(page);
+  await page.mouse.dblclick(target.x, target.y);
   await expect.poll(async () => (await engineState(page))?.followId).toBe('demo-sleepy');
   await expect(page.locator('.ao-follow-chip')).toBeVisible();
   await page.waitForTimeout(1000);
