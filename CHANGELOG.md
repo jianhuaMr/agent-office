@@ -408,6 +408,18 @@
   - 为什么：开发记录要覆盖每个提交。
 - `e0415aa` [v0.3.0] Add a handoff document for continuing v0.3.0
   - 为什么：开发要换一位实现者继续；现状、规则和剩下的工作写在仓库里，只看仓库就能接上。
+- `e2b30ef` [v0.3.0] CHANGELOG: record the handoff document
+  - 为什么：开发记录要覆盖每个提交。
+- `060bd32` [v0.3.0] Use the Chinese term for colleagues throughout the office and docs
+  - 为什么：统一界面和文档中对同事的称呼，让同一个角色在不同窗口里容易辨认。
+- `551457f` [v0.3.0] Document completion notification defaults on upgrade
+  - 为什么：说明新安装和升级时的通知差别，避免误以为原来的选择失效。
+- `279b8b0` [v0.3.0] Create the DND clock fixture in the test time zone
+  - 为什么：在切换测试时区后再构造当地时间，避免次日早晨的断言受运行环境影响。
+- `36f131f` [v0.3.0] Show the tray Do Not Disturb line on all three widget forms
+  - 为什么：单独使用挂件时也能看到通知暂缓到什么时候，提示不挡住同事和卡片。
+- `3774021` [v0.3.0] Wait for the resting figure to arrive before testing click and follow
+  - 为什么：休息状态生效时人物可能还在路上，等到位并重新取坐标才能点中同一位同事。
 
 ## v0.2.1 — 2026-12-18
 
