@@ -404,6 +404,10 @@
   - 为什么：开发记录要覆盖每个提交。
 - `fee2cbc` [v0.3.0] Open the side panel drawer before looking at 【今天】 in e2e
   - 为什么：macOS 测试机屏幕窄，侧栏是收起的抽屉；测试先打开再看。
+- `9caddc8` [v0.3.0] CHANGELOG: record the e2e drawer fix
+  - 为什么：开发记录要覆盖每个提交。
+- `e0415aa` [v0.3.0] Add a handoff document for continuing v0.3.0
+  - 为什么：开发要换一位实现者继续；现状、规则和剩下的工作写在仓库里，只看仓库就能接上。
 
 ## v0.2.1 — 2026-12-18
 
