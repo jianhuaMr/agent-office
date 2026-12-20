@@ -151,7 +151,11 @@ describe('do-not-disturb schedule (local time)', () => {
 describe('do-not-disturb decision', () => {
   const schedule = { enabled: true, start: '12:00', end: '13:30' };
   const base: DndSettings = { schedule };
-  const now = at(2026, 1, 14, 10);
+  // Build the wall-clock fixture after the outer beforeAll has selected the test zone.
+  let now: number;
+  beforeAll(() => {
+    now = at(2026, 1, 14, 10);
+  });
 
   it('off by default', () => {
     expect(decideDnd({ settings: { schedule: { ...schedule, enabled: false } }, forever: false }, now)).toEqual({
