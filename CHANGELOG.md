@@ -426,6 +426,10 @@
   - 为什么：连续新增的目录项可能共用修改时间，快轮询复核刚写入的目录才能及时发现新会话、项目和帮手。
 - `6a48d84` [v0.3.0] Count pending frame reasons when a resize paints at startup
   - 为什么：首次动画帧前调整窗口大小时，同步绘制也应记录启动和状态变化，避免漏记或重复请求启动帧。
+- `dcf33c0` [v0.3.0] CHANGELOG: record fast polling and startup frame fixes
+  - 为什么：开发记录要覆盖每个提交。
+- `526cb4a` [v0.3.0] Wait for canvas layout and initial state before measuring idle frames
+  - 为什么：窗口和画布的尺寸可能先后生效，等画布与初始状态都已显示再计数，才能准确测量静止时的绘制开销。
 
 ## v0.2.1 — 2026-12-18
 
