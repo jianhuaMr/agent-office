@@ -254,7 +254,7 @@ test('a failing startup part does not stop the app; the self-check names it; unc
   await openAbout(page);
   const startup = page.getByTestId('selfcheck-startup');
   await expect(startup).toBeVisible();
-  await expect(startup.locator('li[data-step="staff"]')).toHaveText('员工名册没能读取，这次的改动不会保存 (unavailable)');
+  await expect(startup.locator('li[data-step="staff"]')).toHaveText('同事名册没能读取，这次的改动不会保存 (unavailable)');
   await expect(startup).toContainText('其余部分照常运行');
   expect(readFileSync(logFile(app), 'utf8')).toMatch(/error startup\.failed staff unavailable/);
 });

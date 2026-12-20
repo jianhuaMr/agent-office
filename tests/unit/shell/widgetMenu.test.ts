@@ -39,7 +39,7 @@ describe('widget context menu', () => {
     expect(outlineWidgetMenu(buildWidgetMenuModel(base))).toEqual([
       '形态 >',
       '  [ ] 迷你办公室',
-      '  [x] 员工横排',
+      '  [x] 同事横排',
       '  [ ] 极简状态条',
       '(全部已阅)',
       '打开办公室',

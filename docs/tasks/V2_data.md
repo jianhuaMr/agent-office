@@ -1,4 +1,4 @@
-# v0.2.0 数据线：交付核验 + 员工与部门（WP10 数据、WP12 数据）
+# v0.2.0 数据线：交付核验 + 同事与部门（WP10 数据、WP12 数据）
 
 先读 `docs/tasks/_v020_common.md`：分工、提交、隐私、安全、质量门槛、报告格式都在那里。然后读 `docs/OFFICE.md` §1、§2、§3.4、§6，以及 `docs/TRUST.md` §2.1–2.3。
 
@@ -36,13 +36,13 @@
   - 超时。
 
 ### 2. `delivery:open`（WP10，OFFICE §2.5 安全）
-- 主进程重新校验：路径必须在这个 agent 当前交付的 `items` 里，或者在这个员工 `recent` 记录的 `items` 里。渲染进程给的路径一律不信。
+- 主进程重新校验：路径必须在这个 agent 当前交付的 `items` 里，或者在这个同事 `recent` 记录的 `items` 里。渲染进程给的路径一律不信。
 - `action === 'open'` 时还要满足 `canOpenWithDefaultApp(path)`，否则拒绝。打开前再 `stat` 一次，不在了就抛出可识别的错误码（例如 `ENOENT`），界面据此提示“文件已不在原处”。
 - `reveal` 用 `shell.showItemInFolder`。
-- `demo://` 路径和演示员工一律拒绝。
+- `demo://` 路径和演示同事一律拒绝。
 - 测试覆盖：伪造路径、越权 staffId、不允许打开的类型、文件已删除。
 
-### 3. 员工与部门（WP12，OFFICE §1.2–1.3、§3.4）
+### 3. 同事与部门（WP12，OFFICE §1.2–1.3、§3.4）
 新建 `src/main/core/staff/`，模块划分自己定，但纯逻辑和 I/O 必须分开：纯逻辑做成纯函数并有单测，I/O 只在一个 store 类里。
 
 - **持久化**：
@@ -55,21 +55,21 @@
   - 结果按 cwd 缓存，异步；
   - 临时类目录（主目录本身，桌面、下载、系统临时目录及其子目录）→ `temporary: true`，永远在临时项目组（area 4）。
 - **绑定**（§1.2）：
-  - 会话 → 员工的绑定持久化；
+  - 会话 → 同事的绑定持久化；
   - 选最小的、没被其他在场会话占用的席位，没有就招聘；
   - 绑定在会话生命周期内不变；
-  - 结果写进 `AgentSnapshot.staffId`、`departmentId`，并且 `displayName` = 员工名字、`avatarSeed` = 员工 seed。
+  - 结果写进 `AgentSnapshot.staffId`、`departmentId`，并且 `displayName` = 同事名字、`avatarSeed` = 同事 seed。
 - **实习生**：
   - 按（部门、`subagent_type`、并发序号）绑定，并发序号取同部门同类型在场实习生里最小的空闲号；
   - 外观和名字固定；
   - 档案里的 `tasksDone` 记为交回报告的次数（子代理正常结束）；
   - 实习生不产生交付，与现有规则一致。
-- **派活员工**（office origin）同样按 cwd 绑定。
+- **派活同事**（office origin）同样按 cwd 绑定。
 - **名字**：
   - 招聘时同时生成 zh 和 en 两个名字，存在内部；
   - `StaffInfo.name` 输出当前语言的名字，切换语言时推送更新；
   - 用户改过的名字（`customName`）两种语言都用同一个；
-  - 全体员工（包括不在场的）名字互不重复：用 `names.ts` 的名单和 `uniqueDisplayName`。
+  - 全体同事（包括不在场的）名字互不重复：用 `names.ts` 的名单和 `uniqueDisplayName`。
 - **头衔**：用 `autoTitle`，`titleSource: 'user'` 时保持不变。
 - **统计**（§1.3，口径必须诚实）：
   - `workDays`：有活动的不同本地日期数；
@@ -77,7 +77,7 @@
   - `kindCounts`、`recent`（最多 10 条，带核验过的 items）、`lastWorkedAt`；
   - **只统计 `at ≥ recordingSince` 的事件**，不回填。
 - **主题**：
-  - `themeSource: 'auto'` 时用 `autoTheme(部门名, 部门内所有员工的 kindCounts 之和)`；
+  - `themeSource: 'auto'` 时用 `autoTheme(部门名, 部门内所有同事的 kindCounts 之和)`；
   - 只在部门名或 kindCounts 变化时重算；
   - 部门名默认是文件夹名。
 - **区分配**（§3.4）：
@@ -91,7 +91,7 @@
   - 名字取会话当前的 `displayName`，seed 取 `avatarSeed`；
   - `settings.nicknames` 中对应的昵称写成 `customName`。迁移后昵称不再从 settings 读取，但 settings 里的数据保留不删。
   - `recordingSince` = 迁移时刻。
-- **`agents:rename`**：改为写这个 agent 所绑定员工的名字（等同于 `staff:edit` 的 name）。
+- **`agents:rename`**：改为写这个 agent 所绑定同事的名字（等同于 `staff:edit` 的 name）。
 
 ### 4. IPC（OFFICE §6.2；契约和 preload 的骨架架构师已经写好，你来实现主进程这一侧）
 - `staff:get`、`InitialState.staff`。
@@ -109,7 +109,7 @@
 - registry 集成：合成 transcript 重放，得到稳定的 `staffId`，交付里有核验过的 items。
 - 一条 E2E 冒烟（如果需要动 `tests/e2e/**`，先发消息给 `main` 协调，因为 e2e 归界面线）：
   - 应用启动后 `staff:get` 返回目录；
-  - 重启后同一会话仍然是同一个员工。
+  - 重启后同一会话仍然是同一个同事。
 
 ## 报告里额外写
 - `staff.json` 的结构示例（合成数据）。

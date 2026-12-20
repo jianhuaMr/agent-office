@@ -6,7 +6,7 @@
 3. 主进程加 `--disable-component-update`（Chromium 组件更新会访问被代理拦截的域名），确认启动时不再有外部网络请求。
 4. 通知：`waiting` 且 `params.certain === 0`（启发式推断）时不要弹系统通知（只在 UI 里显示“?”）。
 5. 界面：`HooksStatus.error` 以 `PORT_MISMATCH:` 开头时，设置页提示“端口已变化”，提供“重新安装”按钮。
-6. 状态机：`waiting` 且 `certain: true` 的员工，不要在 `activeWindowMinutes` 后直接下线（用户可能离开电脑一阵子）；改为至少 120 分钟或 `activeWindowMinutes*4` 取大者。
+6. 状态机：`waiting` 且 `certain: true` 的同事，不要在 `activeWindowMinutes` 后直接下线（用户可能离开电脑一阵子）；改为至少 120 分钟或 `activeWindowMinutes*4` 取大者。
 7. `package.json` 的 `homepage` 是占位 URL；README 需全面重写（WP5）。
 8. 已知限制（写进 README 的 FAQ）：`AskUserQuestion` 只能放行、不能在办公室里作答；托盘只列主会话；开机启动仅打包后的 mac/win 生效。
 

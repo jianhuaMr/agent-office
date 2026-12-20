@@ -145,7 +145,7 @@ export interface BoardRow {
 
 export interface MeetingBoardView {
   title: string;
-  /** "3 位员工参与" */
+  /** "3 位同事参与" */
   count: string;
   /** the rows to list, most urgent first (fold them with `foldBoard`) */
   rows: BoardRow[];
@@ -177,7 +177,7 @@ interface BoardStrings {
 
 const STRINGS: Record<Locale, BoardStrings> = {
   'zh-CN': {
-    count: (n) => `${n} 位员工参与`,
+    count: (n) => `${n} 位同事参与`,
     more: (n) => `还有 ${n} 位`,
     away: (n) => `+${n} 在工位`,
     split: (d, n) => `分头处理中 · ${d}/${n} 份已交回`,
@@ -214,7 +214,7 @@ const DESC_UNITS = 22;
 
 /**
  * The whiteboard (docs/OFFICE.md §4). `title`: the lead's title for this turn, else the first
- * delegation's description. Every intern of the lead counts in "N 位员工参与" and in k/n; interns
+ * delegation's description. Every intern of the lead counts in "N 位同事参与" and in k/n; interns
  * at work at a desk outside the room (no chair) are one line, "+N 在工位", unless they need the
  * user. The phase stays "分头处理中" while anyone still works, waits or cannot be confirmed; then
  * "汇总中", naming who got stuck or left.

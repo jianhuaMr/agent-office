@@ -86,6 +86,9 @@ test('empty office: one quiet line at the top, no card, nothing to click; 【今
     (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(el).pointerEvents;
   expect(await strip.evaluate(g)).toBe('none');
   await openPanelIfDrawer(page);
+  const panel = page.getByTestId('side-panel');
+  await expect(panel.locator('.ao-panel-title')).toHaveText('同事');
+  await expect(panel.getByRole('searchbox', { name: '搜索同事、项目或动作', exact: true })).toHaveAttribute('placeholder', '搜索同事、项目或动作');
   await expect(page.getByTestId('today-empty')).toBeVisible();
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'empty-office.png') });
   expect(pageErrors).toEqual([]);

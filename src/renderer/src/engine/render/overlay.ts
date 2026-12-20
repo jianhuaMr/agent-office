@@ -561,7 +561,7 @@ export function drawMeetingBoard(ctx: CanvasRenderingContext2D, v: MeetingBoardV
   const inner = w - padX * 2;
   let cy = y + L.padY;
   if (L.title) {
-    // title · "N 位员工参与"
+    // title · "N 位同事参与"
     const fc = font(px * 0.88, false);
     // a little slack: fitText measures at its own rounding and would clip a word that just fits
     const cw = textWidth(ctx, fc, v.count) + 2 * d;

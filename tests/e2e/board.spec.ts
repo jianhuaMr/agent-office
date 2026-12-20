@@ -163,7 +163,7 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
   for (const g of ['needs', 'busy', 'done']) await expect(strip.locator(`[data-group="${g}"]`)).toHaveCount(1);
   await expect(strip.locator('[data-group="busy"] .ao-board-row').first()).toBeVisible({ timeout: 20_000 });
   // demo on: everyone here is invented, and the board says so on the board and on every row
-  await expect(board.getByTestId('board-demo')).toHaveText(/^演示中 · \d+ 位演示员工$/);
+  await expect(board.getByTestId('board-demo')).toHaveText(/^演示中 · \d+ 位演示同事$/);
   await expect(strip.locator('[data-group="needs"] .ao-board-row').first()).toBeVisible({ timeout: 20_000 });
   for (const row of await strip.locator('.ao-board-row').all()) {
     await expect(row).toHaveAttribute('data-demo', 'true');

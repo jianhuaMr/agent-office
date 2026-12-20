@@ -12,7 +12,7 @@ import { signalFactsFromSelfCheck, signalLevel } from '@shared/signal';
 import { signalText } from './signalText';
 import type { MessageKey, TFunction } from '../../i18n';
 
-/** (v0.3.0) one plain-language line for a part that failed at startup ("员工名册没能读取…（EACCES）") */
+/** (v0.3.0) one plain-language line for a part that failed at startup ("同事名册没能读取…（EACCES）") */
 export function startupLine(issue: StartupIssue, t: TFunction): string {
   const key = STARTUP_STEPS.includes(issue.step) ? (`sc.startup.${issue.step}` as MessageKey) : 'sc.startup.other';
   return `${t(key)} (${issue.error})`;

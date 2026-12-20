@@ -421,7 +421,7 @@ describe('privacy guard', () => {
       { step: 'staff', error: 'EISDIR' },
       { step: 'hooks', error: 'error' }
     ]);
-    expect(texts[0]).toContain('员工名册没能读取，这次的改动不会保存 (EISDIR)');
+    expect(texts[0]).toContain('同事名册没能读取，这次的改动不会保存 (EISDIR)');
     expect(texts[1]).toContain('The local server of precise mode could not start; no live signals this time (error)');
   });
 

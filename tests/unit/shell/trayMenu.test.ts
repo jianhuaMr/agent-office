@@ -139,10 +139,10 @@ describe('tray menu model', () => {
     const demoWork = agent('working', { displayName: 'Demo B', origin: 'demo' });
     const real = agent('working', { displayName: 'Real' });
     const zh = buildTrayMenuModel({ agents: [demoWait, demoWork, real], locale: 'zh-CN', widgetEnabled: false });
-    expect(zh[1]).toEqual({ kind: 'header', label: '演示模式：其中 2 位是演示员工，不是真实会话' });
+    expect(zh[1]).toEqual({ kind: 'header', label: '演示模式：其中 2 位是演示同事，不是真实会话' });
     const labels = zh.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label : ''));
     expect(labels).toEqual([expect.stringMatching(/^! Demo A（演示） — /), expect.stringMatching(/^● Demo B（演示） — /), expect.stringMatching(/^● Real — /)]);
-    expect(trayTooltip([demoWait, real], 'zh-CN')).toBe('Agent Office · 1 人等你 · 0 份交付 · 演示中：1 位是演示员工，不是真实会话');
+    expect(trayTooltip([demoWait, real], 'zh-CN')).toBe('Agent Office · 1 人等你 · 0 份交付 · 演示中：1 位是演示同事，不是真实会话');
     expect(trayTooltip([demoWait], 'en')).toBe('Agent Office · 1 need you · 0 delivered · Demo: 1 demo people, not real sessions');
     expect(agentMenuLabel(demoWork, 'en')).toMatch(/^● Demo B \(demo\) — /);
     // no demo people: no demo line, unchanged tooltip

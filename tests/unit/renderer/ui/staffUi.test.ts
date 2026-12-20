@@ -189,7 +189,7 @@ describe('save errors (profile, wardrobe)', () => {
       expect(localizeError(wrap('staff:unavailable'), locale)).toBe(translate(locale, 'error.staffUnavailable'));
       expect(localizeError(wrap('staff:demo-area'), locale)).toBe(translate(locale, 'error.staffDemoArea'));
     }
-    expect(translate('zh-CN', 'error.staffUnavailable')).toBe('员工记录暂时读不到，改动不会保存');
+    expect(translate('zh-CN', 'error.staffUnavailable')).toBe('同事记录暂时读不到，改动不会保存');
   });
 });
 

@@ -91,7 +91,7 @@ describe('the whiteboard text', () => {
   it('title, participants, one row per intern, the phase', () => {
     const v = meetingBoard('整理季度对账', rows(['returned', 'returned', 'working']), 'zh-CN');
     expect(v.title).toBe('整理季度对账');
-    expect(v.count).toBe('3 位员工参与');
+    expect(v.count).toBe('3 位同事参与');
     expect(v.rows.map((r) => r.mark)).toEqual(['…', '✓ 已交回', '✓ 已交回']);
     expect(v.phase).toBe('分头处理中 · 2/3 份已交回');
     expect(v.summing).toBe(false);
@@ -140,7 +140,7 @@ describe('the whiteboard text', () => {
 
   it('interns without a chair are one line, "+N 在工位"', () => {
     const v = meetingBoard('t', [...rows(['working', 'working']), ...rows(['working', 'working', 'working'], false).map((r, i) => ({ ...r, id: `d${i}` }))], 'zh-CN');
-    expect(v.count).toBe('5 位员工参与');
+    expect(v.count).toBe('5 位同事参与');
     expect(v.rows).toHaveLength(2);
     expect(v.away).toBe('+3 在工位');
     expect(v.phase).toBe('分头处理中 · 0/5 份已交回');
@@ -171,7 +171,7 @@ describe('the meeting in the office', () => {
     }
     const v = sim.meetingBoardView('zh-CN')!;
     expect(v.title).toBe('整理季度对账');
-    expect(v.count).toBe('3 位员工参与');
+    expect(v.count).toBe('3 位同事参与');
     expect(v.phase).toBe('分头处理中 · 0/3 份已交回');
   });
 
@@ -266,11 +266,11 @@ describe('the meeting board stays true to the data (review findings)', () => {
     const early = intern('i0', 'lead', '早', { status: 'idle', activity: 'none', statusSince: NOW - 60_000 });
     sim.setAgents([lead(), early, intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW);
     run(sim, 40_000);
-    expect(sim.meetingBoardView('zh-CN')!.count).toBe('2 位员工参与');
+    expect(sim.meetingBoardView('zh-CN')!.count).toBe('2 位同事参与');
     sim.setAgents([lead(), intern('i0', 'lead', '早', { statusSince: NOW + 40_000 }), intern('i1', 'lead', 'x'), intern('i2', 'lead', 'y')], NOW + 40_000);
     run(sim, 1000);
     const v = sim.meetingBoardView('zh-CN')!;
-    expect(v.count).toBe('3 位员工参与');
+    expect(v.count).toBe('3 位同事参与');
     expect(v.phase).toBe('分头处理中 · 0/3 份已交回');
   });
 
@@ -280,7 +280,7 @@ describe('the meeting board stays true to the data (review findings)', () => {
     sim.setAgents([lead(), ...many], NOW);
     run(sim, 40_000);
     let v = sim.meetingBoardView('zh-CN')!;
-    expect(v.count).toBe('8 位员工参与');
+    expect(v.count).toBe('8 位同事参与');
     expect(v.away).toBe('+2 在工位');
     // batch a finishes, batch b starts: the freed chairs are used again
     let t = NOW + 40_000;
@@ -291,7 +291,7 @@ describe('the meeting board stays true to the data (review findings)', () => {
     sim.setAgents([lead(), ...b], t);
     run(sim, 30_000);
     v = sim.meetingBoardView('zh-CN')!;
-    expect(v.count).toBe('11 位员工参与');
+    expect(v.count).toBe('11 位同事参与');
     expect(v.summing).toBe(false);
     expect(v.phase).toBe('分头处理中 · 8/11 份已交回');
     for (const id of ['b0', 'b1', 'b2']) expect(sim.actors.get(id)!.spot?.kind).toBe('meeting');
@@ -306,7 +306,7 @@ describe('the meeting board stays true to the data (review findings)', () => {
     sim.setAgents([lead(), intern('i1', 'lead', 'x', { status: 'done', statusSince: t }), intern('i2', 'lead', 'y', { status: 'done', statusSince: t }), intern('i3', 'lead', 'z', { unconfirmedSince: NOW - 2000 })], t);
     run(sim, 1000);
     const v = sim.meetingBoardView('zh-CN')!;
-    expect(v.count).toBe('3 位员工参与');
+    expect(v.count).toBe('3 位同事参与');
     expect(v.phase).toBe('分头处理中 · 2/3 份已交回 · 1 位无法确认');
     // never summed up as "+N 在工位" (it is not seen at work)
     expect(v.away).toBe(null);
