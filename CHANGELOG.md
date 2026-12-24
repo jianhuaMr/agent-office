@@ -430,6 +430,10 @@
   - 为什么：开发记录要覆盖每个提交。
 - `526cb4a` [v0.3.0] Wait for canvas layout and initial state before measuring idle frames
   - 为什么：窗口和画布的尺寸可能先后生效，等画布与初始状态都已显示再计数，才能准确测量静止时的绘制开销。
+- `ee7f628` [v0.3.0] CHANGELOG: record the idle frame measurement fix
+  - 为什么：开发记录要覆盖每个提交。
+- `63762c6` [v0.3.0] Add a verify skill for Claude Code sessions (.claude/skills/verify)
+  - 为什么：自动检查全部通过时仍然没有谁看过改动后的应用；把“启动构建好的应用、回放会话走一遍、设法弄坏它、如实报告”固定成推送前的一步。
 
 ## v0.2.1 — 2026-12-18
 
